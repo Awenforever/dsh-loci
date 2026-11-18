@@ -638,7 +638,7 @@ export function createTools(deps) {
       }
 
       if (action === 'merge') {
-        const target = strList(args, 'target', { maxItems: 10, maxChars: 64 });
+        const target = strList(args, 'target', { maxItems: 10, maxChars: 64 }) ?? [];
         if (target.length === 0) throw new Error('merge requires target ids');
         const merged = store.merge({ targetId: id, sourceIds: target, reason, change });
         return { action, entry: withClock(merged.entry, store.muNow()), changed: true, merged: merged.merged };
@@ -665,6 +665,191 @@ export function createTools(deps) {
         aliases: strList(args, 'aliases', { maxItems: 16, maxChars: 120 }),
       });
       return { action, entry: withClock(updated.entry, store.muNow()), changed: true };
+    },
+  };
+
+  /**
+   * Write a new memory, with the shape its class requires.
+   *
+   * The three classes are not three labels on the same object: each is a claim of a different kind, and each one can
+   * be wrong in a way the others cannot. So each has something it must supply, and a missing piece is a refusal
+   * rather than a default — a default would silently record a weaker claim than the caller meant to make.
+   */
+  const record = {
+    name: 'loci_record',
+    description:
+      'Save something learned, in one of three shapes. `episode` = what I tried and what happened: needs situation, ' +
+      'attempt, outcome and next, and the outcome must point at a tool call or its output, because a result you ' +
+      'cannot point at is a guess. `procedure` = how to do it: needs goal, steps, outcome and a verification ' +
+      'command, and it must have been run end to end. `boundary` = what must not happen: needs a constraint stated ' +
+      'as a rule, plus the observation that showed why. Prefer recording after a failure that was then solved — a ' +
+      'single success is not yet a lesson.',
+    parameters: {
+      type: 'object',
+      properties: {
+        class: {
+          type: 'string',
+          enum: ['episode', 'boundary', 'procedure'],
+          description: 'episode = what I know happened; boundary = what I may not do; procedure = what I can do.',
+        },
+        title: { type: 'string', description: 'One line, self-contained.' },
+        body: { type: 'string', description: 'The detail: what a future session needs to act on this.' },
+        scope: { type: 'string', enum: SCOPES, description: 'Default workspace. Use global only for user-wide rules.' },
+        // episode
+        situation: { type: 'string', description: 'episode: what the task or trigger was.' },
+        attempt: { type: 'string', description: 'episode: what I was trying to do.' },
+        outcome: { type: 'string', description: 'episode: what actually happened.' },
+        next: { type: 'string', description: 'episode: what to do differently next time.' },
+        evidence: {
+          type: 'string',
+          description:
+            'episode and boundary: the observation this rests on — a tool call id, a command and its output, a file ' +
+            'and line. Without it the record is refused, because a result you cannot point at is a guess.',
+        },
+        // procedure
+        goal: { type: 'string', description: 'procedure: what the steps achieve.' },
+        when: { type: 'string', description: 'procedure: the conditions the steps hold under.' },
+        steps: { type: 'array', items: { type: 'string' }, description: 'procedure: the ordered steps.' },
+        outcomeKey: {
+          type: 'string',
+          description:
+            'procedure: the observable end state. Two procedures with the same goal and outcome but different steps ' +
+            'are alternatives, not duplicates, and are kept side by side.',
+        },
+        verifyCmd: { type: 'string', description: 'procedure: how to re-run and confirm it still works.' },
+        // boundary
+        constraint: { type: 'string', description: 'boundary: the rule itself, as must/must-not.' },
+        strength: {
+          type: 'string',
+          enum: ['hard', 'soft', 'advisory'],
+          description: 'boundary: hard refuses, soft warns, advisory only records. Default hard.',
+        },
+        applies: { type: 'string', enum: ['always', 'topic'], description: 'Default topic: only when the subject comes up.' },
+      },
+      required: ['class', 'title', 'body'],
+      additionalProperties: false,
+    },
+    output: {
+      schema: OUTPUT_SCHEMA,
+      render: (_args, value) => [{ type: 'text', text: renderWrite(value) }],
+    },
+    timeoutMs: 20_000,
+    isConcurrencySafe: () => false,
+    execute: async (args, exec) => {
+      const context = execContext(exec);
+      const cls = oneOf(args, 'class', ['episode', 'boundary', 'procedure'], undefined);
+      if (cls === undefined) throw new Error('class is required: episode, boundary or procedure');
+      const title = str(args, 'title', { required: true, maxChars: 200 });
+      const body = str(args, 'body', { required: true, maxChars: 8000 });
+      const scopeKind = oneOf(args, 'scope', SCOPES, 'workspace');
+      const evidence = str(args, 'evidence', { fallback: undefined, maxChars: 4000 });
+      const scopeKeys = readScopeKeys(context.scopes, { scope: scopeKind, includeGlobal: false });
+
+      // Each class states what it must supply, and refuses rather than filling in a default.
+      let fields = {};
+      if (cls === 'episode') {
+        for (const key of ['situation', 'attempt', 'outcome', 'next']) {
+          if (str(args, key, { fallback: undefined, maxChars: 2000 }) === undefined) {
+            throw new Error(`an episode needs ${key}: without it the entry records that something happened but not what`);
+          }
+        }
+        if (evidence === undefined) {
+          throw new Error('an episode needs evidence: a tool call or its output, because a result you cannot point at is a guess');
+        }
+        fields = {
+          whenCondition: str(args, 'situation', { maxChars: 1000 }),
+          pattern: str(args, 'attempt', { maxChars: 1000 }),
+          fix: str(args, 'next', { maxChars: 1000 }),
+          prevents: str(args, 'outcome', { maxChars: 1000 }),
+        };
+      } else if (cls === 'procedure') {
+        const steps = strList(args, 'steps', { maxItems: 30, maxChars: 500 }) ?? [];
+        if (steps.length === 0) throw new Error('a procedure needs steps');
+        const verifyCmd = str(args, 'verifyCmd', { fallback: undefined, maxChars: 500 });
+        if (verifyCmd === undefined) {
+          throw new Error('a procedure needs verifyCmd: a procedure nobody can re-run is a story about the past');
+        }
+        const goal = str(args, 'goal', { fallback: undefined, maxChars: 300 });
+        if (goal === undefined) throw new Error('a procedure needs goal');
+        const outcomeKey = str(args, 'outcomeKey', { fallback: undefined, maxChars: 300 });
+        if (outcomeKey === undefined) throw new Error('a procedure needs outcomeKey: the observable end state');
+        fields = {
+          goal,
+          outcomeKey,
+          steps,
+          verifyCmd,
+          whenCondition: str(args, 'when', { fallback: null, maxChars: 1000 }),
+        };
+      } else {
+        const constraint = str(args, 'constraint', { fallback: undefined, maxChars: 500 });
+        if (constraint === undefined) {
+          throw new Error('a boundary needs constraint: the rule itself, stated as must or must-not');
+        }
+        if (evidence === undefined) {
+          throw new Error('a boundary needs evidence: the observation that showed why the rule exists');
+        }
+        fields = {
+          strength: oneOf(args, 'strength', ['hard', 'soft', 'advisory'], 'hard'),
+          applies: oneOf(args, 'applies', ['always', 'topic'], 'topic'),
+          whenCondition: constraint,
+        };
+      }
+
+      const result = store.write({
+        kind: cls === 'boundary' ? 'rule' : cls === 'procedure' ? 'procedural' : 'episodic',
+        class: cls,
+        scope: scopeKind,
+        scopeKey: scopeKeys[0] ?? context.scopes.workspace,
+        scopeLabel: scopeKind,
+        title,
+        body: fields.whenCondition !== undefined && cls === 'episode' ? body : body,
+        trustSource: 'tool',
+        evidence: { quote: evidence },
+        sourceSession: context.sessionId,
+        // The session is the directory: record which conversation produced this, and what it was called.
+        sourceSessionTitle: str(args, 'sessionTitle', { fallback: undefined, maxChars: 200 }) ?? null,
+        hitSessions: [{ id: context.sessionId, workspace: context.scopes?.workspace, mu: store.muNow() }],
+        ...fields,
+      });
+      return result;
+    },
+  };
+
+  /**
+   * Ask for a lesson to be promoted into the governance file.
+   *
+   * It only ever proposes. The proposal is stored as a boundary in a proposed state so it survives the session that
+   * raised it — a proposal that lives only in a tool result would disappear exactly when it became worth acting on,
+   * which is after it has been hit across several conversations.
+   */
+  const graduate = {
+    name: 'loci_graduate',
+    description:
+      'Propose that something earned a place in AGENTS.md. Use it when an entry has been hit across several different ' +
+      'conversations — not because it feels important. This only ever proposes: the text is stored as a candidate and ' +
+      'a person approves it. The plugin never edits AGENTS.md itself, because a wrong rule in a file that loads every ' +
+      'turn would be wrong everywhere at once.',
+    parameters: {
+      type: 'object',
+      properties: {
+        id: { type: 'string', description: 'The memory to promote.' },
+        text: { type: 'string', description: 'The exact lines you propose adding to AGENTS.md.' },
+        why: { type: 'string', description: 'Why this earned promotion, with the evidence: which sessions needed it.' },
+      },
+      required: ['id', 'text', 'why'],
+      additionalProperties: false,
+    },
+    output: {
+      schema: OUTPUT_SCHEMA,
+      render: (_args, value) => [{ type: 'text', text: renderGraduate(value) }],
+    },
+    timeoutMs: 10_000,
+    isConcurrencySafe: () => false,
+    execute: async (args) => {
+      const id = str(args, 'id', { required: true, maxChars: 64 });
+      const text = str(args, 'text', { required: true, maxChars: 4000 });
+      const why = str(args, 'why', { required: true, maxChars: 2000 });
+      return store.proposeGraduation(id, { text, why });
     },
   };
 
@@ -822,7 +1007,7 @@ export function createTools(deps) {
     },
   };
 
-  return [recall, write, searchTool, get, forget, stats, answerEval, revise];
+  return [recall, record, write, searchTool, get, forget, stats, answerEval, revise, graduate];
 }
 
 /**
@@ -874,6 +1059,19 @@ function withClock(entry, now) {
     drift,
     band: entry.class === 'boundary' ? null : bandOf(drift),
   };
+}
+
+function renderGraduate(value) {
+  const proposal = value?.proposal ?? {};
+  const span = value?.span ?? {};
+  const lines = [
+    `proposal recorded for ${proposal.memoryId}@${proposal.revision} · state ${proposal.state}`,
+    `evidence: ${span.sessions ?? 0} session(s) across ${span.workspaces ?? 0} workspace(s)`,
+  ];
+  if (span.recommendGlobal === true) lines.push('this entry also looks global by the same evidence');
+  lines.push('', 'proposed text:', ...String(proposal.text ?? '').split('\n').map((line) => `  ${line}`));
+  lines.push('', 'nothing has been written to AGENTS.md; a person approves that, because the file loads every turn.');
+  return lines.join('\n');
 }
 
 function renderRecall(value) {

@@ -95,6 +95,8 @@ function mapRow(row) {
     fix: row.fix ?? null,
     prevents: row.prevents ?? null,
     whenCondition: row.when_condition ?? null,
+    /** Whether this applies to every task or only when its subject comes up. */
+    applies: row.applies ?? 'topic',
     // ---------------------------------------------------------------- v12
     /** What this entry changes: what I know, what I may not do, or what I can do. */
     class: row.class ?? 'episode',
@@ -967,6 +969,53 @@ export class Store {
       // Two independent projects is the smallest number that supports "not specific to either".
       recommendGlobal: workspaces.size >= 2 && String(head.row.scope) !== 'global',
     };
+  }
+
+  /**
+   * Record a proposal to promote a lesson into the governance file.
+   *
+   * The proposal is **stored** rather than returned, because a proposal that lives only in a tool result disappears
+   * with the session that made it — and a lesson is worth promoting exactly when it has been needed across several
+   * conversations, which is later than the moment it was first noticed.
+   *
+   * Nothing is written to `AGENTS.md`. That file loads on every turn, so a wrong rule there is wrong everywhere at
+   * once, and the plugin is not the authority for it. This records the candidate text and the evidence; a person
+   * decides.
+   *
+   * @param id - the memory being promoted.
+   * @param input - `text` (the exact lines proposed), `why` (the evidence).
+   * @returns `{proposal, span}`.
+   */
+  proposeGraduation(id, input = {}) {
+    this.#assertWritable();
+    const head = this.#headRow(id);
+    if (head === undefined || head.status === 'deleted') throw new MemoryNotFoundError(id);
+    const text = typeof input.text === 'string' ? input.text.trim() : '';
+    const why = typeof input.why === 'string' ? input.why.trim() : '';
+    if (text.length === 0) throw new MemoryRejectedError('a graduation proposal needs the text it proposes');
+    if (why.length === 0) throw new MemoryRejectedError('a graduation proposal needs its evidence');
+
+    const span = this.hitWorkspaces(id);
+    const proposal = {
+      memoryId: id,
+      revision: Number(head.row.revision),
+      text: text.slice(0, 4000),
+      why: why.slice(0, 2000),
+      state: 'proposed',
+      span,
+      at: this.now(),
+      mu: this.muNow(),
+    };
+    // Kept on the entry's lineage rather than in a new table: a proposal is a fact about this memory, and a table of
+    // proposals would need its own lifecycle, its own inheritance and its own cleanup for no additional truth.
+    const lineage = parseJsonObject(head.row.lineage);
+    const proposals = Array.isArray(lineage.proposals) ? lineage.proposals : [];
+    proposals.push(proposal);
+    this.db
+      .prepare('UPDATE memory SET lineage = ? WHERE id = ? AND revision = ?')
+      .run(JSON.stringify({ ...lineage, proposals: proposals.slice(-8) }), id, Number(head.row.revision));
+    this.audit.append('graduate', { id, text: proposal.text, span }, { sync: true });
+    return { proposal, span };
   }
 
   /**
