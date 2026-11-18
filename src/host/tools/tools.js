@@ -544,6 +544,14 @@ export function createTools(deps) {
           total === 0
             ? 'nothing remembered about this; do not treat that as evidence that nothing is true'
             : 'drift is how far the entry has moved since it was last looked at — it is a ruler, not an instruction',
+        // The next step belongs in the result rather than in the standing protocol block: it is reference material
+        // needed only after deciding to reconcile, so it should cost tokens per recall, not per turn.
+        reconcile:
+          total === 0
+            ? undefined
+            : 'after using an entry, record what you concluded with loci_revise: keep (still true), modify (world ' +
+              'changed it), compress (too long), contest (doubt, no evidence yet), prune (dead). If the claim itself ' +
+              'flipped, add change=claim so the old aliases and evidence are not inherited.',
       };
     },
   };

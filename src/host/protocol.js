@@ -24,7 +24,7 @@
 import { existsSync, readFileSync, writeFileSync } from 'node:fs';
 
 /** Bump when the block's text changes; an installed block with a different version is replaced, not merged. */
-export const PROTOCOL_VERSION = 1;
+export const PROTOCOL_VERSION = 2;
 
 export const PROTOCOL_BEGIN = '<!-- dsh-loci:protocol:begin (managed; edits inside are overwritten) -->';
 export const PROTOCOL_END = '<!-- dsh-loci:protocol:end -->';
@@ -32,31 +32,50 @@ export const PROTOCOL_END = '<!-- dsh-loci:protocol:end -->';
 /**
  * The block itself.
  *
- * Kept short because it is paid for on every turn. Each row answers one question: *am I at this moment right now?*
- * A trigger a model cannot check against its present situation is decoration.
+ * ## The budget is checkpoints, not lines
  *
- * Language is chosen per phrase, not per file: field names stay English because that is what the tool arguments are
- * called, and a rule reads better in whichever language makes it shortest. Purity costs precision.
+ * What a block costs each turn is not its line count but how many *judgeable checks* the model has to run. This one
+ * has four trigger checks plus one closing review — about as many as a model will actually execute. The failure mode
+ * of every such block is a line nobody can evaluate ("remember what matters"), which costs a slot and returns nothing:
+ * thirty judgeable lines beat twenty that mix in three unjudgeable ones.
+ *
+ * ## Trigger and fields are the same shape
+ *
+ * Each row's observation is also its schema: `[failure, then fixed]` maps onto attempt → outcome → next, so the moment
+ * the fields can be filled is exactly the moment to record. That is why this block never states a quality bar — the
+ * tool's own refusals are the bar.
+ *
+ * ## It does not restate the governance file
+ *
+ * `AGENTS.md` §7 already says what is worth writing down (still true next time, traceable, actually triggered; no
+ * progress narration, no temporary state). Repeating that here would pay the standing cost twice and was the main
+ * reason this block was previously longer than it needed to be.
+ *
+ * Language is chosen per phrase: field names stay English because that is what the tool arguments are called, and a
+ * rule reads best in whichever language makes it shortest.
  */
 export const PROTOCOL_BODY = [
   '## 记忆协议（dsh-loci）',
   '',
-  '以下时刻主动调用工具。插件不会自动记录——不调用就没有记忆。',
+  '命中才动手；没命中就不调用，不"顺便记一条"。一次命中多条，分别记。',
   '',
-  '| 此刻 | 动作 |',
-  '|---|---|',
-  '| 用户明说「记住 / 确保 / 绝对不能 / 禁止 / 以后都 / 统一成」这类**约定式**表达 | `loci_record`，归 boundary（规则）或 procedure（做法），evidence 填这句话本身 |',
-  '| 工具连续失败后终于成功 | `loci_record` class=episode，situation/attempt/outcome/next 四件套，evidence 填那条终于成功的调用 |',
-  '| 用户纠正你（「不对 / 我说的是」） | `loci_record` class=episode：错在哪、正确是什么，evidence 填纠正你的那句 |',
-  '| 要做一件不熟的事，或记得在这块踩过坑 | `loci_recall "<要做什么>"`，先查再动手 |',
-  '| 看到 drift 大或 band=stale 的条目 | `loci_recall --detail full` 复核，再决定 `loci_revise` 还是 `keep` |',
-  '| 记忆与当前观测冲突 | `loci_revise --action contest --evidence <观测>`：观测优先，不要照记忆硬做 |',
-  '| 同一教训已在多个 session 出现 | `loci_graduate` 提案升格；人批准，插件不改 AGENTS.md |',
+  '- **[失败/被纠正]** 报错、退出码非 0、输出不符预期，或用户说"不对"、否掉你的方案——**且你已改正**',
+  '  → `loci_record class=episode`：situation / attempt / outcome / next / evidence（贴报错或那条调用）',
+  '- **[被约束]** 用户用契约措辞下指令：「记住」「确保」「绝对不能」「禁止」「以后都」「下次一定」「统一成」',
+  '  → `loci_record class=boundary`：constraint 写成 must / must-not 句，evidence = 原话。**必须记成约束，不记成"用户说过…"**',
+  '- **[可重跑]** 实测 ≥2 次才成，且你能写出验证命令',
+  '  → `loci_record class=procedure`：goal / steps / outcomeKey / verifyCmd。写不出 verifyCmd 就不记',
+  '- **[该查]** 用户提过去（上次 / 以前 / 为什么当初 / 继续）；即将做不可逆动作（删 / 覆盖 / 移动 / 改配置）；重试一个失败过的做法',
+  '  → `loci_recall`，用 scope 或 class 收窄。**无 query 时长期为空 = 你从没在记**',
   '',
-  '- evidence 是**工具输出或用户原话**，不是猜测；记不下 evidence 就别记。',
-  '- 一次成功不算经验，**失败后修好的那次**才是。',
-  '- `keep` 是答案不是敷衍：看过且仍成立就说 keep，它把 drift 归零。',
-  '- 宁可不记，不要记猜。',
+  '每次 record 都带 title + body。内容你写，工具只校验；**被拒一次 = 判据不够**，补不齐就换 class 或放弃，不换措辞重试。',
+  '',
+  '**recall 之后必须落账**——只读不落账，drift 只涨不降，"该看看了"会烂成噪音墙。',
+  '工具返回里的 `reconcile` 会列出可用的动作；**主张本身变了（尤其变反）时必须加 `change=claim`**，否则旧别名与证据仍指向反面。',
+  '',
+  '**说"完成"之前回看本轮**：有没有失败、纠正、或被声明的约束还没落账？有 → 先记再答。同类问题第二次出现 → `revise` 进第一条，不新开。',
+  '',
+  '长期不变的约束用 `loci_graduate`（id + text + why）提案，人批准；插件不会自己改 AGENTS.md。',
 ].join('\n');
 
 /** The full block, markers included. */
