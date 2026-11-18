@@ -643,7 +643,28 @@ export class Store {
     if (Number.isSafeInteger(input.expectedRevision) && input.expectedRevision !== Number(head.row.revision)) {
       throw new RevisionConflictError(id, input.expectedRevision, Number(head.row.revision));
     }
-    const prepared = input.preparedOverride ?? prepareForStorage(input, { secretPolicy: this.live('secretPolicy') });
+    // **An edit that does not mention a field means "leave it", not "erase it".**
+    //
+    // `prepareForStorage` fills every absent field with an empty value, which is right for a new entry and catastrophic
+    // for a revision: `loci_revise --action compress` sends only a body, so the title became `""`, the evidence quote
+    // became `""`, tags became `[]`, and the birth session became null — one rewrite erased the entry's identity, its
+    // support and its provenance. Measured before this fix:
+    //
+    //   before {"title":"原来的标题","quote":"用户原话证据","sourceSession":"session-born","tags":["tagA"]}
+    //   after  {"title":"","quote":"","sourceSession":null,"tags":[]}
+    //
+    // So the stored row is merged in first and the caller's fields override it. A field can still be emptied, but only
+    // by saying so explicitly.
+    const inheritedTitle = typeof input.title === 'string' ? input.title : String(head.row.title ?? '');
+    const inheritedTags = Array.isArray(input.tags) ? input.tags : parseJsonArray(head.row.tags);
+    const inheritedEntities = Array.isArray(input.entities) ? input.entities : parseJsonArray(head.row.entities);
+    const effective = {
+      ...input,
+      title: inheritedTitle,
+      tags: inheritedTags,
+      entities: inheritedEntities,
+    };
+    const prepared = input.preparedOverride ?? prepareForStorage(effective, { secretPolicy: this.live('secretPolicy') });
     const lesson = this.#lessonFields(input);
     if (prepared.rejected) {
       throw new MemoryRejectedError(`memory contains a high-confidence secret (${prepared.redactions.join(', ')})`);
@@ -695,8 +716,12 @@ export class Store {
         validTo: Number.isFinite(input.validTo) ? input.validTo : null,
         supersedes: `${id}@${Number(head.row.revision)}`,
         evidence,
-        sourceSession: input.sourceSession ?? null,
-        sourceEvent: Number.isSafeInteger(input.sourceEvent) ? input.sourceEvent : null,
+        // Provenance is inherited unconditionally: a revision is the same memory in a new form, so the conversation it
+        // was born in does not change because somebody edited the wording in a different session.
+        sourceSession: input.sourceSession ?? head.row.source_session ?? null,
+        sourceEvent: Number.isSafeInteger(input.sourceEvent)
+          ? input.sourceEvent
+          : (head.row.source_event ?? null),
         pinned: input.pinned === true ? 1 : Number(head.row.pinned),
         importance: Number.isInteger(input.importance) ? input.importance : Number(head.row.importance),
         // An update that does not restate `applies` keeps the previous verdict. Reclassifying is a
@@ -760,7 +785,9 @@ export class Store {
             ),
         // Evidence is the support for a claim. When the claim changed, the old support supports the old words; it
         // has to be restated, and inheriting it would hang someone else's proof on a new statement.
-        evidence: substantive ? (input.evidence ?? {}) : (input.evidence ?? evidence),
+        evidence: substantive
+          ? (input.evidence ?? {})
+          : (input.evidence ?? parseJsonObject(head.row.evidence)),
         revisionReason: typeof input.revisionReason === 'string' ? input.revisionReason : null,
         // v13: inherited unconditionally. Provenance and usage are history; a changed claim does not change where
         // the memory came from or which conversations have already needed it.
@@ -1099,7 +1126,13 @@ export class Store {
     const change = changeKind(input.change);
 
     let entry;
-    if (typeof input.title === 'string' || typeof input.body === 'string') {
+    // **Every merge is a revision, including one that does not change the wording.**
+    //
+    // There used to be a second branch for merges without a new title/body that edited the existing row in place —
+    // updating `aliases`, `evidence`, `lineage` and the rest without advancing `revision`. A merge changes what the
+    // entry asserts (it now asserts everything its sources asserted), so editing history in place both breaks
+    // `revision` as the audit anchor and makes the pre-merge state unreconstructable.
+    {
       // A content change goes through update(), so it lands as a candidate unless
       // the text is a previously verified revision.
       const updated = this.update(targetId, {
@@ -1131,42 +1164,6 @@ export class Store {
         revisionReason: typeof input.reason === 'string' ? input.reason : 'merge',
       });
       entry = updated.entry;
-    } else {
-      this.db
-        .prepare(
-          `UPDATE memory SET tags = ?, entities = ?, updated_at = ?, aliases = ?, evidence = ?,
-                             lineage = ?, strength = ?, exceptions = ?, status = ?, mu_born = ?
-            WHERE id = ? AND revision = ?`,
-        )
-        .run(
-          JSON.stringify(tags),
-          JSON.stringify(entities),
-          now,
-          JSON.stringify(inherited.aliases),
-          JSON.stringify(inherited.evidence),
-          JSON.stringify(inherited.lineage),
-          input.strength ?? inherited.strength,
-          JSON.stringify(inherited.exceptions),
-          // Same two fields as the branch above: a merge with no text change still changes what the entry asserts,
-          // because it now asserts everything its sources asserted.
-          input.status ?? inherited.status,
-          inherited.muBorn,
-          targetId,
-          Number(target.row.revision),
-        );
-      // The head row carries the status the index and the panel read; leaving it behind would make the merge appear
-      // not to have happened.
-      this.db
-        .prepare('UPDATE memory_head SET status = ? WHERE id = ?')
-        .run(input.status ?? inherited.status, targetId);
-      // The full-text row was built from the old aliases, so it has to be rebuilt with the union.
-      const indexed = inherited.aliases.join(' ');
-      const rebuilt = `${target.row.title} ${target.row.body} ${parseJsonArray(target.row.tags).join(' ')} ${indexed}`;
-      this.db.prepare('DELETE FROM memory_fts WHERE rowid = ?').run(Number(target.row.ord));
-      this.db
-        .prepare('INSERT INTO memory_fts (rowid, tokens) VALUES (?, ?)')
-        .run(Number(target.row.ord), tokenStream(rebuilt));
-      entry = this.get(targetId).entry;
     }
 
     // Exposure is the product of several parents, so it is aggregated rather than left at the target's value.
