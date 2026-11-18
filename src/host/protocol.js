@@ -34,25 +34,28 @@ export const PROTOCOL_END = '<!-- dsh-loci:protocol:end -->';
  *
  * Kept short because it is paid for on every turn. Each row answers one question: *am I at this moment right now?*
  * A trigger a model cannot check against its present situation is decoration.
+ *
+ * Language is chosen per phrase, not per file: field names stay English because that is what the tool arguments are
+ * called, and a rule reads better in whichever language makes it shortest. Purity costs precision.
  */
 export const PROTOCOL_BODY = [
   '## 记忆协议（dsh-loci）',
   '',
-  '以下时刻主动调用工具；插件不会自动记录，不调用就没有记忆。',
+  '以下时刻主动调用工具。插件不会自动记录——不调用就没有记忆。',
   '',
   '| 此刻 | 动作 |',
   '|---|---|',
-  '| 用户明说「记住 / 确保 / 绝对不能 / 禁止 / 以后都 / 统一成」等约定式表达 | `loci_record`：按内容归为 boundary（规则）或 procedure（做法），并附上这句话本身作 evidence |',
-  '| 工具连续失败后终于成功 | `loci_record` class=episode，补齐 situation/attempt/outcome/next，evidence 填那条终于成功的调用 |',
-  '| 用户纠正你（「不对 / 我说的是」） | `loci_record` class=episode：错在哪、正确是什么，evidence 填纠正你的那句话 |',
-  '| 要做一件不熟的事，或上次在这块踩过坑 | `loci_recall "<要做什么>"`，先查再动手 |',
-  '| 看到 drift 大或 band=stale 的条目 | `loci_recall --detail full` 复核，再决定 `loci_revise` 或 `keep` |',
-  '| 记忆与当前观测冲突 | `loci_revise --action contest --evidence <观测>`，观测优先，不要照记忆硬做 |',
-  '| 同一教训已在多个会话出现 | `loci_graduate` 提案升格，人批准；插件不会改 AGENTS.md |',
+  '| 用户明说「记住 / 确保 / 绝对不能 / 禁止 / 以后都 / 统一成」这类**约定式**表达 | `loci_record`，归 boundary（规则）或 procedure（做法），evidence 填这句话本身 |',
+  '| 工具连续失败后终于成功 | `loci_record` class=episode，situation/attempt/outcome/next 四件套，evidence 填那条终于成功的调用 |',
+  '| 用户纠正你（「不对 / 我说的是」） | `loci_record` class=episode：错在哪、正确是什么，evidence 填纠正你的那句 |',
+  '| 要做一件不熟的事，或记得在这块踩过坑 | `loci_recall "<要做什么>"`，先查再动手 |',
+  '| 看到 drift 大或 band=stale 的条目 | `loci_recall --detail full` 复核，再决定 `loci_revise` 还是 `keep` |',
+  '| 记忆与当前观测冲突 | `loci_revise --action contest --evidence <观测>`：观测优先，不要照记忆硬做 |',
+  '| 同一教训已在多个 session 出现 | `loci_graduate` 提案升格；人批准，插件不改 AGENTS.md |',
   '',
-  '- 证据是**工具输出或用户原话**，不是你的猜测；记不下 evidence 就别记。',
+  '- evidence 是**工具输出或用户原话**，不是猜测；记不下 evidence 就别记。',
   '- 一次成功不算经验，**失败后修好的那次**才是。',
-  '- `keep` 是正确答案不是敷衍：看过且仍成立，就说 keep，它会把这条的 drift 归零。',
+  '- `keep` 是答案不是敷衍：看过且仍成立就说 keep，它把 drift 归零。',
   '- 宁可不记，不要记猜。',
 ].join('\n');
 
