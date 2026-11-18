@@ -95,6 +95,25 @@ function mapRow(row) {
     fix: row.fix ?? null,
     prevents: row.prevents ?? null,
     whenCondition: row.when_condition ?? null,
+    // ---------------------------------------------------------------- v12
+    /** What this entry changes: what I know, what I may not do, or what I can do. */
+    class: row.class ?? 'episode',
+    /** The μ at which this entry was written, and at which it was last looked at. */
+    muBorn: row.mu_born ?? null,
+    muProcessed: row.mu_processed ?? null,
+    /** Procedure shape: the goal, the observable outcome, the ordered steps, the way to re-verify. */
+    goal: row.goal ?? null,
+    outcomeKey: row.outcome_key ?? null,
+    steps: parseJsonArray(row.steps),
+    verifyCmd: row.verify_cmd ?? null,
+    /** Boundary shape: how hard the constraint is, and where it explicitly does not apply. */
+    strength: row.strength ?? 'hard',
+    exceptions: parseJsonArray(row.exceptions),
+    /** Where this revision came from and why it exists. */
+    lineage: parseJsonObject(row.lineage),
+    /** Old titles and keywords this revision inherited, so a rewrite does not cost discoverability. */
+    aliases: parseJsonArray(row.aliases),
+    revisionReason: row.revision_reason ?? null,
     /** Citation back to the code or document the fact came from. */
     sourceRef: JSON.parse(row.evidence ?? '{}').ref ?? null,
     sourceSession: row.source_session ?? null,
@@ -116,6 +135,57 @@ function tierOf(kind, pinned) {
   if (kind === 'semantic') return 2;
   if (kind === 'procedural') return 3;
   return 4;
+}
+
+/**
+ * Read a JSON array column without trusting it.
+ *
+ * These columns hold whatever a previous version or a hand-edit left behind. A revision that throws because an
+ * unreadable alias column was written by an older release would make the entry impossible to correct — the repair
+ * would need the repair. A malformed value reads as empty, which loses a hint and never loses the entry.
+ */
+function parseJsonArray(value) {
+  if (Array.isArray(value)) return value;
+  if (typeof value !== 'string' || value === '') return [];
+  try {
+    const parsed = JSON.parse(value);
+    return Array.isArray(parsed) ? parsed : [];
+  } catch {
+    return [];
+  }
+}
+
+/** Read a JSON object column without trusting it; same reasoning as `parseJsonArray`. */
+function parseJsonObject(value) {
+  if (value !== null && typeof value === 'object' && !Array.isArray(value)) return value;
+  if (typeof value !== 'string' || value === '') return {};
+  try {
+    const parsed = JSON.parse(value);
+    return parsed !== null && typeof parsed === 'object' && !Array.isArray(parsed) ? parsed : {};
+  } catch {
+    return {};
+  }
+}
+
+/**
+ * Combine inherited aliases with new ones, dropping blanks and repeats.
+ *
+ * Aliases exist so a rewrite does not cost the store its discoverability: the words a reader remembers are the
+ * words of the version they read. Keeping the list short matters too — every alias is a way for an entry to match
+ * a query it is not actually about.
+ */
+function mergeAliases(existing, incoming) {
+  const seen = new Set();
+  const out = [];
+  for (const value of [...(existing ?? []), ...(incoming ?? [])]) {
+    if (typeof value !== 'string') continue;
+    const alias = value.trim();
+    if (alias === '' || seen.has(alias)) continue;
+    seen.add(alias);
+    out.push(alias);
+    if (out.length >= 32) break;
+  }
+  return out;
 }
 
 /** Statuses that may be injected or returned by default. */
@@ -330,6 +400,24 @@ export class Store {
         verifiedBy: status === 'verified' ? (input.verifiedBy ?? trustSource) : null,
         verifiedAt: status === 'verified' ? now : null,
         ...lesson,
+        // ---------------------------------------------------------------- v12
+        //
+        // A new entry fills only the fields its class uses. Everything else stays null rather than picking up a
+        // default that would look like a stated fact: an empty `steps` on a boundary, or a `goal` on an episode,
+        // would each read as "the caller said so" when it means "this class has no such field".
+        class: input.class === 'boundary' || input.class === 'procedure' ? input.class : 'episode',
+        goal: input.goal ?? null,
+        outcomeKey: input.outcomeKey ?? null,
+        steps: Array.isArray(input.steps) ? input.steps : null,
+        verifyCmd: input.verifyCmd ?? null,
+        strength: input.strength === 'soft' || input.strength === 'advisory' ? input.strength : 'hard',
+        exceptions: Array.isArray(input.exceptions) ? input.exceptions : [],
+        // A brand new entry has no revision history, so its lineage is empty. It is filled by `update()`.
+        lineage: input.lineage ?? {},
+        aliases: Array.isArray(input.aliases) ? input.aliases : [],
+        revisionReason: null,
+        // It has just been written, so it is as processed as it will ever be.
+        muProducedNow: true,
       });
       this.#linkRelations(id, 1, input.relations, now);
       // A new memory is growth, and growth is one of the two things that move the clock. It also
@@ -481,6 +569,42 @@ export class Store {
         now,
         verifiedBy: status === 'verified' ? (input.verifiedBy ?? 'tool') : null,
         verifiedAt: status === 'verified' ? now : null,
+        // ---------------------------------------------------------------- v12
+        //
+        // **A revision is the same memory in a new form, not a new memory.** Everything that made the entry
+        // discoverable and trusted has to come with it, or the rewrite quietly costs the store a record: the
+        // keyword that used to find it stops matching, the edges pointing at it dangle, and its usage history
+        // resets as though nobody had ever needed it.
+        //
+        // Class-specific fields are restated or inherited, never reset to a default. A procedure that is edited
+        // for clarity must still have its steps and its verification command; a boundary must still know how
+        // strong it is.
+        class: input.class ?? head.row.class ?? 'episode',
+        goal: input.goal ?? head.row.goal ?? null,
+        outcomeKey: input.outcomeKey ?? head.row.outcome_key ?? null,
+        steps: input.steps ?? parseJsonArray(head.row.steps),
+        verifyCmd: input.verifyCmd ?? head.row.verify_cmd ?? null,
+        strength: input.strength ?? head.row.strength ?? 'hard',
+        exceptions: input.exceptions ?? parseJsonArray(head.row.exceptions),
+        // The birth reading belongs to the knowledge, not to the wording: rewriting an entry does not make the
+        // experience younger. `muProcessed` does move forward, because producing this revision *is* the act of
+        // looking at it.
+        muBorn: head.row.mu_born ?? null,
+        muProcessed: this.muNow(),
+        // Lineage answers "where did this come from, and why did it change". Each hop is recorded rather than
+        // replacing the previous one, so a compressed entry still knows it descends from a longer original.
+        lineage: {
+          ...parseJsonObject(head.row.lineage),
+          derivesFrom: `memory:${id}@${Number(head.row.revision)}`,
+          reason: typeof input.revisionReason === 'string' ? input.revisionReason : (input.revisionReason ?? null),
+        },
+        // Old titles stay searchable. People look for the words of the version they read, and after a rewrite
+        // those words are exactly the ones that no longer appear in the text.
+        aliases: mergeAliases(parseJsonArray(head.row.aliases), [
+          head.row.title_norm,
+          input.previousAlias,
+        ]),
+        revisionReason: typeof input.revisionReason === 'string' ? input.revisionReason : null,
       });
       this.db
         .prepare(
@@ -1774,14 +1898,17 @@ export class Store {
     return withTransaction(this.db, () => {
       this.db.exec('DELETE FROM memory_fts');
       this.db.exec('DELETE FROM token_stat');
-      const rows = this.db.prepare('SELECT ord, title, body, tags FROM memory').all();
+      const rows = this.db.prepare('SELECT ord, title, body, tags, aliases FROM memory').all();
       const insert = this.db.prepare('INSERT INTO memory_fts (rowid, tokens) VALUES (?, ?)');
       const counts = new Map();
       for (const row of rows) {
         const tags = JSON.parse(row.tags ?? '[]').join(' ');
-        const stream = tokenStream(`${row.title} ${row.body} ${tags}`);
+        // Aliases are part of what a search must match; a rebuild that dropped them would make every previously
+        // rewritten entry unfindable by its old words, all at once, with nothing to point at afterwards.
+        const aliases = parseJsonArray(row.aliases).join(' ');
+        const stream = tokenStream(`${row.title} ${row.body} ${tags} ${aliases}`);
         insert.run(Number(row.ord), stream);
-        for (const token of new Set(tokenize(`${row.title} ${row.body} ${tags}`))) {
+        for (const token of new Set(tokenize(`${row.title} ${row.body} ${tags} ${aliases}`))) {
           counts.set(token, (counts.get(token) ?? 0) + 1);
         }
       }
@@ -2229,8 +2356,11 @@ export class Store {
            status, trust_source, flags, valid_from, valid_to, recorded_at, supersedes, superseded_by,
            evidence, source_session, source_event, verified_at, verified_by, pinned, importance, applies, tier,
            content_hash, created_at, updated_at, deleted_at,
-           pattern, fix, prevents, when_condition
-         ) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,NULL,?,?,?,?)`,
+           pattern, fix, prevents, when_condition,
+           class, mu_born, mu_processed, goal, outcome_key, steps, verify_cmd,
+           strength, exceptions, lineage, aliases, revision_reason
+         ) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,NULL,?,?,?,?,
+                   ?,?,?,?,?,?,?,?,?,?,?,?)`,
       )
       .run(
         row.id,
@@ -2270,9 +2400,29 @@ export class Store {
         row.fix ?? null,
         row.prevents ?? null,
         row.whenCondition ?? null,
+        // v12: the class and the two clock readings. `muProcessed` is deliberately separate from `muBorn`:
+        // a revision is the same knowledge re-stated, so it keeps the old birth reading and starts a fresh
+        // processed reading, which is what makes its drift zero the moment it is written.
+        row.class ?? 'episode',
+        row.muBorn ?? null,
+        row.muProcessed ?? row.muBorn ?? null,
+        row.goal ?? null,
+        row.outcomeKey ?? null,
+        row.steps === undefined || row.steps === null ? null : JSON.stringify(row.steps),
+        row.verifyCmd ?? null,
+        row.strength ?? 'hard',
+        JSON.stringify(row.exceptions ?? []),
+        JSON.stringify(row.lineage ?? {}),
+        JSON.stringify(row.aliases ?? []),
+        row.revisionReason ?? null,
       );
     const ord = Number(result.lastInsertRowid);
-    const text = `${row.title} ${row.body} ${(row.tags ?? []).join(' ')}`;
+    // Aliases are indexed alongside the text they used to be, and that is the whole point of keeping them.
+    //
+    // A reader searches with the words of the version they read. After a rewrite those words appear nowhere in the
+    // entry, so without this the entry becomes unfindable by exactly the query that used to work — the rewrite
+    // would cost the store its discoverability, and nothing would report it.
+    const text = `${row.title} ${row.body} ${(row.tags ?? []).join(' ')} ${(row.aliases ?? []).join(' ')}`;
     this.db.prepare('INSERT INTO memory_fts (rowid, tokens) VALUES (?, ?)').run(ord, tokenStream(text));
     const tokens = new Set(tokenize(text));
     const stat = this.db.prepare('INSERT INTO token_stat (token, df) VALUES (?, 1) ON CONFLICT(token) DO UPDATE SET df = df + 1');
