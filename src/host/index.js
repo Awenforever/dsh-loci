@@ -2,7 +2,7 @@
  * Host wiring for Loci.
  *
  * One `apply` owns the store, the injected index, five tools, deterministic
- * capture, the owner-only panel API, `/loci`, and a background maintenance
+ * the owner-only panel API, `/loci`, and a background maintenance
  * timer. Everything is an effect of this context, so disabling the plugin
  * removes all of it and leaves the database intact.
  * @module dsh-loci/host
@@ -12,16 +12,12 @@ import { ensureMemoryRoot, layout, resolveDshHome, resolveMemoryRoot } from './p
 import { readScopeKeys, resolveScopes } from './scope.js';
 import { Store } from './store/store.js';
 import { writeMeta } from './store/schema.js';
-import { Capture } from './capture/capture.js';
 import { createIndexSection, renderAssistBlock } from './inject/index-section.js';
 import { injectedMessage, withMessage } from './inject/message.js';
-import { createCurationTrigger } from './record/trigger.js';import { CURATOR_SYSTEM } from './record/curator.js';
-import { runCuratorProbe } from './record/probe.js';
 import { createCompleter } from './record/model-route.js';
 import { registerTools } from './tools/tools.js';
 import { registerApiRoutes } from './api/routes.js';
 import { UpdateChecker } from './update.js';
-import { Extractor } from './extract/extractor.js';
 import { detectHostVersion, hostLineOf } from './host-version.js';
 import { registerCommands } from './commands.js';
 import { runDoctor } from './doctor.js';
@@ -144,7 +140,6 @@ export function apply(ctx, rawConfig = {}) {
   const paths = layout(memoryRoot);
   log.info(`loci: using ${memoryRoot}`);
 
-  let capture;
   // The model route, shared between the injection scope that builds it and the `agent/pre-step`
   // handler that uses it for the rewrite rescue. A mutable holder rather than a closure variable
   // because the two live in different Cordis scopes.
@@ -171,14 +166,6 @@ export function apply(ctx, rawConfig = {}) {
   const TRANSCRIPT_KEEP = 40;
   /** What the tracker has seen, so a silent no-op can be told from a wrong shape. */
   const trackerSeen = { messages: 0, shapes: new Set(), sources: new Set() };
-  /**
-   * The curation trigger and the route it needs, published from the injection scope.
-   *
-   * `agent/disposed` is listened for on the main context, next to capture's listener, because that
-   * is where the event demonstrably arrives — a listener on the injected child of `llm` did not
-   * receive it for ordinary conversations, so curation silently never ran.
-   */
-  const curation = { trigger: undefined };
   // Record which Harness this store is actually running on. `engines.dsh` is a
   // range; this field is the only one that says which point release met the file,
   // so a support report can be checked instead of guessed at.
@@ -191,7 +178,6 @@ export function apply(ctx, rawConfig = {}) {
     pluginVersion: VERSION,
     hostVersion: detectedHost?.version,
     live: read,
-    quoteVerifier: (quote, options) => capture?.verifyQuote(quote, options) ?? false,
   });
   if (detectedHost !== undefined) {
     try {
@@ -208,15 +194,6 @@ export function apply(ctx, rawConfig = {}) {
     currentVersion: VERSION,
     registry: read('updateRegistry'),
     log,
-  });
-
-  const extractor = new Extractor({ store, config: read, log });
-  capture = new Capture({
-    store,
-    config: read,
-    log,
-    resolveScopes,
-    extractor,
   });
 
   const indexSection = createIndexSection({
@@ -245,7 +222,7 @@ export function apply(ctx, rawConfig = {}) {
         // What the slice retrieves against. `PromptSection.text` receives only `{scope,
         // signal}`, so the question has to be handed in from here. The dedicated tracker wins over
         // the capture buffer because capture filters by source kind and this surface must not.
-        lastUserText: lastUserText.get(session.id) ?? capture?.lastUserText?.(session.id),
+        lastUserText: lastUserText.get(session.id),
       };
     },
   });
@@ -275,11 +252,10 @@ export function apply(ctx, rawConfig = {}) {
   // may resolve after the tools register. Passing a closure keeps the tool honest about "no route yet".
   disposers.push(
     ctx.effect(
-      () => registerTools(ctx, { store, config: read, log, capture, modelComplete: () => modelRoute.complete }),
+      () => registerTools(ctx, { store, config: read, log, modelComplete: () => modelRoute.complete }),
       'loci: tools',
     ),
   );
-  disposers.push(ctx.effect(() => capture.attach(ctx), 'loci: capture'));
   // Optional collaborators come and go with the composition: acquire them
   // through `ctx.inject` so the panel API and `/loci` mount whenever the
   // service appears, instead of being skipped forever because it was not yet
@@ -295,9 +271,8 @@ export function apply(ctx, rawConfig = {}) {
       child.effect(() => registerCommands(child, { store, paths, config, log }), 'loci: commands'),
     ),
   );
-  // The extractor needs a model route. `llm` is provided by whichever provider
-  // bundle the profile installed; when it is absent the feature simply stays
-  // off (and reports `no-model` if someone switches it on).
+  // The rewrite rescue needs a model route. `llm` is provided by whichever provider
+  // bundle the profile installed; when it is absent the rescue simply stays off.
   //
   // `agentDefaultModel` is injected with `llm` because the plugin has no agent of its own: reading
   // `child.agent` threw "cannot get property 'agent' without inject", which left provider and model
@@ -333,59 +308,10 @@ export function apply(ctx, rawConfig = {}) {
         // lives on `agent/pre-step`, which is a sibling of this callback, not a child of it.
         modelRoute.complete = complete;
         if (complete === undefined) return () => {};
-        extractor.complete = complete;
-        // Curation reuses the same route: one model transport, two consumers. Registering the
-        // dispose listener here — rather than only when `curatorMode` is on at load — means
-        // turning the mode on later takes effect without a reload; the trigger re-reads the
-        // config on every call and returns early while it is off.
-        const curateOnDispose = createCurationTrigger({
-          store,
-          config: read,
-          capture,
-          callModel: async ({ prompt }) => complete({ system: CURATOR_SYSTEM, prompt }),
-          resolveScopes,
-          log,
-          transcriptOf: (sessionId) => transcripts.get(sessionId),
-        });
-        // Published for the outer handler, which owns the listener: a listener registered on an
-        // injected child scope did not receive `agent/disposed` for ordinary conversations, so
-        // curation never ran even though every other part of the route worked. The main context is
-        // where capture's listener lives and where the same event demonstrably arrives.
-        curation.trigger = curateOnDispose;
-        // The decision layer's only unmeasured property was whether the model actually judges
-        // well. This runs one real pass against a fixed transcript, once per version, and stores
-        // the outcome so it can be read instead of assumed. It writes no memory.
-        if (read('curatorMode') !== 'off') {
-          void runCuratorProbe({ store, complete, pluginVersion: VERSION, log })
-            .then((outcome) => {
-              // A skipped probe must record why. Silence is what made 4.4.0's failure look like
-              // "nothing to do" instead of "the model was never reachable".
-              if (outcome?.ran === false) {
-                try {
-                  writeMeta(
-                    store.db,
-                    'curator_probe_skipped',
-                    JSON.stringify({ reason: outcome.reason ?? 'unknown', at: Date.now(), version: VERSION }),
-                  );
-                } catch {
-                  /* diagnostic only */
-                }
-              }
-            })
-            .catch((error) => {
-              try {
-                writeMeta(store.db, 'curator_probe_error', String(error?.message ?? error));
-              } catch {
-                /* diagnostic only */
-              }
-            });
-        }
         return () => {
-          curation.trigger = undefined;
-          extractor.complete = undefined;
           modelRoute.complete = undefined;
         };
-      }, 'loci: extractor model route'),
+      }, 'loci: model route'),
     ),
   );
 
@@ -447,108 +373,6 @@ export function apply(ctx, rawConfig = {}) {
     ),
   );
 
-  // Curation runs when a conversation ends, triggered by the events that are *proven* to arrive.
-  //
-  // `agent/disposed` was the obvious signal and it never fired for ordinary conversations — not on
-  // the injected `llm` child, and not on the main context either, while `agent/pre-step` and
-  // `session/event` both fire there without difficulty. Rather than keep guessing at the scoping
-  // rule, curation now listens on `turn/end`, which the capture layer demonstrably receives, and
-  // keeps `agent/disposed` as a second chance. A once-per-session guard makes the two idempotent.
-  //
-  // The outcome is recorded in the audit either way: "did not run" and "ran and kept nothing" are
-  // different results, and this project has spent six releases confusing the two.
-  const curated = new Set();
-  /** Attempts per session, so a conversation that never has enough content does not retry forever. */
-  const curateAttempts = new Map();
-  /**
-   * How many events of each type this listener has actually seen.
-   *
-   * Not decoration: three triggers were wired for curation and none ran. The histogram settled it in
-   * one row — `turn/end` is appended to the session but never dispatched through `session/event`,
-   * while `step/end`, `user/message` and `assistant/message` all are. That is the check I should have
-   * written before the first of the three attempts.
-   */
-  const seenEvents = new Map();
-  const noteSeen = (type) => {
-    seenEvents.set(type, (seenEvents.get(type) ?? 0) + 1);
-    try {
-      writeMeta(store.db, 'session_event_seen', JSON.stringify(Object.fromEntries(seenEvents)));
-    } catch {
-      /* diagnostic only */
-    }
-  };
-  const runCuration = async (sessionId, session, trigger) => {
-    if (typeof sessionId !== 'string' || sessionId.length === 0) return;
-    if (curated.has(sessionId)) return;
-    const attempts = curateAttempts.get(sessionId) ?? 0;
-    if (attempts >= 3) return;
-    curateAttempts.set(sessionId, attempts + 1);
-    if (curateAttempts.size >= 256) curateAttempts.clear();
-    // Recorded before the work, not after: an outcome recorded only on success cannot distinguish
-    // "never called", "threw", and "returned nothing" — the three cases that have each cost a release.
-    try {
-      store.audit.append('curate-start', {
-        sessionId,
-        trigger,
-        hasRoute: curation.trigger !== undefined,
-        // The count, not the text. "nothing to read" has now been the answer for two releases, and
-        // the two possible reasons — buffer empty, or buffer never filled — need different fixes.
-        transcriptMessages: transcripts.get(sessionId)?.length ?? 0,
-        captureMessages: capture?.messagesOf?.(sessionId)?.length ?? 0,
-      });
-    } catch {
-      /* diagnostic only */
-    }
-    let outcome;
-    try {
-      outcome =
-        curation.trigger === undefined
-          ? { ran: false, reason: 'no model route' }
-          : await curation.trigger({ session });
-    } catch (error) {
-      outcome = { ran: false, reason: `threw: ${String(error?.message ?? error)}` };
-    }
-    // Only a real run marks the session done. Marking it on any attempt meant the first event of a
-    // conversation — which arrives before there is anything to read — used up the one chance.
-    if (outcome?.ran === true) curated.add(sessionId);
-    try {
-      store.audit.append('curate', {
-        sessionId,
-        trigger,
-        ran: outcome?.ran === true,
-        reason: outcome?.reason ?? null,
-        written: Array.isArray(outcome?.written) ? outcome.written.length : 0,
-        // What came back, when the shape was wrong. "reply has no keep array" on its own cannot tell a
-        // different key from a stringified apology, and guessing at that has cost releases before.
-        rawHead: outcome?.rawHead ?? null,
-      });
-    } catch {
-      /* the audit is best-effort */
-    }
-  };
-
-  disposers.push(
-    ctx.effect(() =>
-      ctx.on('session/event', (session, event) => {
-        noteSeen(event?.type ?? '(none)');
-        // `step/end` is the event that marks a finished turn in practice: `turn/end` is recorded in
-        // the session log but is not dispatched here, which the histogram in `meta` shows directly.
-        if (event?.type !== 'step/end') return;
-        if (read('curatorMode') !== 'session-end') return;
-        if (session?.id === undefined) return;
-        void runCuration(session.id, session, 'step-end');
-      }),
-    ),
-  );
-  disposers.push(
-    ctx.effect(() =>
-      ctx.on('agent/disposed', ({ agent } = {}) => {
-        const session = agent?.session;
-        if (session?.id === undefined) return;
-        void runCuration(session.id, session, 'disposed');
-      }),
-    ),
-  );
 
   // The per-turn recall slice, and the rewrite that backs it up when it misses.
   //

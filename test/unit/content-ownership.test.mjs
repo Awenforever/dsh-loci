@@ -58,13 +58,10 @@ const relative = (path) => path.replace(/\\/g, '/').split('/src/host/')[1] ?? pa
 /**
  * Content-rewriting debt: files that rewrite meaning without a model.
  *
- * `store/compact.js` was the first entry and is now gone: `shortenBody()` cut a body down to 16% by position, which
- * is exactly the operation the rule forbids. The list stays because the guard reads it — an empty map means "no
- * file in src/host rewrites content", and that is the state v2 is trying to reach.
+ * Empty, and meant to stay that way. `store/compact.js` (positional truncation) and `capture/capture.js` (session
+ * digest trimming) were the measured debt; both are deleted.
  */
-const REWRITE_DEBT = new Map([
-  ['capture/capture.js', 'summarize() trims a session transcript into a digest before handing it on — same pipeline'],
-]);
+const REWRITE_DEBT = new Map([]);
 
 /** Files where a rewriting identifier is measured and found harmless. */
 const REWRITE_HARMLESS = new Map([
@@ -76,16 +73,12 @@ const REWRITE_HARMLESS = new Map([
 
 /**
  * Self-directed model debt: files that start a model call over content on their own.
- * Both are the v1 extraction pipeline; v2 replaces it with the working model calling `loci_record`.
+ *
+ * Empty. `extract/extractor.js`, `record/curator.js` and the curator/recall-assist wiring in `index.js` were the
+ * whole v1 extraction pipeline; all three are gone, and recording now has exactly one source: the working model
+ * calling `loci_record`.
  */
-const MODEL_DEBT = new Map([
-  ['extract/extractor.js', 'background extraction decides what to take from a conversation — v2 deletes this file'],
-  ['record/curator.js', 'curate() runs a plugin-initiated model call over a prefiltered window — v2 deletes this'],
-  [
-    'index.js',
-    'wires callModel for the curator (background extraction) and complete for recall assist — both go in v2',
-  ],
-]);
+const MODEL_DEBT = new Map([]);
 
 /**
  * Files that reach a model for reasons the rule permits, with the reason.
@@ -93,7 +86,6 @@ const MODEL_DEBT = new Map([
  */
 const MODEL_ALLOWED = new Map([
   ['recall/rewrite.js', 'rewrites the search query when a phrase misses; the query is not memory content'],
-  ['record/probe.js', 'probes whether a model route is usable; sends no memory content'],
   ['record/model-route.js', 'builds the completion function other modules call; it decides nothing itself'],
   ['tools/answer-eval.js', 'evaluation harness that drives a model to measure recall quality'],
 ]);
