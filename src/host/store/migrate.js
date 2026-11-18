@@ -264,6 +264,76 @@ export const SHIPPED_MIGRATIONS = [
       db.exec('CREATE INDEX IF NOT EXISTS ix_memory_compact ON memory (compact_level) WHERE compact_level > 0');
     },
   },
+  {
+    from: 11,
+    to: 12,
+    /**
+     * Give memory a class, a clock reading per entry, and the fields the three classes need.
+     *
+     * Three changes, each of which fixes something the previous shape could not express:
+     *
+     * 1. **`class`** (episode / boundary / procedure). The old `kind` described a *shape*, and measurement showed
+     *    the shape predicted nothing: the same "rule" was sometimes a UI requirement and sometimes a hard-won
+     *    lesson. Class describes *what the entry changes* — what I know, what I may not do, what I can do.
+     *    Backfilled from `kind` because the old values are the only evidence of intent available.
+     *
+     * 2. **`mu_processed`**. `mu_born` said when an entry was written; nothing said when it was last looked at.
+     *    Without both readings a memory cannot report how far it has drifted, and drift is the only clock reading
+     *    the model needs in order to decide whether an entry is still current.
+     *
+     * 3. **Class-specific fields.** A procedure needs a goal, its preconditions, ordered steps, an observable
+     *    outcome and a way to re-verify. A boundary needs a strength dial, exceptions and lineage. These are
+     *    nullable because an entry only fills the ones its class uses.
+     *
+     * `compact_level` is dropped: compaction no longer exists, and leaving a column that records how much of a
+     * body a script deleted would invite its return.
+     */
+    up(db) {
+      const columns = db.prepare('PRAGMA table_info(memory)').all();
+
+      addColumnIfMissing(db, 'memory', 'class', "TEXT NOT NULL DEFAULT 'episode'");
+      addColumnIfMissing(db, 'memory', 'mu_processed', 'REAL');
+      addColumnIfMissing(db, 'memory', 'goal', 'TEXT');
+      addColumnIfMissing(db, 'memory', 'outcome_key', 'TEXT');
+      addColumnIfMissing(db, 'memory', 'steps', 'TEXT');
+      addColumnIfMissing(db, 'memory', 'verify_cmd', 'TEXT');
+      addColumnIfMissing(db, 'memory', 'strength', "TEXT NOT NULL DEFAULT 'hard'");
+      addColumnIfMissing(db, 'memory', 'exceptions', "TEXT NOT NULL DEFAULT '[]'");
+      addColumnIfMissing(db, 'memory', 'lineage', "TEXT NOT NULL DEFAULT '{}'");
+      addColumnIfMissing(db, 'memory', 'aliases', "TEXT NOT NULL DEFAULT '[]'");
+      addColumnIfMissing(db, 'memory', 'revision_reason', 'TEXT');
+
+      // Backfill from the only evidence of intent the old rows carry.
+      //
+      // `semantic` maps to `episode` rather than `boundary`: a semantic claim was an observation, and the
+      // boundary class is for something that forbids or requires — a stronger claim than the old field made.
+      db.exec(`
+        UPDATE memory SET class = CASE kind
+          WHEN 'procedural' THEN 'procedure'
+          WHEN 'rule'       THEN 'boundary'
+          ELSE                   'episode'
+        END
+        WHERE class = 'episode'
+      `);
+
+      // An entry written before this version was never processed, so its birth reading is the honest start.
+      db.exec('UPDATE memory SET mu_processed = mu_born WHERE mu_processed IS NULL');
+
+      // `compact_level` was only ever set by the deleted compaction pass.
+      if (columns.some((row) => row.name === 'compact_level')) {
+        try {
+          db.exec('DROP INDEX IF EXISTS ix_memory_compact');
+          db.exec('ALTER TABLE memory DROP COLUMN compact_level');
+        } catch {
+          // SQLite older than 3.35 cannot drop a column. Leaving it is harmless: nothing reads it any more.
+        }
+      }
+
+      db.exec('CREATE INDEX IF NOT EXISTS ix_memory_class ON memory (scope_key, class, status)');
+      db.exec('CREATE INDEX IF NOT EXISTS ix_memory_goal ON memory (scope_key, goal) WHERE goal IS NOT NULL');
+      db.exec('CREATE INDEX IF NOT EXISTS ix_memory_outcome ON memory (scope_key, outcome_key) WHERE outcome_key IS NOT NULL');
+    },
+  },
 ];
 
 /**

@@ -8,7 +8,7 @@
  */
 
 /** Schema version this build writes and expects. */
-export const SCHEMA_VERSION = 11;
+export const SCHEMA_VERSION = 12;
 
 /**
  * DDL for the v2 per-entry usage table.
@@ -127,15 +127,46 @@ CREATE TABLE IF NOT EXISTS memory (
   -- Entries written before v8 also become 'topic', because the honest reading of "we never asked" is
   -- "not proven standing", not "standing".
   applies        TEXT NOT NULL DEFAULT 'topic' CHECK (applies IN ('always', 'topic')),
-  -- v11: how much detail this entry has lost on its way left. 0 = as written.
+  -- v12: what this entry changes. kind described a shape and measurement showed the shape predicted nothing —
+  -- the same "rule" was sometimes a UI requirement and sometimes a hard-won lesson. Class asks a question with
+  -- exactly three answers: what I know (episode), what I may not do (boundary), what I can do (procedure).
+  class          TEXT NOT NULL DEFAULT 'episode' CHECK (class IN ('episode', 'boundary', 'procedure')),
+  -- v12: the μ at which this entry was last *looked at*, as distinct from mu_born when it was written.
   --
-  -- Set by the compaction pass from the entry's position, and only ever increases: a memory that has been
-  -- digested does not become whole again by being recalled. Recall moves it right on the axis; the text it
-  -- already lost stays lost. Anything else would make the axis a lie about what the entry says.
-  compact_level  INTEGER NOT NULL DEFAULT 0,
+  -- Two readings are what make drift measurable: mu_now - mu_processed. One reading only says how old a
+  -- memory is, which is not the question — an old rule that still applies is not stale, and a young one may
+  -- already have been overtaken. keep sets this to the current μ, because looking is a form of processing.
+  mu_processed   REAL,
+  -- v12: procedure fields. A procedure is only a procedure if it has all of them: a goal, the conditions it
+  -- holds under, ordered steps, an observable outcome, and a way to re-verify.
+  --
+  -- goal + when_condition + outcome_key are the tree: entries under one goal are branches of that goal,
+  -- differentiated by the conditions they hold under, and two procedures sharing an outcome_key under the same
+  -- goal reach the same place, and are therefore interchangeable when one of them breaks.
+  goal           TEXT,
+  outcome_key    TEXT,
+  steps          TEXT,
+  verify_cmd     TEXT,
+  -- v12: boundary fields. A constraint written hard fails in both directions: too strong and it blocks
+  -- legitimate work, too weak and it misses the accident it was written for. strength is the dial the model
+  -- turns when it decides an entry is over- or under-reaching.
+  strength       TEXT NOT NULL DEFAULT 'hard' CHECK (strength IN ('hard', 'soft', 'advisory')),
+  exceptions     TEXT NOT NULL DEFAULT '[]',
+  -- v12: provenance beyond a single parent — synthesized from several boundaries, split out of one, or derived
+  -- from an earlier revision. Together with derives_from this answers "where did this come from, and why did
+  -- it change" without keeping a change log nobody reads.
+  lineage        TEXT NOT NULL DEFAULT '{}',
+  -- v12: old titles and keywords a revision inherited. Without them, rewriting an entry silently makes it harder
+  -- to find: people search by the words they remember, which are the words of the version they read.
+  aliases        TEXT NOT NULL DEFAULT '[]',
+  -- v12: why this revision exists. Required for anything other than the first revision.
+  revision_reason TEXT,
   UNIQUE (id, revision)
 );
 
+CREATE INDEX IF NOT EXISTS ix_memory_class   ON memory (scope_key, class, status);
+CREATE INDEX IF NOT EXISTS ix_memory_goal    ON memory (scope_key, goal) WHERE goal IS NOT NULL;
+CREATE INDEX IF NOT EXISTS ix_memory_outcome ON memory (scope_key, outcome_key) WHERE outcome_key IS NOT NULL;
 CREATE INDEX IF NOT EXISTS ix_memory_head  ON memory (id, revision DESC);
 CREATE INDEX IF NOT EXISTS ix_memory_scope ON memory (scope_key, status, kind, updated_at DESC);
 CREATE INDEX IF NOT EXISTS ix_memory_hash  ON memory (scope_key, content_hash);
