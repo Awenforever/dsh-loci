@@ -58,17 +58,21 @@ export const DEFAULTS = Object.freeze({
   /** 'off' | 'session-start' — one bounded assist block on the first step. */
   recallAssist: 'off',
   /**
-   * How the memory section is composed.
+   * What the plugin puts into the prompt without being asked.
    *
-   * `slice` — a small always-on core of rules plus a slice retrieved from the user's current
-   * message, capped and followed by a "N more" pointer. `index` — the previous behaviour: a
-   * fixed list of the first N entries, the same bytes on every request whatever was asked.
+   * `index` — a static section, the same bytes every request until the store changes. This is the design's
+   *   "静态 section": it has to stay under the 400-token budget and stay byte-stable, because anything that changes
+   *   per turn invalidates the whole prefix cache.
+   * `slice` — the v1 behaviour: a per-turn retrieval injected as a synthetic user message from `agent/pre-step`.
+   *   **Removed from the default path.** Measured cost: the section changed on 90% of steps (median common prefix
+   *   34%), so the prefix cache was destroyed every turn; and the injected user message is also how sessions ended up
+   *   unloadable when it lacked an id.
+   * `off` — inject nothing at all. Tools only.
    *
-   * Measured (`scripts/eval-memory.mjs`): slice spends 0.9 KB instead of 3.3 KB, keeps
-   * natural-phrasing recall at 100% while the index falls from 87% to 12% as the store grows,
-   * and recovers 60–70% of reworded questions that the index could not find at all.
+   * Default is `index`: the model should not have to ask in order to know that memory exists, and a static list is
+   * the cheapest way to say it. `slice` remains reachable for comparison but nothing selects it by itself.
    */
-  recallMode: 'slice',
+  recallMode: 'index',
   /**
    * Whether a missed retrieval may be rescued by asking a model for other words.
    *
@@ -247,7 +251,7 @@ export const DEFAULTS = Object.freeze({
 export const ENUMS = Object.freeze({
   defaultScope: ['auto', 'session', 'workspace', 'project', 'global'],
   recallAssist: ['off', 'session-start'],
-  recallMode: ['slice', 'index'],
+  recallMode: ['off', 'slice', 'index'],
   recallRewrite: ['on-miss', 'off'],
   /**
    * When a model decides what to remember, instead of a regular expression deciding it.

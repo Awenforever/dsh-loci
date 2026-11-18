@@ -240,6 +240,10 @@ export function createIndexSection(options) {
     const context = resolveContext(assembly);
     if (context === undefined) return '';
 
+    // Off means off. Without this branch `off` fell through to the index renderer and injected a different section
+    // instead — a switch that turns one thing off and another on is worse than having no switch.
+    if (config('recallMode') === 'off') return '';
+
     // Slice mode. The section renders only the part that does not depend on the current question;
     // the query-dependent slice is injected by `agent/pre-step`, which is the only surface that can
     // see what was actually just asked (see `composeStable`).
