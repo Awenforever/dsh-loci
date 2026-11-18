@@ -118,26 +118,46 @@ export function runDoctor(options) {
           `compressing ${regions.compressing ?? 0} / forgotten ${regions.forgotten ?? 0} · ${shape}`,
       ),
     );
-    // Compaction is the half of the model a position alone cannot show: an entry that has travelled left has
-    // also *lost detail*, and that is a fact about its text, not its coordinate.
-    const levels = store.db
+    // Drift is what replaced compaction.
+    //
+    // Compaction used to answer "how much of this entry's text has been eaten". It is gone, because a script must not
+    // rewrite content. What matters now is how far each entry has travelled since anyone last looked at it — the
+    // number that explains "why does this store look abandoned" without implying anyone was at fault.
+    //
+    // This used to query `compact_level`, a column v13 drops. The query threw, the catch below swallowed it, and the
+    // result was **two** 'memory unit' rows on every v13 store: the real reading followed by a permanent
+    // "could not read: no such column". A warning nobody can act on is worse than no check, because it trains the
+    // reader to ignore the whole report.
+    const clockNow = Number(positions.now);
+    const drifting = store.db
       .prepare(
-        `SELECT compact_level AS level, COUNT(*) AS n
+        `SELECT m.mu_processed AS processed
            FROM memory m JOIN memory_head h ON h.ord = m.ord
-          WHERE h.status = 'verified' AND m.valid_to IS NULL
-          GROUP BY compact_level ORDER BY compact_level`,
+          WHERE h.status = 'verified' AND m.valid_to IS NULL`,
       )
       .all();
-    const compacted = levels.filter((row) => Number(row.level) > 0);
-    const total = levels.reduce((sum, row) => sum + Number(row.n), 0);
-    const brief = compacted.length === 0
-      ? `${total} entries, none compacted yet`
-      : compacted.map((row) => `L${row.level}: ${row.n}`).join(' / ');
+    let fresh = 0;
+    let aging = 0;
+    let stale = 0;
+    let unanchored = 0;
+    for (const row of drifting) {
+      if (row.processed === null || row.processed === undefined) {
+        unanchored += 1;
+        continue;
+      }
+      const drift = Math.max(0, clockNow - Number(row.processed));
+      if (drift > 300) stale += 1;
+      else if (drift > 100) aging += 1;
+      else fresh += 1;
+    }
+    const driftBrief =
+      `${fresh} fresh / ${aging} aging / ${stale} stale` + (unanchored > 0 ? ` / ${unanchored} unanchored` : '');
     checks.push(
       check(
-        'compaction',
-        'ok',
-        `${brief} · levels rise with distance and never fall; originals stay as older revisions`,
+        'drift',
+        stale > 0 ? 'warn' : 'ok',
+        `${driftBrief} · drift is how far an entry has moved since it was last looked at; a large number invites a ` +
+          'review, it does not demand one',
       ),
     );
   } catch (error) {
