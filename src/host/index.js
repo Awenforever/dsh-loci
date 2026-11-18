@@ -142,6 +142,10 @@ export function apply(ctx, rawConfig = {}) {
   const paths = layout(memoryRoot);
   log.info(`loci: using ${memoryRoot}`);
 
+  // Declared here rather than below the protocol install, because the protocol's removal effect is one of the first
+  // things that needs registering and disposal order matters: effects run in reverse registration order.
+  const disposers = [];
+
   // Put the trigger protocol into the user's governance file, and take it out again on dispose.
   //
   // The block is the only reason recording happens at all: memory is written by the working model choosing to call
@@ -152,13 +156,38 @@ export function apply(ctx, rawConfig = {}) {
   // Failures are logged and ignored: a read-only or locked AGENTS.md must not stop the plugin from loading, and the
   // tools work without the reminder — they are simply harder to discover.
   const agentsFile = join(home, 'AGENTS.md');
+  let protocolInstalled = false;
   try {
     const synced = syncProtocol(agentsFile, { apply: true });
+    protocolInstalled = synced.action === 'installed' || synced.action === 'replaced' || synced.action === 'created';
     if (synced.changed) log.info(`loci: protocol ${synced.action} in ${agentsFile}`);
     if (synced.action === 'broken') log.warn(`loci: protocol block left alone: ${synced.reason}`);
   } catch (error) {
     log.warn(`loci: could not write the protocol block: ${String(error?.message ?? error)}`);
   }
+  // **Take it back out when this plugin stops running.**
+  //
+  // The earlier version of this file said it did, and did not: `syncProtocol(..., {apply:false})` existed but nothing
+  // ever called it, so disabling the plugin left a standing instruction in a global governance file telling every
+  // future conversation to call `loci_record` — for a tool that no longer exists. That is not untidiness; it is a
+  // rollback that silently does not roll back.
+  //
+  // Registered before the store's close effect so it runs after it on unwind, and guarded so a failure here cannot
+  // stop the plugin from disposing.
+  disposers.push(
+    ctx.effect(
+      () => () => {
+        if (!protocolInstalled) return;
+        try {
+          const removed = syncProtocol(agentsFile, { apply: false });
+          if (removed.changed) log.info(`loci: protocol ${removed.action} from ${agentsFile}`);
+        } catch (error) {
+          log.warn(`loci: could not remove the protocol block: ${String(error?.message ?? error)}`);
+        }
+      },
+      'loci: protocol block',
+    ),
+  );
 
   // The model route, shared between the injection scope that builds it and the `agent/pre-step`
   // handler that uses it for the rewrite rescue. A mutable holder rather than a closure variable
@@ -247,13 +276,10 @@ export function apply(ctx, rawConfig = {}) {
     },
   });
 
-  const disposers = [];
   // Disposal runs in reverse registration order, so this must be registered
-  // FIRST to run LAST: the capture layer flushes session summaries through the
-  // store on unload, and closing the database before that turned every summary
-  // into a logged-and-lost error. The integrity check moved to `doctor()` for
-  // the same reason — a synchronous check over every row on the agent's event
-  // loop is not something a shutdown should do.
+  // FIRST to run LAST: closing the database before everything else has finished using it turns shutdown work into
+  // logged-and-lost errors. The integrity check lives in `doctor()` for the same reason — a synchronous check over
+  // every row on the agent's event loop is not something a shutdown should do.
   disposers.push(
     ctx.effect(
       () => () => {

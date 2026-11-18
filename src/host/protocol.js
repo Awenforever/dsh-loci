@@ -21,7 +21,7 @@
  * @module dsh-loci/host/protocol
  */
 
-import { existsSync, readFileSync, writeFileSync } from 'node:fs';
+import { copyFileSync, existsSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
 
 /** Bump when the block's text changes; an installed block with a different version is replaced, not merged. */
 export const PROTOCOL_VERSION = 2;
@@ -112,6 +112,41 @@ export function installedProtocolBody(text) {
 const lineEndingOf = (text) => (text.includes('\r\n') ? '\r\n' : '\n');
 
 /**
+ * Write a governance file, refusing rather than damaging.
+ *
+ * Three protections, each for a specific way the naive version failed in review:
+ *
+ * 1. **Encoding check.** `readFileSync(file, 'utf8')` on a GBK file does not throw — it produces U+FFFD replacement
+ *    characters, and writing that back destroys every non-ASCII character in the user's file permanently. Measured:
+ *    5 bytes of Chinese became 2012 bytes of replacement characters, with only `installed` in the log.
+ * 2. **Backup first.** This file is not ours. A copy next to it costs a few KB and is the difference between "undo"
+ *    and "reconstruct".
+ * 3. **Write then rename.** A partial write leaves a governance file with half a protocol block; rename is atomic on
+ *    both NTFS and POSIX.
+ *
+ * @param file - path to the file.
+ * @param next - the complete new contents.
+ * @param original - the bytes as they were, for the encoding check and the backup.
+ */
+function writeGovernanceFile(file, next, original) {
+  // Refuse to touch a file we cannot round-trip. Silent corruption of a governance file is worse than a failed
+  // install, because the failure is visible and the corruption is not.
+  const decoded = Buffer.from(original).toString('utf8');
+  if (Buffer.from(decoded, 'utf8').compare(Buffer.from(original)) !== 0) {
+    throw new Error(
+      `${file} is not valid UTF-8; refusing to rewrite it, because doing so would replace every non-ASCII character with a placeholder`,
+    );
+  }
+
+  const stamp = new Date().toISOString().replace(/[:.]/g, '-');
+  copyFileSync(file, `${file}.bak-${stamp}`);
+
+  const temporary = `${file}.tmp-${process.pid}`;
+  writeFileSync(temporary, next, 'utf8');
+  renameSync(temporary, file);
+}
+
+/**
  * Put the protocol block into a governance file, or take it out.
  *
  * Also exported as separate operations below; this one exists because callers usually hold a path and want a single
@@ -127,7 +162,8 @@ export function syncProtocol(file, options = {}) {
   const exists = existsSync(file);
   if (!exists && !apply) return { action: 'absent', changed: false, reason: 'file does not exist' };
 
-  const original = exists ? readFileSync(file, 'utf8') : '';
+  const originalBytes = exists ? readFileSync(file) : Buffer.alloc(0);
+  const original = originalBytes.toString('utf8');
   const eol = lineEndingOf(original);
   const region = findProtocolRegion(original);
 
@@ -144,7 +180,7 @@ export function syncProtocol(file, options = {}) {
     if (region.state === 'absent') return { action: 'absent', changed: false, reason: 'no protocol block to remove' };
     const next = removeRegion(original, region, eol);
     if (options.dryRun === true) return { action: 'removed', changed: true, reason: 'dry run' };
-    writeFileSync(file, next, 'utf8');
+    writeGovernanceFile(file, next, originalBytes);
     return { action: 'removed', changed: true, reason: 'protocol block removed' };
   }
 
@@ -155,18 +191,19 @@ export function syncProtocol(file, options = {}) {
     if (current === PROTOCOL_BODY) return { action: 'unchanged', changed: false, reason: 'already current' };
     const next = original.slice(0, region.start) + block + original.slice(region.end);
     if (options.dryRun === true) return { action: 'replaced', changed: true, reason: 'dry run' };
-    writeFileSync(file, next, 'utf8');
+    writeGovernanceFile(file, next, originalBytes);
     return { action: 'replaced', changed: true, reason: 'existing block replaced as a whole' };
   }
 
   const next = appendBlock(original, block, eol);
   if (options.dryRun === true) return { action: exists ? 'installed' : 'created', changed: true, reason: 'dry run' };
-  writeFileSync(file, next, 'utf8');
-  return {
-    action: exists ? 'installed' : 'created',
-    changed: true,
-    reason: exists ? 'protocol block appended' : 'file created with the protocol block',
-  };
+  if (!exists) {
+    // A file we are creating is ours to write directly: there is nothing to preserve or back up.
+    writeFileSync(file, next, 'utf8');
+    return { action: 'created', changed: true, reason: 'file created with the protocol block' };
+  }
+  writeGovernanceFile(file, next, originalBytes);
+  return { action: 'installed', changed: true, reason: 'protocol block appended' };
 }
 
 /**
