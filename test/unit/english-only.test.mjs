@@ -21,6 +21,10 @@ const PATTERN_DATA = new Set([
   // what a user would write. Making them English to satisfy this gate would dodge the case that matters —
   // this product's retrieval is CJK-heavy, and a fixture that never exercises CJK proves nothing about it.
   join('src', 'host', 'tools', 'answer-eval.js'),
+  // The protocol block is a **document**, not runtime output: it is written into the user's AGENTS.md, and it has to
+  // be in the language that file is written in, or it reads like a foreign body in a governance file. The gate above
+  // is about what the plugin says to the model at run time; this never enters a tool result.
+  join('src', 'host', 'protocol.js'),
 ]);
 
 function walk(dir) {

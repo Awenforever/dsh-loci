@@ -7,8 +7,10 @@
  * removes all of it and leaves the database intact.
  * @module dsh-loci/host
  */
+import { join } from 'node:path';
 import { cfg, effectiveConfig } from './config.js';
 import { ensureMemoryRoot, layout, resolveDshHome, resolveMemoryRoot } from './paths.js';
+import { syncProtocol } from './protocol.js';
 import { readScopeKeys, resolveScopes } from './scope.js';
 import { Store } from './store/store.js';
 import { writeMeta } from './store/schema.js';
@@ -139,6 +141,24 @@ export function apply(ctx, rawConfig = {}) {
   ensureMemoryRoot(memoryRoot);
   const paths = layout(memoryRoot);
   log.info(`loci: using ${memoryRoot}`);
+
+  // Put the trigger protocol into the user's governance file, and take it out again on dispose.
+  //
+  // The block is the only reason recording happens at all: memory is written by the working model choosing to call
+  // `loci_record`, so without a reminder at the right moment nothing is ever recorded. That makes this the one place
+  // where the plugin writes outside its own directory, which is why it writes a delimited region that is replaced and
+  // removed as a whole unit (`docs/CONTENT-OWNERSHIP.md`, `src/host/protocol.js`).
+  //
+  // Failures are logged and ignored: a read-only or locked AGENTS.md must not stop the plugin from loading, and the
+  // tools work without the reminder — they are simply harder to discover.
+  const agentsFile = join(home, 'AGENTS.md');
+  try {
+    const synced = syncProtocol(agentsFile, { apply: true });
+    if (synced.changed) log.info(`loci: protocol ${synced.action} in ${agentsFile}`);
+    if (synced.action === 'broken') log.warn(`loci: protocol block left alone: ${synced.reason}`);
+  } catch (error) {
+    log.warn(`loci: could not write the protocol block: ${String(error?.message ?? error)}`);
+  }
 
   // The model route, shared between the injection scope that builds it and the `agent/pre-step`
   // handler that uses it for the rewrite rescue. A mutable holder rather than a closure variable
