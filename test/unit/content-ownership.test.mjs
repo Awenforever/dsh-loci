@@ -56,11 +56,13 @@ function walk(dir) {
 const relative = (path) => path.replace(/\\/g, '/').split('/src/host/')[1] ?? path;
 
 /**
- * Content-rewriting debt: files that rewrite meaning without a model. v2 deletes these.
- * Measured, not guessed — the first draft listed one, the scan found a second.
+ * Content-rewriting debt: files that rewrite meaning without a model.
+ *
+ * `store/compact.js` was the first entry and is now gone: `shortenBody()` cut a body down to 16% by position, which
+ * is exactly the operation the rule forbids. The list stays because the guard reads it — an empty map means "no
+ * file in src/host rewrites content", and that is the state v2 is trying to reach.
  */
 const REWRITE_DEBT = new Map([
-  ['store/compact.js', 'shortenBody/planCompaction truncate the body deterministically — v2 deletes this file'],
   ['capture/capture.js', 'summarize() trims a session transcript into a digest before handing it on — same pipeline'],
 ]);
 
