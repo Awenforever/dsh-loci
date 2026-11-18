@@ -730,7 +730,10 @@ export class Store {
         // The birth reading belongs to the knowledge, not to the wording — for a wording change. When the claim
         // itself changed, the new claim is new knowledge and its age starts now: an updated fact is current, not
         // ancient, and carrying the old birth reading would make the store believe a fresh correction is stale.
-        muBorn: substantive ? this.muNow() : (head.row.mu_born ?? null),
+        //
+        // A merge supplies its own: the combined entry is as old as its oldest parent, so it takes an explicit value
+        // rather than either default.
+        muBorn: Number.isFinite(input.muBorn) ? Number(input.muBorn) : substantive ? this.muNow() : (head.row.mu_born ?? null),
         muProcessed: this.muNow(),
         // Lineage answers "where did this come from, and why did it change". Each hop is recorded rather than
         // replacing the previous one, so a compressed entry still knows it descends from a longer original.
@@ -1117,6 +1120,14 @@ export class Store {
         lineage: inherited.lineage,
         strength: input.strength ?? inherited.strength,
         exceptions: input.exceptions ?? inherited.exceptions,
+        // **These two are the whole point of the aggregation, and they used to be computed and thrown away.**
+        //
+        // Without `status`, merging a verified entry with a candidate produced a verified one — laundering an
+        // unverified claim into a fact by folding it into something better established. Without `muBorn`, the merged
+        // entry took the survivor's age instead of the oldest parent's, so merging made knowledge look newer than it
+        // is and let it skip the decay it had already earned.
+        status: input.status ?? inherited.status,
+        muBorn: input.muBorn ?? inherited.muBorn,
         revisionReason: typeof input.reason === 'string' ? input.reason : 'merge',
       });
       entry = updated.entry;
@@ -1124,7 +1135,7 @@ export class Store {
       this.db
         .prepare(
           `UPDATE memory SET tags = ?, entities = ?, updated_at = ?, aliases = ?, evidence = ?,
-                             lineage = ?, strength = ?, exceptions = ?
+                             lineage = ?, strength = ?, exceptions = ?, status = ?, mu_born = ?
             WHERE id = ? AND revision = ?`,
         )
         .run(
@@ -1136,9 +1147,18 @@ export class Store {
           JSON.stringify(inherited.lineage),
           input.strength ?? inherited.strength,
           JSON.stringify(inherited.exceptions),
+          // Same two fields as the branch above: a merge with no text change still changes what the entry asserts,
+          // because it now asserts everything its sources asserted.
+          input.status ?? inherited.status,
+          inherited.muBorn,
           targetId,
           Number(target.row.revision),
         );
+      // The head row carries the status the index and the panel read; leaving it behind would make the merge appear
+      // not to have happened.
+      this.db
+        .prepare('UPDATE memory_head SET status = ? WHERE id = ?')
+        .run(input.status ?? inherited.status, targetId);
       // The full-text row was built from the old aliases, so it has to be rebuilt with the union.
       const indexed = inherited.aliases.join(' ');
       const rebuilt = `${target.row.title} ${target.row.body} ${parseJsonArray(target.row.tags).join(' ')} ${indexed}`;

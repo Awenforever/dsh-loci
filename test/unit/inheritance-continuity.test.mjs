@@ -202,10 +202,30 @@ test('a merge takes the weakest trust it carries', (t) => {
   }).entry;
   assert.equal(store.get(candidate.id).entry.status, 'candidate', 'the second write should be unverified');
 
-  const result = store.merge({ targetId: verified.id, sourceIds: [candidate.id], body: '甲与乙合并后的内容。' });
+  // **No text change.** The previous version of this test passed a new body, which sends the merge through `update()`
+  // and makes the result a candidate for an unrelated reason — so it would stay green even if the aggregation were
+  // ignored entirely. It was: merging verified with candidate produced a *verified* entry, laundering an unverified
+  // claim into a fact by folding it into something better established. The assertion below only holds if the computed
+  // status is actually written.
+  const result = store.merge({ targetId: verified.id, sourceIds: [candidate.id] });
 
-  // A merged entry asserts everything its parents asserted, so merging must not launder a candidate into a fact.
-  assert.notEqual(result.entry.status, 'verified', 'the merged entry cannot be more trusted than its weakest parent');
+  assert.equal(result.entry.status, 'candidate', 'the merged entry can be no more trusted than its weakest parent');
+  const head = store.db.prepare('SELECT status FROM memory_head WHERE id = ?').get(verified.id);
+  assert.equal(head.status, 'candidate', 'the head row the index reads must agree');
+});
+
+test('a merge is as old as its oldest parent, not as its survivor', (t) => {
+  const { store, scopes } = openTestStore(t);
+  const young = write(store, scopes, { title: '甲事实', body: '甲的内容。' });
+  const old = write(store, scopes, { title: '乙事实', body: '乙的内容。' });
+  store.db.prepare('UPDATE memory SET mu_born = 1.5 WHERE id = ?').run(old.id);
+  store.db.prepare('UPDATE memory SET mu_born = 9.5 WHERE id = ?').run(young.id);
+
+  // Merging the survivor (young, 9.5) with the older source must not make the combined knowledge look newer than the
+  // experience behind it — that would let an old lesson skip the decay it had already earned.
+  const result = store.merge({ targetId: young.id, sourceIds: [old.id] });
+
+  assert.equal(result.entry.muBorn, 1.5, 'the birth reading is the earliest parent, not the survivor');
 });
 
 test('a merge refuses to destroy an alternative', (t) => {

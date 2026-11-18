@@ -49,7 +49,17 @@ test('merge supersedes the sources instead of deleting them', (t) => {
   assert.equal(source.entry.supersededBy, `${first.id}@${result.entry.revision}`);
 
   const injected = store.indexEntries({ scopeKeys: [scopes.workspace] }).map((entry) => entry.id);
-  assert.deepEqual(injected, [first.id], 'only the target is still injected');
+  // **Neither entry is injected, and that is the rule working.** These two were written with `trustSource:'user'`
+  // but no quote, so they land as candidates; a merge takes the weakest trust of its parents, so the merged entry is a
+  // candidate too and stays out of the index until someone approves it.
+  //
+  // The previous version of this test expected the target to remain injected, which only held while the merge silently
+  // kept the target's own status — the bug that let a candidate be folded into a verified fact.
+  assert.deepEqual(injected, [], 'a merge of unverified entries stays unverified and stays out of the index');
+
+  // What the merge must still guarantee: the sources are out of the index and out of the way, the target is the one
+  // survivor, and history remains readable.
+  assert.equal(store.get(first.id).entry.status, 'candidate');
 });
 
 test('merge is one atomic step: a bad id changes nothing', (t) => {
