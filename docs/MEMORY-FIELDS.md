@@ -91,7 +91,7 @@
 |---|---|---|---|---|
 | `scope` / `scope_key` / `scope_label` | 作用范围（session/workspace/project/global） | 继承 | 继承 | **必须同 scope**，否则拒绝 |
 | `source_session` | 它**出生**在哪个会话 | 不变 | 不变 | 目标的；其余进 `lineage.contributions` |
-| **`source_session_title`**（待加） | 那个会话的标题——最高密度的语义摘要 | 不变 | 不变 | 目标的 |
+| `source_session_title` | 那个会话的标题——最高密度的语义摘要 | 不变 | 不变 | 目标的 |
 
 > **溯源是无条件的。** `source_session` 及其标题描述的是历史，不是当前结论——结论变了，
 > 它出生在哪仍然没变。这与别名/证据正相反：那些服务于**当前内容**，所以随内容变。
@@ -103,7 +103,7 @@
 | `inject_count` | 被注入几次 | 保留 | 保留 | 取**最大** |
 | `read_count` | 被读取几次 | 保留 | 保留 | 取**最大** |
 | `last_injected_at` / `last_read_at` | 最近一次 | 保留 | 保留 | 取最近 |
-| **`hit_sessions`**（待加） | **哪些会话用过它**（集合） | 保留 | 保留 | **并集** |
+| `hit_sessions` | **哪些会话用过它**（集合） | 保留 | 保留 | **并集** |
 
 > 合并取最大是因为近重复条目会被同一批查询一起召回，**求分会把同一次需要算两遍**。
 > 而 `hit_sessions` 是**集合**，并集天然去重——它比计数器更接近真相，将来可以取代计数器做主判据。
@@ -190,8 +190,9 @@ hit_workspaces(m) = |{ workspace(s) : s ∈ hit_sessions(m) }|
 
 | 项 | 说明 |
 |---|---|
-| 加 `source_session_title` | 出生会话标题的快照（会话语义摘要） |
-| 加 `hit_sessions` | 集合，记会话 id；`hit_workspaces` 由它派生 |
+| ~~`source_session_title`~~ | **已完成**（schema v13） |
+| ~~`hit_sessions`~~ | **已完成**（schema v13）；`hit_workspaces` 由它派生 |
 | 迁移清 `pattern`/`fix`/`prevents` | 已被做法字段取代 |
+| `loci_record` | 按类校验的三条拒绝规则 |
 | `loci_graduate` | 写 `state=proposed` 的边界，面板列出待批准 |
 | 面板"待批准"页 | C 方案的 UI 部分 |
