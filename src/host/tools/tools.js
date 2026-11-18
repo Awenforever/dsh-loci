@@ -518,7 +518,16 @@ export function createTools(deps) {
         if (onlyClass !== undefined && kind !== onlyClass) continue;
         if (facet !== 'any' && kind === 'boundary' && entry.applies !== facet) continue;
         if (groups[kind] === undefined) continue;
-        groups[kind].push(withClock(entry, now));
+        const withReading = withClock(entry, now);
+        // Record the hit before returning: a session using a memory is evidence of where that memory belongs, and
+        // the set — unlike `inject_count` — counts one occasion once. It is also how a `global` proposal eventually
+        // accumulates the evidence to be worth making.
+        store.recordHit(id, {
+          sessionId: context.sessionId,
+          workspace: context.scopes?.workspace,
+          mu: now,
+        });
+        groups[kind].push(withReading);
       }
       for (const kind of Object.keys(groups)) {
         groups[kind].sort((a, b) => a.drift - b.drift);

@@ -8,7 +8,7 @@
  */
 
 /** Schema version this build writes and expects. */
-export const SCHEMA_VERSION = 12;
+export const SCHEMA_VERSION = 13;
 
 /**
  * DDL for the v2 per-entry usage table.
@@ -161,10 +161,21 @@ CREATE TABLE IF NOT EXISTS memory (
   aliases        TEXT NOT NULL DEFAULT '[]',
   -- v12: why this revision exists. Required for anything other than the first revision.
   revision_reason TEXT,
+  -- v13: sessions are the directory a memory lives in. Every memory is born in a conversation, so the session is a
+  -- partition key rather than optional metadata.
+  --
+  -- source_session_title is a **snapshot**, not a lookup. A title is what the conversation was understood to be
+  -- about at the time; regenerating it later does not retroactively change why this memory came to exist.
+  source_session_title TEXT,
+  -- v13: the set of sessions that have used this entry. A set rather than a counter because near-duplicates are
+  -- returned together for one question, so summing double-counts while a set counts an occasion once. How many
+  -- distinct workspaces appear here is the evidence a global scope claim should rest on, instead of a guess.
+  hit_sessions   TEXT NOT NULL DEFAULT '[]',
   UNIQUE (id, revision)
 );
 
 CREATE INDEX IF NOT EXISTS ix_memory_class   ON memory (scope_key, class, status);
+CREATE INDEX IF NOT EXISTS ix_memory_source_session ON memory (source_session);
 CREATE INDEX IF NOT EXISTS ix_memory_goal    ON memory (scope_key, goal) WHERE goal IS NOT NULL;
 CREATE INDEX IF NOT EXISTS ix_memory_outcome ON memory (scope_key, outcome_key) WHERE outcome_key IS NOT NULL;
 CREATE INDEX IF NOT EXISTS ix_memory_head  ON memory (id, revision DESC);

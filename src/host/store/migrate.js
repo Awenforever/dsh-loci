@@ -334,6 +334,45 @@ export const SHIPPED_MIGRATIONS = [
       db.exec('CREATE INDEX IF NOT EXISTS ix_memory_outcome ON memory (scope_key, outcome_key) WHERE outcome_key IS NOT NULL');
     },
   },
+  {
+    from: 12,
+    to: 13,
+    /**
+     * Sessions become the directory a memory lives in.
+     *
+     * Every memory is born in a conversation — nothing appears out of nowhere — so the session is a partition key
+     * rather than optional metadata. Two fields complete that picture:
+     *
+     * - **`source_session_title`** is a snapshot of the title the birth session had. Stored, not looked up, because a
+     *   title is what the conversation was understood to be about at the time: if it is later regenerated, that does
+     *   not retroactively change why this memory came to exist. Provenance is history, and history does not get
+     *   rewritten by a better summary.
+     * - **`hit_sessions`** is the set of sessions that have used the entry. A set, not a counter: the existing
+     *   `inject_count` double-counts, because near-duplicates are returned together for the same question, while a
+     *   set naturally counts an occasion once. From this set a second fact becomes derivable — how many distinct
+     *   workspaces have needed this entry — and that is what a `global` scope claim should rest on instead of a
+     *   person's guess.
+     *
+     * Both are nullable/defaulted: rows written before this version keep an empty set and no title, which is honest
+     * rather than a fabricated history.
+     */
+    up(db) {
+      addColumnIfMissing(db, 'memory', 'source_session_title', 'TEXT');
+      addColumnIfMissing(db, 'memory', 'hit_sessions', "TEXT NOT NULL DEFAULT '[]'");
+
+      // Existing rows: seed the set with the only session we can prove used the entry, so the field is not useless
+      // on day one. Recalled-but-not-born usage cannot be reconstructed, and inventing it would defeat the purpose.
+      db.exec(`
+        UPDATE memory
+           SET hit_sessions = json_array(source_session)
+         WHERE source_session IS NOT NULL
+           AND (hit_sessions IS NULL OR hit_sessions = '[]')
+           AND json_valid(coalesce(hit_sessions, '[]'))
+      `);
+
+      db.exec('CREATE INDEX IF NOT EXISTS ix_memory_source_session ON memory (source_session)');
+    },
+  },
 ];
 
 /**

@@ -114,6 +114,11 @@ function mapRow(row) {
     /** Old titles and keywords this revision inherited, so a rewrite does not cost discoverability. */
     aliases: parseJsonArray(row.aliases),
     revisionReason: row.revision_reason ?? null,
+    // ---------------------------------------------------------------- v13
+    /** Which conversation this memory was born in, and what that conversation was called at the time. */
+    sourceSessionTitle: row.source_session_title ?? null,
+    /** The set of sessions that have used this entry; the raw `inject_count` double-counts, this does not. */
+    hitSessions: parseJsonArray(row.hit_sessions),
     /** Citation back to the code or document the fact came from. */
     sourceRef: JSON.parse(row.evidence ?? '{}').ref ?? null,
     sourceSession: row.source_session ?? null,
@@ -549,6 +554,10 @@ export class Store {
         revisionReason: null,
         // It has just been written, so it is as processed as it will ever be.
         muProducedNow: true,
+        // v13: the conversation this came from is the entry's directory, and its title is the densest available
+        // summary of the context that produced it.
+        sourceSessionTitle: typeof input.sourceSessionTitle === 'string' ? input.sourceSessionTitle : null,
+        hitSessions: Array.isArray(input.hitSessions) ? input.hitSessions : [],
       });
       this.#linkRelations(id, 1, input.relations, now);
       // A new memory is growth, and growth is one of the two things that move the clock. It also
@@ -748,6 +757,12 @@ export class Store {
         // has to be restated, and inheriting it would hang someone else's proof on a new statement.
         evidence: substantive ? (input.evidence ?? {}) : (input.evidence ?? evidence),
         revisionReason: typeof input.revisionReason === 'string' ? input.revisionReason : null,
+        // v13: inherited unconditionally. Provenance and usage are history; a changed claim does not change where
+        // the memory came from or which conversations have already needed it.
+        sourceSessionTitle: input.sourceSessionTitle ?? head.row.source_session_title ?? null,
+        hitSessions: Array.isArray(input.hitSessions)
+          ? input.hitSessions
+          : parseJsonArray(head.row.hit_sessions),
       });
       this.db
         .prepare(
@@ -882,6 +897,76 @@ export class Store {
       { sync: true },
     );
     return this.get(id).entry;
+  }
+
+  /**
+   * Record that one session used this entry.
+   *
+   * This is what makes a session a directory rather than a label: the birth session says where a memory lives, and
+   * the hit set says which other conversations have needed it. From that set a second fact becomes derivable —
+   * see `hitWorkspaces` — and that is the evidence a `global` scope claim should rest on.
+   *
+   * A set, not a counter. `inject_count` already exists and overcounts, because near-duplicates are returned together
+   * for one question; an entry that nine sessions needed would show eighteen injections and look twice as important
+   * as it is.
+   *
+   * The workspace is stored with the id because it cannot be recovered later: the session may be gone, and the entry
+   * needs to know whether the sessions that used it came from different projects.
+   *
+   * @param id - memory id.
+   * @param input - `sessionId` (required), `workspace` key, `mu` reading.
+   * @returns the entry, or null when the id is unknown (a hit on a deleted entry is not an error).
+   */
+  recordHit(id, input = {}) {
+    const sessionId = typeof input.sessionId === 'string' ? input.sessionId : undefined;
+    if (sessionId === undefined || sessionId.length === 0) return null;
+    const head = this.#headRow(id);
+    if (head === undefined || head.status === 'deleted') return null;
+
+    const hits = parseJsonArray(head.row.hit_sessions).filter((hit) => hit !== null && typeof hit === 'object');
+    const workspace = typeof input.workspace === 'string' ? input.workspace : null;
+    const existing = hits.find((hit) => hit.id === sessionId);
+    if (existing !== undefined) {
+      // A session that comes back to the same memory is one occasion, not two. Only the last-seen reading moves.
+      existing.mu = Number.isFinite(input.mu) ? Number(input.mu) : (existing.mu ?? null);
+      existing.workspace = existing.workspace ?? workspace;
+    } else {
+      hits.push({ id: sessionId, workspace, mu: Number.isFinite(input.mu) ? Number(input.mu) : null });
+    }
+    // Bounded: the set is evidence, not an archive. Dropping the oldest readings keeps the derived workspace count
+    // about current use rather than everything since the beginning.
+    const bounded = hits.length > 64 ? hits.slice(hits.length - 64) : hits;
+    this.db
+      .prepare('UPDATE memory SET hit_sessions = ? WHERE id = ? AND revision = ?')
+      .run(JSON.stringify(bounded), id, Number(head.row.revision));
+    return this.get(id).entry;
+  }
+
+  /**
+   * How many distinct workspaces have needed this entry.
+   *
+   * The number behind a `global` proposal: a memory that several different projects have independently needed is, by
+   * observation, not project-specific. Deriving it is measurement — acting on it is a judgement, so this only ever
+   * returns a count and a recommendation for someone else to accept.
+   *
+   * @param id - memory id.
+   * @returns `{sessions, workspaces, projectScoped, recommendGlobal}`.
+   */
+  hitWorkspaces(id) {
+    const head = this.#headRow(id);
+    if (head === undefined) throw new MemoryNotFoundError(id);
+    const hits = parseJsonArray(head.row.hit_sessions).filter((hit) => hit !== null && typeof hit === 'object');
+    const sessions = new Set(hits.map((hit) => hit.id).filter((value) => typeof value === 'string'));
+    const workspaces = new Set(hits.map((hit) => hit.workspace).filter((value) => typeof value === 'string'));
+    const ownWorkspace = String(head.row.scope_key ?? '');
+    if (ownWorkspace !== '' && ownWorkspace !== 'global') workspaces.add(ownWorkspace);
+    return {
+      sessions: sessions.size,
+      workspaces: workspaces.size,
+      projectScoped: workspaces.size <= 1,
+      // Two independent projects is the smallest number that supports "not specific to either".
+      recommendGlobal: workspaces.size >= 2 && String(head.row.scope) !== 'global',
+    };
   }
 
   /**
@@ -2657,9 +2742,10 @@ export class Store {
            content_hash, created_at, updated_at, deleted_at,
            pattern, fix, prevents, when_condition,
            class, mu_born, mu_processed, goal, outcome_key, steps, verify_cmd,
-           strength, exceptions, lineage, aliases, revision_reason
+           strength, exceptions, lineage, aliases, revision_reason,
+           source_session_title, hit_sessions
          ) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,NULL,?,?,?,?,
-                   ?,?,?,?,?,?,?,?,?,?,?,?)`,
+                   ?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
       )
       .run(
         row.id,
@@ -2714,6 +2800,10 @@ export class Store {
         JSON.stringify(row.lineage ?? {}),
         JSON.stringify(row.aliases ?? []),
         row.revisionReason ?? null,
+        // v13: the birth session's title is a snapshot and the hit set is history, so both are inherited
+        // unconditionally — they describe what happened, not what the entry currently claims.
+        row.sourceSessionTitle ?? null,
+        JSON.stringify(row.hitSessions ?? []),
       );
     const ord = Number(result.lastInsertRowid);
     // Aliases are indexed alongside the text they used to be, and that is the whole point of keeping them.
