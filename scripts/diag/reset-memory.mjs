@@ -1,107 +1,111 @@
-#!/usr/bin/env node
 /**
- * Clear the store to a clean baseline.
+ * Empty the memory store, keeping the schema.
  *
- * Hard purge rather than soft delete, because the goal is a store that *is* empty rather than one
- * that is full of tombstones: `heads` counts rows, so 51 soft-deleted entries would leave the panel
- * showing zero verified over a non-zero total, and the card would never reach its empty state.
+ * Approved as "全部清空重来" (2026-11-18). The corpus being removed was a quote book with no evidence anchor:
+ * 49% restatements of UI requirements, 8% lessons, one record of a decision, and six entries that were the
+ * plugin's own index lines recorded as memories. It cannot be repaired in place because the defect is in what
+ * was chosen to be written, not in how it was stored.
  *
- * A copy of the database is taken first, so the operation is still reversible at the file level.
+ * A snapshot exists and is verified (`snapshots/snapshot-2026-11-18T07-12-36-953Z`, integrity ok), so this is
+ * reversible by restoring memory.db from it.
  *
- * Usage: node scripts/diag/reset-memory.mjs [--yes]
+ * The μ clock is reset too. Keeping it would carry a "your memory is 135 μ old" into a store that is zero
+ * seconds old, which is a claim about a history that no longer exists.
+ *
+ * Run with --apply; without it, prints what would be removed.
  */
-import { copyFileSync, existsSync, statSync } from 'node:fs';
+import { copyFileSync, existsSync } from 'node:fs';
 import { join } from 'node:path';
-import { effectiveConfig } from '../../src/host/config.js';
-import { layout, resolveDshHome, resolveMemoryRoot } from '../../src/host/paths.js';
-import { Store } from '../../src/host/store/store.js';
+import { DatabaseSync } from 'node:sqlite';
 
-const confirmed = process.argv.includes('--yes');
-// `--only=<trust_source>` narrows the purge to one producer. Used to clear the session summaries
-// that were written before 4.13.0 turned that path off, without touching what the curator wrote.
-const onlyArg = process.argv.find((arg) => arg.startsWith('--only='));
-const only = onlyArg === undefined ? undefined : onlyArg.slice('--only='.length);
-const root = resolveMemoryRoot(resolveDshHome());
-const paths = layout(root);
+const apply = process.argv.includes('--apply');
+const root = join(process.env.USERPROFILE, '.dsh', 'memory', 'loci');
+const file = join(root, 'memory.db');
 
-console.log(`memory root   ${root}`);
-console.log(`database      ${paths.db} (${existsSync(paths.db) ? statSync(paths.db).size : 0} bytes)`);
-if (only !== undefined) console.log(`restricted to trust_source=${only}`);
+if (!existsSync(file)) {
+  console.error(`no store at ${file}`);
+  process.exit(2);
+}
 
-const config = effectiveConfig({ allowHardDelete: true });
-const store = new Store({ memoryRoot: root, paths, config, pluginVersion: '4.13.0' });
+const db = new DatabaseSync(file);
 
-const scope = only === undefined ? '' : " AND m.trust_source = ?";
-const params = only === undefined ? [] : [only];
-const live = store.db
-  .prepare(
-    `SELECT m.id, m.title, m.trust_source, h.status FROM memory m JOIN memory_head h ON h.ord = m.ord
-      WHERE m.valid_to IS NULL${scope}`,
-  )
-  .all(...params);
-console.log(`\nlive rows: ${live.length}`);
-const bySource = new Map();
-for (const row of live) bySource.set(row.trust_source ?? '(none)', (bySource.get(row.trust_source ?? '(none)') ?? 0) + 1);
-console.log(`  by source: ${JSON.stringify(Object.fromEntries(bySource))}`);
+const TABLES = [
+  'memory_entity',
+  'memory_edge',
+  'memory_usage',
+  'memory_head',
+  'embedding',
+  'entity',
+  'memory',
+  'mu_event',
+];
 
-if (!confirmed) {
-  console.log('\ndry run: pass --yes to purge these rows');
-  store.close();
+const before = {};
+for (const table of TABLES) {
+  try {
+    before[table] = Number(db.prepare(`SELECT COUNT(*) AS n FROM ${table}`).get().n);
+  } catch {
+    before[table] = null;
+  }
+}
+const muBefore = Number(db.prepare("SELECT value FROM meta WHERE key = 'mu_now'").get()?.value ?? 0);
+
+console.log('would remove:');
+for (const [table, count] of Object.entries(before)) {
+  if (count !== null && count > 0) console.log(`  ${table.padEnd(16)} ${count}`);
+}
+console.log(`  μ ${muBefore.toFixed(1)} → 0`);
+
+if (!apply) {
+  console.log('\ndry run. Re-run with --apply to empty the store.');
+  db.close();
   process.exit(0);
 }
 
-// Back the file up before touching it. The purge is deliberate, but "deliberate" is not "undoable".
-const stamp = new Date().toISOString().replace(/[:.]/g, '-');
-const backup = join(root, `memory.db.bak-${stamp}`);
-copyFileSync(paths.db, backup);
-console.log(`\nbackup        ${backup}`);
+// A file copy next to the store, in addition to the snapshot: cheap, and it makes "undo this one command"
+// possible without going through the snapshot restore procedure.
+const backup = join(root, `memory.db.pre-reset-${new Date().toISOString().replace(/[:.]/g, '-')}`);
+copyFileSync(file, backup);
+console.log(`\nbackup: ${backup}`);
 
-const ids = store.db
-  .prepare(
-    `SELECT DISTINCT m.id FROM memory m WHERE m.valid_to IS NULL${scope}`,
-  )
-  .all(...params)
-  .map((row) => row.id);
-
-// The first version of `--only` filtered the report but not this list, so a "purge the summaries"
-// command deleted every row in the store. Three curator entries were lost and had to be restored from
-// the backup. The guard is the fix that would have caught it: the ids being purged must be exactly the
-// rows that were reported as selected.
-if (ids.length !== live.length) {
-  console.error(
-    `ABORT: ${live.length} row(s) reported as selected but ${ids.length} id(s) would be purged. ` +
-      'The selection and the purge disagree; nothing was deleted.',
-  );
-  store.close();
-  process.exit(1);
+db.exec('BEGIN IMMEDIATE');
+try {
+  for (const table of TABLES) {
+    try {
+      db.prepare(`DELETE FROM ${table}`).run();
+    } catch {
+      // A table that does not exist in this schema version needs no clearing.
+    }
+  }
+  // Rebuild the full-text index from the now-empty source.
+  try {
+    db.prepare("INSERT INTO memory_fts (memory_fts) VALUES ('rebuild')").run();
+  } catch {
+    // Older schemas may not expose the rebuild command.
+  }
+  db.prepare("UPDATE meta SET value = '0' WHERE key = 'mu_now'").run();
+  db.prepare("DELETE FROM meta WHERE key LIKE 'axis_migrated%' OR key LIKE 'mu_rescaled%'").run();
+  db.exec('COMMIT');
+} catch (error) {
+  db.exec('ROLLBACK');
+  throw error;
 }
 
-let purged = 0;
-for (const id of ids) {
+const after = {};
+for (const table of TABLES) {
   try {
-    store.forget(id, { mode: 'purge', confirm: id, reason: 'reset to a clean baseline before enabling for real use' });
-    purged += 1;
-  } catch (error) {
-    console.log(`  failed ${id}: ${String(error?.message ?? error)}`);
+    after[table] = Number(db.prepare(`SELECT COUNT(*) AS n FROM ${table}`).get().n);
+  } catch {
+    after[table] = null;
   }
 }
-console.log(`purged        ${purged} memories (all revisions)`);
+const muAfter = Number(db.prepare("SELECT value FROM meta WHERE key = 'mu_now'").get()?.value ?? 0);
+const integrity = db.prepare('PRAGMA integrity_check').get().integrity_check;
+const schema = db.prepare("SELECT value FROM meta WHERE key = 'schema_version'").get()?.value;
 
-// Usage and request statistics are keyed by memory id or by nothing at all: left behind, they would
-// keep reporting 1008 injections against rows that no longer exist.
-store.db.prepare('DELETE FROM memory_usage').run();
-store.db.prepare('DELETE FROM request_stat').run();
-store.db.prepare('DELETE FROM token_stat').run();
-store.db.prepare("DELETE FROM meta WHERE key IN ('curator_probe', 'curator_probe_error', 'session_event_seen', 'user_tracker', 'last_injection')").run();
-
-const after = {
-  rows: store.db.prepare('SELECT COUNT(*) AS n FROM memory').get().n,
-  heads: store.db.prepare('SELECT COUNT(*) AS n FROM memory_head').get().n,
-  usage: store.db.prepare('SELECT COUNT(*) AS n FROM memory_usage').get().n,
-  requests: store.db.prepare('SELECT COUNT(*) AS n FROM request_stat').get().n,
-};
-console.log(`\nafter:\n  ${JSON.stringify(after)}`);
-
-const stats = store.stats({ scopeKeys: undefined });
-console.log(`  byStatus ${JSON.stringify(stats.byStatus)} · pending ${stats.pendingCandidates} · disputed ${stats.disputed} · heads ${stats.heads}`);
-store.close();
+console.log('\nafter:');
+for (const [table, count] of Object.entries(after)) console.log(`  ${table.padEnd(16)} ${count}`);
+console.log(`  μ ${muAfter.toFixed(1)}`);
+console.log(`  schema v${schema} · integrity ${integrity}`);
+console.log(Object.values(after).every((count) => count === null || count === 0) ? '\nPASS — the store is empty' : '\nCHECK — rows remain');
+db.close();
