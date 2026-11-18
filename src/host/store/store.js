@@ -188,6 +188,137 @@ function mergeAliases(existing, incoming) {
   return out;
 }
 
+/** Trust and strength are both ordered scales; a merge takes the weakest member of each. */
+const TRUST_RANK = { candidate: 0, disputed: 1, verified: 2 };
+const STRENGTH_RANK = { advisory: 0, soft: 1, hard: 2 };
+const weakest = (rank, values, fallback) =>
+  values.reduce((worst, value) => (rank[value] < rank[worst] ? value : worst), fallback);
+
+/**
+ * How much of the previous entry still holds, declared by whoever performs the revision.
+ *
+ * Inheritance is a claim of continuity, and continuity is not automatic. If a memory now says 45 minutes where it
+ * said 30, then the index entry for "30 minutes" points at something that says the opposite: keeping the alias
+ * would preserve discoverability and destroy correctness at the same time. The tool cannot tell a clarification
+ * from a reversal — that is a judgement about meaning — so the caller has to say which one it is.
+ *
+ * - `wording`   same claim, better words. Everything carries forward.
+ * - `claim`     the fact changed. Discoverability aids and support belong to the old claim, not the new one.
+ * - `reversal`  the previous claim was wrong. Same as `claim`, and the old entry is linked as contradicted.
+ */
+const CHANGE_KINDS = new Set(['wording', 'claim', 'reversal']);
+const SUBSTANTIVE_CHANGES = new Set(['claim', 'reversal']);
+
+/** Normalise a caller's `change` field; an unstated change is treated as the harmless kind. */
+const changeKind = (value) => (CHANGE_KINDS.has(value) ? value : 'wording');
+
+/**
+ * Work out what a merged entry inherits from several parents at once.
+ *
+ * A merge is not a revision of one entry: it has N parents, and each field has to be decided against all of them.
+ * The choices below are not arbitrary — each one is the answer to "what would be lost or overstated otherwise".
+ *
+ * @param rows - the target first, then each source. Raw `memory` rows.
+ * @param options - `operation` and `reason` for the lineage record.
+ * @returns the aggregated fields, or a `refusal` explaining why the merge should not happen.
+ */
+function compositeInheritance(rows, options = {}) {
+  const own = (row, key, fallback) => {
+    try {
+      const parsed = JSON.parse(row[key] ?? fallback);
+      return parsed ?? JSON.parse(fallback);
+    } catch {
+      return JSON.parse(fallback);
+    }
+  };
+
+  // --- procedures: an alternative is not a duplicate ------------------------------------------------
+  //
+  // Two procedures that reach the same outcome by different steps are 殊途同归 — they are a fallback for each
+  // other. Merging them would delete one of the two ways of getting the job done and call it tidying up. The same
+  // test catches the opposite error: procedures aiming at different goals share no claim worth merging.
+  const classes = new Set(rows.map((row) => row.class ?? 'episode'));
+  if (classes.has('procedure')) {
+    if (classes.size > 1) {
+      return { refusal: 'a procedure cannot be merged with an entry of another class' };
+    }
+    const goals = new Set(rows.map((row) => row.goal ?? ''));
+    if (goals.size > 1) {
+      return { refusal: `these procedures serve different goals (${[...goals].join(' / ')}), so they are not the same memory` };
+    }
+    const outcomes = new Set(rows.map((row) => row.outcome_key ?? ''));
+    if (outcomes.size > 1) {
+      return { refusal: `these procedures reach different outcomes (${[...outcomes].join(' / ')}), so merging them would assert an equivalence that does not hold` };
+    }
+    const stepSets = new Set(
+      rows.map((row) => JSON.stringify(own(row, 'steps', '[]')).toLowerCase().replace(/\s+/g, '')),
+    );
+    if (stepSets.size > 1) {
+      return {
+        refusal:
+          'these procedures reach the same outcome by different steps, so they are alternatives rather than duplicates; keep both and let recall offer the second when the first fails',
+      };
+    }
+  }
+
+  // --- scope: widening needs a decision, not a default ----------------------------------------------
+  const scopeKeys = new Set(rows.map((row) => row.scope_key));
+  if (scopeKeys.size > 1) {
+    return { refusal: 'the entries span different scopes; pass an explicit target scope so widening it is a choice' };
+  }
+
+  return {
+    // Every parent's wording stays searchable. This is the whole reason aliases exist, and a merge multiplies the
+    // need: after it, N sets of words no longer appear in the text.
+    aliases: mergeAliases(
+      rows.flatMap((row) => [...parseJsonArray(row.aliases), row.title_norm ?? '']),
+      rows.map((row) => row.title_norm),
+    ),
+    // The merged claim borrows support from every parent, so every parent's evidence is kept. Nesting it under
+    // `derivedFrom` keeps the original shapes readable instead of flattening unrelated keys into one object.
+    evidence: {
+      derivedFrom: rows.map((row) => ({
+        id: row.id,
+        revision: Number(row.revision),
+        evidence: parseJsonObject(row.evidence),
+      })),
+      note: 'merged; each parent evidence is preserved under derivedFrom',
+    },
+    // Merging does not make the knowledge younger: the oldest constituent sets the age, because the experience
+    // behind it happened when it happened.
+    muBorn: rows.reduce(
+      (earliest, row) => {
+        const born = row.mu_born === null || row.mu_born === undefined ? null : Number(row.mu_born);
+        if (born === null) return earliest;
+        return earliest === null ? born : Math.min(earliest, born);
+      },
+      null,
+    ),
+    // **The weakest trust wins.** A merged entry asserts everything its parents asserted, so it can only be as
+    // trustworthy as the least trustworthy thing folded into it — treating it otherwise would launder a candidate
+    // into a verified fact by merging it with one.
+    status: weakest(TRUST_RANK, rows.map((row) => row.status), 'candidate'),
+    // Same reasoning for a boundary's strength: synthesising two constraints must not silently produce a harder
+    // one than the caller asked for.
+    strength: weakest(STRENGTH_RANK, rows.map((row) => row.strength ?? 'hard'), 'hard'),
+    // Every carve-out any parent had still applies to the combined statement.
+    exceptions: [...new Set(rows.flatMap((row) => parseJsonArray(row.exceptions)))],
+    lineage: {
+      derivesFrom: rows.map((row) => `memory:${row.id}@${Number(row.revision)}`),
+      operation: options.operation ?? 'merge',
+      reason: options.reason ?? null,
+      // Per-parent contributions are recorded so the aggregation above is auditable rather than mysterious: a
+      // reader can see that the merged entry kept 7 injections because one parent had 7, not because two had 4.
+      contributions: rows.map((row) => ({
+        id: row.id,
+        revision: Number(row.revision),
+        muBorn: row.mu_born === null || row.mu_born === undefined ? null : Number(row.mu_born),
+        status: row.status,
+      })),
+    },
+  };
+}
+
 /** Statuses that may be injected or returned by default. */
 export const INJECTABLE_STATUSES = Object.freeze(['verified']);
 
@@ -507,6 +638,9 @@ export class Store {
       throw new MemoryRejectedError(`memory contains a high-confidence secret (${prepared.redactions.join(', ')})`);
     }
     const evidence = prepared.evidence ?? {};
+    // Whether this edit kept the claim or replaced it. Declared by the caller; see `CHANGE_KINDS`.
+    const declaredChange = changeKind(input.change);
+    const substantive = SUBSTANTIVE_CHANGES.has(declaredChange);
     const revision = Number(head.row.revision) + 1;
     const contentHash = createHash('sha256')
       .update(`${normalizeTitle(prepared.title)}\n${normalizeText(prepared.body)}`, 'utf8')
@@ -571,14 +705,10 @@ export class Store {
         verifiedAt: status === 'verified' ? now : null,
         // ---------------------------------------------------------------- v12
         //
-        // **A revision is the same memory in a new form, not a new memory.** Everything that made the entry
-        // discoverable and trusted has to come with it, or the rewrite quietly costs the store a record: the
-        // keyword that used to find it stops matching, the edges pointing at it dangle, and its usage history
-        // resets as though nobody had ever needed it.
-        //
-        // Class-specific fields are restated or inherited, never reset to a default. A procedure that is edited
-        // for clarity must still have its steps and its verification command; a boundary must still know how
-        // strong it is.
+        // **A revision is the same memory in a new form — but only as far as it still is.** Everything that made
+        // the entry discoverable and trusted comes with it when the claim survived the edit, and stays behind when
+        // it did not. See `CHANGE_KINDS`: the caller declares which, because telling a clarification from a
+        // reversal is a judgement about meaning and this layer does not make those.
         class: input.class ?? head.row.class ?? 'episode',
         goal: input.goal ?? head.row.goal ?? null,
         outcomeKey: input.outcomeKey ?? head.row.outcome_key ?? null,
@@ -586,24 +716,37 @@ export class Store {
         verifyCmd: input.verifyCmd ?? head.row.verify_cmd ?? null,
         strength: input.strength ?? head.row.strength ?? 'hard',
         exceptions: input.exceptions ?? parseJsonArray(head.row.exceptions),
-        // The birth reading belongs to the knowledge, not to the wording: rewriting an entry does not make the
-        // experience younger. `muProcessed` does move forward, because producing this revision *is* the act of
-        // looking at it.
-        muBorn: head.row.mu_born ?? null,
+        // The birth reading belongs to the knowledge, not to the wording — for a wording change. When the claim
+        // itself changed, the new claim is new knowledge and its age starts now: an updated fact is current, not
+        // ancient, and carrying the old birth reading would make the store believe a fresh correction is stale.
+        muBorn: substantive ? this.muNow() : (head.row.mu_born ?? null),
         muProcessed: this.muNow(),
         // Lineage answers "where did this come from, and why did it change". Each hop is recorded rather than
         // replacing the previous one, so a compressed entry still knows it descends from a longer original.
+        //
+        // `derivesFrom` is a string for an ordinary revision and an **array** for a merge: a merged entry has as
+        // many parents as it had sources, and naming only one of them would make the others unattributable.
         lineage: {
           ...parseJsonObject(head.row.lineage),
-          derivesFrom: `memory:${id}@${Number(head.row.revision)}`,
-          reason: typeof input.revisionReason === 'string' ? input.revisionReason : (input.revisionReason ?? null),
+          ...(input.lineage ?? {}),
+          change: declaredChange,
+          reason: typeof input.revisionReason === 'string' ? input.revisionReason : (input.lineage?.reason ?? null),
+          derivesFrom: input.lineage?.derivesFrom ?? `memory:${id}@${Number(head.row.revision)}`,
         },
-        // Old titles stay searchable. People look for the words of the version they read, and after a rewrite
-        // those words are exactly the ones that no longer appear in the text.
-        aliases: mergeAliases(parseJsonArray(head.row.aliases), [
-          head.row.title_norm,
-          input.previousAlias,
-        ]),
+        // Old titles stay searchable — **for a wording change only.**
+        //
+        // After a reversal, "回滚窗口 30 分钟" would match an entry that says 45 minutes. That is not
+        // discoverability, it is a wrong answer with a helpful shape. Callers that decide a particular old term is
+        // still a fair way to find the new claim can name it: `aliases` is then taken as given.
+        aliases: substantive
+          ? mergeAliases([], Array.isArray(input.aliases) ? input.aliases : [])
+          : mergeAliases(
+              Array.isArray(input.aliases) ? input.aliases : parseJsonArray(head.row.aliases),
+              [head.row.title_norm, input.previousAlias],
+            ),
+        // Evidence is the support for a claim. When the claim changed, the old support supports the old words; it
+        // has to be restated, and inheriting it would hang someone else's proof on a new statement.
+        evidence: substantive ? (input.evidence ?? {}) : (input.evidence ?? evidence),
         revisionReason: typeof input.revisionReason === 'string' ? input.revisionReason : null,
       });
       this.db
@@ -713,6 +856,20 @@ export class Store {
     const tags = unionTags(rows);
     const entities = unionEntities(rows);
 
+    // What the merged entry inherits from all of its parents at once.
+    //
+    // A merge has N parents, so every inherited field has to be decided against all of them rather than copied
+    // from the survivor. `compositeInheritance` also refuses merges that would destroy information: two
+    // procedures reaching the same outcome by different steps are a fallback for each other, not duplicates.
+    const inherited = compositeInheritance(rows, {
+      operation: 'merge',
+      reason: typeof input.reason === 'string' ? input.reason : null,
+    });
+    if (inherited.refusal !== undefined) {
+      throw new MemoryRejectedError(`merge refused: ${inherited.refusal}`);
+    }
+    const change = changeKind(input.change);
+
     let entry;
     if (typeof input.title === 'string' || typeof input.body === 'string') {
       // A content change goes through update(), so it lands as a candidate unless
@@ -728,14 +885,65 @@ export class Store {
         entities,
         trustSource: 'tool',
         expectedRevision: Number(target.row.revision),
+        // The composite inheritance, handed through so `update()` writes it in the same revision.
+        change,
+        aliases: inherited.aliases,
+        evidence: inherited.evidence,
+        lineage: inherited.lineage,
+        strength: input.strength ?? inherited.strength,
+        exceptions: input.exceptions ?? inherited.exceptions,
+        revisionReason: typeof input.reason === 'string' ? input.reason : 'merge',
       });
       entry = updated.entry;
     } else {
       this.db
-        .prepare('UPDATE memory SET tags = ?, entities = ?, updated_at = ? WHERE id = ? AND revision = ?')
-        .run(JSON.stringify(tags), JSON.stringify(entities), now, targetId, Number(target.row.revision));
+        .prepare(
+          `UPDATE memory SET tags = ?, entities = ?, updated_at = ?, aliases = ?, evidence = ?,
+                             lineage = ?, strength = ?, exceptions = ?
+            WHERE id = ? AND revision = ?`,
+        )
+        .run(
+          JSON.stringify(tags),
+          JSON.stringify(entities),
+          now,
+          JSON.stringify(inherited.aliases),
+          JSON.stringify(inherited.evidence),
+          JSON.stringify(inherited.lineage),
+          input.strength ?? inherited.strength,
+          JSON.stringify(inherited.exceptions),
+          targetId,
+          Number(target.row.revision),
+        );
+      // The full-text row was built from the old aliases, so it has to be rebuilt with the union.
+      const indexed = inherited.aliases.join(' ');
+      const rebuilt = `${target.row.title} ${target.row.body} ${parseJsonArray(target.row.tags).join(' ')} ${indexed}`;
+      this.db.prepare('DELETE FROM memory_fts WHERE rowid = ?').run(Number(target.row.ord));
+      this.db
+        .prepare('INSERT INTO memory_fts (rowid, tokens) VALUES (?, ?)')
+        .run(Number(target.row.ord), tokenStream(rebuilt));
       entry = this.get(targetId).entry;
     }
+
+    // Exposure is the product of several parents, so it is aggregated rather than left at the target's value.
+    //
+    // **The maximum, not the sum.** A merge happens between near-duplicates, and near-duplicates are returned
+    // together for the same queries — so adding their counts would charge one occasion twice. Max answers the
+    // question the number is actually used for: how many separate occasions did this knowledge come up.
+    const usageOf = (id) =>
+      this.db.prepare('SELECT inject_count, read_count FROM memory_usage WHERE id = ?').get(id) ?? {
+        inject_count: 0,
+        read_count: 0,
+      };
+    const usages = [targetId, ...sourceIds].map(usageOf);
+    this.db
+      .prepare(
+        `UPDATE memory_usage SET inject_count = ?, read_count = ? WHERE id = ?`,
+      )
+      .run(
+        usages.reduce((most, row) => Math.max(most, Number(row.inject_count ?? 0)), 0),
+        usages.reduce((most, row) => Math.max(most, Number(row.read_count ?? 0)), 0),
+        targetId,
+      );
 
     const mergedAt = `${targetId}@${entry.revision}`;
     withTransaction(this.db, () => {
