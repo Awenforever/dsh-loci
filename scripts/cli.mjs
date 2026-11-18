@@ -103,9 +103,20 @@ function emit(value, text) {
 }
 
 /** Open the store for a command that needs it, and close it after the work settles. */
-async function withStore(fn) {
+async function withStore(fn, options = {}) {
   ensureMemoryRoot(memoryRoot);
-  const store = new Store({ memoryRoot, paths, config: effectiveConfig({ home }), pluginVersion: PLUGIN_VERSION });
+  // Read-only unless the caller is actually changing something.
+  //
+  // `new Store()` migrates in its constructor, so every read-only command (`doctor`, `stats`, `search`, `export`, the
+  // readiness check) used to upgrade the live database just by being asked a question. That is how the production store
+  // reached v13 during development without anyone deciding to migrate it — two backup files were the only evidence.
+  const store = new Store({
+    memoryRoot,
+    paths,
+    config: effectiveConfig({ home }),
+    pluginVersion: PLUGIN_VERSION,
+    readOnly: options.readOnly === true,
+  });
   try {
     return await fn(store);
   } finally {
@@ -138,8 +149,9 @@ const diagnosticScope = () => {
 
 switch (command) {
   case 'doctor': {
-    const result = await withStore((store) =>
-        runDoctor({ store, paths, config: effectiveConfig({ home }), engines: MANIFEST.engines }),
+    const result = await withStore(
+        (store) => runDoctor({ store, paths, config: effectiveConfig({ home }), engines: MANIFEST.engines }),
+        { readOnly: true },
       );
     if (json) console.log(JSON.stringify(result, null, 2));
     else console.log(formatDoctor(result));

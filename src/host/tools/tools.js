@@ -633,7 +633,7 @@ export function createTools(deps) {
       }
 
       if (action === 'contest') {
-        const evidence = str(args, 'evidence', { fallback: undefined, maxChars: 2000 });
+        const evidence = requiredText(args, 'evidence', { maxChars: 2000 });
         const kind = oneOf(
           args,
           'kind',
@@ -664,7 +664,7 @@ export function createTools(deps) {
       }
 
       // compress / prune / generalize / modify all end in a rewritten body.
-      const content = str(args, 'content', { fallback: undefined, maxChars: 8000 });
+      const content = requiredText(args, 'content', { maxChars: 8000 });
       if (content === undefined) throw new Error(`${action} requires content`);
       const updated = store.update(id, {
         body: content,
@@ -750,7 +750,7 @@ export function createTools(deps) {
       const title = str(args, 'title', { required: true, maxChars: 200 });
       const body = str(args, 'body', { required: true, maxChars: 8000 });
       const scopeKind = oneOf(args, 'scope', SCOPES, 'workspace');
-      const evidence = str(args, 'evidence', { fallback: undefined, maxChars: 4000 });
+      const evidence = requiredText(args, 'evidence', { maxChars: 4000 });
       const scopeKeys = readScopeKeys(context.scopes, { scope: scopeKind, includeGlobal: false });
 
       // Each class states what it must supply, and refuses rather than filling in a default.
@@ -789,7 +789,7 @@ export function createTools(deps) {
           whenCondition: str(args, 'when', { fallback: null, maxChars: 1000 }),
         };
       } else {
-        const constraint = str(args, 'constraint', { fallback: undefined, maxChars: 500 });
+        const constraint = requiredText(args, 'constraint', { maxChars: 500 });
         if (constraint === undefined) {
           throw new Error('a boundary needs constraint: the rule itself, stated as must or must-not');
         }
@@ -855,8 +855,8 @@ export function createTools(deps) {
     isConcurrencySafe: () => false,
     execute: async (args) => {
       const id = str(args, 'id', { required: true, maxChars: 64 });
-      const text = str(args, 'text', { required: true, maxChars: 4000 });
-      const why = str(args, 'why', { required: true, maxChars: 2000 });
+      const text = requiredText(args, 'text', { maxChars: 4000 }) ?? (() => { throw new Error('text is required'); })();
+      const why = requiredText(args, 'why', { maxChars: 2000 }) ?? (() => { throw new Error('why is required'); })();
       return store.proposeGraduation(id, { text, why });
     },
   };
@@ -1034,6 +1034,19 @@ export function registerTools(ctx, deps) {
 // --------------------------------------------------------------- rendering
 
 /**
+ * A string argument that must actually carry something.
+ *
+ * `str()` returns the trimmed value, so an argument passed as `""` or `"   "` comes back as a present-but-empty string
+ * and sails past every `=== undefined` check. That turned "an episode needs evidence" into a gate a single empty string
+ * could walk through — the check was on the wrong property.
+ */
+function requiredText(args, key, options = {}) {
+  const value = str(args, key, { fallback: undefined, maxChars: options.maxChars });
+  if (value === undefined || value.trim().length === 0) return undefined;
+  return value;
+}
+
+/**
  * Drift bands.
  *
  * These are labels, not instructions: an entry in `stale` may still be exactly right, and `keep` is a normal answer.
@@ -1115,6 +1128,12 @@ function renderRecall(value) {
     }
   }
   if (value.note) lines.push('', value.note);
+  // The reconcile line must be rendered, not merely returned.
+  //
+  // It was added to the structured value and the protocol block was written to say "the tool's result lists the
+  // actions" — but the renderer never printed it, so the model could not see the very thing the protocol pointed at.
+  // A field that exists only in JSON a model does not read is not a feature.
+  if (value.reconcile) lines.push('', `next: ${value.reconcile}`);
   return lines.join('\n');
 }
 

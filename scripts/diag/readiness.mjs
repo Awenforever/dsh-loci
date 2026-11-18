@@ -40,8 +40,19 @@ const record = (name, bar, ok, detail) => {
 };
 
 // 1. The running version is the published one.
+//
+// **Read-only, and not negotiable.** `new Store()` runs `migrate()` in its constructor, so a "readiness check" opened
+// against the live store silently upgrades the user's database. That is exactly what happened during development: this
+// script migrated the production store from v11 to v13 twice, on an empty database, and the only evidence left was two
+// backup files. A diagnostic that changes what it measures cannot report on it.
 const root = resolveMemoryRoot(resolveDshHome());
-const store = new Store({ memoryRoot: root, paths: layout(root), config: effectiveConfig({}), pluginVersion: VERSION });
+const store = new Store({
+  memoryRoot: root,
+  paths: layout(root),
+  config: effectiveConfig({}),
+  readOnly: true,
+  pluginVersion: VERSION,
+});
 record(
   'plugin version',
   'the store reports the version this build claims',

@@ -595,9 +595,12 @@ export function apply(ctx, rawConfig = {}) {
   }
 
 
+  // No `capture` here: the capture layer was deleted with the extraction pipeline. Leaving the name in this object
+  // literal was a ReferenceError thrown at the *end* of `apply()` — after the protocol block had already been written
+  // to AGENTS.md and the tools registered — so the plugin looked half-installed and the governance file was left
+  // modified. Nothing caught it because no test ever called the host `apply()`.
   return {
     store,
-    capture,
     paths,
     doctor: () => runDoctor({ store, paths, config }),
     dispose: () => {
