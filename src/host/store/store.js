@@ -794,6 +794,97 @@ export class Store {
   }
 
   /**
+   * Record that an entry was looked at, without changing it.
+   *
+   * This is the write behind `revise --action keep`, and it is the operation that keeps a store from eating itself.
+   * Without it, the only way to answer "is this still true?" would be to rewrite the entry, so every review would
+   * either change something or leave the entry drifting toward the forgotten end. Reviewing is work; `touch` is how
+   * the work is recorded.
+   *
+   * It writes no revision: nothing about the entry changed, and inventing one would make the history claim an edit
+   * that never happened.
+   *
+   * @param id - memory id.
+   * @returns the entry, with its fresh clock reading.
+   */
+  touch(id) {
+    this.#assertWritable();
+    const head = this.#headRow(id);
+    if (head === undefined || head.status === 'deleted') throw new MemoryNotFoundError(id);
+    const mu = this.muNow();
+    this.db
+      .prepare('UPDATE memory SET mu_processed = ? WHERE id = ? AND revision = ?')
+      .run(mu, id, Number(head.row.revision));
+    this.audit.append('touch', { id, mu }, { sync: true });
+    return this.get(id).entry;
+  }
+
+  /**
+   * Record a doubt about an entry without deciding anything.
+   *
+   * `revise --action contest` lands here. The reason it does not change the entry is the same reason the plugin does
+   * not judge conflicts: deciding that two constraints really contradict each other, or that a constraint is too
+   * strong, requires understanding what they mean. What the caller has is an *observation* — something happened that
+   * the entry did not predict — and that observation is what gets stored, so a person can adjudicate with evidence
+   * instead of a memory.
+   *
+   * @param id - memory id.
+   * @param input - `kind` (the pathology), `evidence` (required), `note`.
+   * @returns `{entry, contest}`.
+   */
+  contest(id, input = {}) {
+    this.#assertWritable();
+    const head = this.#headRow(id);
+    if (head === undefined || head.status === 'deleted') throw new MemoryNotFoundError(id);
+    const evidence = typeof input.evidence === 'string' ? input.evidence.trim() : '';
+    if (evidence.length === 0) {
+      throw new MemoryRejectedError('contest requires evidence: a doubt without an observation is a guess');
+    }
+    const contest = {
+      kind: typeof input.kind === 'string' ? input.kind : null,
+      evidence: evidence.slice(0, 4000),
+      note: typeof input.note === 'string' ? input.note.slice(0, 1000) : null,
+      at: this.now(),
+      mu: this.muNow(),
+      revision: Number(head.row.revision),
+    };
+    this.audit.append('contest', { id, ...contest }, { sync: true });
+    return { entry: this.get(id).entry, contest };
+  }
+
+  /**
+   * Record that repeated use confirmed an entry.
+   *
+   * Not a content change: it moves the birth reading forward a little and leaves the words alone. Strengthening is
+   * what distinguishes "this has been right every time it was needed" from "this has not been checked", and without
+   * it the axis treats both the same.
+   *
+   * @param id - memory id.
+   * @param input - `reason` (required by the caller), `amount` in μ.
+   * @returns the entry.
+   */
+  strengthen(id, input = {}) {
+    this.#assertWritable();
+    const head = this.#headRow(id);
+    if (head === undefined || head.status === 'deleted') throw new MemoryNotFoundError(id);
+    const amount = Number.isFinite(input.amount) ? Math.max(0, Number(input.amount)) : 10;
+    const mu = this.muNow();
+    // The birth reading is pulled toward the present, so an entry that keeps proving itself is treated as current
+    // rather than ageing out on a calendar it earned the right to skip.
+    const born = head.row.mu_born === null || head.row.mu_born === undefined ? null : Number(head.row.mu_born);
+    const nextBorn = born === null ? null : Math.min(born + amount, mu);
+    this.db
+      .prepare('UPDATE memory SET mu_born = ?, mu_processed = ? WHERE id = ? AND revision = ?')
+      .run(nextBorn, mu, id, Number(head.row.revision));
+    this.audit.append(
+      'strengthen',
+      { id, from: born, to: nextBorn, reason: typeof input.reason === 'string' ? input.reason.slice(0, 400) : null },
+      { sync: true },
+    );
+    return this.get(id).entry;
+  }
+
+  /**
    * Merge near-duplicate entries into one.
    *
    * Two facts that say the same thing differently are worse than one: they split

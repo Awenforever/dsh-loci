@@ -432,6 +432,233 @@ export function createTools(deps) {
     },
   };
 
+  /**
+   * The single read entry point.
+   *
+   * Three classes are returned together and in a fixed order — procedures first, then boundaries, then episodes —
+   * because that is the order of usability: a procedure lets you finish the job, a boundary stops you doing the wrong
+   * job, an episode only helps you understand it. The caller is not asked which class it wants, because it would have
+   * to know the answer already in order to ask.
+   *
+   * Every entry carries its clock reading: `muProcessed`, `muNow`, and the difference. μ is a ruler, not a
+   * summons — the numbers let the caller judge how far an entry has travelled. Boundaries carry no band, because a
+   * constraint does not become less true with age; it ends by being contested, not by being old.
+   */
+  const recall = {
+    name: 'loci_recall',
+    description:
+      'Look up what is remembered about a topic before acting. Returns three groups in order of usability: ' +
+      'procedures (steps that work), boundaries (constraints that apply), episodes (what happened). ' +
+      'Every entry shows muProcessed / muNow / drift, so you can see how long it has been since it was last looked at ' +
+      '— a large drift on a stale-looking entry is worth checking with loci_get before relying on it. ' +
+      'Omit `query` to list what needs attention: entries with the largest drift and any pending challenges. ' +
+      'Narrow with scope/class/facet and call again rather than expecting one perfect query.',
+    parameters: {
+      type: 'object',
+      properties: {
+        query: {
+          type: 'string',
+          description: 'What you are about to do, in ordinary words. Omit to list what needs attention.',
+        },
+        scope: { type: 'string', enum: SCOPES, description: 'Restrict to one scope. Omit to include session+workspace+project(+global).' },
+        class: {
+          type: 'string',
+          enum: ['episode', 'boundary', 'procedure'],
+          description: 'Restrict to one class. Omit to get all three, which is almost always what you want.',
+        },
+        facet: {
+          type: 'string',
+          enum: ['any', 'always', 'topic'],
+          description: '`always` returns only constraints that apply to every task. Default any.',
+        },
+        limit: { type: 'integer', description: 'Per group, 1..20 (default 5).' },
+        detail: { type: 'string', enum: ['snippet', 'full'], description: 'Body detail. Snippet by default; full when you are about to follow the steps.' },
+      },
+      required: [],
+      additionalProperties: false,
+    },
+    output: {
+      schema: OUTPUT_SCHEMA,
+      render: (_args, value) => [{ type: 'text', text: renderRecall(value) }],
+    },
+    timeoutMs: 15_000,
+    isConcurrencySafe: () => true,
+    execute: async (args, exec) => {
+      const context = execContext(exec);
+      const query = str(args, 'query', { fallback: '', maxChars: 500 });
+      const scopeKind = oneOf(args, 'scope', SCOPES, undefined);
+      const onlyClass = oneOf(args, 'class', ['episode', 'boundary', 'procedure'], undefined);
+      const facet = oneOf(args, 'facet', ['any', 'always', 'topic'], 'any');
+      const limit = int(args, 'limit', { min: 1, max: 20, fallback: 5 });
+      const detail = oneOf(args, 'detail', ['snippet', 'full'], 'snippet');
+      const scopeKeys = readScopeKeys(context.scopes, { scope: scopeKind, includeGlobal: config('includeGlobal') });
+
+      const found = await search(store, {
+        query,
+        scopeKeys,
+        statuses: ['verified', 'candidate', 'disputed'],
+        limit: Math.min(50, limit * 4),
+        detail,
+        sessionId: context.sessionId,
+        scopeKey: context.scopes.workspace,
+        channel: store.embedding,
+        now: Date.now(),
+      });
+
+      const now = store.muNow();
+      const groups = { procedure: [], boundary: [], episode: [] };
+      const seen = new Set();
+      for (const hit of found.hits ?? []) {
+        const id = hit.id ?? hit.entry?.id;
+        if (typeof id !== 'string' || seen.has(id)) continue;
+        seen.add(id);
+        const entry = store.get(id).entry;
+        if (entry === undefined || entry.validTo !== null) continue;
+        const kind = entry.class ?? 'episode';
+        if (onlyClass !== undefined && kind !== onlyClass) continue;
+        if (facet !== 'any' && kind === 'boundary' && entry.applies !== facet) continue;
+        if (groups[kind] === undefined) continue;
+        groups[kind].push(withClock(entry, now));
+      }
+      for (const kind of Object.keys(groups)) {
+        groups[kind].sort((a, b) => a.drift - b.drift);
+        groups[kind] = groups[kind].slice(0, limit);
+      }
+
+      const total = Object.values(groups).reduce((sum, list) => sum + list.length, 0);
+      return {
+        query,
+        now,
+        total,
+        groups,
+        note:
+          total === 0
+            ? 'nothing remembered about this; do not treat that as evidence that nothing is true'
+            : 'drift is how far the entry has moved since it was last looked at — it is a ruler, not an instruction',
+      };
+    },
+  };
+
+  /**
+   * The single write-back entry point for changing an existing entry.
+   *
+   * Every action here is a decision about content, so the caller names the action and gives a reason. `keep` is a
+   * first-class answer and not a no-op: a store that can only act on what it looks at will steadily destroy itself,
+   * and `keep` is what resets the clock for an entry that turned out to still be right.
+   */
+  const revise = {
+    name: 'loci_revise',
+    description:
+      'Change an existing memory. Pick the action, say why, and for `contest` supply the observation that made you ' +
+      'doubt it. `keep` means "I looked and it still holds": it changes nothing and resets the entry\'s drift, and it ' +
+      'is the right answer more often than any other. `contest` does not change the entry either — it records the ' +
+      'doubt with its evidence and leaves the decision to a person. Use `change` to say whether the claim survived: ' +
+      'wording keeps the old title searchable, claim does not, because the old title would then point at something ' +
+      'that says otherwise.',
+    parameters: {
+      type: 'object',
+      properties: {
+        id: { type: 'string', description: 'Memory id.' },
+        action: {
+          type: 'string',
+          enum: ['compress', 'prune', 'generalize', 'merge', 'delete', 'modify', 'strengthen', 'keep', 'contest'],
+          description:
+            'compress/prune/generalize/modify rewrite the body (supply `content`); merge folds `target` ids into `id`; ' +
+            'delete soft-deletes; strengthen records that repeated use confirmed it; keep means looked and unchanged; ' +
+            'contest records a doubt without changing anything.',
+        },
+        content: { type: 'string', description: 'The new body for compress/prune/generalize/modify.' },
+        target: { type: 'array', items: { type: 'string' }, description: 'Source ids to fold in, for merge.' },
+        reason: { type: 'string', description: 'Why this change. Required for everything except keep.' },
+        change: {
+          type: 'string',
+          enum: ['wording', 'claim', 'reversal'],
+          description:
+            'wording = same claim, better words (default); claim = the fact changed; reversal = the old claim was wrong. ' +
+            'Only wording inherits the old title, evidence and birth reading.',
+        },
+        kind: {
+          type: 'string',
+          enum: ['conflict', 'gap', 'too-strong', 'redundant', 'stale', 'undecidable', 'orphan', 'nondeterministic'],
+          description: 'For contest: which kind of defect you observed.',
+        },
+        evidence: { type: 'string', description: 'For contest: the observation that made you doubt it. Required.' },
+        aliases: {
+          type: 'array',
+          items: { type: 'string' },
+          description: 'Old terms that still fairly describe the new claim, when change is claim or reversal.',
+        },
+      },
+      required: ['id', 'action'],
+      additionalProperties: false,
+    },
+    output: {
+      schema: OUTPUT_SCHEMA,
+      render: (_args, value) => [{ type: 'text', text: renderRevise(value) }],
+    },
+    timeoutMs: 20_000,
+    isConcurrencySafe: () => false,
+    execute: async (args) => {
+      const id = str(args, 'id', { required: true, maxChars: 64 });
+      const action = oneOf(
+        args,
+        'action',
+        ['compress', 'prune', 'generalize', 'merge', 'delete', 'modify', 'strengthen', 'keep', 'contest'],
+        undefined,
+      );
+      if (action === undefined) throw new Error('action is required');
+      const reason = str(args, 'reason', { fallback: undefined, maxChars: 400 });
+      const change = oneOf(args, 'change', ['wording', 'claim', 'reversal'], 'wording');
+
+      if (action === 'keep') {
+        const entry = store.touch(id);
+        return { action, entry: withClock(entry, store.muNow()), changed: false };
+      }
+
+      if (action === 'contest') {
+        const evidence = str(args, 'evidence', { fallback: undefined, maxChars: 2000 });
+        const kind = oneOf(
+          args,
+          'kind',
+          ['conflict', 'gap', 'too-strong', 'redundant', 'stale', 'undecidable', 'orphan', 'nondeterministic'],
+          undefined,
+        );
+        if (evidence === undefined) throw new Error('contest requires evidence: a doubt without an observation is a guess');
+        const result = store.contest(id, { kind, evidence, note: reason });
+        return { action, entry: withClock(result.entry, store.muNow()), changed: false, contest: result.contest };
+      }
+
+      if (action === 'merge') {
+        const target = strList(args, 'target', { maxItems: 10, maxChars: 64 });
+        if (target.length === 0) throw new Error('merge requires target ids');
+        const merged = store.merge({ targetId: id, sourceIds: target, reason, change });
+        return { action, entry: withClock(merged.entry, store.muNow()), changed: true, merged: merged.merged };
+      }
+
+      if (action === 'delete') {
+        const entry = store.forget(id, { actor: 'model' });
+        return { action, entry, changed: true };
+      }
+
+      if (action === 'strengthen') {
+        if (reason === undefined) throw new Error('strengthen requires a reason');
+        const entry = store.strengthen(id, { reason });
+        return { action, entry: withClock(entry, store.muNow()), changed: true };
+      }
+
+      // compress / prune / generalize / modify all end in a rewritten body.
+      const content = str(args, 'content', { fallback: undefined, maxChars: 8000 });
+      if (content === undefined) throw new Error(`${action} requires content`);
+      const updated = store.update(id, {
+        body: content,
+        change,
+        revisionReason: reason ?? action,
+        aliases: strList(args, 'aliases', { maxItems: 16, maxChars: 120 }),
+      });
+      return { action, entry: withClock(updated.entry, store.muNow()), changed: true };
+    },
+  };
+
   const get = {
     name: 'loci_get',
     description:
@@ -586,7 +813,7 @@ export function createTools(deps) {
     },
   };
 
-  return [write, searchTool, get, forget, stats, answerEval];
+  return [recall, write, searchTool, get, forget, stats, answerEval, revise];
 }
 
 /**
@@ -603,6 +830,100 @@ export function registerTools(ctx, deps) {
 }
 
 // --------------------------------------------------------------- rendering
+
+/**
+ * Drift bands.
+ *
+ * These are labels, not instructions: an entry in `stale` may still be exactly right, and `keep` is a normal answer.
+ * The thresholds are about 3 and 10 working days at the measured rate of 30 μ/day, and they are uncalibrated — they
+ * exist so the reader has a scale to read against, not so the system can act on its own.
+ */
+const DRIFT_BANDS = [
+  { band: 'fresh', below: 100 },
+  { band: 'aging', below: 300 },
+  { band: 'stale', below: Number.POSITIVE_INFINITY },
+];
+
+function bandOf(drift) {
+  return DRIFT_BANDS.find((entry) => drift < entry.below).band;
+}
+
+/**
+ * Attach the clock reading to an entry.
+ *
+ * μ is a ruler: `muProcessed` is when this was last looked at, `muNow` is the time now, and the difference is how
+ * far it has travelled since. Boundaries get no band because a constraint does not become less true with age — it
+ * ends by being contested, not by being old.
+ */
+function withClock(entry, now) {
+  const processed = entry.muProcessed ?? entry.muBorn ?? now;
+  const drift = Math.max(0, Number(now) - Number(processed));
+  return {
+    ...entry,
+    muProcessed: processed,
+    muNow: now,
+    drift,
+    band: entry.class === 'boundary' ? null : bandOf(drift),
+  };
+}
+
+function renderRecall(value) {
+  const head = value.total === 0
+    ? `nothing remembered for "${value.query}" (clock ${value.now.toFixed(1)})`
+    : `clock ${value.now.toFixed(1)} · ${value.total} entr${value.total === 1 ? 'y' : 'ies'}`;
+  const lines = [head];
+
+  const sections = [
+    ['procedure', 'procedures — steps that work'],
+    ['boundary', 'boundaries — constraints that apply'],
+    ['episode', 'episodes — what happened'],
+  ];
+  for (const [key, title] of sections) {
+    const list = value.groups?.[key] ?? [];
+    if (list.length === 0) continue;
+    lines.push('', title);
+    for (const entry of list) {
+      const clock = entry.band === null
+        ? `· drift ${entry.drift.toFixed(0)} (boundaries do not age)`
+        : `· drift ${entry.drift.toFixed(0)} ${entry.band}`;
+      lines.push(`  ${entry.id} · ${entry.status} ${clock}`);
+      lines.push(`    ${entry.title}`);
+      if (key === 'procedure' && entry.goal) lines.push(`    goal: ${entry.goal}`);
+      if (key === 'boundary' && entry.strength !== 'hard') lines.push(`    strength: ${entry.strength}`);
+      if (entry.whenCondition) lines.push(`    when: ${entry.whenCondition}`);
+      const body = String(entry.body ?? '').replace(/\n{2,}/g, '\n').trim();
+      for (const line of body.split('\n')) lines.push(`    ${line}`);
+      if (Array.isArray(entry.steps) && entry.steps.length > 0) {
+        entry.steps.forEach((step, index) => lines.push(`    ${index + 1}. ${step}`));
+      }
+      if (entry.verifyCmd) lines.push(`    verify: ${entry.verifyCmd}`);
+    }
+  }
+  if (value.note) lines.push('', value.note);
+  return lines.join('\n');
+}
+
+function renderRevise(value) {
+  const entry = value.entry ?? {};
+  const head = `${value.action} · ${entry.id}@${entry.revision} · ${entry.status}`;
+  const lines = [head];
+  if (value.changed === false) {
+    lines.push('nothing changed; the entry was looked at and the clock reading for it was reset');
+  }
+  if (value.contest !== undefined && value.contest !== null) {
+    lines.push(`doubt recorded: ${value.contest.kind ?? 'unspecified'} — a person decides, the entry is unchanged`);
+  }
+  if (Array.isArray(value.merged) && value.merged.length > 0) {
+    lines.push(`folded in: ${value.merged.join(', ')} (kept as superseded, not deleted)`);
+  }
+  if (entry.lineage?.change && entry.lineage.change !== 'wording') {
+    lines.push(`change kind: ${entry.lineage.change} — the old wording was not inherited, because it no longer describes this`);
+  }
+  if (Array.isArray(entry.aliases) && entry.aliases.length > 0) {
+    lines.push(`still findable as: ${entry.aliases.slice(0, 6).join(', ')}`);
+  }
+  return lines.join('\n');
+}
 
 function renderWrite(value) {
   if (value?.entry === null || value?.entry === undefined) {
