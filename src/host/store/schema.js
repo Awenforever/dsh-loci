@@ -8,7 +8,7 @@
  */
 
 /** Schema version this build writes and expects. */
-export const SCHEMA_VERSION = 19;
+export const SCHEMA_VERSION = 20;
 
 /**
  * DDL for the v2 per-entry usage table.
@@ -103,7 +103,9 @@ CREATE TABLE IF NOT EXISTS memory (
   ord            INTEGER PRIMARY KEY AUTOINCREMENT,
   id             TEXT NOT NULL,
   revision       INTEGER NOT NULL,
-  kind           TEXT NOT NULL CHECK (kind IN ('working','episodic','semantic','procedural','rule')),
+  -- v20 dropped memory.kind. Five values described a shape; measurement showed the shape predicted nothing, and
+  -- class asks the question that does. Two taxonomies described the same rows, and the survivor is the one the model
+  -- reasons with. node.kind and entity.kind are different columns on different tables.
   scope          TEXT NOT NULL CHECK (scope IN ('session','workspace','project','global')),
   scope_key      TEXT NOT NULL,
   scope_label    TEXT NOT NULL DEFAULT '',
@@ -240,7 +242,7 @@ CREATE INDEX IF NOT EXISTS ix_memory_source_session ON memory (source_session);
 CREATE INDEX IF NOT EXISTS ix_memory_goal    ON memory (scope_key, goal) WHERE goal IS NOT NULL;
 CREATE INDEX IF NOT EXISTS ix_memory_outcome ON memory (scope_key, outcome_key) WHERE outcome_key IS NOT NULL;
 CREATE INDEX IF NOT EXISTS ix_memory_head  ON memory (id, revision DESC);
-CREATE INDEX IF NOT EXISTS ix_memory_scope ON memory (scope_key, status, kind, updated_at DESC);
+CREATE INDEX IF NOT EXISTS ix_memory_scope ON memory (scope_key, status, updated_at DESC);
 CREATE INDEX IF NOT EXISTS ix_memory_hash  ON memory (scope_key, content_hash);
 CREATE INDEX IF NOT EXISTS ix_memory_title ON memory (scope_key, title_norm);
 CREATE INDEX IF NOT EXISTS ix_memory_valid ON memory (valid_from, valid_to);

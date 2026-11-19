@@ -31,7 +31,7 @@ function harness(t) {
 const seed = (store, scopes) =>
   store.write({
     ...workspaceFields(scopes),
-    kind: 'semantic',
+    class: 'episode',
     trustSource: 'user',
     title: '原来的标题',
     body: '原来的正文。',
@@ -96,7 +96,7 @@ test('merging without new text still produces a new revision', (t) => {
   const target = seed(store, scopes);
   const source = store.write({
     ...workspaceFields(scopes),
-    kind: 'semantic',
+    class: 'episode',
     trustSource: 'user',
     title: '第二条',
     body: '第二条的正文。',
@@ -118,7 +118,7 @@ test('the merge keeps the previous revision readable', (t) => {
   const target = seed(store, scopes);
   const source = store.write({
     ...workspaceFields(scopes),
-    kind: 'semantic',
+    class: 'episode',
     trustSource: 'user',
     title: '第二条',
     body: '第二条的正文。',

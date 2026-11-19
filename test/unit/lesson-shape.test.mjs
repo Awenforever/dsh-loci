@@ -18,7 +18,7 @@ const reader = (overrides = {}) => {
 function lesson(store, scopes, extra = {}) {
   return store.write({
     ...workspaceFields(scopes),
-    kind: 'procedural',
+    class: 'procedure',
     trustSource: 'user',
     title: '用脚本改代码前确认引号',
     body: '补丁脚本里的反引号会被吞。',
@@ -44,7 +44,7 @@ test('the four lesson fields round-trip through a write and a read', (t) => {
 
 test('an ordinary fact has no lesson shape, and null is the single representation', (t) => {
   const { store, scopes } = openTestStore(t);
-  const written = store.write({ ...workspaceFields(scopes), kind: 'semantic', trustSource: 'user', title: '普通事实', body: '正文。' });
+  const written = store.write({ ...workspaceFields(scopes), class: 'episode', trustSource: 'user', title: '普通事实', body: '正文。' });
   assert.equal(written.entry.attempt, null);
   assert.equal(written.entry.next, null);
   assert.equal(written.entry.outcome, null);
@@ -60,7 +60,7 @@ test('empty strings are stored as null, not as empty columns', (t) => {
 
 test('the index line carries the outcome for an episode, and nothing extra for a fact', (t) => {
   const { store, scopes } = openTestStore(t);
-  store.write({ ...workspaceFields(scopes), kind: 'semantic', trustSource: 'user', title: '普通事实', body: '正文。' });
+  store.write({ ...workspaceFields(scopes), class: 'episode', trustSource: 'user', title: '普通事实', body: '正文。' });
   lesson(store, scopes);
   const rendered = renderIndexBody({
     store,
@@ -68,13 +68,13 @@ test('the index line carries the outcome for an episode, and nothing extra for a
     scopeLabel: scopes.labels.workspace,
     config: reader(),
   });
-  assert.match(rendered.text, /· procedural ·.*— outcome: 静默写入错误内容/);
+  assert.match(rendered.text, /· procedure ·.*— outcome: 静默写入错误内容/);
   assert.doesNotMatch(rendered.text, /普通事实 — prevents/);
 });
 
 test('the fact line is byte-identical whether or not a lesson exists beside it', (t) => {
   const { store, scopes } = openTestStore(t);
-  store.write({ ...workspaceFields(scopes), kind: 'semantic', trustSource: 'user', title: '普通事实', body: '正文。' });
+  store.write({ ...workspaceFields(scopes), class: 'episode', trustSource: 'user', title: '普通事实', body: '正文。' });
   const before = renderIndexBody({
     store,
     scopeKeys: [scopes.workspace],
@@ -97,7 +97,7 @@ test('an update that does not restate the lesson keeps the previous shape', (t) 
   const written = lesson(store, scopes);
   const updated = store.update(written.entry.id, {
     ...workspaceFields(scopes),
-    kind: 'procedural',
+    class: 'procedure',
     trustSource: 'user',
     title: '改了个错别字',
     body: '补丁脚本里的反引号会被吞。',

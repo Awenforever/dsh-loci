@@ -47,6 +47,9 @@ function seedV11(db) {
     db.exec(`ALTER TABLE memory DROP COLUMN ${column}`);
   }
   db.exec('ALTER TABLE memory ADD COLUMN compact_level INTEGER NOT NULL DEFAULT 0');
+  // v20 removed `kind` from the shipped schema, so a simulated v11 has to put it back: this fixture exists to exercise the
+  // v11 -> v12 backfill, which reads it.
+  db.exec("ALTER TABLE memory ADD COLUMN kind TEXT NOT NULL DEFAULT 'semantic'");
   db.prepare("UPDATE meta SET value = '11' WHERE key = 'schema_version'").run();
   // `migrate()` reads the version from `PRAGMA user_version`; the meta row is what the app reports.
   db.exec('PRAGMA user_version = 11');

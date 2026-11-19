@@ -56,7 +56,7 @@ test('an entry with no provenance prints no origin line rather than an empty one
   const { store, byName, exec } = harness(t);
   // A memory written by a path that predates the tree. It must not grow a fabricated origin.
   store.write({
-    kind: 'semantic',
+    class: 'episode',
     scope: 'global',
     scopeKey: 'global',
     scopeLabel: 'global',

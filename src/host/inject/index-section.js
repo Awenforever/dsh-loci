@@ -141,8 +141,8 @@ export function renderIndexBody(options) {
     // reader given only μ cannot connect anything to a person's "yesterday". Recall and get now print the saved instant
     // as an observation. This section still does not, because it is the one surface whose output is cached and must stay
     // byte-stable — and a timestamp in it would change the bytes every minute for no gain.
-    const head = `- ${entry.id} · ${entry.kind} · ${renderSafe(indexTitle(entry.title, lineChars))}`;
-    if (entry.kind !== 'procedural' || typeof entry.outcome !== 'string' || entry.outcome.length === 0) return head;
+    const head = `- ${entry.id} · ${entry.class} · ${renderSafe(indexTitle(entry.title, lineChars))}`;
+    if (entry.class !== 'procedure' || typeof entry.outcome !== 'string' || entry.outcome.length === 0) return head;
     return `${head} — outcome: ${renderSafe(indexTitle(entry.outcome, OUTCOME_CHARS))}`;
   };
 

@@ -17,8 +17,8 @@ import { openTestStore, workspaceFields } from '../helpers.mjs';
 async function seed(t) {
   const { store, scopes } = openTestStore(t);
   const fields = workspaceFields(scopes);
-  const written = store.write({ ...fields, kind: 'semantic', trustSource: 'user', title: '回滚窗口是三十分钟', body: '出问题后三十分钟内决定。' });
-  store.write({ ...fields, kind: 'semantic', trustSource: 'user', title: '发布顺序是 staging 到 canary 到全量', body: '任何一步失败立刻停。' });
+  const written = store.write({ ...fields, class: 'episode', trustSource: 'user', title: '回滚窗口是三十分钟', body: '出问题后三十分钟内决定。' });
+  store.write({ ...fields, class: 'episode', trustSource: 'user', title: '发布顺序是 staging 到 canary 到全量', body: '任何一步失败立刻停。' });
   return { store, scopes, id: written.entry.id };
 }
 
@@ -87,7 +87,7 @@ test('an assist injection is written with source "assist" and its ids', async (t
 
 test('a section injection still records itself as "section"', (t) => {
   const { store, scopes } = openTestStore(t);
-  store.write({ ...workspaceFields(scopes), kind: 'semantic', trustSource: 'user', title: '一条事实', body: '正文。' });
+  store.write({ ...workspaceFields(scopes), class: 'episode', trustSource: 'user', title: '一条事实', body: '正文。' });
   store.recordInjection({ sessionId: 'sess-section', scopeKey: scopes.workspace, bytes: 120, listed: 1, hidden: 0 });
   const row = store.db.prepare('SELECT source FROM request_stat ORDER BY id DESC LIMIT 1').get();
   assert.equal(row.source, 'section', 'the default must stay the index, so old rows and new ones agree');

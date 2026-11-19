@@ -32,9 +32,9 @@ test('migration 14 keeps rows and marks provenance only as far as it can prove',
   const db = new DatabaseSync(':memory:');
   seedV13(db);
   const insert = db.prepare(
-    `INSERT INTO memory (id, revision, kind, scope, scope_key, title, title_norm, body, status, valid_from,
+    `INSERT INTO memory (id, revision, scope, scope_key, title, title_norm, body, status, valid_from,
                          recorded_at, content_hash, mu_born, source_session, source_session_title, created_at, updated_at)
-     VALUES (?, 1, 'semantic', 'workspace', 'w', ?, ?, ?, 'active', 1, 1, ?, 1, ?, ?, 1, 1)`,
+     VALUES (?, 1, 'workspace', 'w', ?, ?, ?, 'active', 1, 1, ?, 1, ?, ?, 1, 1)`,
   );
   insert.run('m_with_session', 't1', 't1', 'b1', 'h1', 'session-old', '旧会话');
   insert.run('m_no_session', 't2', 't2', 'b2', 'h2', null, null);

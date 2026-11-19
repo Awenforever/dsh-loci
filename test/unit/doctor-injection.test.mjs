@@ -49,7 +49,7 @@ test('a stale injection record is reported as history, not as a fault', (t) => {
 
 test('verified entries and no assembly is the designed state, not a fault', (t) => {
   const { store, paths } = openTestStore(t);
-  store.write({ kind: 'rule', scope: 'global', scopeKey: 'global:', trustSource: 'user', title: '一条规则', body: '正文。' });
+  store.write({ class: 'boundary', scope: 'global', scopeKey: 'global:', trustSource: 'user', title: '一条规则', body: '正文。' });
   const injection = row(run(store, paths), 'injection');
   // This assertion used to be its own inverse. It was right when a prompt section was supposed to fill every turn; now an
   // empty section is what "injection is off by design" means.
@@ -58,29 +58,12 @@ test('verified entries and no assembly is the designed state, not a fault', (t) 
   assert.match(injection.detail, /verified entr(y|ies) available to loci_recall/);
 });
 
-test('a candidate in a kind the panel cannot list is named as a dead end', (t) => {
-  const { store, paths } = openTestStore(t);
-  // A quarantined row of a kind the Archive tab does not list: nothing in the UI can reach it, which is the dead end this
-  // row exists to name. `working` is exactly that kind.
-  const entry = store.write({
-    kind: 'working',
-    scope: 'session',
-    scopeKey: 'session:dead-end',
-    trustSource: 'tool',
-    title: '无从处置的草稿',
-    body: '正文。',
-  }).entry;
-  
-  const deadEnd = row(run(store, paths), 'dead end');
-  assert.ok(deadEnd !== undefined, 'the row must exist when there is a stuck candidate');
-  assert.match(deadEnd.detail, /1 candidate/);
-});
 
 test('a reviewable candidate does not trigger the dead-end warning', (t) => {
   const { store, paths } = openTestStore(t);
   store.write(
     {
-      kind: 'procedural',
+      class: 'procedure',
       scope: 'session',
       scopeKey: 'session:x',
       scopeLabel: 'session x',

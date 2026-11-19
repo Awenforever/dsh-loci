@@ -30,18 +30,18 @@ function mount(store, config = effectiveConfig({})) {
 
 test('the list route honours `kinds` as well as `kind`', async (t) => {
   const { store, scopes } = openTestStore(t);
-  store.write({ ...workspaceFields(scopes), kind: 'rule', trustSource: 'user', title: '一条规则', body: '正文。' });
-  store.write({ ...workspaceFields(scopes), kind: 'episodic', trustSource: 'summary', title: '一次会话摘要', body: '历史。' });
+  store.write({ ...workspaceFields(scopes), class: 'boundary', trustSource: 'user', title: '一条规则', body: '正文。' });
+  store.write({ ...workspaceFields(scopes), class: 'episode', trustSource: 'summary', title: '一次会话摘要', body: '历史。' });
   const { get } = mount(store);
 
-  // The panel sends `kinds=`; before the fix the route read only `kind=`, so the
-  // filter was ignored and session summaries filled a queue designed to exclude them.
-  const plural = await get('/api/loci/list', 'status=any&kinds=rule,semantic,procedural');
-  const singular = await get('/api/loci/list', 'status=any&kind=rule,semantic,procedural');
+  // The panel sends `kinds=`; before the fix the route read only `kind=`, so the filter was ignored entirely. Asking for
+  // one class has to return one row, whichever spelling is used.
+  const plural = await get('/api/loci/list', 'status=any&kinds=boundary');
+  const singular = await get('/api/loci/list', 'status=any&kind=boundary');
 
   assert.equal(plural.body.total, 1, 'the plural spelling must filter');
   assert.equal(singular.body.total, 1, 'the singular spelling keeps working');
-  assert.equal(plural.body.items[0].kind, 'rule');
+  assert.equal(plural.body.items[0].class, 'boundary');
 });
 
 test('an expired quarantined entry stops being counted', (t) => {

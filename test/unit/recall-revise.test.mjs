@@ -37,7 +37,7 @@ function harness(t) {
 const seed = (store, scopes) => {
   const procedure = store.write({
     ...workspaceFields(scopes),
-    kind: 'procedural',
+    class: 'procedure',
     class: 'procedure',
     trustSource: 'user',
     title: 'take a real screenshot of the running UI',
@@ -49,7 +49,7 @@ const seed = (store, scopes) => {
   }).entry;
   const boundary = store.write({
     ...workspaceFields(scopes),
-    kind: 'rule',
+    class: 'boundary',
     class: 'boundary',
     trustSource: 'user',
     title: 'never overwrite node_modules',
@@ -58,7 +58,7 @@ const seed = (store, scopes) => {
   }).entry;
   const episode = store.write({
     ...workspaceFields(scopes),
-    kind: 'episodic',
+    class: 'episode',
     class: 'episode',
     trustSource: 'user',
     title: 'the session log could not be reopened',

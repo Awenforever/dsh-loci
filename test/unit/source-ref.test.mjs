@@ -11,7 +11,7 @@ test('a sourceRef is stored with the entry and readable back', (t) => {
   const { store, scopes } = openTestStore(t);
   const written = store.write({
     ...workspaceFields(scopes),
-    kind: 'rule',
+    class: 'boundary',
     trustSource: 'user',
     title: '删除前必须做路径断言',
     body: '任何删除之前先校验绝对路径。',
@@ -29,7 +29,7 @@ test('an entry without a citation reports null, not an empty string', (t) => {
   const { store, scopes } = openTestStore(t);
   const written = store.write({
     ...workspaceFields(scopes),
-    kind: 'semantic',
+    class: 'episode',
     trustSource: 'user',
     title: '没有出处的一条',
     body: '这条没有 sourceRef。',

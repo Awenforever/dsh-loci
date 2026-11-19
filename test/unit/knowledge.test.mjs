@@ -9,14 +9,14 @@ test('the card shows what is understood, not what happened', (t) => {
   const { store, scopes } = openTestStore(t);
   store.write({
     ...workspaceFields(scopes),
-    kind: 'rule',
+    class: 'boundary',
     trustSource: 'user',
     title: '回滚窗口是 30 分钟',
     body: '超过 30 分钟必须人工决策。',
   });
   store.write({
     ...workspaceFields(scopes),
-    kind: 'procedural',
+    class: 'procedure',
     trustSource: 'user',
     title: '删除前先做路径断言',
     body: '因为上次裸变量带空格被拆成多参数，删错了目录。',
@@ -25,7 +25,7 @@ test('the card shows what is understood, not what happened', (t) => {
   // about activity.
   store.write({
     ...workspaceFields(scopes),
-    kind: 'semantic',
+    class: 'episode',
     trustSource: 'summary',
     title: '模型自己总结的一条',
     body: '没有任何证据。',
@@ -35,12 +35,12 @@ test('the card shows what is understood, not what happened', (t) => {
   assert.equal(knowledge.items.length, 3, 'every active entry is a note');
   assert.equal(knowledge.pending, 0, 'nothing is parked any more, so nothing is held back');
 
-  const rule = knowledge.items.find((item) => item.kind === 'rule');
+  const rule = knowledge.items.find((item) => item.class === 'boundary');
   assert.equal(rule.title, '回滚窗口是 30 分钟');
   assert.equal(rule.gist, '超过 30 分钟必须人工决策', 'the gist is the fact sentence without its stop');
   assert.ok(Number.isFinite(rule.at), 'a note carries the moment it became true');
 
-  const lesson = knowledge.items.find((item) => item.kind === 'procedural');
+  const lesson = knowledge.items.find((item) => item.class === 'procedure');
   assert.match(lesson.gist, /裸变量/);
 });
 
@@ -48,7 +48,7 @@ test('a note does not repeat its title as its gist', (t) => {
   const { store, scopes } = openTestStore(t);
   store.write({
     ...workspaceFields(scopes),
-    kind: 'semantic',
+    class: 'episode',
     trustSource: 'user',
     title: '生产机是 prod-01',
     body: '生产机是 prod-01。禁止直接跑迁移。',
@@ -61,7 +61,7 @@ test('knowledge is scoped, and the newest understanding comes first', (t) => {
   const { store, scopes, home } = openTestStore(t);
   const older = store.write({
     ...workspaceFields(scopes),
-    kind: 'semantic',
+    class: 'episode',
     trustSource: 'user',
     title: '本项目的约定',
     body: '本项目的约定的正文说明。',
@@ -70,7 +70,7 @@ test('knowledge is scoped, and the newest understanding comes first', (t) => {
     'scope': 'global',
     scopeKey: 'global:',
     scopeLabel: 'global',
-    kind: 'semantic',
+    class: 'episode',
     trustSource: 'user',
     title: '全局偏好',
     body: '全局偏好的正文说明。',
@@ -80,7 +80,7 @@ test('knowledge is scoped, and the newest understanding comes first', (t) => {
     scope: 'workspace',
     scopeKey: elsewhere.workspace,
     scopeLabel: elsewhere.labels.workspace,
-    kind: 'semantic',
+    class: 'episode',
     trustSource: 'user',
     title: '别的项目的事',
     body: '别的项目的事的正文说明。',

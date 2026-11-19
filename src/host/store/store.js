@@ -74,7 +74,7 @@ function mapRow(row) {
   return {
     id: row.id,
     revision: Number(row.revision),
-    kind: row.kind,
+    class: row.class,
     scope: row.scope,
     scopeKey: row.scope_key,
     scopeLabel: row.scope_label,
@@ -309,6 +309,7 @@ function compositeInheritance(rows, options = {}) {
       derivedFrom: rows.map((row) => ({
         id: row.id,
         revision: Number(row.revision),
+        class: row.class,
         evidence: parseJsonObject(row.evidence),
       })),
       note: 'merged; each parent evidence is preserved under derivedFrom',
@@ -359,6 +360,7 @@ function compositeInheritance(rows, options = {}) {
       contributions: rows.map((row) => ({
         id: row.id,
         revision: Number(row.revision),
+        class: row.class,
         muBorn: row.mu_born === null || row.mu_born === undefined ? null : Number(row.mu_born),
         status: row.status,
       })),
@@ -374,7 +376,8 @@ export const INJECTABLE_STATUSES = Object.freeze(['active']);
  * either history or scratch, and Review hides it. One list, used by the counter and the UI,
  * so the number and the list cannot drift apart again.
  */
-export const REVIEWABLE_KINDS = Object.freeze(['rule', 'semantic', 'procedural']);
+// The classes the panel can list. Every class the store writes is one of these.
+export const REVIEWABLE_KINDS = Object.freeze(['episode', 'boundary', 'procedure']);
 
 /** The phrase a caller must echo before the whole store is forgotten. */
 export const CONFIRM_ALL = 'forget everything';
@@ -473,9 +476,6 @@ export class Store {
     if (prepared.title.length === 0) throw new MemoryRejectedError('memory title must not be empty');
     if (prepared.body.length === 0) throw new MemoryRejectedError('memory body must not be empty');
 
-    const kind = ['working', 'episodic', 'semantic', 'procedural', 'rule'].includes(input.kind)
-      ? input.kind
-      : 'semantic';
     const scope = input.scope ?? 'workspace';
     const scopeKey = input.scopeKey;
     if (typeof scopeKey !== 'string' || scopeKey.length === 0) {
@@ -512,7 +512,6 @@ export class Store {
         ...input,
         expectedRevision: sameTitle.revision,
         status,
-        kind,
         preparedOverride: prepared,
       });
     }
@@ -549,7 +548,6 @@ export class Store {
       const inserted = this.#insertRevision({
         id,
         revision: 1,
-        kind,
         scope,
         scopeKey,
         scopeLabel: input.scopeLabel ?? '',
@@ -643,7 +641,6 @@ export class Store {
         id,
         rev: 1,
         op: 'create',
-        kind,
         scope,
         scopeKey,
         status,
@@ -743,7 +740,6 @@ export class Store {
       const inserted = this.#insertRevision({
         id,
         revision,
-        kind: input.kind ?? head.row.kind,
         scope: input.scope ?? head.row.scope,
         scopeKey: input.scopeKey ?? head.row.scope_key,
         scopeLabel: input.scopeLabel ?? head.row.scope_label,
@@ -1228,7 +1224,6 @@ export class Store {
       // A content change goes through update(), so it lands as a candidate unless
       // the text is a previously verified revision.
       const updated = this.update(targetId, {
-        kind: input.kind ?? target.row.kind,
         scope: input.scope ?? target.row.scope,
         scopeKey: input.scopeKey ?? target.row.scope_key,
         scopeLabel: input.scopeLabel ?? target.row.scope_label,
@@ -1353,15 +1348,11 @@ export class Store {
           throw new MemoryRejectedError('memory title and body must not be empty');
         }
         const id = input.id ?? newMemoryId(now);
-        const kind = ['working', 'episodic', 'semantic', 'procedural', 'rule'].includes(input.kind)
-          ? input.kind
-          : 'semantic';
         const status = 'active';
         const trustSource = input.trustSource ?? 'import';
         this.#insertRevision({
           id,
           revision: 1,
-          kind,
           scope: input.scope ?? 'workspace',
           scopeKey: input.scopeKey,
           scopeLabel: input.scopeLabel ?? '',
@@ -1530,7 +1521,7 @@ export class Store {
     const placeholders = keys.map(() => '?').join(', ');
     const rows = this.db
       .prepare(
-        `SELECT m.id, m.revision, m.kind, m.scope, m.title, m.valid_from, m.updated_at, m.pinned, m.created_at, m.outcome
+        `SELECT m.id, m.revision, m.class, m.scope, m.title, m.valid_from, m.updated_at, m.pinned, m.created_at, m.outcome
          FROM memory m
          WHERE m.status = 'active'
       AND COALESCE(m.flags, '[]') NOT LIKE '%"instruction-like"%'
@@ -1545,7 +1536,7 @@ export class Store {
     return rows.map((row) => ({
       id: row.id,
       revision: Number(row.revision),
-      kind: row.kind,
+      class: row.class,
       scope: row.scope,
       title: row.title,
       validFrom: Number(row.valid_from),
@@ -1619,7 +1610,7 @@ export class Store {
       `(COALESCE(m.flags, '[]') LIKE '%"instruction-like"%' OR COALESCE(m.flags, '[]') LIKE '%"index-echo"%')`;
     const withArchived = options.archived !== false;
     const marks = scopeKeys.map(() => '?').join(', ');
-    const kindClause = kinds === undefined ? '' : ` AND m.kind IN (${kinds.map(() => '?').join(', ')})`;
+    const kindClause = kinds === undefined ? '' : ` AND m.class IN (${kinds.map(() => '?').join(', ')})`;
     const statusClause = withArchived
       ? `(m.archived_at IS NOT NULL OR ${quarantined})`
       : quarantined;
@@ -1649,7 +1640,7 @@ export class Store {
       .prepare(
         `SELECT m.id, m.title, m.updated_at
          FROM memory m
-         WHERE m.status = 'active' AND m.kind = 'rule'
+         WHERE m.status = 'active' AND m.class = 'boundary'
       AND COALESCE(m.flags, '[]') NOT LIKE '%"instruction-like"%'
       AND COALESCE(m.flags, '[]') NOT LIKE '%"index-echo"%'
            AND m.deleted_at IS NULL
@@ -1920,7 +1911,7 @@ export class Store {
     const kinds = Array.isArray(options.kinds) && options.kinds.length > 0 ? options.kinds : null;
     const keyMarks = keys.map(() => '?').join(', ');
     const statusMarks = statuses.map(() => '?').join(', ');
-    const kindClause = kinds === null ? '' : ` AND m.kind IN (${kinds.map(() => '?').join(', ')})`;
+    const kindClause = kinds === null ? '' : ` AND m.class IN (${kinds.map(() => '?').join(', ')})`;
     const params = [nowOrMax(options.now), ...keys, ...statuses, ...(kinds ?? [])];
     const total = Number(
       this.db
@@ -1935,7 +1926,7 @@ export class Store {
     const offset = Math.max(0, options.offset ?? 0);
     const items = this.db
       .prepare(
-        `SELECT m.id, m.revision, m.kind, m.scope, m.scope_label, m.title, m.status, m.pinned, m.tags,
+        `SELECT m.id, m.revision, m.class, m.scope, m.scope_label, m.title, m.status, m.pinned, m.tags,
                 m.valid_from, m.valid_to, m.updated_at, m.created_at, m.source_session,
                 substr(m.body, 1, 240) AS snippet
          FROM memory m
@@ -1948,9 +1939,10 @@ export class Store {
       .map((row) => ({
         id: row.id,
         revision: Number(row.revision),
-        kind: row.kind,
+        class: row.class,
         scope: row.scope,
         scopeLabel: row.scope_label,
+        class: row.class,
         title: row.title,
         status: row.status,
         pinned: Number(row.pinned) === 1,
@@ -2007,10 +1999,10 @@ export class Store {
     const byKind = {};
     for (const row of this.db
       .prepare(
-        `SELECT m.kind AS kind, COUNT(*) AS n FROM memory m JOIN memory_head h ON h.ord = m.ord WHERE 1=1${marks} GROUP BY m.kind`,
+        `SELECT m.class AS class, COUNT(*) AS n FROM memory m JOIN memory_head h ON h.ord = m.ord WHERE 1=1${marks} GROUP BY m.class`,
       )
       .all(...keys)) {
-      byKind[row.kind] = Number(row.n);
+      byKind[row.class] = Number(row.n);
     }
     const byScope = {};
     for (const row of this.db
@@ -2029,7 +2021,7 @@ export class Store {
       this.db
         .prepare(
           `SELECT COUNT(*) AS n FROM memory m JOIN memory_head h ON h.ord = m.ord
-           WHERE h.status = 'active' AND m.deleted_at IS NULL AND m.kind IN (${kindMarks})
+           WHERE h.status = 'active' AND m.deleted_at IS NULL AND m.class IN (${kindMarks})
              AND (m.valid_to IS NULL OR m.valid_to > ?)${marks}`,
         )
         .get(...REVIEWABLE_KINDS, this.now(), ...keys)?.n ?? 0,
@@ -2038,7 +2030,7 @@ export class Store {
       this.db
         .prepare(
           `SELECT COUNT(*) AS n FROM memory m JOIN memory_head h ON h.ord = m.ord
-           WHERE h.status = 'active' AND m.kind IN (${kindMarks})
+           WHERE h.status = 'active' AND m.class IN (${kindMarks})
              AND (m.valid_to IS NULL OR m.valid_to > ?)${marks}`,
         )
         .get(...REVIEWABLE_KINDS, this.now(), ...keys)?.n ?? 0,
@@ -2358,7 +2350,7 @@ export class Store {
     const marks = keys.length > 0 ? ` AND m.scope_key IN (${keys.map(() => '?').join(', ')})` : '';
     const rows = this.db
       .prepare(
-        `SELECT m.id, m.title, m.kind, h.status,
+        `SELECT m.id, m.class, m.title, h.status,
                 COALESCE(u.inject_count, 0) AS injections,
                 COALESCE(u.read_count, 0) AS reads,
                 u.last_injected_at, u.last_read_at
@@ -2373,7 +2365,6 @@ export class Store {
     return rows.map((row) => ({
       id: row.id,
       title: row.title,
-      kind: row.kind,
       status: row.status,
       injections: Number(row.injections),
       reads: Number(row.reads),
@@ -2558,14 +2549,9 @@ export class Store {
       // runtime guarantees, and the usage row may not exist at all for an entry that was never shown.
       const stale = `COALESCE((SELECT u.mu_touched FROM memory_usage u WHERE u.id = memory.id), 0) <= ?`;
       const cutoffMu = mu - retireAfter;
-      const working = this.db
-        .prepare(
-          `UPDATE memory SET valid_to = ?, updated_at = ?
-            WHERE kind = 'working' AND valid_to IS NULL AND status <> 'deleted'
-              AND ${stale}`,
-        )
-        .run(now, now, cutoffMu);
-      summary.expiredWorking = Number(working.changes ?? 0);
+      // There used to be a separate sweep for `kind = 'working'` — scratch memory that expired sooner. Working memory is
+      // not a kind any more, and the general sweep below covers everything, so this counter stays for the report shape.
+      summary.expiredWorking = 0;
       const candidates = this.db
         .prepare(
           `UPDATE memory SET valid_to = ?, updated_at = ?
@@ -2880,7 +2866,7 @@ export class Store {
     const result = this.db
       .prepare(
         `INSERT INTO memory (
-           id, revision, kind, scope, scope_key, scope_label, title, title_norm, body, tags, entities,
+           id, revision, scope, scope_key, scope_label, title, title_norm, body, tags, entities,
            status, trust_source, flags, valid_from, valid_to, recorded_at, supersedes, superseded_by,
            evidence, source_session, source_event, verified_at, verified_by, pinned,
            content_hash, created_at, updated_at, deleted_at,
@@ -2888,13 +2874,12 @@ export class Store {
            class, mu_born, mu_processed, goal, outcome_key, steps, verify_cmd,
            strength, exceptions, lineage, aliases, revision_reason,
            source_session_title, hit_sessions
-         ) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,NULL,?,?,?,?,
+         ) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,NULL,?,?,?,?,
                    ?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
       )
       .run(
         row.id,
         row.revision,
-        row.kind,
         row.scope,
         row.scopeKey,
         row.scopeLabel,

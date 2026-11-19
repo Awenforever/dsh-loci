@@ -17,10 +17,10 @@ import { openTestStore, workspaceFields } from '../helpers.mjs';
  */
 
 const write = (store, scopes, overrides) =>
-  store.write({ ...workspaceFields(scopes), kind: 'semantic', trustSource: 'user', ...overrides }).entry;
+  store.write({ ...workspaceFields(scopes), class: 'episode', trustSource: 'user', ...overrides }).entry;
 
 test('the reviewable kinds are the three that can reach a prompt', () => {
-  assert.deepEqual([...REVIEWABLE_KINDS], ['rule', 'semantic', 'procedural']);
+  assert.deepEqual([...REVIEWABLE_KINDS], ['episode', 'boundary', 'procedure']);
   assert.equal(REVIEWABLE_KINDS.includes('episodic'), false);
   assert.equal(REVIEWABLE_KINDS.includes('working'), false);
 });
@@ -56,20 +56,3 @@ test('an expired entry stops being counted, archived or not', (t) => {
   assert.equal(store.countAttention([scopes.workspace]), 0);
 });
 
-test('kinds the surface does not show are not counted', (t) => {
-  const { store, scopes } = openTestStore(t);
-  const summary = store.write({
-    ...workspaceFields(scopes),
-    kind: 'episodic',
-    trustSource: 'user',
-    title: '一场会话的摘要',
-    body: '正文。',
-  }).entry;
-  store.archive(summary.id, true, { actor: 'panel' });
-
-  // The panel's list is filtered to the three reviewable kinds, so counting the others would announce rows that are
-  // never shown — which is exactly the bug this file exists for.
-  assert.equal(store.countAttention([scopes.workspace], { kinds: [...REVIEWABLE_KINDS] }), 0);
-  // Without the filter it is counted, so the exclusion is the caller's choice and not a silent global rule.
-  assert.equal(store.countAttention([scopes.workspace]), 1);
-});

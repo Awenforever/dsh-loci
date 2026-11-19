@@ -18,14 +18,14 @@ test('a user-asserted fact is verified and reaches the index', (t) => {
   const { store, scopes } = openTestStore(t);
   store.write({
     ...base(scopes),
-    kind: 'rule',
+    class: 'boundary',
     trustSource: 'user',
     title: '删除前必须做路径断言',
     body: '任何删除动作之前先校验绝对路径与白名单根，再执行。',
   });
   const index = store.indexEntries({ scopeKeys: [scopes.workspace] });
   assert.equal(index.length, 1);
-  assert.equal(index[0].kind, 'rule');
+  assert.equal(index[0].class, 'boundary');
   assert.equal(index[0].title, '删除前必须做路径断言');
 });
 
@@ -33,7 +33,7 @@ test('deduplicates an identical fact in the same scope', (t) => {
   const { store, scopes } = openTestStore(t);
   const input = {
     ...base(scopes),
-    kind: 'semantic',
+    class: 'episode',
     trustSource: 'user',
     title: '发布顺序',
     body: 'staging → canary 10% → 全量',
@@ -50,7 +50,7 @@ test('a same-title write is reported, and an explicit update keeps history', (t)
   const { store, scopes } = openTestStore(t);
   const first = store.write({
     ...base(scopes),
-    kind: 'semantic',
+    class: 'episode',
     trustSource: 'user',
     title: '回滚窗口',
     body: '30 分钟',
@@ -58,7 +58,7 @@ test('a same-title write is reported, and an explicit update keeps history', (t)
   // Reusing a title must not silently overwrite what the user confirmed.
   const collision = store.write({
     ...base(scopes),
-    kind: 'semantic',
+    class: 'episode',
     trustSource: 'user',
     title: '回滚窗口',
     body: '45 分钟，超过就必须人工决策',
@@ -70,7 +70,7 @@ test('a same-title write is reported, and an explicit update keeps history', (t)
   // The explicit path is what keeps history.
   const second = store.update(first.entry.id, {
     ...base(scopes),
-    kind: 'semantic',
+    class: 'episode',
     trustSource: 'user',
     title: '回滚窗口',
     body: '45 分钟，超过就必须人工决策',
@@ -91,7 +91,7 @@ test('an edit re-opens verification even when the caller supplies the old quote'
   const { store, scopes } = openTestStore(t, {}, { quoteVerifier: (quote) => quote.includes('30 分钟') });
   const created = store.write({
     ...base(scopes),
-    kind: 'rule',
+    class: 'boundary',
     title: '回滚窗口',
     body: '30 分钟',
     evidence: { quote: '回滚窗口是 30 分钟' },
@@ -102,7 +102,7 @@ test('an edit re-opens verification even when the caller supplies the old quote'
   // bound to the exact text, so any rewrite has to be re-confirmed by a human.
   const rewritten = store.update(created.entry.id, {
     ...base(scopes),
-    kind: 'rule',
+    class: 'boundary',
     title: '回滚窗口',
     body: '实际上没有上限，随时可以回滚',
     evidence: { quote: '回滚窗口是 30 分钟' },
@@ -112,7 +112,7 @@ test('an edit re-opens verification even when the caller supplies the old quote'
   // Re-saving identical text is not a rewrite and keeps the verified state.
   const touched = store.update(created.entry.id, {
     ...base(scopes),
-    kind: 'rule',
+    class: 'boundary',
     title: '回滚窗口',
     body: '30 分钟',
     evidence: { quote: '回滚窗口是 30 分钟' },
@@ -130,7 +130,7 @@ test('an edit cannot move a verified entry into another scope', (t) => {
     scope: 'global',
     scopeKey: scopes.global,
     scopeLabel: 'global',
-    kind: 'rule',
+    class: 'boundary',
     title: '全局约定',
     body: '所有项目都用中文回答',
     evidence: { quote: '所有项目都用中文回答' },
@@ -141,7 +141,7 @@ test('an edit cannot move a verified entry into another scope', (t) => {
     scope: 'workspace',
     scopeKey: other.workspace,
     scopeLabel: other.labels.workspace,
-    kind: 'rule',
+    class: 'boundary',
     title: '全局约定',
     body: '所有项目都用中文回答',
     evidence: { quote: '所有项目都用中文回答' },
@@ -153,13 +153,13 @@ test('optimistic revision rejects a stale edit', (t) => {
   const { store, scopes } = openTestStore(t);
   const first = store.write({
     ...base(scopes),
-    kind: 'semantic',
+    class: 'episode',
     trustSource: 'user',
     title: '约定',
     body: '第一版',
   });
   assert.throws(
-    () => store.update(first.entry.id, { ...base(scopes), kind: 'semantic', title: '约定', body: '第二版', expectedRevision: 9 }),
+    () => store.update(first.entry.id, { ...base(scopes), class: 'episode', title: '约定', body: '第二版', expectedRevision: 9 }),
     /revision/,
   );
 });
@@ -168,14 +168,14 @@ test('Chinese bigrams recall a fact from a two-character query', async (t) => {
   const { store, scopes } = openTestStore(t);
   store.write({
     ...base(scopes),
-    kind: 'procedural',
+    class: 'procedure',
     trustSource: 'user',
     title: '数据库迁移流程',
     body: '迁移前先用 pg_dump 做全量备份，把备份路径写进发布记录，然后再执行脚本。',
   });
   store.write({
     ...base(scopes),
-    kind: 'semantic',
+    class: 'episode',
     trustSource: 'user',
     title: '无关条目',
     body: '前端主题的按钮圆角是 6px。',
@@ -195,14 +195,14 @@ test('a long CJK query matches as a phrase, not as scattered bigrams', async (t)
   const { store, scopes } = openTestStore(t);
   store.write({
     ...base(scopes),
-    kind: 'rule',
+    class: 'boundary',
     trustSource: 'user',
     title: '路径断言',
     body: '删除旧索引目录前，必须先做路径断言。',
   });
   store.write({
     ...base(scopes),
-    kind: 'semantic',
+    class: 'episode',
     trustSource: 'user',
     title: '另一件事',
     body: '路径很长，断言的手法完全不同，这里只是碰巧有字。',
@@ -222,7 +222,7 @@ test('pagination exposes the full result set through total and cursor', async (t
   for (let i = 0; i < 7; i += 1) {
     store.write({
       ...base(scopes),
-      kind: 'procedural',
+      class: 'procedure',
       trustSource: 'user',
       title: `部署约定 ${i}`,
       body: `第 ${i} 条部署约定：先备份，再发布。`,
@@ -256,8 +256,8 @@ test('pagination exposes the full result set through total and cursor', async (t
 
 test('a changed query invalidates the cursor instead of returning the wrong page', async (t) => {
   const { store, scopes } = openTestStore(t);
-  store.write({ ...base(scopes), kind: 'semantic', trustSource: 'user', title: '甲', body: '部署前先备份。' });
-  store.write({ ...base(scopes), kind: 'semantic', trustSource: 'user', title: '乙', body: '部署后再校验。' });
+  store.write({ ...base(scopes), class: 'episode', trustSource: 'user', title: '甲', body: '部署前先备份。' });
+  store.write({ ...base(scopes), class: 'episode', trustSource: 'user', title: '乙', body: '部署后再校验。' });
   const first = await search(store, { query: '部署', scopeKeys: [scopes.workspace], statuses: ['active'], limit: 1 });
   const wrong = await search(store, {
     query: '备份',
@@ -276,7 +276,7 @@ test('scope isolation keeps another workspace invisible', async (t) => {
     scope: 'workspace',
     scopeKey: other.workspace,
     scopeLabel: other.labels.workspace,
-    kind: 'semantic',
+    class: 'episode',
     trustSource: 'user',
     title: '另一个项目的秘密',
     body: '这条只属于 other-project。',
@@ -301,7 +301,7 @@ test('soft delete hides the entry, and restore puts it back as it was', (t) => {
   const { store, scopes } = openTestStore(t);
   const created = store.write({
     ...base(scopes),
-    kind: 'rule',
+    class: 'boundary',
     trustSource: 'user',
     title: '禁止 rm -rf',
     body: '临时目录清理必须走受控脚本并先 dry-run。',
@@ -319,13 +319,13 @@ test('soft delete hides the entry, and restore puts it back as it was', (t) => {
 
 test('purge requires both the switch and the confirmation', (t) => {
   const { store, scopes } = openTestStore(t);
-  const created = store.write({ ...base(scopes), kind: 'semantic', trustSource: 'user', title: 'x', body: 'yy' });
+  const created = store.write({ ...base(scopes), class: 'episode', trustSource: 'user', title: 'x', body: 'yy' });
   assert.throws(() => store.forget(created.entry.id, { mode: 'purge', confirm: created.entry.id }), /hard delete is disabled/);
 });
 
 test('reindex repairs an interrupted write', (t) => {
   const { store, scopes } = openTestStore(t);
-  store.write({ ...base(scopes), kind: 'semantic', trustSource: 'user', title: '索引', body: '这条用来检查 FTS 覆盖。' });
+  store.write({ ...base(scopes), class: 'episode', trustSource: 'user', title: '索引', body: '这条用来检查 FTS 覆盖。' });
   store.db.exec('DELETE FROM memory_fts');
   assert.equal(store.indexCoverage().missing, 1);
   store.reindex();
@@ -336,7 +336,7 @@ test('audit records writes and injections without content', (t) => {
   const { store, scopes } = openTestStore(t);
   const created = store.write({
     ...base(scopes),
-    kind: 'semantic',
+    class: 'episode',
     trustSource: 'user',
     title: '审计',
     body: '这条不应出现在 audit 里。',
@@ -356,7 +356,7 @@ test('global scope is never implied by a workspace write', (t) => {
     scope: 'global',
     scopeKey: scopes.global,
     scopeLabel: 'global',
-    kind: 'semantic',
+    class: 'episode',
     trustSource: 'user',
     title: '用户偏好中文',
     body: '所有项目都用中文回答。',

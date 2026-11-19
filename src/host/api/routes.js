@@ -307,7 +307,6 @@ export function registerApiRoutes(ctx, deps) {
     const scopeKind = ['session', 'workspace', 'project', 'global'].includes(body.scope) ? body.scope : 'workspace';
     const selected = { scope: scopeKind, key: scopes[scopeKind], label: scopes.labels[scopeKind] };
     const common = {
-      kind: body.kind ?? 'semantic',
       scope: selected.scope,
       scopeKey: selected.key,
       scopeLabel: selected.label,

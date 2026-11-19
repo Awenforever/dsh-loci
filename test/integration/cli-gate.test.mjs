@@ -31,7 +31,7 @@ function seed(home) {
     scope: 'workspace',
     scopeKey: scopes.workspace,
     scopeLabel: scopes.labels.workspace,
-    kind: 'rule',
+    class: 'boundary',
     trustSource: 'user',
     title: '一条不该被意外硬删除的事实',
     body: '硬删除需要显式开启。',

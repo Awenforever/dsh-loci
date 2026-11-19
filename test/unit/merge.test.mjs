@@ -6,7 +6,7 @@ import { openTestStore, workspaceFields } from '../helpers.mjs';
 function twoDuplicates(store, scopes) {
   const first = store.write({
     ...workspaceFields(scopes),
-    kind: 'semantic',
+    class: 'episode',
     trustSource: 'user',
     title: '回滚窗口 30 分钟',
     body: '超过 30 分钟必须人工决策。',
@@ -15,7 +15,7 @@ function twoDuplicates(store, scopes) {
   });
   const second = store.write({
     ...workspaceFields(scopes),
-    kind: 'semantic',
+    class: 'episode',
     trustSource: 'user',
     title: '回滚时间三十分钟',
     body: '回滚超过 30 分钟要走人工评审。',

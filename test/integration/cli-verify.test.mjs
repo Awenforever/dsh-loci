@@ -28,7 +28,7 @@ function seed(home) {
     scope: 'workspace',
     scopeKey: scopes.workspace,
     scopeLabel: scopes.labels.workspace,
-    kind: 'rule',
+    class: 'boundary',
     trustSource: 'tool',
     title: '一条等待人批准的事实',
     body: '它必须是候选，直到有人点头。',

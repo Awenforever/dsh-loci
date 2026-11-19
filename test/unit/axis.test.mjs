@@ -81,14 +81,14 @@ test('a missing anchor reports no position rather than position zero', () => {
 
 test('criterion 1 through the store: an entry drifts left as the clock advances, without being touched', (t) => {
   const { store, scopes } = openTestStore(t);
-  const written = write(store, scopes, { kind: 'semantic', title: '一条新记忆', body: '正文。' });
+  const written = write(store, scopes, { class: 'episode', title: '一条新记忆', body: '正文。' });
   const before = positionOfId(store, scopes, written.entry.id);
   assert.equal(before, R, 'it starts at the entrance');
 
   // Advance the clock with real activity. An injection that lists nothing advances nothing —
   // `muDelta(0,0)` is `log(1) = 0` — which is the design working rather than a gap: no activity, no time.
   // So a second entry has to carry the activity for the first one to age.
-  const noise = write(store, scopes, { kind: 'semantic', title: '噪音条目', body: '用来推进时钟。' });
+  const noise = write(store, scopes, { class: 'episode', title: '噪音条目', body: '用来推进时钟。' });
   for (let i = 0; i < 10; i += 1) store.recordInjection({ bytes: 1, listed: 1, hidden: 0, ids: [noise.entry.id] });
 
   const after = positionOfId(store, scopes, written.entry.id);
@@ -100,7 +100,7 @@ test('criterion 3 through the store: injecting an entry pulls it right once it h
   // push it back toward the entrance, so the store applies none — see `recallDisplacement`. This test places an
   // entry left of zero the way ageing does, then checks that being injected brings it back.
   const { store, scopes } = openTestStore(t);
-  const written = write(store, scopes, { kind: 'semantic', title: '会被注入的记忆', body: '正文。' });
+  const written = write(store, scopes, { class: 'episode', title: '会被注入的记忆', body: '正文。' });
   const now = store.muNow();
   store.db
     .prepare('UPDATE memory_usage SET p_base = ?, mu_base = ? WHERE id = ?')
@@ -115,7 +115,7 @@ test('criterion 3 through the store: injecting an entry pulls it right once it h
 
 test('reading also pulls right, by the same rule as injection', (t) => {
   const { store, scopes } = openTestStore(t);
-  const written = write(store, scopes, { kind: 'semantic', title: '会被读取的记忆', body: '正文。' });
+  const written = write(store, scopes, { class: 'episode', title: '会被读取的记忆', body: '正文。' });
   const now = store.muNow();
   store.db
     .prepare('UPDATE memory_usage SET p_base = ?, mu_base = ? WHERE id = ?')
@@ -130,7 +130,7 @@ test('an entry at the habitat is not pushed back toward the entrance by use', (t
   // in the entrance region — and the entrance means "just arrived, not yet digested", which is the opposite
   // of what hundreds of injections mean.
   const { store, scopes } = openTestStore(t);
-  const written = write(store, scopes, { kind: 'semantic', title: '一直被用', body: '正文。' });
+  const written = write(store, scopes, { class: 'episode', title: '一直被用', body: '正文。' });
   const now = store.muNow();
   store.db.prepare('UPDATE memory_usage SET p_base = 0, mu_base = ? WHERE id = ?').run(now, written.entry.id);
 
@@ -146,8 +146,8 @@ test('criterion 5: writing and using are different places, not the same one', (t
   // This is the defect the whole rewrite exists to fix. Under the old model both events set the distance to
   // zero, so an entry nobody had used looked exactly like one that had just been needed.
   const { store, scopes } = openTestStore(t);
-  const justWritten = write(store, scopes, { kind: 'semantic', title: '刚写入', body: '正文。' });
-  const willBeUsed = write(store, scopes, { kind: 'semantic', title: '稍后使用', body: '正文。' });
+  const justWritten = write(store, scopes, { class: 'episode', title: '刚写入', body: '正文。' });
+  const willBeUsed = write(store, scopes, { class: 'episode', title: '稍后使用', body: '正文。' });
 
   // Both sit at the entrance now; drift both, then use only one.
   for (let i = 0; i < 500; i += 1) store.recordInjection({ bytes: 1, listed: 0, hidden: 0, ids: [] });
@@ -163,7 +163,7 @@ test('termination: no amount of recall pins an entry in place forever', (t) => {
   // Time's leftward drift is unconditional, so an entry that is recalled constantly still ages — it just
   // ages more slowly. Without this property nothing would ever be forgotten.
   const { store, scopes } = openTestStore(t);
-  const written = write(store, scopes, { kind: 'semantic', title: '一直用', body: '正文。' });
+  const written = write(store, scopes, { class: 'episode', title: '一直用', body: '正文。' });
   for (let i = 0; i < 200; i += 1) {
     store.recordInjection({ bytes: 1, listed: 1, hidden: 0, ids: [written.entry.id] });
   }

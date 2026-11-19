@@ -20,8 +20,8 @@ const DAY = 86_400_000;
 async function seed(t) {
   const { store, scopes } = openTestStore(t);
   const fields = workspaceFields(scopes);
-  store.write({ ...fields, kind: 'semantic', trustSource: 'user', title: '回滚窗口是三十分钟', body: '出问题后三十分钟内决定。' });
-  store.write({ ...fields, kind: 'semantic', trustSource: 'user', title: '回滚演练每半年一次', body: '演练安排在淡季。' });
+  store.write({ ...fields, class: 'episode', trustSource: 'user', title: '回滚窗口是三十分钟', body: '出问题后三十分钟内决定。' });
+  store.write({ ...fields, class: 'episode', trustSource: 'user', title: '回滚演练每半年一次', body: '演练安排在淡季。' });
   return { store, scopes };
 }
 

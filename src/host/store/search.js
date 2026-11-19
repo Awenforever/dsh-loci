@@ -195,7 +195,7 @@ function filterSql(base, alias = 'm') {
 
 /** One row hydrated for scoring. */
 const ROW_COLUMNS =
-  'm.ord, m.id, m.revision, m.kind, m.scope, m.scope_key, m.scope_label, m.title, m.body, m.tags, m.aliases, m.path, m.status, m.valid_from, m.valid_to, m.recorded_at, m.updated_at, m.pinned';
+  'm.ord, m.id, m.revision, m.scope, m.scope_key, m.scope_label, m.title, m.body, m.tags, m.aliases, m.path, m.status, m.valid_from, m.valid_to, m.recorded_at, m.updated_at, m.pinned';
 
 /**
  * Full-text candidates, in index order, bounded.
@@ -534,7 +534,7 @@ export async function search(store, request) {
     // Hydrate what recall found, since nothing else contributed those rows.
     const found = store.db
       .prepare(
-        `SELECT m.id, m.kind, m.title, m.body, m.updated_at FROM memory m
+        `SELECT m.id, m.title, m.body, m.updated_at FROM memory m
           WHERE m.id IN (${[...vector.scores.keys()].map(() => '?').join(', ')})`,
       )
       .all(...vector.scores.keys());

@@ -21,7 +21,7 @@ function sectionFor(t, config) {
   for (let i = 0; i < 3; i += 1) {
     store.write({
       ...workspaceFields(opened.scopes),
-      kind: 'semantic',
+      class: 'episode',
       trustSource: 'user',
       title: `事实 ${i}`,
       body: `这是第 ${i} 条。`,

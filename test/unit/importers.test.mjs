@@ -76,7 +76,7 @@ test('auto-memory folders map to scopes, and disabled entries are skipped', (t) 
   assert.equal(entries.length, 2, 'the disabled entry is not imported');
   const user = entries.find((entry) => entry.title === '回滚窗口 30 分钟');
   assert.equal(user.scope, 'global', 'the _user folder becomes a global-scope entry');
-  assert.equal(user.kind, 'procedural', 'feedback maps to procedural');
+  assert.equal(user.class, 'procedure', 'feedback maps to a procedure');
   assert.match(user.sourceRef, /^auto-memory:_user\//);
   const project = entries.find((entry) => entry.title === '发布顺序');
   assert.equal(project.scope, 'workspace');

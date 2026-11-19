@@ -149,7 +149,7 @@ function writeProvenance(context, sessionTitle, deps) {
 
 /** Compact one entry for a tool result. */
 function renderEntryLine(hit) {
-  return `${hit.id} · ${hit.kind} · ${formatDate(hit.validFrom)} · ${renderSafe(indexTitle(hit.title, 100))}`;
+  return `${hit.id} · ${formatDate(hit.validFrom)} · ${renderSafe(indexTitle(hit.title, 100))}`;
 }
 
 /**
@@ -561,7 +561,6 @@ export function createTools(deps) {
       }
 
       const result = store.write({
-        kind: cls === 'boundary' ? 'rule' : cls === 'procedure' ? 'procedural' : 'episodic',
         class: cls,
         scope: scopeKind,
         scopeKey: scopeKeys[0] ?? context.scopes.workspace,
@@ -937,7 +936,7 @@ function renderWrite(value) {
   }
   const entry = value.entry;
   const lines = [
-    `saved ${entry.id}@${entry.revision} · ${entry.status} · ${entry.kind} · ${entry.scope}:${entry.scopeLabel}`,
+    `saved ${entry.id}@${entry.revision} · ${entry.status} · ${entry.class} · ${entry.scope}:${entry.scopeLabel}`,
   ];
   if (Array.isArray(value.merged) && value.merged.length > 0) {
     lines.push(
@@ -1008,7 +1007,7 @@ function renderGet(value) {
     return 'No memory with that id. It may have been purged, or the id was mistyped — use loci_search to find it.';
   }
   const lines = [
-    `${entry.id}@${entry.revision} · ${entry.kind} · ${entry.status} · ${entry.scope}:${entry.scopeLabel}`,
+    `${entry.id}@${entry.revision} · ${entry.class} · ${entry.status} · ${entry.scope}:${entry.scopeLabel}`,
     `title: ${renderSafe(entry.title)}`,
     // The external frame, offered as context. A person's "yesterday" and a model's μ distance are different units, and
     // this line is the only bridge between them. It is an observation: no decision in the store reads it.
@@ -1114,7 +1113,7 @@ function renderStats(value) {
     `store: ${value.memoryRoot}`,
     `schema v${value.schemaVersion} · index rev ${value.indexRev} · ${value.revisions} revisions · ${value.dbBytes} bytes`,
     `status: ${statuses}`,
-    `kind: ${kinds}`,
+    `class: ${kinds}`,
     `scope: ${scopes}`,
     `pending candidates: ${value.pendingCandidates} · disputed: ${value.disputed}`,
     `last injection: ${value.lastInjection === null ? 'none yet' : `${value.lastInjection.bytes} bytes, ${value.lastInjection.listed} listed, ${value.lastInjection.hidden} hidden`}`,

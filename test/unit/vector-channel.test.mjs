@@ -61,7 +61,7 @@ test('a stub endpoint fills the embedding table and a wordless question finds th
     ...workspaceFields(scopes),
     status: 'active',
     trustSource: 'user',
-    kind: 'semantic',
+    class: 'episode',
     title: '发布必须先灰度',
     body: '发布流程先灰度再全量。',
   });
@@ -94,7 +94,7 @@ test('with the channel off, nothing embeds and search still works', async (t) =>
     ...workspaceFields(scopes),
     status: 'active',
     trustSource: 'user',
-    kind: 'semantic',
+    class: 'episode',
     title: '发布必须先灰度',
     body: '发布流程先灰度再全量。',
   });
@@ -123,7 +123,7 @@ test('an unreachable endpoint parks the channel instead of failing every call', 
     ...workspaceFields(scopes),
     status: 'active',
     trustSource: 'user',
-    kind: 'semantic',
+    class: 'episode',
     title: '发布必须先灰度',
     body: '发布流程先灰度再全量。',
   });

@@ -14,7 +14,7 @@ import { search } from '../../src/host/store/search.js';
 const write = (store, scopes, overrides) =>
   store.write({
     ...workspaceFields(scopes),
-    kind: 'semantic',
+    class: 'episode',
     trustSource: 'user',
     ...overrides,
   }).entry;

@@ -20,9 +20,9 @@ import { search } from '../../src/host/store/search.js';
 async function seed(t) {
   const { store, scopes } = openTestStore(t);
   const fields = workspaceFields(scopes);
-  store.write({ ...fields, kind: 'semantic', trustSource: 'user', title: '回滚窗口是三十分钟', body: '出问题后三十分钟内决定。' });
-  store.write({ ...fields, kind: 'semantic', trustSource: 'user', title: '发布顺序是 staging 到 canary 到全量', body: '任何一步失败立刻停。' });
-  store.write({ ...fields, kind: 'semantic', trustSource: 'user', title: '路径断言要先校验绝对路径', body: '断言之后才允许删除。' });
+  store.write({ ...fields, class: 'episode', trustSource: 'user', title: '回滚窗口是三十分钟', body: '出问题后三十分钟内决定。' });
+  store.write({ ...fields, class: 'episode', trustSource: 'user', title: '发布顺序是 staging 到 canary 到全量', body: '任何一步失败立刻停。' });
+  store.write({ ...fields, class: 'episode', trustSource: 'user', title: '路径断言要先校验绝对路径', body: '断言之后才允许删除。' });
   return { store, scopes };
 }
 
@@ -60,7 +60,7 @@ test('scattered words do not form an admission', async (t) => {
   // The case the original rule was written for: both words present, in unrelated clauses.
   store.write({
     ...fields,
-    kind: 'semantic',
+    class: 'episode',
     trustSource: 'user',
     title: '杂项笔记',
     body: '先确认目录路径。另外断言库的版本要固定。',

@@ -191,7 +191,7 @@ switch (command) {
       const { scopeKeys } = diagnosticScope();
       const rows = store.db
         .prepare(
-          `SELECT m.id, m.kind, m.title, m.applies, m.created_at,
+          `SELECT m.id, m.title, m.created_at,
                   COALESCE(u.inject_count, 0) AS injections,
                   u.p_base, u.mu_base,
                   h.status
@@ -311,7 +311,7 @@ switch (command) {
     else {
       console.log(`total=${result.total} matched=${result.matchedTotal} partial=${result.partial} took=${result.tookMs}ms`);
       for (const hit of result.hits) {
-        console.log(`${hit.id} · ${hit.kind} · ${formatDate(hit.validFrom)} · ${hit.title}`);
+        console.log(`${hit.id} · ${formatDate(hit.validFrom)} · ${hit.title}`);
         if (hit.snippet) console.log(`   ${hit.snippet.replace(/\s+/g, ' ').slice(0, 200)}`);
       }
     }

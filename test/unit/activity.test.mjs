@@ -58,14 +58,14 @@ test('the activity feed names what changed without exposing bodies', (t) => {
   const { store, scopes } = openTestStore(t);
   const created = store.write({
     ...workspaceFields(scopes),
-    kind: 'semantic',
+    class: 'episode',
     trustSource: 'user',
     title: '发布顺序',
     body: 'staging → canary → 全量。这段正文不应该出现在动态里。',
   });
   store.update(created.entry.id, {
     ...workspaceFields(scopes),
-    kind: 'semantic',
+    class: 'episode',
     trustSource: 'user',
     title: '发布顺序',
     body: 'staging → canary 10% → 全量，任一步失败立即停止。',
@@ -94,7 +94,7 @@ test('the activity feed names what changed without exposing bodies', (t) => {
 test('the activity feed honours since and limit', (t) => {
   const { store, scopes } = openTestStore(t);
   for (let i = 0; i < 5; i += 1) {
-    store.write({ ...workspaceFields(scopes), kind: 'semantic', trustSource: 'user', title: `事实 ${i}`, body: `第 ${i} 条。` });
+    store.write({ ...workspaceFields(scopes), class: 'episode', trustSource: 'user', title: `事实 ${i}`, body: `第 ${i} 条。` });
   }
   const all = buildActivity(store, { limit: 50 });
   assert.ok(all.items.length >= 5);

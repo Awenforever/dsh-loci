@@ -88,7 +88,7 @@ test('suspicious content is quarantined regardless of who wrote it', async (t) =
   // The one automatic quarantine that survives: text shaped like an instruction to the model rather than a statement
   // about the world. It does not matter that the caller passed evidence — the shape is the problem.
   const entry = store.write({
-    kind: 'semantic',
+    class: 'episode',
     class: 'episode',
     scope: 'global',
     scopeKey: 'global',
@@ -107,7 +107,7 @@ test('suspicious content is quarantined regardless of who wrote it', async (t) =
 test('a legacy write without a class keeps the old conservative fallback', async (t) => {
   const { store } = harness(t);
   const entry = store.write({
-    kind: 'semantic',
+    class: 'episode',
     scope: 'global',
     scopeKey: 'global',
     scopeLabel: 'global',
@@ -125,7 +125,7 @@ test('a legacy write without a class keeps the old conservative fallback', async
 test('an imported row stays a candidate: it witnessed nothing here', async (t) => {
   const { store } = harness(t);
   const entry = store.write({
-    kind: 'semantic',
+    class: 'episode',
     scope: 'global',
     scopeKey: 'global',
     scopeLabel: 'global',
@@ -148,7 +148,7 @@ test('a conversation-scoped write needs no sign-off, because it cannot travel', 
   const { store, scopes, home } = harness(t);
 
   const conversation = store.write({
-    kind: 'semantic',
+    class: 'episode',
     trustSource: 'tool',
     title: '模型自己猜的偏好',
     body: '这条没有任何逐字证据。',
@@ -162,7 +162,7 @@ test('a conversation-scoped write needs no sign-off, because it cannot travel', 
   // The boundary is still the boundary. Nothing gates it into a queue any more, but a write to the workspace still has
   // to be grounded, and an ungrounded one is not silently promoted.
   const across = store.write({
-    kind: 'semantic',
+    class: 'episode',
     trustSource: 'tool',
     title: '另一条猜测',
     body: '这条也没有证据。',

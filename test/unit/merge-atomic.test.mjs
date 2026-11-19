@@ -17,7 +17,7 @@ import { openTestStore, workspaceFields } from '../helpers.mjs';
 const seed = (store, scopes, title) =>
   store.write({
     ...workspaceFields(scopes),
-    kind: 'semantic',
+    class: 'episode',
     trustSource: 'user',
     title,
     body: `${title} 的正文。`,

@@ -64,7 +64,7 @@ test('the knowledge route answers when a caller supplies a cwd', async (t) => {
 
 test('an explicit empty scope set answers nothing, not everything', (t) => {
   const { store, scopes } = openTestStore(t);
-  store.write({ ...workspaceFields(scopes), kind: 'semantic', trustSource: 'user', title: '一条事实', body: '正文。' });
+  store.write({ ...workspaceFields(scopes), class: 'episode', trustSource: 'user', title: '一条事实', body: '正文。' });
 
   // Omitted = an admin question about the whole database.
   assert.equal(store.stats().heads, 1);
@@ -87,7 +87,7 @@ test('a foreign id cannot be revised, merged or contested through the tools', as
   const { store, scopes, home } = openTestStore(t);
   const foreign = store.write({
     ...workspaceFields(scopes),
-    kind: 'semantic',
+    class: 'episode',
     trustSource: 'user',
     title: '另一个项目的约定',
     body: '不该被本会话改动。',

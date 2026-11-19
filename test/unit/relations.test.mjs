@@ -14,7 +14,7 @@ test('a revision records what it replaced, in the column readers use', (t) => {
   const { store, scopes } = openTestStore(t);
   const first = store.write({
     ...workspaceFields(scopes),
-    kind: 'semantic',
+    class: 'episode',
     trustSource: 'user',
     title: '回滚窗口 45 分钟',
     body: '数据库例外 30 分钟。',
@@ -35,7 +35,7 @@ test('the old revision is kept and marked superseded, not deleted', (t) => {
   const { store, scopes } = openTestStore(t);
   const first = store.write({
     ...workspaceFields(scopes),
-    kind: 'semantic',
+    class: 'episode',
     trustSource: 'user',
     title: '一条会被替代的记忆',
     body: '旧内容。',

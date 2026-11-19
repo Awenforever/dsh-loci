@@ -15,7 +15,7 @@ import { search } from '../../src/host/store/search.js';
 function writeOnce(store, scopes, overrides = {}) {
   return store.write({
     ...workspaceFields(scopes),
-    kind: 'semantic',
+    class: 'episode',
     trustSource: 'user',
     title: '回滚窗口 30 分钟',
     body: '超过 30 分钟必须人工决策。',
@@ -115,7 +115,7 @@ test('class-specific fields survive a revision that does not restate them', (t) 
   const { store, scopes } = openTestStore(t);
   const procedure = store.write({
     ...workspaceFields(scopes),
-    kind: 'procedural',
+    class: 'procedure',
     class: 'procedure',
     trustSource: 'user',
     title: 'take a real screenshot',
@@ -141,7 +141,7 @@ test('a boundary keeps its strength and exceptions across a revision', (t) => {
   const { store, scopes } = openTestStore(t);
   const boundary = store.write({
     ...workspaceFields(scopes),
-    kind: 'rule',
+    class: 'boundary',
     class: 'boundary',
     trustSource: 'user',
     title: 'never overwrite node_modules',

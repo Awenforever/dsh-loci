@@ -39,8 +39,7 @@ export function toMarkdown(entry) {
     `format: ${EXPORT_FORMAT}`,
     `id: ${scalar(entry.id)}`,
     `revision: ${entry.revision}`,
-    `kind: ${scalar(entry.kind)}`,
-    `scope: ${scalar(entry.scope)}`,
+      `scope: ${scalar(entry.scope)}`,
     `scope_key: ${scalar(entry.scopeKey)}`,
     `title: ${scalar(entry.title)}`,
     `status: ${scalar(entry.status)}`,
@@ -181,8 +180,7 @@ export function importMarkdown(store, paths, options = {}) {
           ? parsed.front.scope_key
           : fallbackScopeKey;
       batch.push({
-        kind: parsed.front.kind ?? 'semantic',
-        scope,
+          scope,
         scopeKey,
         scopeLabel: scopeKey === fallbackScopeKey ? fallbackScopeLabel : scopeKey,
         title: parsed.front.title,

@@ -16,7 +16,7 @@ import { openTestStore, workspaceFields } from '../helpers.mjs';
 const write = (store, scopes, overrides) =>
   store.write({
     ...workspaceFields(scopes),
-    kind: 'semantic',
+    class: 'episode',
     trustSource: 'user',
     ...overrides,
   }).entry;
@@ -195,7 +195,7 @@ test('a merge takes the weakest trust it carries', (t) => {
   const verified = write(store, scopes, { title: '甲事实', body: '甲的内容。' });
   const candidate = store.write({
     ...workspaceFields(scopes),
-    kind: 'semantic',
+    class: 'episode',
     trustSource: 'extracted',
     title: '乙事实',
     body: '乙的内容。',
@@ -232,7 +232,7 @@ test('a merge refuses to destroy an alternative', (t) => {
   const { store, scopes } = openTestStore(t);
   const base = {
     ...workspaceFields(scopes),
-    kind: 'procedural',
+    class: 'procedure',
     class: 'procedure',
     trustSource: 'user',
     goal: 'capture the running UI',
@@ -262,7 +262,7 @@ test('a merge refuses to span scopes without an explicit target', (t) => {
   const { store, scopes } = openTestStore(t);
   const here = write(store, scopes, { title: '甲事实', body: '甲的内容。' });
   const elsewhere = store.write({
-    kind: 'semantic',
+    class: 'episode',
     scope: 'global',
     scopeKey: 'global',
     scopeLabel: 'global',

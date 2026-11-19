@@ -13,8 +13,8 @@ test('similarity catches a restated sentence and rejects an unrelated one', () =
 
 test('findDuplicateGroups stays quiet on a clean store', (t) => {
   const { store, scopes } = openTestStore(t);
-  store.write({ ...workspaceFields(scopes), kind: 'semantic', trustSource: 'user', title: '回滚窗口 30 分钟', body: '超过必须人工决策。' });
-  store.write({ ...workspaceFields(scopes), kind: 'semantic', trustSource: 'user', title: '发布顺序', body: 'staging → canary → 全量。' });
+  store.write({ ...workspaceFields(scopes), class: 'episode', trustSource: 'user', title: '回滚窗口 30 分钟', body: '超过必须人工决策。' });
+  store.write({ ...workspaceFields(scopes), class: 'episode', trustSource: 'user', title: '发布顺序', body: 'staging → canary → 全量。' });
   const result = findDuplicateGroups(store);
   assert.deepEqual(result.groups, []);
   assert.equal(result.scanned, 2);
@@ -26,7 +26,7 @@ test('the scan is bounded and the report is capped', (t) => {
     // Twelve entries that are all near-copies of one another: 66 possible pairs.
     store.write({
       ...workspaceFields(scopes),
-      kind: 'rule',
+      class: 'boundary',
       trustSource: 'user',
       title: `删除前必须做路径断言 ${i}`,
       body: '任何删除动作之前先校验绝对路径。',
@@ -44,14 +44,14 @@ test('the doctor surfaces duplicates as a warning, not a failure', async (t) => 
 
   store.write({
     ...workspaceFields(scopes),
-    kind: 'rule',
+    class: 'boundary',
     trustSource: 'user',
     title: '删除前必须做路径断言',
     body: '任何删除动作之前先校验绝对路径。',
   });
   store.write({
     ...workspaceFields(scopes),
-    kind: 'rule',
+    class: 'boundary',
     trustSource: 'user',
     title: '删除前先做路径断言',
     body: '删除动作之前先校验绝对路径与白名单。',

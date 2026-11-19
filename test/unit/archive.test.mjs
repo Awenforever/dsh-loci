@@ -35,7 +35,7 @@ const harness = (t) => {
 const seed = (store, scopes, title) =>
   store.write({
     ...workspaceFields(scopes),
-    kind: 'semantic',
+    class: 'episode',
     trustSource: 'user',
     title,
     body: '正文。',

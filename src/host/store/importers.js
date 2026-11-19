@@ -113,19 +113,11 @@ function walkMarkdown(dir, out = []) {
 /**
  * Map an auto-memory `type` onto a Loci kind.
  * @param type - the foreign type.
- * @returns one of the Loci kinds.
+ * @returns the class the entry belongs to.
  */
-function kindFromAutoMemory(type) {
-  switch (type) {
-    case 'user':
-      return 'semantic';
-    case 'feedback':
-      return 'procedural';
-    case 'reference':
-      return 'semantic';
-    default:
-      return 'semantic';
-  }
+function classFromAutoMemory(type) {
+  // A feedback note is a lesson about how to work; everything else is a statement about the world.
+  return type === 'feedback' ? 'procedure' : 'episode';
 }
 
 /**
@@ -154,7 +146,6 @@ export function readAutoMemory(dir, options = {}) {
       const title = String(front.title ?? front.name ?? basename(file, '.md')).trim();
       if (title.length === 0 || body.length === 0) continue;
       entries.push({
-        kind: kindFromAutoMemory(front.type),
         scope: isUser ? 'global' : 'workspace',
         scopeKey,
         scopeLabel,
@@ -170,6 +161,7 @@ export function readAutoMemory(dir, options = {}) {
         // The origin travels with the entry — `flags: ['imported']` for a cheap filter, `lineage.derivesFrom` for the
         // full chain — so a reader can see it came from elsewhere without having to trust a status flag about it.
         status: 'active',
+        class: classFromAutoMemory(front.type),
         trustSource: 'import',
         flags: ['imported'],
         lineage: {
@@ -222,7 +214,6 @@ export function readClaudeMemory(dir, options = {}) {
     const text = body.replace(/^#\s+.+$/m, '').trim();
     if (title.length === 0 || text.length === 0) return;
     entries.push({
-      kind: front.type === 'feedback' ? 'procedural' : 'semantic',
       scope: 'workspace',
       scopeKey,
       scopeLabel,
@@ -232,6 +223,7 @@ export function readClaudeMemory(dir, options = {}) {
       entities: [],
       // Same reasoning as the auto-memory bridge: the ancestor is recorded, not hidden behind a status flag.
       status: 'active',
+      class: classFromAutoMemory(front.type),
       trustSource: 'import',
       flags: ['imported'],
       lineage: {

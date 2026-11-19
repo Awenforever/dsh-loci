@@ -30,7 +30,7 @@ function harness(t) {
 const write = (store, scopes, overrides = {}) =>
   store.write({
     ...workspaceFields(scopes),
-    kind: 'semantic',
+    class: 'episode',
     trustSource: 'user',
     title: 'proxy 端口是 3799',
     body: 'git 代理走 3799。',
@@ -102,7 +102,7 @@ test('hit_workspaces counts projects, not sessions', (t) => {
 test('a memory that is already global is not told to become global', (t) => {
   const { store } = harness(t);
   const entry = store.write({
-    kind: 'semantic',
+    class: 'episode',
     scope: 'global',
     scopeKey: 'global',
     scopeLabel: 'global',

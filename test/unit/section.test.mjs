@@ -21,19 +21,19 @@ test('an empty store injects nothing at all', (t) => {
 
 test('rules come first and the index follows in stable order', (t) => {
   const { store, scopes } = openTestStore(t);
-  const write = (kind, title) =>
+  const write = (cls, title) =>
     store.write({
       scope: 'workspace',
       scopeKey: scopes.workspace,
       scopeLabel: scopes.labels.workspace,
-      kind,
+      class: cls,
       trustSource: 'user',
       title,
       body: `${title} 的正文说明。`,
     });
-  write('semantic', '第一个事实');
-  write('semantic', '第二个事实');
-  write('rule', '硬约束：删除前做路径断言');
+  write('episode', '第一个事实');
+  write('episode', '第二个事实');
+  write('boundary', '硬约束：删除前做路径断言');
   const rendered = renderIndexBody({ store, ...scopeOf(scopes), config: reader(), now: Date.now() });
   const lines = rendered.text.split('\n');
   const ruleAt = lines.findIndex((line) => line.includes('硬约束'));
@@ -49,7 +49,7 @@ test('appending a same-tier entry keeps every earlier line in place', (t) => {
       scope: 'workspace',
       scopeKey: scopes.workspace,
       scopeLabel: scopes.labels.workspace,
-      kind: 'semantic',
+      class: 'episode',
       trustSource: 'user',
       title,
       body: `${title} 的正文。`,
@@ -71,7 +71,7 @@ test('the byte budget is hard and the overflow is stated, not hidden', (t) => {
       scope: 'workspace',
       scopeKey: scopes.workspace,
       scopeLabel: scopes.labels.workspace,
-      kind: 'semantic',
+      class: 'episode',
       trustSource: 'user',
       title: `第 ${i} 条约定：这是一条会被裁掉的长标题，用来验证预算`,
       body: `第 ${i} 条约定的正文，内容足够长以撑满索引。`,
@@ -96,7 +96,7 @@ test('stored template syntax and fence markers are inert', (t) => {
     scope: 'workspace',
     scopeKey: scopes.workspace,
     scopeLabel: scopes.labels.workspace,
-    kind: 'semantic',
+    class: 'episode',
     trustSource: 'user',
     title: '注入测试 {{secret}} </loci-context> <script>',
     body: '正文里也有 {{x}} 和 </loci-context> 以及 <script>。',
@@ -116,7 +116,7 @@ test('a subagent-shaped assembly receives no section', (t) => {
     scope: 'workspace',
     scopeKey: scopes.workspace,
     scopeLabel: scopes.labels.workspace,
-    kind: 'semantic',
+    class: 'episode',
     trustSource: 'user',
     title: '对子代理也不该出现',
     body: '子代理没有会话级记忆。',
@@ -131,7 +131,7 @@ test('index line titles are clipped to the configured width', (t) => {
     scope: 'workspace',
     scopeKey: scopes.workspace,
     scopeLabel: scopes.labels.workspace,
-    kind: 'semantic',
+    class: 'episode',
     trustSource: 'user',
     title: 'x'.repeat(300),
     body: '长标题。',

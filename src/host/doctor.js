@@ -313,7 +313,7 @@ export function runDoctor(options) {
       .prepare(
         `SELECT COUNT(*) AS n FROM memory m JOIN memory_head h ON h.ord = m.ord
           WHERE h.status = 'active' AND m.valid_to IS NULL
-            AND m.kind NOT IN (${REVIEWABLE_KINDS.map(() => '?').join(',')})`,
+            AND m.class NOT IN (${REVIEWABLE_KINDS.map(() => '?').join(',')})`,
       )
       .get(...REVIEWABLE_KINDS).n;
     if (stuck > 0) {

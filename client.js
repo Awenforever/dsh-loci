@@ -641,8 +641,8 @@ window.__ModuleLoader__.load({
         if (title.length === 0) continue;
         const gist = typeof note.gist === 'string' && note.gist !== title ? note.gist : null;
         const body = gist === null ? title : `${title}，${gist}`;
-        if (note.kind === 'rule') clauses.push(`${t('prose.agreed')}${body}`);
-        else if (note.kind === 'procedural') clauses.push(`${t('prose.lesson')}${body}`);
+        if (note.class === 'boundary') clauses.push(`${t('prose.agreed')}${body}`);
+        else if (note.class === 'procedure') clauses.push(`${t('prose.lesson')}${body}`);
         else clauses.push(body);
         // The card is narrow; three clauses already fill it. A fourth only shows
         // up when the first ones are unusually short.
@@ -894,7 +894,7 @@ window.__ModuleLoader__.load({
               top?.pinned === true
                 ? h('span', { className: 'loci-card-chip is-standing' }, t('card.pinned'))
                 : null,
-              top?.kind ? h('span', { className: 'loci-card-chip is-quiet' }, top.kind) : null,
+              top?.class ? h('span', { className: 'loci-card-chip is-quiet' }, top.class) : null,
               // The gauge takes whatever room is left and sits hard right.
               budgetBar({ injection, budget, indexBytes, t }),
               h('span', { className: 'loci-card-known-text' }, latest),
@@ -1170,7 +1170,7 @@ window.__ModuleLoader__.load({
                 { className: 'loci-meta' },
                 h('span', { className: 'loci-id' }, `${entry.id}@${entry.revision}`),
                 h(StatusPill, { status: entry.status, t }),
-                h('span', null, entry.kind),
+                h('span', null, entry.class),
                 h('span', null, `${entry.scope}:${entry.scopeLabel}`),
                 h('span', null, `${fmtDate(entry.validFrom)} → ${entry.validTo === null ? 'now' : fmtDate(entry.validTo)}`),
               ),

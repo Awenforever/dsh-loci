@@ -12,7 +12,7 @@ import { openTestStore, workspaceFields } from '../helpers.mjs';
  */
 test('renderIndexBody takes a config reader and renders a fenced section', (t) => {
   const { store, scopes } = openTestStore(t);
-  store.write({ ...workspaceFields(scopes), kind: 'rule', trustSource: 'user', title: '删除前做路径断言', body: '先校验绝对路径。' });
+  store.write({ ...workspaceFields(scopes), class: 'boundary', trustSource: 'user', title: '删除前做路径断言', body: '先校验绝对路径。' });
   const config = effectiveConfig({});
   const seen = [];
   const rendered = renderIndexBody({
@@ -39,7 +39,7 @@ test('renderIndexBody honours the byte budget and reports what it hid', (t) => {
   for (let i = 0; i < 40; i += 1) {
     store.write({
       ...workspaceFields(scopes),
-      kind: 'semantic',
+      class: 'episode',
       trustSource: 'user',
       title: `事实 ${i}：一条足够长的标题用来占满预算`,
       body: `正文 ${i}`,

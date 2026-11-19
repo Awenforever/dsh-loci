@@ -13,7 +13,7 @@ import { openTestStore, workspaceFields } from '../helpers.mjs';
 const pair = (store, scopes) => {
   const a = store.write({
     ...workspaceFields(scopes),
-    kind: 'semantic',
+    class: 'episode',
     trustSource: 'user',
     title: '甲条目',
     body: '甲的内容。',
@@ -21,7 +21,7 @@ const pair = (store, scopes) => {
   }).entry;
   const b = store.write({
     ...workspaceFields(scopes),
-    kind: 'semantic',
+    class: 'episode',
     trustSource: 'user',
     title: '乙条目',
     body: '乙的内容。',

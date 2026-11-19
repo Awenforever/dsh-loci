@@ -59,7 +59,7 @@ export function buildKnowledge(store, options = {}) {
   const marks = scopeKeys.map(() => '?').join(', ');
   const rows = store.db
     .prepare(
-      `SELECT id, kind, title, body, scope_label, status, pinned,
+      `SELECT id, class, title, body, scope_label, status, pinned,
               COALESCE(verified_at, updated_at) AS at
        FROM memory
        WHERE scope_key IN (${marks})
@@ -85,7 +85,7 @@ export function buildKnowledge(store, options = {}) {
   return {
     items: rows.map((row) => ({
       id: row.id,
-      kind: row.kind,
+      class: row.class,
       title: clip(row.title),
       // The first sentence of the body, so the card can write a summary that says
       // something rather than repeating the headline.
@@ -150,7 +150,7 @@ export function buildActivity(store, options = {}) {
     const unique = [...new Set(wanted)].slice(-200);
     const marks = unique.map(() => '?').join(', ');
     for (const row of store.db
-      .prepare(`SELECT id, title, kind, scope, scope_label, status FROM memory WHERE id IN (${marks})`)
+      .prepare(`SELECT id, class, title, scope, scope_label, status FROM memory WHERE id IN (${marks})`)
       .all(...unique)) {
       rows.set(row.id, row);
     }
@@ -192,7 +192,7 @@ function normalize(event, row, title) {
     ts: Number(event.ts) || 0,
     id: typeof event.id === 'string' ? event.id : null,
     title: clip(title),
-    kind: row?.kind ?? null,
+    class: row?.class ?? null,
     scope: row?.scope_label ?? row?.scope ?? null,
     status: row?.status ?? event.status ?? null,
     bytes: Number.isFinite(event.bytes) ? Number(event.bytes) : null,

@@ -28,9 +28,9 @@ test('migration seeds hit_sessions with objects, not bare strings', () => {
   const db = new DatabaseSync(':memory:');
   seedV12(db);
   db.prepare(
-    `INSERT INTO memory (id, revision, kind, scope, scope_key, title, title_norm, body, status, valid_from,
+    `INSERT INTO memory (id, revision, scope, scope_key, title, title_norm, body, status, valid_from,
                          recorded_at, content_hash, mu_born, source_session, created_at, updated_at)
-     VALUES ('m_old', 1, 'semantic', 'global', 'g', 't', 't', 'b', 'active', 1, 1, 'h', 1, 'session-v12', 1, 1)`,
+     VALUES ('m_old', 1, 'global', 'g', 't', 't', 'b', 'active', 1, 1, 'h', 1, 'session-v12', 1, 1)`,
   ).run();
 
   migrate(db, { quiet: true });
@@ -51,7 +51,7 @@ test('a store migrated by the buggy version still reads its seeds', async (t) =>
   const { store, scopes } = openTestStore(t);
   const entry = store.write({
     ...workspaceFields(scopes),
-    kind: 'semantic',
+    class: 'episode',
     trustSource: 'user',
     title: 't',
     body: 'b',

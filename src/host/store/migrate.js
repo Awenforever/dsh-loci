@@ -307,14 +307,16 @@ export const SHIPPED_MIGRATIONS = [
       //
       // `semantic` maps to `episode` rather than `boundary`: a semantic claim was an observation, and the
       // boundary class is for something that forbids or requires — a stronger claim than the old field made.
-      db.exec(`
-        UPDATE memory SET class = CASE kind
-          WHEN 'procedural' THEN 'procedure'
-          WHEN 'rule'       THEN 'boundary'
-          ELSE                   'episode'
-        END
-        WHERE class = 'episode'
-      `);
+      if (hasColumn(db, 'memory', 'kind')) {
+        db.exec(`
+          UPDATE memory SET class = CASE kind
+            WHEN 'procedural' THEN 'procedure'
+            WHEN 'rule'       THEN 'boundary'
+            ELSE                   'episode'
+          END
+          WHERE class = 'episode'
+        `);
+      }
 
       // An entry written before this version was never processed, so its birth reading is the honest start.
       db.exec('UPDATE memory SET mu_processed = mu_born WHERE mu_processed IS NULL');
@@ -559,6 +561,24 @@ export const SHIPPED_MIGRATIONS = [
             "CASE status WHEN 'candidate' THEN 'active' WHEN 'verified' THEN 'active' WHEN 'disputed' THEN 'active' ELSE status END",
         },
       );
+    },
+  },
+  {
+    from: 19,
+    to: 20,
+    /**
+     * Drop memory.kind.
+     *
+     * Five values described the shape of a memory. The v12 migration already recorded the measurement that killed it: the
+     * same rule was sometimes a UI requirement and sometimes a hard-won lesson, so the shape predicted nothing. class
+     * replaced it with the question that does predict something, and every row's class was derived from its kind at v12 —
+     * so this drops a duplicate rather than information.
+     */
+    up(db) {
+      // The index names the column, so it is dropped and recreated without it.
+      db.exec('DROP INDEX IF EXISTS ix_memory_scope');
+      dropColumnIfPresent(db, 'memory', 'kind');
+      db.exec('CREATE INDEX IF NOT EXISTS ix_memory_scope ON memory (scope_key, status, updated_at DESC)');
     },
   },
 ];
