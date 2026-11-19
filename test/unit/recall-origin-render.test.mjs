@@ -47,7 +47,7 @@ test('a recall result prints where the memory came from', async (t) => {
   assert.match(text, /from: /, 'the origin line must be rendered');
   // The session title is the single most useful part: it says what the memory was about without reading it.
   assert.match(text, /session「排查代理端口」/);
-  assert.match(text, /agent「ptc」/);
+  assert.match(text, /agent「DeepSeek Harness /);
   // Leaf first, so the most specific fact leads.
   assert.ok(text.indexOf('session「') < text.indexOf('agent「'), 'the most specific place comes first');
 });

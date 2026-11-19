@@ -23,7 +23,7 @@
 
 import { execFileSync } from 'node:child_process';
 import { existsSync, readFileSync } from 'node:fs';
-import { hostname } from 'node:os';
+import { hostname, release } from 'node:os';
 
 /** Node kinds, root first. The order is the shape of the tree, not a preference. */
 export const NODE_KINDS = Object.freeze(['user', 'device', 'agent', 'workspace', 'session']);
@@ -88,7 +88,10 @@ export function deviceIdentity(options = {}) {
   if (cachedDevice !== undefined && options.env === undefined) return cachedDevice;
 
   const host = hostname();
-  const aliases = [host];
+  // The platform and its release, not just the machine's name. A problem that only reproduces on one platform at one
+  // version is invisible to a tree that records only "DESKTOP-KFSCV8C".
+  const platform = `${process.platform} ${release()}`;
+  const aliases = [host, platform];
 
   // An explicit override wins everywhere: it is how a headless host with an unstable id is pinned, and how tests get a
   // deterministic answer.
@@ -156,7 +159,18 @@ export function userIdentity(config = {}) {
  * tell "not recorded" from "recorded and unusual". A guessed link would be worse: the whole value of the path is that a
  * reader trusts it without descending into the memory.
  *
- * @param input - `sessionId`, `sessionTitle`, `workspaceKey`, `workspaceLabel`, `agentPreset`, `config`, `env`.
+ * ## What each level actually names
+ *
+ * - **agent** is DeepSeek Harness itself, with its version — not the agent preset. A preset (`ptc`, `default`) is a
+ *   configuration *inside* the harness: it changes how the turn is run, not what platform the memory was recorded on.
+ *   The distinction matters because "this only happens on 0.2.2-rc.3" is a fact worth carrying, while "this only
+ *   happens under ptc" is a fact about one person's settings.
+ * - **device** carries the platform and OS version as aliases: some problems only reproduce on one platform at one
+ *   version, and a machine name cannot tell you that.
+ * - the **preset** is recorded on the session node, because it is a property of this conversation's run.
+ *
+ * @param input - `sessionId`, `sessionTitle`, `workspaceKey`, `workspaceLabel`, `agentPreset`, `agentVersion`,
+ *   `devicePlatform`, `config`, `env`.
  * @returns `{chain, nodeId, path, links}` — `chain` is root-first.
  */
 export function resolveChain(input = {}) {
@@ -164,15 +178,24 @@ export function resolveChain(input = {}) {
   const user = userIdentity(config);
   const device = deviceIdentity(input.env === undefined ? {} : { env: input.env });
 
-  const agentKey = typeof input.agentPreset === 'string' && input.agentPreset !== '' ? input.agentPreset : 'unknown';
+  // The harness and its version, not a preset. A version is what makes "reproducible only here" answerable.
+  const harnessVersion =
+    typeof input.agentVersion === 'string' && input.agentVersion !== '' ? input.agentVersion : 'unknown';
+  const agentId = nodeId('agent', `dsh@${harnessVersion}`);
+  const preset = typeof input.agentPreset === 'string' && input.agentPreset !== '' ? input.agentPreset : 'unknown';
   const workspaceKey =
     typeof input.workspaceKey === 'string' && input.workspaceKey !== '' ? input.workspaceKey : 'unknown';
   const sessionKey = typeof input.sessionId === 'string' && input.sessionId !== '' ? input.sessionId : 'unknown';
 
+  // Platform and OS version travel with the device: a bug that only reproduces on win32 10.0.22631 is invisible to a
+  // tree that records only a hostname.
+  const deviceAliases = [...(device.aliases ?? [])];
+  if (typeof input.devicePlatform === 'string' && input.devicePlatform !== '') deviceAliases.push(input.devicePlatform);
+
   const chain = [
     { id: user.id, kind: 'user', label: user.label, aliases: [] },
-    { id: device.id, kind: 'device', label: device.label, aliases: device.aliases ?? [] },
-    { id: nodeId('agent', agentKey), kind: 'agent', label: agentKey },
+    { id: device.id, kind: 'device', label: device.label, aliases: deviceAliases },
+    { id: agentId, kind: 'agent', label: `DeepSeek Harness ${harnessVersion}` },
     {
       id: nodeId('workspace', workspaceKey),
       kind: 'workspace',
@@ -182,6 +205,8 @@ export function resolveChain(input = {}) {
       id: nodeId('session', sessionKey),
       kind: 'session',
       label: typeof input.sessionTitle === 'string' ? input.sessionTitle : '',
+      // The preset is a property of this conversation's run, so it belongs here rather than replacing the harness.
+      aliases: preset === 'unknown' ? [] : [`preset:${preset}`],
     },
   ];
 

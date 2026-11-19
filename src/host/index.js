@@ -276,7 +276,16 @@ export function apply(ctx, rawConfig = {}) {
   // may resolve after the tools register. Passing a closure keeps the tool honest about "no route yet".
   disposers.push(
     ctx.effect(
-      () => registerTools(ctx, { store, config: read, log, modelComplete: () => modelRoute.complete }),
+      () =>
+        registerTools(ctx, {
+          store,
+          config: read,
+          log,
+          modelComplete: () => modelRoute.complete,
+          // The harness version travels into every memory's provenance. It is the harness, not the agent preset: a
+          // memory that only reproduces on one version is a fact worth carrying, while a preset is one person's setting.
+          hostVersion: detectedHost?.version,
+        }),
       'loci: tools',
     ),
   );

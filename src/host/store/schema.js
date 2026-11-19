@@ -204,12 +204,16 @@ CREATE TABLE IF NOT EXISTS memory (
   -- result, so a reader can tell where a memory came from without descending into it.
   node_id        TEXT,
   path           TEXT,
-  -- v15: lifecycle states that are not trust. archived_at is "I know this exists and I am deliberately not using it"
-  -- — distinct from deleted_at, which is "this is gone"; the first is reversible intent, the second is removal.
-  -- disabled covers a row kept for history that must not participate at all: an imported entry the user rejected, a
-  -- superseded revision kept for the audit trail.
+  -- v15: a lifecycle state that is not trust and not deletion.
+  --
+  -- archived_at is "I know this exists and I am deliberately not using it": reversible intent, still browsable, out of
+  -- the default recall. It is distinct from deleted_at, which is "this is gone". Two states, because a store that
+  -- cannot tell "not using" from "removed" can only choose between keeping everything and losing everything.
+  --
+  -- There was briefly a third state, disabled, copied from another plugin's schema. It had no reader and no distinct
+  -- meaning: every case it was meant to cover is either archived (reversible) or deleted (gone). Adding a field because
+  -- a neighbour has one is how a schema fills with words nobody uses.
   archived_at    INTEGER,
-  disabled       INTEGER NOT NULL DEFAULT 0,
   -- v15: a stable slug, so an entry can be addressed by name across tools and across plugins that key on one.
   name           TEXT,
   UNIQUE (id, revision)

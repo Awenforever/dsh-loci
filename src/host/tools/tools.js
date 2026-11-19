@@ -133,13 +133,16 @@ function execContext(exec) {
  * @param context - the execution context from `execContext`.
  * @returns `{path, nodeId, provenance}`.
  */
-function writeProvenance(context, sessionTitle) {
+function writeProvenance(context, sessionTitle, deps) {
   const chain = resolveChain({
     sessionId: context.sessionId,
     sessionTitle,
     workspaceKey: context.scopes?.workspace,
     workspaceLabel: context.scopes?.labels?.workspace,
     agentPreset: context.agentPreset,
+    // DeepSeek Harness and its version — the platform a memory was recorded on, as distinct from the preset that was
+    // running under it. A defect that reproduces only on one version needs this to be findable later.
+    agentVersion: deps?.hostVersion,
   });
   return { path: chain.path, nodeId: chain.nodeId, provenance: chain.chain };
 }
@@ -879,7 +882,7 @@ export function createTools(deps) {
         hitSessions: [{ id: context.sessionId, workspace: context.scopes?.workspace, mu: store.muNow() }],
         // v14: the memory's place in the provenance tree. This is what lets a later reader decide whether the memory
         // applies to their situation from the path alone — without opening it.
-        ...writeProvenance(context, str(args, 'sessionTitle', { fallback: undefined, maxChars: 200 })),
+        ...writeProvenance(context, str(args, 'sessionTitle', { fallback: undefined, maxChars: 200 }), deps),
         ...fields,
       });
       return result;

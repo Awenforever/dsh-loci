@@ -256,5 +256,7 @@ user:king_ / device:<MachineGuid> / agent:<presetId> / workspace:<dir hash> / se
 | 列 | 含义 |
 |---|---|
 | `archived_at` | "我知道它存在，但刻意不用它"——**可逆的意图**，与 `deleted_at`（这东西没了）不同 |
-| `disabled` | 保留但完全不参与（历史修订、被否决的导入） |
 | `name` | 稳定 slug，跨工具跨插件按名寻址 |
+**关于 `disabled` 的一则记录**：v15 一度加过它，理由是"别的插件有这个字段"。它没有任何读取方，也没有与
+`archived_at` / `deleted_at` 不同的含义——**加字段的理由是邻居有，这是 schema 被填满没人用的词的典型方式**。
+同一次评审里被删掉了。

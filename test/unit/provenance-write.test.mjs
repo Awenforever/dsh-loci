@@ -40,13 +40,17 @@ test('every node of the chain exists, with a label a reader can recognise', asyn
 
   const entry = playground.store.get(result.entry.id).entry;
   const ids = entry.path.split('/').filter(Boolean);
-  const rows = playground.store.db.prepare('SELECT id, kind, label FROM node').all();
+  const rows = playground.store.db.prepare('SELECT id, kind, label, aliases FROM node').all();
   const byId = new Map(rows.map((row) => [row.id, row]));
 
   for (const id of ids) assert.ok(byId.has(id), `node ${id} must exist, or the path points at nothing`);
   // A path whose labels are all empty explains nothing, which defeats the reason for storing it.
   assert.equal(byId.get('session:session-prov').label, '排查端口');
-  assert.equal(byId.get('agent:ptc').label, 'ptc');
+  // The agent node names the harness, not the preset: a memory that only reproduces on one version needs the version
+  // in the path, while the preset describes the one conversation that wrote it.
+  const agentNode = rows.find((row) => row.kind === 'agent');
+  assert.match(agentNode.label, /^DeepSeek Harness /);
+  assert.ok(JSON.parse(byId.get('session:session-prov').aliases).includes('preset:ptc'));
   assert.ok(byId.get('device:' + ids[1].split(':').slice(1).join(':')).label.length > 0);
 });
 
@@ -76,7 +80,9 @@ test('the tree is not invented for paths that cannot be known', () => {
   // producing a path that silently claims the session hangs directly off the device.
   const chain = resolveChain({ env: { DSH_LOCI_DEVICE_ID: 'fixed-device' } });
   assert.equal(chain.chain.length, 5);
-  assert.equal(chain.chain[2].id, 'agent:unknown');
+  // The agent link names the harness and an unknown version: the kind of link is always known, only the value may not
+  // be. A guessed version would be worse than an absent one, since the whole point is to answer only on this one?.
+  assert.equal(chain.chain[2].id, 'agent:dsh@unknown');
   assert.equal(chain.chain[3].id, 'workspace:unknown');
   assert.equal(chain.chain[4].id, 'session:unknown');
 });

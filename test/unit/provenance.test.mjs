@@ -70,13 +70,16 @@ test('a chain always has five links, root first, and a missing link is marked no
   assert.equal(chain.nodeId, 'session:session-abc');
   assert.equal(
     chain.path,
-    'user:local/device:device-1/agent:ptc/workspace:workspace-1/session:session-abc/',
+    'user:local/device:device-1/agent:dsh@unknown/workspace:workspace-1/session:session-abc/',
   );
 
   // Nothing was supplied for the agent: the link exists and says unknown, so the path keeps its depth and a reader can
   // tell "not recorded" from "recorded and unusual".
   const noAgent = resolveChain({ sessionId: 's2', workspaceKey: 'w2', env: { DSH_LOCI_DEVICE_ID: 'device-1' } });
-  assert.equal(noAgent.chain[2].id, 'agent:unknown');
+  // The agent link is the harness, so it can always be named even when no preset was selected. The preset records
+  // on the session instead, where it belongs.
+  assert.equal(noAgent.chain[2].id, 'agent:dsh@unknown');
+  assert.deepEqual(noAgent.chain[4].aliases, []);
   assert.equal(noAgent.chain.length, 5);
 });
 

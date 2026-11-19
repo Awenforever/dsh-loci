@@ -452,16 +452,16 @@ export const SHIPPED_MIGRATIONS = [
      * step and outcome — `prevents` most obviously, since its name promises a counterfactual and its content is a
      * report of what happened. Every row ever written carried the wrong labels, so this renames rather than adds.
      *
-     * `archived_at` and `disabled` separate two things that were being crammed into `deleted_at`: "I am deliberately
-     * not using this" is reversible intent, "this is gone" is removal, and a store that cannot tell them apart either
-     * keeps everything or loses everything.
+     * `archived_at` separates a third thing from the two that `deleted_at` was carrying: "I am deliberately not using
+     * this" is reversible intent, "this is gone" is removal, and a store that cannot tell them apart either keeps
+     * everything or loses everything. A third state (`disabled`) was drafted and dropped: it had no reader and no
+     * meaning distinct from these two.
      */
     up(db) {
       renameColumnIfPresent(db, 'memory', 'pattern', 'attempt');
       renameColumnIfPresent(db, 'memory', 'fix', 'next_step');
       renameColumnIfPresent(db, 'memory', 'prevents', 'outcome');
       addColumnIfMissing(db, 'memory', 'archived_at', 'INTEGER');
-      addColumnIfMissing(db, 'memory', 'disabled', 'INTEGER NOT NULL DEFAULT 0');
       addColumnIfMissing(db, 'memory', 'name', 'TEXT');
       db.exec('CREATE INDEX IF NOT EXISTS ix_memory_name ON memory (name)');
       db.exec('CREATE INDEX IF NOT EXISTS ix_memory_archived ON memory (archived_at)');
