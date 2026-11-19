@@ -35,7 +35,7 @@ console.log(`scopes: ${scopeKeys.length} (fixture scope excluded)\n`);
 const marks = scopeKeys.map(() => '?').join(', ');
 const rows = store.db
   .prepare(
-    `SELECT m.id, m.kind, m.pinned, m.importance, m.title, m.created_at, m.updated_at,
+    `SELECT m.id, m.class, m.pinned, m.title, m.created_at, m.updated_at,
             COALESCE(u.inject_count, 0) AS injections,
             COALESCE(u.read_count, 0)    AS reads,
             COALESCE(u.mu_touched, 0)    AS mu_touched,
@@ -44,7 +44,7 @@ const rows = store.db
        LEFT JOIN memory_usage u ON u.id = m.id
       WHERE h.status = 'verified' AND m.valid_to IS NULL
         AND m.scope_key IN (${marks})
-        AND (m.kind = 'rule' OR m.pinned = 1)`,
+        AND (m.class = 'rule' OR m.pinned = 1)`,
   )
   .all(...scopeKeys);
 

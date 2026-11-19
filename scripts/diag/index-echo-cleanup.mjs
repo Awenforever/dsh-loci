@@ -18,7 +18,7 @@ const store = new Store({ memoryRoot: root, paths: layout(root), config: effecti
 
 const rows = store.db
   .prepare(
-    `SELECT m.id, m.kind, m.trust_source, m.created_at, m.title, m.body, h.status
+    `SELECT m.id, m.class, m.trust_source, m.created_at, m.title, m.body, h.status
        FROM memory m JOIN memory_head h ON h.ord = m.ord
       WHERE m.valid_to IS NULL AND h.status <> 'deleted'
       ORDER BY m.created_at`,
@@ -30,7 +30,7 @@ const echoes = rows.filter((row) => looksLikeIndexLine(row.title) || looksLikeIn
 console.log(`live entries ${rows.length} · index echoes ${echoes.length}`);
 for (const row of echoes) {
   const where = looksLikeIndexLine(row.title) ? 'title' : 'body';
-  console.log(`\n  ${row.id}  ${row.kind}/${row.trust_source}/${row.status}`);
+  console.log(`\n  ${row.id}  ${row.class}/${row.trust_source}/${row.status}`);
   console.log(`    created : ${new Date(Number(row.created_at)).toISOString().slice(0, 19)}`);
   console.log(`    in ${where}: ${JSON.stringify(String(row[where]).slice(0, 150))}`);
 }

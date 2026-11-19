@@ -80,7 +80,7 @@ if (injected > 0) {
 // Concentration: are a few entries carrying almost all of the injection traffic?
 const top = store.db
   .prepare(
-    `SELECT u.id, u.inject_count, u.read_count, m.title, m.kind
+    `SELECT u.id, u.inject_count, u.read_count, m.title, m.class
        FROM memory_usage u JOIN memory m ON m.id = u.id
       ORDER BY u.inject_count DESC LIMIT 8`,
   )
@@ -90,7 +90,7 @@ if (top.length > 0) {
   let topSum = 0;
   for (const row of top) {
     topSum += Number(row.inject_count);
-    console.log(`  ${String(row.inject_count).padStart(5)}×  read=${row.read_count}  ${row.kind}  ${JSON.stringify(String(row.title).slice(0, 60))}`);
+    console.log(`  ${String(row.inject_count).padStart(5)}×  read=${row.read_count}  ${row.class}  ${JSON.stringify(String(row.title).slice(0, 60))}`);
   }
   if (totalInjections > 0) console.log(`  top 8 carry ${((topSum / totalInjections) * 100).toFixed(1)}% of all injection traffic`);
 }

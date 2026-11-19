@@ -15,7 +15,7 @@ console.log(`tables: ${tables.join(', ')}\n`);
 
 const rows = store.db
   .prepare(
-    `SELECT m.id, m.kind, m.scope_key, m.title, m.body, h.status
+    `SELECT m.id, m.class, m.scope_key, m.title, m.body, h.status
        FROM memory m JOIN memory_head h ON h.ord = m.ord
       WHERE m.trust_source = 'curator' AND m.valid_to IS NULL
       ORDER BY m.created_at DESC`,
@@ -25,7 +25,7 @@ const rows = store.db
 console.log(`curator-written entries: ${rows.length}\n`);
 const evidenceTable = tables.includes('evidence') ? 'evidence' : tables.includes('memory_evidence') ? 'memory_evidence' : undefined;
 for (const row of rows) {
-  console.log(`  ${row.status.toUpperCase()}  ${row.kind} · ${row.scope_key}`);
+  console.log(`  ${row.status.toUpperCase()}  ${row.class} · ${row.scope_key}`);
   console.log(`    ${row.title}`);
   console.log(`    body: ${String(row.body).replace(/\s+/g, ' ').slice(0, 120)}`);
   if (evidenceTable !== undefined) {

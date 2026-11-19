@@ -22,7 +22,7 @@ const db = new DatabaseSync(file, { readOnly: true });
 
 const rows = db
   .prepare(
-    `SELECT m.id, m.kind, m.scope, m.scope_key, m.scope_label, m.title, m.body, m.trust_source,
+    `SELECT m.id, m.class, m.scope, m.scope_key, m.scope_label, m.title, m.body, m.trust_source,
             m.status, m.evidence, m.verified_at, m.source_session, h.status AS head_status
        FROM memory m JOIN memory_head h ON h.ord = m.ord
       WHERE m.valid_to IS NULL
@@ -35,7 +35,7 @@ for (const row of rows) bySource[row.trust_source] = (bySource[row.trust_source]
 console.log(`live rows: ${rows.length}  ${JSON.stringify(bySource)}\n`);
 
 for (const row of rows) {
-  console.log(`[${row.trust_source}] ${row.kind} · ${row.head_status}`);
+  console.log(`[${row.trust_source}] ${row.class} · ${row.head_status}`);
   console.log(`  ${row.title}`);
   console.log(`  id=${row.id} scope=${String(row.scope_key).slice(0, 44)}`);
 }

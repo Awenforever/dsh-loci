@@ -17,7 +17,7 @@ const id = process.argv[2] ?? 'm_01M7P5SXGD6237QVV0WC';
 
 const rows = db
   .prepare(
-    `SELECT m.ord, m.revision, m.id, m.title, m.body, m.kind, m.applies, m.status, m.trust_source, m.flags,
+    `SELECT m.ord, m.revision, m.id, m.title, m.body, m.class, m.status, m.trust_source, m.flags,
             m.evidence, m.created_at, m.source_session, h.status AS head_status
        FROM memory m LEFT JOIN memory_head h ON h.ord = m.ord
       WHERE m.id = ? ORDER BY m.revision`,
@@ -40,7 +40,7 @@ for (const row of rows) {
   console.log(`\n--- revision ${row.revision} ${row.head_status === null ? '(not current)' : '(current)'} ---`);
   console.log('title      :', JSON.stringify(row.title));
   console.log('body       :', JSON.stringify(row.body));
-  console.log('kind/applies/status:', row.kind, '/', row.applies, '/', row.head_status ?? row.status);
+  console.log('kind/applies/status:', row.class, '/', row.applies, '/', row.head_status ?? row.status);
   console.log('trust      :', row.trust_source);
   console.log('flags      :', row.flags);
   console.log('created    :', new Date(Number(row.created_at)).toISOString());

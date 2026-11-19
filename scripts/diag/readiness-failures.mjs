@@ -9,7 +9,7 @@ const store = new Store({ memoryRoot: root, paths: layout(root), config: effecti
 
 const echo = store.db
   .prepare(
-    `SELECT m.id, m.title, m.trust_source, m.applies, m.created_at, h.status
+    `SELECT m.id, m.title, m.trust_source, m.created_at, h.status
        FROM memory m JOIN memory_head h ON h.ord = m.ord
       WHERE h.status = 'verified' AND m.valid_to IS NULL
         AND (m.title LIKE '- m\\_%' ESCAPE '\\' OR m.title LIKE 'm\\_%' ESCAPE '\\')`,

@@ -17,7 +17,7 @@ const stats = store.stats({ scopeKeys: store.allScopeKeys() });
 const last = stats.lastInjection;
 const rows = store.db
   .prepare(
-    `SELECT m.id, m.kind, m.status, m.title, m.source_session, u.inject_count, u.read_count
+    `SELECT m.id, m.class, m.status, m.title, m.source_session, u.inject_count, u.read_count
        FROM memory m
        JOIN (SELECT ord, status FROM memory_head) h ON h.ord = m.ord
        LEFT JOIN memory_usage u ON u.id = m.id

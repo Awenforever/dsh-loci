@@ -9,7 +9,7 @@ const store = new Store({ memoryRoot: root, paths: layout(root), config: effecti
 
 const rows = store.db
   .prepare(
-    `SELECT m.id, m.kind, m.scope_key, m.title, m.trust_source, m.pinned, m.created_at,
+    `SELECT m.id, m.class, m.scope_key, m.title, m.trust_source, m.pinned, m.created_at,
             m.valid_to, m.source_session, h.status,
             COALESCE(u.inject_count, 0) AS inject_count,
             COALESCE(u.read_count, 0)   AS read_count
@@ -37,7 +37,7 @@ for (const row of rows) {
   const stamp = new Date(row.created_at).toISOString().slice(5, 16).replace('T', ' ');
   console.log(
     `  ${stamp}  ${String(row.status).padEnd(10)} ${String(row.trust_source ?? '-').padEnd(8)} ` +
-      `${String(row.kind).padEnd(10)} ${state.padEnd(8)} inj=${String(row.inject_count ?? 0).padStart(4)} ` +
+      `${String(row.class).padEnd(10)} ${state.padEnd(8)} inj=${String(row.inject_count ?? 0).padStart(4)} ` +
       `open=${row.open_count ?? 0}  ${JSON.stringify(String(row.title).slice(0, 46))}`,
   );
   console.log(`             id=${row.id}  scope=${String(row.scope_key).slice(0, 52)}`);

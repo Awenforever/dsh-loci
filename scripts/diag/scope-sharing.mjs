@@ -23,7 +23,7 @@ const store = new Store({ memoryRoot: root, paths: layout(root), config, pluginV
 
 const entries = store.db
   .prepare(
-    `SELECT m.id, m.kind, m.scope, m.scope_label, m.source_session, h.status, m.title,
+    `SELECT m.id, m.class, m.scope, m.scope_label, m.source_session, h.status, m.title,
             COALESCE(u.inject_count, 0) AS injections
        FROM memory m
        JOIN memory_head h ON h.ord = m.ord

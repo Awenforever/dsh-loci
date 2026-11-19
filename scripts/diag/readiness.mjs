@@ -69,16 +69,25 @@ const stored = Number(version);
 const pending = stored < SCHEMA_VERSION;
 record(
   'schema',
-  `the store is not newer than this build (${SCHEMA_VERSION}); memory.applies exists`,
-  stored <= SCHEMA_VERSION && columns.includes('applies'),
-  `store v${stored} · this build v${SCHEMA_VERSION}${pending ? ' · migrates on next open' : ''} · applies ${columns.includes('applies')}`,
+  `the store is not newer than this build (${SCHEMA_VERSION})`,
+  stored <= SCHEMA_VERSION,
+  `store v${stored} · this build v${SCHEMA_VERSION}${pending ? ' · migrates on next open' : ''}`,
 );
 
-// 3. Every verified entry has a usable applies verdict.
-const badApplies = store.db
-  .prepare("SELECT COUNT(*) AS n FROM memory WHERE valid_to IS NULL AND applies NOT IN ('always','topic')")
-  .get().n;
-record('applies values', 'no row carries a value outside {always, topic}', badApplies === 0, `${badApplies} invalid`);
+// 3. Every live row carries a class the tool accepts.
+//
+// `applies` was the v1 verdict this gate policed; v18 dropped it and `class` is what a reader acts on now. Asking about
+// the column the schema actually has keeps the check meaningful after a migration instead of letting it pass on a store
+// that has not migrated yet.
+const CLASSES = ['episode', 'boundary', 'procedure'];
+const badClass = store.db
+  .prepare(
+    'SELECT COUNT(*) AS n FROM memory WHERE valid_to IS NULL AND (class IS NULL OR class NOT IN (' +
+      CLASSES.map(() => '?').join(',') +
+      '))',
+  )
+  .get(...CLASSES).n;
+record('class values', 'every live row carries a class the tool accepts', badClass === 0, `${badClass} without a usable class`);
 
 // 4. No injected text has been stored back as memory.
 const echoes = store.db

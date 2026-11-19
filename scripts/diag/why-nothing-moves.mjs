@@ -19,19 +19,19 @@ console.log('REVIEWABLE_KINDS =', REVIEWABLE_KINDS.join(', '));
 
 const byStatusKind = store.db
   .prepare(
-    `SELECT h.status, m.kind, COUNT(*) AS n,
+    `SELECT h.status, m.class, COUNT(*) AS n,
             SUM(CASE WHEN COALESCE(u.inject_count, 0) > 0 THEN 1 ELSE 0 END) AS injected
        FROM memory m
        JOIN memory_head h ON h.ord = m.ord
        LEFT JOIN memory_usage u ON u.id = m.id
-      GROUP BY h.status, m.kind
+      GROUP BY h.status, m.class
       ORDER BY n DESC`,
   )
   .all();
 console.log('\nstatus / kind / count / how many ever injected');
 for (const row of byStatusKind) {
-  const reviewable = REVIEWABLE_KINDS.includes(row.kind) ? 'reviewable' : 'NOT reviewable';
-  console.log(`  ${String(row.status).padEnd(10)} ${String(row.kind).padEnd(10)} ${String(row.n).padStart(3)}  ${String(row.injected).padStart(3)}   ${reviewable}`);
+  const reviewable = REVIEWABLE_KINDS.includes(row.class) ? 'reviewable' : 'NOT reviewable';
+  console.log(`  ${String(row.status).padEnd(10)} ${String(row.class).padEnd(10)} ${String(row.n).padStart(3)}  ${String(row.injected).padStart(3)}   ${reviewable}`);
 }
 
 const pending = store.countPending(keys, {});
@@ -41,7 +41,7 @@ const reviewable = store.db
   .prepare(
     `SELECT COUNT(*) AS n FROM memory m JOIN memory_head h ON h.ord = m.ord
       WHERE h.status = 'candidate' AND m.valid_to IS NULL
-        AND m.kind IN (${REVIEWABLE_KINDS.map(() => '?').join(',')})`,
+        AND m.class IN (${REVIEWABLE_KINDS.map(() => '?').join(',')})`,
   )
   .get(...REVIEWABLE_KINDS).n;
 console.log(`candidates of a reviewable kind: ${reviewable}`);

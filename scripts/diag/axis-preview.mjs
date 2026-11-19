@@ -21,7 +21,7 @@ const positions = store.muPositions({});
 const R = Number(positions.parameters?.entranceDepth) || 120;
 const knowledge = store.db
   .prepare(
-    `SELECT m.id, m.kind, m.title, m.applies FROM memory m
+    `SELECT m.id, m.class, m.title FROM memory m
       WHERE m.status = 'verified' AND m.valid_to IS NULL
       ORDER BY m.pinned DESC, COALESCE(m.verified_at, m.updated_at) DESC LIMIT 1`,
   )

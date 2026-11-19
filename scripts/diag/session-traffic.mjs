@@ -34,7 +34,7 @@ console.log(`session ${needle} · window ${hours}h\n`);
 // Memory this session produced.
 const written = store.db
   .prepare(
-    `SELECT m.id, m.kind, m.trust_source, h.status, m.created_at, m.title,
+    `SELECT m.id, m.class, m.trust_source, h.status, m.created_at, m.title,
             COALESCE(u.mu_touched, 0) AS touched, COALESCE(u.inject_count, 0) AS injections,
             COALESCE(u.read_count, 0) AS reads
        FROM memory m JOIN memory_head h ON h.ord = m.ord
@@ -54,7 +54,7 @@ console.log('\n  newest first (μ = distance from the working set now):');
 for (const row of written.slice(0, 12)) {
   const distance = row.touched > 0 ? Math.max(0, muNow - row.touched) : null;
   const age = distance === null ? 'no μ history' : `${distance.toFixed(1)} μ ago`;
-  console.log(`    ${row.id}  ${row.kind}/${row.trust_source}/${row.status}  ${age}  inj=${row.injections} read=${row.reads}`);
+  console.log(`    ${row.id}  ${row.class}/${row.trust_source}/${row.status}  ${age}  inj=${row.injections} read=${row.reads}`);
   console.log(`      ${JSON.stringify(String(row.title).slice(0, 110))}`);
 }
 

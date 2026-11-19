@@ -15,7 +15,7 @@ const store = new Store({ memoryRoot: root, paths: layout(root), config: effecti
 
 const suspicious = store.db
   .prepare(
-    `SELECT m.id, m.kind, m.scope, m.scope_key, m.trust_source, m.importance, m.created_at,
+    `SELECT m.id, m.class, m.scope, m.scope_key, m.trust_source, m.created_at,
             m.title, substr(m.body, 1, 300) AS body_head, h.status
        FROM memory m JOIN memory_head h ON h.ord = m.ord
       WHERE m.valid_to IS NULL AND (m.title LIKE '%- m_%' OR m.body LIKE '%m_01M%')
@@ -25,7 +25,7 @@ const suspicious = store.db
 
 console.log(`entries whose text looks like a rendered index line: ${suspicious.length}\n`);
 for (const row of suspicious) {
-  console.log(`${row.id}  ${row.kind} · ${row.trust_source} · ${row.status}`);
+  console.log(`${row.id}  ${row.class} · ${row.trust_source} · ${row.status}`);
   console.log(`  scope_key : ${row.scope_key}`);
   console.log(`  created   : ${new Date(Number(row.created_at)).toISOString()}`);
   console.log(`  title     : ${JSON.stringify(row.title.slice(0, 120))}`);

@@ -22,7 +22,7 @@ const muNow = store.muNow();
 const R = store.muPositions({}).parameters.entranceDepth;
 const rows = store.db
   .prepare(
-    `SELECT m.ord, m.id, m.revision, m.body, m.compact_level, m.title, u.p_base, u.mu_base
+    `SELECT m.ord, m.id, m.revision, m.body, m.title, u.p_base, u.mu_base
        FROM memory m JOIN memory_head h ON h.ord = m.ord
        LEFT JOIN memory_usage u ON u.id = m.id
       WHERE h.status = 'verified' AND m.valid_to IS NULL`,

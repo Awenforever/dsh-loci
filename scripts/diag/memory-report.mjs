@@ -40,7 +40,7 @@ if (probe === undefined) console.log('  curator probe   (absent)');
 else {
   const record = JSON.parse(probe);
   console.log(`  curator probe   ok=${record.ok} version=${record.version} caught=${JSON.stringify(record.caught ?? [])}`);
-  for (const item of record.kept ?? []) console.log(`     kept: ${item.kind} · ${item.title}`);
+  for (const item of record.kept ?? []) console.log(`     kept: ${item.class} · ${item.title}`);
 }
 
 // The rescue is silent by design unless it fires, so the audit log is where it shows up.

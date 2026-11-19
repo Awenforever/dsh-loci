@@ -53,7 +53,7 @@ const before = inspect('current (v8, after 5.2.x)', db);
 // guessing at the old code, simulate the simplest possible reader: select the columns 5.1.5 knew about.
 try {
   const rows = db
-    .prepare('SELECT id, kind, title, pinned, importance, mu_born FROM memory WHERE valid_to IS NULL LIMIT 3')
+    .prepare('SELECT id, class, title, pinned, importance, mu_born FROM memory WHERE valid_to IS NULL LIMIT 3')
     .all();
   console.log(`\n  an old-style SELECT of v7 columns still works: ${rows.length} rows`);
 } catch (error) {

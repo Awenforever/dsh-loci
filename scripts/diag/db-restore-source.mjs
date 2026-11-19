@@ -28,7 +28,7 @@ if (file === undefined || source === undefined || !existsSync(file)) {
 const backup = new DatabaseSync(file, { readOnly: true });
 const rows = backup
   .prepare(
-    `SELECT m.kind, m.scope, m.scope_key, m.scope_label, m.title, m.body, m.tags, m.entities,
+    `SELECT m.class, m.scope, m.scope_key, m.scope_label, m.title, m.body, m.tags, m.entities,
             m.pinned, m.evidence, m.source_session, m.verified_at, m.trust_source, h.status
        FROM memory m JOIN memory_head h ON h.ord = m.ord
       WHERE m.valid_to IS NULL AND m.trust_source = ?
@@ -38,7 +38,7 @@ const rows = backup
 backup.close();
 
 console.log(`rows to restore from ${file}: ${rows.length} (trust_source=${source})`);
-for (const row of rows) console.log(`  [${row.status}] ${row.kind} · ${row.title.slice(0, 60)}`);
+for (const row of rows) console.log(`  [${row.status}] ${row.class} · ${row.title.slice(0, 60)}`);
 if (!confirmed) {
   console.log('\ndry run: pass --yes to write them into the live store');
   process.exit(0);
@@ -51,7 +51,7 @@ let written = 0;
 for (const row of rows) {
   try {
     store.write({
-      kind: row.kind,
+      kind: row.class,
       scope: row.scope,
       scopeKey: row.scope_key,
       scopeLabel: row.scope_label,

@@ -22,7 +22,7 @@ if (probe !== undefined) {
   show('  version', record.version);
   show('  caught', JSON.stringify(record.caught));
   show('  missed', JSON.stringify(record.missed));
-  for (const item of record.kept ?? []) console.log(`  kept: ${item.kind} · ${item.title}`);
+  for (const item of record.kept ?? []) console.log(`  kept: ${item.class} · ${item.title}`);
 }
 
 show('curator_probe_skipped', readMeta(store.db, 'curator_probe_skipped') ?? '(absent)');

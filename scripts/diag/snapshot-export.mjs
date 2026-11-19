@@ -22,14 +22,14 @@ const db = new DatabaseSync(join(dir, 'memory.db'), { readOnly: true });
 
 const rows = db
   .prepare(
-    `SELECT m.id, m.kind, m.applies, m.importance, m.pinned, m.compact_level, m.title, m.body,
+    `SELECT m.id, m.class, m.pinned, m.title, m.body,
             m.when_condition, h.status, u.p_base, u.mu_base,
             COALESCE(u.inject_count, 0) AS injections
        FROM memory m
        JOIN memory_head h ON h.ord = m.ord
        LEFT JOIN memory_usage u ON u.id = m.id
       WHERE m.valid_to IS NULL
-      ORDER BY h.status, m.compact_level DESC, m.title`,
+      ORDER BY h.status DESC, m.title`,
   )
   .all();
 
@@ -72,7 +72,7 @@ for (const [status, list] of groups) {
     lines.push(
       `### ${row.title}`,
       '',
-      `- ${row.kind} · applies=${row.applies} · importance=${row.importance}` +
+      `- ${row.class} · applies=${row.applies} · importance=${row.importance}` +
         `${row.pinned === 1 ? ' · pinned' : ''} · ${pText} (${regionOf(p)}) · injected ${row.injections}× · L${row.compact_level}`,
       `- id \`${row.id}\``,
     );

@@ -30,7 +30,7 @@ if (raw === undefined) {
   if (record.keptNoise !== undefined) console.log(`kept noise         ${JSON.stringify(record.keptNoise)}`);
   console.log(`parsed             ${record.parsed}`);
   console.log('kept:');
-  for (const item of record.kept ?? []) console.log(`  ${item.kind.padEnd(11)} ${item.title}`);
+  for (const item of record.kept ?? []) console.log(`  ${item.class.padEnd(11)} ${item.title}`);
   if ((record.dropped ?? []).length > 0) {
     console.log('dropped by validation:');
     for (const item of record.dropped) console.log(`  ${item.title ?? '(no title)'} — ${item.reason}`);

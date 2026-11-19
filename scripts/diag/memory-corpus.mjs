@@ -21,7 +21,7 @@ const newest = readdirSync(snapshots)
 const db = new DatabaseSync(join(newest, 'memory.db'), { readOnly: true });
 const rows = db
   .prepare(
-    `SELECT m.id, m.kind, m.applies, m.title, m.body, m.evidence, h.status, m.compact_level
+    `SELECT m.id, m.class, m.title, m.body, m.evidence, h.status
        FROM memory m JOIN memory_head h ON h.ord = m.ord
       WHERE h.status = 'verified' AND m.valid_to IS NULL
       ORDER BY m.title`,

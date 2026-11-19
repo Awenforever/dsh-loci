@@ -15,7 +15,7 @@ const store = new Store({ memoryRoot: root, paths: layout(root), config: effecti
 
 const fixture = store.db
   .prepare(
-    `SELECT m.id, m.scope_key, m.kind, m.title, COALESCE(u.inject_count, 0) AS injections,
+    `SELECT m.id, m.scope_key, m.class, m.title, COALESCE(u.inject_count, 0) AS injections,
             COALESCE(u.read_count, 0) AS reads
        FROM memory m JOIN memory_head h ON h.ord = m.ord
        LEFT JOIN memory_usage u ON u.id = m.id
@@ -28,7 +28,7 @@ const fixture = store.db
 console.log(`fixture-shaped entries still live: ${fixture.length}`);
 for (const row of fixture) {
   console.log(`  ${row.id}  scope=${row.scope_key}`);
-  console.log(`    kind=${row.kind}  injections=${row.injections}  reads=${row.reads}`);
+  console.log(`    kind=${row.class}  injections=${row.injections}  reads=${row.reads}`);
   console.log(`    ${JSON.stringify(String(row.title).slice(0, 80))}`);
 }
 

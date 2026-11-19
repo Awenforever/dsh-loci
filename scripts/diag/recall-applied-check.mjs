@@ -16,7 +16,7 @@ const muNow = store.muNow();
 
 const rows = store.db
   .prepare(
-    `SELECT m.id, m.title, m.applies, u.p_base, u.mu_base, u.mu_touched,
+    `SELECT m.id, m.title, u.p_base, u.mu_base, u.mu_touched,
             COALESCE(u.inject_count, 0) AS injections, COALESCE(u.read_count,0) AS reads
        FROM memory m JOIN memory_head h ON h.ord = m.ord
        LEFT JOIN memory_usage u ON u.id = m.id
