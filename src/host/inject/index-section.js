@@ -46,10 +46,30 @@ const FULL_TEXT_HINT = 'Full text: loci_get <id>. Related facts: loci_search "<q
  * @param ms - epoch milliseconds.
  * @returns `YYYY-MM-DD`.
  */
-export function formatDate(ms) {
+/**
+ * A wall-clock instant, for a reader to orient by.
+ *
+ * The store has two clocks and they answer different questions. μ is internal: it advances with growth and use, it is
+ * what decay and drift are measured in, and it is the only clock the memory system itself consults when deciding
+ * anything. Absolute time is external: it is the frame the whole memory space drifts through, and it is the only thing
+ * that lets a model make sense of a person saying "as we discussed just now" or "last week".
+ *
+ * So this renders the instant and nothing else. It is an observation offered to the reader, never an input to a
+ * decision — no ordering, no ageing, no expiry reads it. The earlier design banned calendar dates outright, which was
+ * right about the danger and wrong about the fix: a model that cannot see when something happened cannot understand a
+ * person who refers to when it happened.
+ *
+ * @param ms - epoch milliseconds.
+ * @param withTime - include the clock time, not just the date.
+ * @returns `YYYY-MM-DD` or `YYYY-MM-DD HH:MM` in the reader's own timezone.
+ */
+export function formatDate(ms, withTime = false) {
   const date = new Date(Number(ms));
   if (Number.isNaN(date.getTime())) return '1970-01-01';
-  return date.toISOString().slice(0, 10);
+  const pad = (value) => String(value).padStart(2, '0');
+  const day = `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())}`;
+  if (!withTime) return day;
+  return `${day} ${pad(date.getHours())}:${pad(date.getMinutes())}`;
 }
 
 /** UTF-8 byte length of a string. */
@@ -113,10 +133,14 @@ export function renderIndexBody(options) {
   // is, and only procedures get one, since their outcome key is the part that can be checked.
   const OUTCOME_CHARS = 60;
   const entryLine = (entry) => {
-    // No age at all in index mode. A calendar date is forbidden by the design — "older" must be a
-    // distance in memory units — and this legacy renderer has no MU distance plumbed into its entry
-    // shape, so the honest options are a correct number or no number. It renders without one; the
-    // slice path, which is the default, states it per line.
+    // No age at all in index mode. The design's rule is that "older" must be a distance in memory units, and this
+    // legacy renderer has no μ distance plumbed into its entry shape — so the honest options are a correct number or no
+    // number, and it renders without one.
+    //
+    // The rule was originally "no calendar date either", which was right about the danger and wrong about the fix: a
+    // reader given only μ cannot connect anything to a person's "yesterday". Recall and get now print the saved instant
+    // as an observation. This section still does not, because it is the one surface whose output is cached and must stay
+    // byte-stable — and a timestamp in it would change the bytes every minute for no gain.
     const head = `- ${entry.id} · ${entry.kind} · ${renderSafe(indexTitle(entry.title, lineChars))}`;
     if (entry.kind !== 'procedural' || typeof entry.outcome !== 'string' || entry.outcome.length === 0) return head;
     return `${head} — outcome: ${renderSafe(indexTitle(entry.outcome, OUTCOME_CHARS))}`;

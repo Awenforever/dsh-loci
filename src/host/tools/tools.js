@@ -875,7 +875,14 @@ function renderRecall(value) {
       const clock = entry.band === null
         ? `· drift ${entry.drift.toFixed(0)} (boundaries do not age)`
         : `· drift ${entry.drift.toFixed(0)} ${entry.band}`;
-      lines.push(`  ${entry.id} · ${entry.status} ${clock}`);
+      // Two clocks, and the reader should see both.
+      //
+      // μ is the internal measurement — how far the entry has moved since anyone looked at it — and it is what every
+      // decision in the store consults. The wall-clock instant beside it is the external frame: it is the only thing
+      // that lets a model make sense of "as we discussed just now" or "last week", because a relative unit cannot
+      // answer a question phrased against a calendar. It is an observation and nothing reads it to decide anything.
+      const observed = formatDate(entry.recordedAt ?? entry.createdAt, true);
+      lines.push(`  ${entry.id} · ${entry.status} ${clock} · saved ${observed}`);
       lines.push(`    ${entry.title}`);
       if (key === 'procedure' && entry.goal) lines.push(`    goal: ${entry.goal}`);
       if (key === 'boundary' && entry.strength !== 'hard') lines.push(`    strength: ${entry.strength}`);
@@ -1005,6 +1012,9 @@ function renderGet(value) {
   const lines = [
     `${entry.id}@${entry.revision} · ${entry.kind} · ${entry.status} · ${entry.scope}:${entry.scopeLabel}`,
     `title: ${renderSafe(entry.title)}`,
+    // The external frame, offered as context. A person's "yesterday" and a model's μ distance are different units, and
+    // this line is the only bridge between them. It is an observation: no decision in the store reads it.
+    `saved: ${formatDate(entry.recordedAt ?? entry.createdAt, true)}`,
     `valid: ${formatDate(entry.validFrom)} → ${entry.validTo === null ? 'now' : formatDate(entry.validTo)}`,
   ];
   if (entry.pinned) lines.push('pinned');
