@@ -60,11 +60,19 @@ test('export then import round-trips the entries the user had', (t) => {
   assert.equal(result.imported, 2, 'a fresh import must find the exported documents');
   assert.deepEqual(result.errors, []);
 
-  const candidates = store.db
-    .prepare("SELECT title, scope_key, trust_source, status FROM memory WHERE status = 'active' AND deleted_at IS NULL")
+  const rows = store.db
+    .prepare("SELECT title, scope_key, trust_source, status, class, path, lineage FROM memory WHERE status = 'active' AND deleted_at IS NULL")
     .all();
-  const imported = candidates.filter((row) => row.trust_source === 'import');
-  assert.equal(imported.length, 2, 'every imported row lands as a candidate, whatever its source status was');
+  const imported = rows.filter((row) => row.trust_source === 'import');
+  assert.equal(imported.length, 2, 'every imported row lands writeable, whatever its source status was');
+
+  // What the round trip has to preserve. Losing `class` demoted every boundary to an episode, and losing `path` left the
+  // entry with no place in the tree — neither failure was visible from an import count.
+  const boundary = imported.find((row) => row.title.includes('删除前必须'));
+  assert.equal(boundary.class, 'boundary', 'a boundary must not come back as an episode');
+  assert.ok(boundary.path !== null && boundary.path.length > 0, 'an imported entry gets a real location of its own');
+  assert.equal(JSON.parse(boundary.lineage ?? '{}').derivesFrom?.kind, 'import', 'the import is recorded as ancestry');
+
   assert.ok(imported.every((row) => row.scope_key === scopes.workspace), 'the original scope is restored');
 });
 
