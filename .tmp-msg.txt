@@ -1,0 +1,20 @@
+docs: the principles and the boundary, separating what we decided from what I imported
+
+The user asked why approval for boundary and procedure was ever a question, and pointed out that `candidate` never came
+up in our discussion. They are right, and this document is the answer to it.
+
+`candidate` is v1's. It existed because v1's extractor turned conversation into memories nobody had vouched for, so a
+person signed each one. That extractor is deleted. The author is the working model, and `loci_record` refuses an entry
+with no observation. There is nothing left for the queue to hold.
+
+docs/PRINCIPLES.md now states the division of labour (the model decides content, tools handle shape and storage, a
+person guards one door), then lists every concept I brought in from v1 without it being decided: candidate/approval,
+the trust statuses, the three lesson columns in the wrong fields, the per-turn injection, the default slice mode,
+scope layering, importance/pinned/tier. Each row says where it came from and what it should do about it.
+
+Two items are marked as needing the user rather than being decided here, because they genuinely are open: what `scope`
+becomes once sessions are the directory, and whether `candidate` survives for imports.
+
+It closes with the checklist I should have been running, and the four times I chose "feels safer" over "consistent with
+the design": the default slice injection, testing features but not missing fields, the apply() crash that no test
+caught, and putting the approval queue back.
