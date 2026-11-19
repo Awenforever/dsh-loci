@@ -114,7 +114,7 @@ function filterSql(base, alias = 'm') {
 
 /** One row hydrated for scoring. */
 const ROW_COLUMNS =
-  'm.ord, m.id, m.revision, m.kind, m.scope, m.scope_key, m.scope_label, m.title, m.body, m.tags, m.status, m.valid_from, m.valid_to, m.recorded_at, m.updated_at, m.pinned';
+  'm.ord, m.id, m.revision, m.kind, m.scope, m.scope_key, m.scope_label, m.title, m.body, m.tags, m.aliases, m.status, m.valid_from, m.valid_to, m.recorded_at, m.updated_at, m.pinned';
 
 /**
  * Full-text candidates, in index order, bounded.
@@ -251,6 +251,30 @@ async function vectorCandidates(store, base, ids) {
  */
 export function lexicalDetail(row, plan) {
   const title = String(row.title ?? '').toLowerCase();
+  // **Aliases and tags are searchable text, not decoration.**
+  //
+  // The full-text index has always included them — `#insertRevision` builds it from title + body + tags + aliases —
+  // so a raw MATCH would find the row. But admission and scoring looked only at title and body, so the candidate was
+  // recalled by the index and then thrown away: a rewritten entry kept its old title as an alias and became
+  // unfindable by exactly the words that used to work. The acceptance criterion "old keywords still find the new
+  // entry" was therefore false end to end while looking correct at the index.
+  const tags = Array.isArray(row.tags) ? row.tags.join(' ').toLowerCase() : String(row.tags ?? '').toLowerCase();
+  const aliasText = (() => {
+    const raw = row.aliases;
+    if (Array.isArray(raw)) return raw.join(' ').toLowerCase();
+    if (typeof raw === 'string' && raw !== '') {
+      try {
+        const parsed = JSON.parse(raw);
+        return Array.isArray(parsed) ? parsed.join(' ').toLowerCase() : '';
+      } catch {
+        return '';
+      }
+    }
+    return '';
+  })();
+  // Scored below the title and the body: an alias is evidence that this entry used to be about the query, not that it
+  // is about it now, so it should admit and rank the row without letting old wording outrank current wording.
+  const secondary = `${aliasText} ${tags}`;
   const body = String(row.body ?? '').toLowerCase();
   const tokens = plan.tokens.filter((token) => token.length >= 2).slice(0, 12);
   const runs = (plan.runs ?? []).filter((run) => run.length >= 3);
@@ -262,6 +286,9 @@ export function lexicalDetail(row, plan) {
       matched += 1;
     } else if (body.includes(token)) {
       score += 1;
+      matched += 1;
+    } else if (secondary.includes(token)) {
+      score += 0.5;
       matched += 1;
     }
   }
@@ -284,7 +311,9 @@ export function lexicalDetail(row, plan) {
     let spanEnd = 0;
     for (let i = 0; i + 1 < run.length; i += 1) {
       const bigram = run.slice(i, i + 2);
-      if (title.includes(bigram) || body.includes(bigram)) {
+      // The alias/tag text counts for admission as well as scoring. Without it a Chinese query whose only match is an
+      // inherited title fails the contiguous-span test and the row is dropped after the index already found it.
+      if (title.includes(bigram) || body.includes(bigram) || secondary.includes(bigram)) {
         if (!isHub(bigram)) currentHub = false;
         current += 1;
         if (current > span) {

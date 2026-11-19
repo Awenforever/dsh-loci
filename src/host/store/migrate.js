@@ -362,9 +362,17 @@ export const SHIPPED_MIGRATIONS = [
 
       // Existing rows: seed the set with the only session we can prove used the entry, so the field is not useless
       // on day one. Recalled-but-not-born usage cannot be reconstructed, and inventing it would defeat the purpose.
+      //
+      // The element must be an **object** — `{id, workspace, mu}` — because that is what every reader and writer of
+      // this column uses. The first version wrote `json_array(source_session)`, a bare string, so the migration
+      // produced a shape the reader's `typeof hit === 'object'` filter silently discarded: the seed was invisible
+      // immediately, and the first recorded hit dropped it entirely. A migration that writes something the same code
+      // cannot read is worse than one that writes nothing.
       db.exec(`
         UPDATE memory
-           SET hit_sessions = json_array(source_session)
+           SET hit_sessions = json_array(
+                 json_object('id', source_session, 'workspace', NULL, 'mu', NULL)
+               )
          WHERE source_session IS NOT NULL
            AND (hit_sessions IS NULL OR hit_sessions = '[]')
            AND json_valid(coalesce(hit_sessions, '[]'))

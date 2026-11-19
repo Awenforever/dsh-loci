@@ -145,6 +145,31 @@ function tierOf(kind, pinned) {
 }
 
 /**
+ * Read the hit-session set, tolerating a shape an earlier version wrote.
+ *
+ * The intended element is `{id, workspace, mu}`. The first release of migration 12→13 wrote bare session-id strings
+ * instead, and a store migrated by it carries that shape right now. Reading only the object form would make those
+ * seeds invisible and then erase them on the next recorded hit, so a string is promoted to an object with an unknown
+ * workspace rather than dropped.
+ *
+ * @param value - the raw `hit_sessions` column.
+ * @returns objects with `id`, and `workspace`/`mu` possibly null.
+ */
+function parseHits(value) {
+  const out = [];
+  for (const hit of parseJsonArray(value)) {
+    if (typeof hit === 'string' && hit !== '') {
+      out.push({ id: hit, workspace: null, mu: null });
+      continue;
+    }
+    if (hit === null || typeof hit !== 'object') continue;
+    if (typeof hit.id !== 'string' || hit.id === '') continue;
+    out.push(hit);
+  }
+  return out;
+}
+
+/**
  * Read a JSON array column without trusting it.
  *
  * These columns hold whatever a previous version or a hand-edit left behind. A revision that throws because an
@@ -955,7 +980,7 @@ export class Store {
     const head = this.#headRow(id);
     if (head === undefined || head.status === 'deleted') return null;
 
-    const hits = parseJsonArray(head.row.hit_sessions).filter((hit) => hit !== null && typeof hit === 'object');
+    const hits = parseHits(head.row.hit_sessions);
     const workspace = typeof input.workspace === 'string' ? input.workspace : null;
     const existing = hits.find((hit) => hit.id === sessionId);
     if (existing !== undefined) {
@@ -987,7 +1012,7 @@ export class Store {
   hitWorkspaces(id) {
     const head = this.#headRow(id);
     if (head === undefined) throw new MemoryNotFoundError(id);
-    const hits = parseJsonArray(head.row.hit_sessions).filter((hit) => hit !== null && typeof hit === 'object');
+    const hits = parseHits(head.row.hit_sessions);
     const sessions = new Set(hits.map((hit) => hit.id).filter((value) => typeof value === 'string'));
     const workspaces = new Set(hits.map((hit) => hit.workspace).filter((value) => typeof value === 'string'));
     const ownWorkspace = String(head.row.scope_key ?? '');
@@ -1125,14 +1150,16 @@ export class Store {
     }
     const change = changeKind(input.change);
 
-    let entry;
-    // **Every merge is a revision, including one that does not change the wording.**
+    // **One transaction for the whole merge.**
     //
-    // There used to be a second branch for merges without a new title/body that edited the existing row in place —
-    // updating `aliases`, `evidence`, `lineage` and the rest without advancing `revision`. A merge changes what the
-    // entry asserts (it now asserts everything its sources asserted), so editing history in place both breaks
-    // `revision` as the audit anchor and makes the pre-merge state unreconstructable.
-    {
+    // It used to commit three times: `update()` committed the target's new revision, a bare UPDATE touched the usage
+    // counters outside any transaction, and a third transaction superseded the sources. A failure between them left a
+    // half-merged store — the target already rewritten, the sources still live and injectable — which duplicates
+    // instead of consolidating and cannot be undone without manual repair.
+    //
+    // `withTransaction` nests through savepoints, so wrapping the whole operation is safe even though `update()`
+    // opens its own.
+    const entry = withTransaction(this.db, () => {
       // A content change goes through update(), so it lands as a candidate unless
       // the text is a previously verified revision.
       const updated = this.update(targetId, {
@@ -1163,8 +1190,7 @@ export class Store {
         muBorn: input.muBorn ?? inherited.muBorn,
         revisionReason: typeof input.reason === 'string' ? input.reason : 'merge',
       });
-      entry = updated.entry;
-    }
+    const merged = updated.entry;
 
     // Exposure is the product of several parents, so it is aggregated rather than left at the target's value.
     //
@@ -1187,19 +1213,21 @@ export class Store {
         targetId,
       );
 
-    const mergedAt = `${targetId}@${entry.revision}`;
-    withTransaction(this.db, () => {
-      for (const source of sources) {
-        this.db
-          .prepare(
-            `UPDATE memory SET status = 'superseded', valid_to = ?, superseded_by = ?, updated_at = ?
-             WHERE id = ? AND revision = ?`,
-          )
-          .run(now, mergedAt, now, source.id, Number(source.head.row.revision));
-        this.db.prepare('UPDATE memory_head SET status = ? WHERE id = ?').run('superseded', source.id);
-      }
-      this.#recomputeTokenStats();
-      this.bumpIndexRev();
+    const mergedAt = `${targetId}@${merged.revision}`;
+    // The supersede step is already inside the merge's transaction (opened above), so it must not open its own —
+    // and it must return the entry, because that is what the transaction's value is.
+    for (const source of sources) {
+      this.db
+        .prepare(
+          `UPDATE memory SET status = 'superseded', valid_to = ?, superseded_by = ?, updated_at = ?
+           WHERE id = ? AND revision = ?`,
+        )
+        .run(now, mergedAt, now, source.id, Number(source.head.row.revision));
+      this.db.prepare('UPDATE memory_head SET status = ? WHERE id = ?').run('superseded', source.id);
+    }
+    this.#recomputeTokenStats();
+    this.bumpIndexRev();
+    return merged;
     });
 
     this.audit.append(

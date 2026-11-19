@@ -89,7 +89,43 @@ export function closeDatabase(db) {
  * @param options - `retries`, `onRetry(attempt, error)`.
  * @returns whatever `fn` returns.
  */
+/**
+ * How deep the current transaction nesting is, per connection.
+ *
+ * SQLite has no nested `BEGIN`, so a second `withTransaction` on the same connection used to throw
+ * "cannot start a transaction within a transaction". That is why `merge()` was not atomic: it calls `update()`, which
+ * opens its own transaction, so the merge could not wrap its own steps without tripping over the inner one. The result
+ * was a half-merged store — target rewritten, sources still live — whenever anything failed in between.
+ */
+const TRANSACTION_DEPTH = new WeakMap();
+
 export function withTransaction(db, fn, options = {}) {
+  // Nested call: savepoint, not BEGIN.
+  //
+  // A savepoint lets the inner work roll back on its own failure while the outer transaction stays open. Rolling the
+  // outer one back from inside would silently undo the caller's already-completed steps and leave no trace of why.
+  const depth = TRANSACTION_DEPTH.get(db) ?? 0;
+  if (depth > 0) {
+    const name = `loci_sp_${depth}`;
+    db.exec(`SAVEPOINT ${name}`);
+    TRANSACTION_DEPTH.set(db, depth + 1);
+    try {
+      const result = fn();
+      db.exec(`RELEASE ${name}`);
+      return result;
+    } catch (error) {
+      try {
+        db.exec(`ROLLBACK TO ${name}`);
+        db.exec(`RELEASE ${name}`);
+      } catch {
+        /* a failed rollback must not mask the original error */
+      }
+      throw error;
+    } finally {
+      TRANSACTION_DEPTH.set(db, depth);
+    }
+  }
+
   const retries = options.retries ?? WRITE_RETRIES;
   const onRetry = options.onRetry;
   let attempt = 0;
@@ -107,6 +143,7 @@ export function withTransaction(db, fn, options = {}) {
       throw error;
     }
     try {
+      TRANSACTION_DEPTH.set(db, 1);
       const result = fn();
       db.exec('COMMIT');
       return result;
@@ -123,6 +160,10 @@ export function withTransaction(db, fn, options = {}) {
         continue;
       }
       throw error;
+    } finally {
+      // Always cleared: a depth left behind would make every later call think it is nested inside a transaction that
+      // no longer exists, and its "commit" would be a savepoint release that commits nothing.
+      TRANSACTION_DEPTH.delete(db);
     }
   }
 }
