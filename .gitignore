@@ -8,3 +8,7 @@ coverage/
 *.db-wal
 *.db-shm
 .redaction.json
+
+# Screenshot evidence from the acceptance runs. Kept on disk, not in history: a PNG is proof for the
+# session that produced it, not a source artifact.
+.shots/
