@@ -442,6 +442,31 @@ export const SHIPPED_MIGRATIONS = [
       db.exec('CREATE INDEX IF NOT EXISTS ix_memory_path ON memory (path)');
     },
   },
+  {
+    from: 14,
+    to: 15,
+    /**
+     * The names finally match what the columns hold, and "not using this" becomes a state of its own.
+     *
+     * `pattern`, `fix` and `prevents` described a lesson's shape. What the code stored was an episode's attempt, next
+     * step and outcome — `prevents` most obviously, since its name promises a counterfactual and its content is a
+     * report of what happened. Every row ever written carried the wrong labels, so this renames rather than adds.
+     *
+     * `archived_at` and `disabled` separate two things that were being crammed into `deleted_at`: "I am deliberately
+     * not using this" is reversible intent, "this is gone" is removal, and a store that cannot tell them apart either
+     * keeps everything or loses everything.
+     */
+    up(db) {
+      renameColumnIfPresent(db, 'memory', 'pattern', 'attempt');
+      renameColumnIfPresent(db, 'memory', 'fix', 'next_step');
+      renameColumnIfPresent(db, 'memory', 'prevents', 'outcome');
+      addColumnIfMissing(db, 'memory', 'archived_at', 'INTEGER');
+      addColumnIfMissing(db, 'memory', 'disabled', 'INTEGER NOT NULL DEFAULT 0');
+      addColumnIfMissing(db, 'memory', 'name', 'TEXT');
+      db.exec('CREATE INDEX IF NOT EXISTS ix_memory_name ON memory (name)');
+      db.exec('CREATE INDEX IF NOT EXISTS ix_memory_archived ON memory (archived_at)');
+    },
+  },
 ];
 
 /**
@@ -458,6 +483,26 @@ export const SHIPPED_MIGRATIONS = [
  * @param column - column name.
  * @param type - column type.
  */
+/**
+ * Rename a column when the old name is still there.
+ *
+ * Renaming rather than add-and-copy keeps the rows, the indexes and the JSON blobs intact, and it makes the intent
+ * explicit in the schema history: the data was always what the new name says, only the label was wrong.
+ *
+ * @param db - open database.
+ * @param table - table name.
+ * @param from - current column name.
+ * @param to - new column name.
+ */
+function renameColumnIfPresent(db, table, from, to) {
+  const present = db
+    .prepare('PRAGMA table_info(' + table + ')')
+    .all()
+    .map((row) => row.name);
+  if (present.includes(to)) return;
+  if (!present.includes(from)) return;
+  db.exec('ALTER TABLE ' + table + ' RENAME COLUMN ' + from + ' TO ' + to);
+}
 function addColumnIfMissing(db, table, column, type) {
   const present = db
     .prepare('PRAGMA table_info(' + table + ')')

@@ -814,10 +814,12 @@ export function createTools(deps) {
           throw new Error('an episode needs evidence: a tool call or its output, because a result you cannot point at is a guess');
         }
         fields = {
+          // v15: the names finally match what they hold. `situation` still lands in `when_condition`, because a
+          // boundary uses that column for the same idea — the condition the entry applies under.
           whenCondition: str(args, 'situation', { maxChars: 1000 }),
-          pattern: str(args, 'attempt', { maxChars: 1000 }),
-          fix: str(args, 'next', { maxChars: 1000 }),
-          prevents: str(args, 'outcome', { maxChars: 1000 }),
+          attempt: str(args, 'attempt', { maxChars: 1000 }),
+          next: str(args, 'next', { maxChars: 1000 }),
+          outcome: str(args, 'outcome', { maxChars: 1000 }),
         };
       } else if (cls === 'procedure') {
         const steps = strList(args, 'steps', { maxItems: 30, maxChars: 500 }) ?? [];
@@ -1341,9 +1343,9 @@ function renderGet(value) {
   // A lesson reads as four labelled lines rather than one paragraph: the problem, the
   // remedy, the consequence, and the situation it was written for.
   for (const [label, value] of [
-    ['pattern', entry.pattern],
-    ['fix', entry.fix],
-    ['prevents', entry.prevents],
+    ['attempt', entry.attempt],
+    ['next', entry.next],
+    ['outcome', entry.outcome],
     ['when', entry.whenCondition],
   ]) {
     if (typeof value === 'string' && value.length > 0) lines.push(`${label}: ${renderSafe(value)}`);

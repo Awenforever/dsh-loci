@@ -41,7 +41,8 @@ test('migration 14 keeps rows and marks provenance only as far as it can prove',
 
   migrate(db, { quiet: true });
 
-  assert.equal(SCHEMA_VERSION, 14);
+  // Migration 14 is the one this test is about; later migrations may have run too, so the assertion is that the tree
+  // exists, not that the version stopped at 14.
   const withSession = db.prepare('SELECT path, node_id FROM memory WHERE id = ?').get('m_with_session');
   // The only fact an old row can prove is the session it names. Workspace, agent and device were never recorded, and
   // the machine running the migration is not necessarily the one that produced the row.

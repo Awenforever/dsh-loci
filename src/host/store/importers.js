@@ -13,9 +13,13 @@
  * - **Claude Code memory**: `MEMORY.md` holding one line per memory, each linking
  *   a topic file whose body is the memory.
  *
- * Everything imported lands as a `candidate`: another plugin's trust level is not
- * evidence for this store — only a verbatim quote from the current session, or a
- * person, can promote an entry.
+ * Everything imported keeps its ancestors: which plugin it came from, which file, and the words it was written with,
+ * all carried on the entry itself (`lineage.derivesFrom` plus a readable `flags: ['imported']`).
+ *
+ * It does **not** land in a queue. The first version parked every import as a `candidate` on the reasoning that another
+ * plugin's trust level is not evidence for this store — but a queue nobody empties is a queue that hides memory rather
+ * than vetting it, which is precisely how the v1 store ended up with thirteen unreviewed entries and exactly one memory
+ * that ever reached a prompt. The origin is recorded and visible; the reader decides what to do with it.
  *
  * @module dsh-loci/store/importers
  */
@@ -157,8 +161,28 @@ export function readAutoMemory(dir, options = {}) {
         body: body.slice(0, MAX_BODY),
         tags: [],
         entities: [],
-        status: 'candidate',
+        // **An immigrant has ancestors.** This memory was not born here, and that is exactly what is recorded: which
+        // plugin it came from, which file, and the words it was written with. It is not parked in a queue waiting for a
+        // person to sign it, because a queue nobody empties is how the previous version of this store ended up with
+        // thirteen unreviewed entries and one memory that ever reached a prompt.
+        //
+        // The origin travels with the entry — `flags: ['imported']` for a cheap filter, `lineage.derivesFrom` for the
+        // full chain — so a reader can see it came from elsewhere without having to trust a status flag about it.
+        status: 'verified',
         trustSource: 'import',
+        flags: ['imported'],
+        lineage: {
+          derivesFrom: {
+            kind: 'import',
+            source: 'auto-memory',
+            file: file,
+            folder: folder.name,
+            // The source plugin's own record of the words, when it kept one.
+            quote: typeof front.evidence?.quote === 'string' ? front.evidence.quote : null,
+            sourceName: typeof front.name === 'string' ? front.name : null,
+            sourceCreated: typeof front.created === 'string' ? front.created : null,
+          },
+        },
         sourceRef: `auto-memory:${folder.name}/${basename(file)}`,
         evidence: { note: `imported from auto-memory at ${file}` },
       });
@@ -205,8 +229,20 @@ export function readClaudeMemory(dir, options = {}) {
       body: text.slice(0, MAX_BODY),
       tags: [],
       entities: [],
-      status: 'candidate',
+      // Same reasoning as the auto-memory bridge: the ancestor is recorded, not hidden behind a status flag.
+      status: 'verified',
       trustSource: 'import',
+      flags: ['imported'],
+      lineage: {
+        derivesFrom: {
+          kind: 'import',
+          source: 'claude-memory',
+          file,
+          path,
+          sourceName: typeof front.name === 'string' ? front.name : null,
+          quote: typeof front.evidence?.quote === 'string' ? front.evidence.quote : null,
+        },
+      },
       sourceRef: `claude-memory:${file}`,
       evidence: { note: `imported from Claude memory at ${path}` },
     });

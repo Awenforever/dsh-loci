@@ -1,0 +1,26 @@
+feat(schema)!: v15 — the columns are named what they hold, and imports keep their ancestors
+
+Two things that were both a matter of saying what is true.
+
+**The lesson columns were mislabelled in every row ever written.** `pattern`, `fix` and `prevents` described the shape of
+a *lesson*: the reusable form of the problem, the remedy, what breaks without it. What the code stored was an episode:
+what was attempted, what to do next, and what actually happened. `prevents` is the clearest — the name promises a
+counterfactual and the content is a report.
+
+So v15 renames rather than adds. The data was always this; only the labels were wrong. `situation` still lands in
+`when_condition`, because a boundary uses that column for the same idea.
+
+**Imports carry their ancestors instead of waiting in a queue.** The first version parked every imported row as a
+`candidate` on the reasoning that another plugin's trust level is not evidence for this store. That reasoning is sound
+and the conclusion was wrong: a queue nobody empties does not vet memory, it hides it — which is exactly how the v1
+store ended up with thirteen unreviewed entries and one memory that ever reached a prompt. An import now records which
+plugin, which file, and the words the source kept, in `lineage.derivesFrom`, plus a filterable `flags: ['imported']`.
+The origin is visible and the reader decides.
+
+`writeMany` was also dropping `flags`, `lineage` and `class` on the floor, so the importer's care was discarded between
+the reader and the row. Fixed with it.
+
+Three lifecycle columns arrive: `archived_at` ("I know this exists and I am deliberately not using it" — reversible
+intent), `disabled` (kept for history, participating in nothing), and `name` (a stable slug for addressing across tools).
+
+451 tests, coverage 90.13 / 73.21 / 85.12.

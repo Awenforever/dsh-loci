@@ -50,7 +50,7 @@ test('an episode is stored with all five parts and the session it came from', as
   assert.equal(result.entry.class, 'episode');
   assert.equal(result.entry.sourceSession, 'session-record');
   assert.equal(result.entry.whenCondition, episode.situation);
-  assert.equal(result.entry.fix, episode.next, 'next must survive into a field a reader can act on');
+  assert.equal(result.entry.next, episode.next, 'next must survive into a field a reader can act on');
   // The session is the directory: writing records the first hit as well as the birth.
   assert.ok(Array.isArray(result.entry.hitSessions) && result.entry.hitSessions.length === 1);
 });

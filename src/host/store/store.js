@@ -91,10 +91,10 @@ function mapRow(row) {
     supersedes: row.supersedes ?? null,
     supersededBy: row.superseded_by ?? null,
     evidence: JSON.parse(row.evidence ?? '{}'),
-    /** The lesson shape, when this entry is one. Null for ordinary facts. */
-    pattern: row.pattern ?? null,
-    fix: row.fix ?? null,
-    prevents: row.prevents ?? null,
+    /** The episode shape, when this entry is one. Null for ordinary facts. */
+    attempt: row.attempt ?? null,
+    next: row.next_step ?? null,
+    outcome: row.outcome ?? null,
     whenCondition: row.when_condition ?? null,
     /** Whether this applies to every task or only when its subject comes up. */
     applies: row.applies ?? 'topic',
@@ -786,9 +786,9 @@ export class Store {
         contentHash,
         // A revision that does not restate the lesson keeps the previous shape: fixing a
         // typo in the title must not silently erase why the lesson exists.
-        pattern: lesson.pattern ?? head.row.pattern ?? null,
-        fix: lesson.fix ?? head.row.fix ?? null,
-        prevents: lesson.prevents ?? head.row.prevents ?? null,
+        attempt: lesson.attempt ?? head.row.attempt ?? null,
+        next: lesson.next ?? head.row.next_step ?? null,
+        outcome: lesson.outcome ?? head.row.outcome ?? null,
         whenCondition: lesson.whenCondition ?? head.row.when_condition ?? null,
         createdAt: Number(head.row.created_at),
         now,
@@ -1337,7 +1337,14 @@ export class Store {
           entities: prepared.entities,
           status,
           trustSource,
-          flags: prepared.flags,
+          // `prepared.flags` only carries what the sanitiser detected. A caller that knows something else about the
+          // entry — an importer knows where it came from — must be able to say so, or the origin is discarded between
+          // the reader and the row.
+          flags: Array.isArray(input.flags) ? input.flags : prepared.flags,
+          // The ancestor chain, for imports. Dropping it here was silently flattening every migration into rows that
+          // claim to have appeared from nowhere.
+          lineage: input.lineage ?? {},
+          class: input.class === 'boundary' || input.class === 'procedure' ? input.class : 'episode',
           validFrom: Number.isFinite(input.validFrom) ? input.validFrom : now,
           validTo: Number.isFinite(input.validTo) ? input.validTo : null,
           supersedes: null,
@@ -1526,7 +1533,7 @@ export class Store {
     const rows = this.db
       .prepare(
         `SELECT m.id, m.revision, m.kind, m.scope, m.title, m.valid_from, m.updated_at, m.pinned, m.created_at, m.tier,
-                m.prevents
+                m.outcome
          FROM memory m
          WHERE m.status = 'verified'
            AND m.deleted_at IS NULL
@@ -1545,8 +1552,8 @@ export class Store {
       validFrom: Number(row.valid_from),
       updatedAt: Number(row.updated_at),
       pinned: Number(row.pinned) === 1,
-      // The index needs one clause of context for a lesson; everything else stays out.
-      prevents: row.prevents ?? null,
+      // The index needs one clause of context for an episode; everything else stays out.
+      outcome: row.outcome ?? null,
     }));
   }
 
@@ -2837,9 +2844,9 @@ export class Store {
       return text.length === 0 ? null : text;
     };
     return {
-      pattern: clean(input?.pattern, 400),
-      fix: clean(input?.fix, 800),
-      prevents: clean(input?.prevents, 300),
+      attempt: clean(input?.attempt, 400),
+      next: clean(input?.next, 800),
+      outcome: clean(input?.outcome, 1000),
       whenCondition: clean(input?.whenCondition, 300),
     };
   }
@@ -2902,7 +2909,7 @@ export class Store {
            status, trust_source, flags, valid_from, valid_to, recorded_at, supersedes, superseded_by,
            evidence, source_session, source_event, verified_at, verified_by, pinned, importance, applies, tier,
            content_hash, created_at, updated_at, deleted_at,
-           pattern, fix, prevents, when_condition,
+           attempt, next_step, outcome, when_condition,
            class, mu_born, mu_processed, goal, outcome_key, steps, verify_cmd,
            strength, exceptions, lineage, aliases, revision_reason,
            source_session_title, hit_sessions
@@ -2943,9 +2950,9 @@ export class Store {
         row.now,
         // The four lesson columns sit after `deleted_at` in the column list, which is
         // bound as a literal NULL, so they come last in this argument list.
-        row.pattern ?? null,
-        row.fix ?? null,
-        row.prevents ?? null,
+        row.attempt ?? null,
+        row.next ?? null,
+        row.outcome ?? null,
         row.whenCondition ?? null,
         // v12: the class and the two clock readings. `muProcessed` is deliberately separate from `muBorn`:
         // a revision is the same knowledge re-stated, so it keeps the old birth reading and starts a fresh

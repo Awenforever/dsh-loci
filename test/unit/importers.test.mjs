@@ -94,10 +94,13 @@ test('claude memory reads the index and the topic files', (t) => {
   const entries = readClaudeMemory(dir, {});
   const titles = entries.map((entry) => entry.title).sort();
   assert.deepEqual(titles, ['回滚窗口', '手工加的一条', '发布顺序'].sort());
-  assert.ok(entries.every((entry) => entry.status === 'candidate'));
+  // An import keeps its ancestors rather than landing in a queue: the source plugin, its file, and the words it was
+  // written with are all carried, and lags: ['imported'] makes the origin filterable.
+  assert.ok(entries.every((entry) => entry.lineage?.derivesFrom?.source === 'claude-memory'));
+  assert.ok(entries.every((entry) => entry.flags?.includes('imported')));
 });
 
-test('importPeer lands everything as candidates in one scope', (t) => {
+test('importPeer lands everything usable, in one scope, with its ancestors', (t) => {
   const dir = mkdtempSync(join(tmpdir(), 'loci-peer-'));
   t.after(() => rmSync(dir, { recursive: true, force: true }));
   mkdirSync(join(dir, '_user'), { recursive: true });
@@ -109,10 +112,17 @@ test('importPeer lands everything as candidates in one scope', (t) => {
 
   const rows = store.db.prepare("SELECT status, trust_source, scope_key, title FROM memory").all();
   assert.equal(rows.length, 1);
-  assert.equal(rows[0].status, 'candidate', 'another plugin trust level is not our evidence');
+  assert.equal(rows[0].status, 'verified', 'an import carries its ancestor and is usable');
+  const lineage = JSON.parse(store.db.prepare('SELECT lineage FROM memory WHERE title = ?').get(rows[0].title).lineage);
+  assert.equal(lineage.derivesFrom.source, 'auto-memory', 'the ancestor is recorded, not discarded');
   assert.equal(rows[0].trust_source, 'import');
   assert.equal(rows[0].scope_key, 'global:');
-  assert.equal(store.indexEntries({ scopeKeys: [scopes.workspace, 'global:'] }).length, 0, 'nothing is injected');
+  // The entry is usable, which is the whole point of importing: a migration that arrives pre-quarantined has not
+  // migrated anything. Its origin is visible instead — lags says imported, lineage says from where.
+  const injected = store.indexEntries({ scopeKeys: [scopes.workspace, 'global:'] });
+  assert.equal(injected.length, 1, 'an import is usable, not parked');
+  const read = store.get(injected[0].id).entry;
+  assert.ok(read.flags.includes('imported'), 'the origin is visible on the entry');
 });
 
 test('importPeer refuses an unknown format and a missing directory', (t) => {

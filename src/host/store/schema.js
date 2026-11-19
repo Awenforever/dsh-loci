@@ -8,7 +8,7 @@
  */
 
 /** Schema version this build writes and expects. */
-export const SCHEMA_VERSION = 14;
+export const SCHEMA_VERSION = 15;
 
 /**
  * DDL for the v2 per-entry usage table.
@@ -129,10 +129,15 @@ CREATE TABLE IF NOT EXISTS memory (
   tier           INTEGER NOT NULL DEFAULT 2,
   importance     INTEGER NOT NULL DEFAULT 3,
   content_hash   TEXT NOT NULL,
-  -- v3: a lesson's shape. All nullable; ordinary facts leave them empty.
-  pattern        TEXT,
-  fix            TEXT,
-  prevents       TEXT,
+  -- v3: a lesson's shape, renamed in v15 to say what they actually hold.
+  --
+  -- The original names described a *lesson*: pattern (the reusable shape of the problem), fix (the remedy), prevents
+  -- (what breaks without it). What the code stored was an episode: the attempt, the next step, and what actually
+  -- happened. prevents holding an outcome is the clearest case -- the name promised a counterfactual and delivered a
+  -- report. Two of the three were therefore mislabelled in every row ever written, so v15 renames rather than adds.
+  attempt        TEXT,
+  next_step      TEXT,
+  outcome        TEXT,
   when_condition TEXT,
   created_at     INTEGER NOT NULL,
   updated_at     INTEGER NOT NULL,
@@ -199,6 +204,14 @@ CREATE TABLE IF NOT EXISTS memory (
   -- result, so a reader can tell where a memory came from without descending into it.
   node_id        TEXT,
   path           TEXT,
+  -- v15: lifecycle states that are not trust. archived_at is "I know this exists and I am deliberately not using it"
+  -- — distinct from deleted_at, which is "this is gone"; the first is reversible intent, the second is removal.
+  -- disabled covers a row kept for history that must not participate at all: an imported entry the user rejected, a
+  -- superseded revision kept for the audit trail.
+  archived_at    INTEGER,
+  disabled       INTEGER NOT NULL DEFAULT 0,
+  -- v15: a stable slug, so an entry can be addressed by name across tools and across plugins that key on one.
+  name           TEXT,
   UNIQUE (id, revision)
 );
 

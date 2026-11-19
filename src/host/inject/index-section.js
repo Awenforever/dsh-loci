@@ -109,19 +109,18 @@ export function renderIndexBody(options) {
   // candidates used to render an empty "Index —" heading, which reads as "memory is
   // empty" right next to the line saying something is waiting.
   const indexHeader = visible.length > 0 ? `Index — ${renderSafe(indexTitle(scopeLabel, 120))}` : '';
-  // A lesson's one-line summary carries what it prevents, because that is the part a
-  // reader needs to act on it: the rule without the consequence gets ignored. Only for
-  // `procedural` entries that actually have the field, so ordinary facts are byte-identical
-  // to before.
-  const PREVENTS_CHARS = 60;
+  // An episode's one-line summary used to carry `prevents` — what breaks without the lesson — because that is the part
+  // a reader acts on. The column never held that: it held what actually happened. So the line now says what it really
+  // is, and only procedures get one, since their outcome key is the part that can be checked.
+  const OUTCOME_CHARS = 60;
   const entryLine = (entry) => {
     // No age at all in index mode. A calendar date is forbidden by the design — "older" must be a
     // distance in memory units — and this legacy renderer has no MU distance plumbed into its entry
     // shape, so the honest options are a correct number or no number. It renders without one; the
     // slice path, which is the default, states it per line.
     const head = `- ${entry.id} · ${entry.kind} · ${renderSafe(indexTitle(entry.title, lineChars))}`;
-    if (entry.kind !== 'procedural' || typeof entry.prevents !== 'string' || entry.prevents.length === 0) return head;
-    return `${head} — prevents: ${renderSafe(indexTitle(entry.prevents, PREVENTS_CHARS))}`;
+    if (entry.kind !== 'procedural' || typeof entry.outcome !== 'string' || entry.outcome.length === 0) return head;
+    return `${head} — outcome: ${renderSafe(indexTitle(entry.outcome, OUTCOME_CHARS))}`;
   };
 
   const footerFor = (listed) => {
