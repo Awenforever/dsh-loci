@@ -335,6 +335,24 @@ function compositeInheritance(rows, options = {}) {
     strength: weakest(STRENGTH_RANK, rows.map((row) => row.strength ?? 'hard'), 'hard'),
     // Every carve-out any parent had still applies to the combined statement.
     exceptions: [...new Set(rows.flatMap((row) => parseJsonArray(row.exceptions)))],
+    // Machine flags are observations about the text, and a merged entry contains all of it: if any parent was
+    // flagged for an index echo or a redacted secret, the combined entry carries that material too.
+    flags: [...new Set(rows.flatMap((row) => parseJsonArray(row.flags)))],
+    // Every session that needed any parent needed the knowledge that is now in one place. Unlike the counters — where
+    // a maximum is right because near-duplicates are returned together for one question — this is a set, so a union
+    // counts each occasion once and loses nothing.
+    hitSessions: (() => {
+      const seen = new Set();
+      const out = [];
+      for (const row of rows) {
+        for (const hit of parseHits(row.hit_sessions)) {
+          if (seen.has(hit.id)) continue;
+          seen.add(hit.id);
+          out.push(hit);
+        }
+      }
+      return out.length > 64 ? out.slice(out.length - 64) : out;
+    })(),
     lineage: {
       derivesFrom: rows.map((row) => `memory:${row.id}@${Number(row.revision)}`),
       operation: options.operation ?? 'merge',
@@ -545,7 +563,7 @@ export class Store {
         entities: prepared.entities,
         status,
         trustSource,
-        flags: prepared.flags,
+        flags: Array.isArray(input.flags) ? input.flags : prepared.flags,
         validFrom: Number.isFinite(input.validFrom) ? input.validFrom : now,
         validTo: Number.isFinite(input.validTo) ? input.validTo : null,
         supersedes: null,
@@ -736,7 +754,7 @@ export class Store {
         entities: prepared.entities,
         status,
         trustSource: input.trustSource ?? head.row.trust_source,
-        flags: prepared.flags,
+        flags: Array.isArray(input.flags) ? input.flags : prepared.flags,
         validFrom: Number.isFinite(input.validFrom) ? input.validFrom : now,
         validTo: Number.isFinite(input.validTo) ? input.validTo : null,
         supersedes: `${id}@${Number(head.row.revision)}`,
@@ -1188,6 +1206,8 @@ export class Store {
         // is and let it skip the decay it had already earned.
         status: input.status ?? inherited.status,
         muBorn: input.muBorn ?? inherited.muBorn,
+        flags: input.flags ?? inherited.flags,
+        hitSessions: input.hitSessions ?? inherited.hitSessions,
         revisionReason: typeof input.reason === 'string' ? input.reason : 'merge',
       });
     const merged = updated.entry;
@@ -1205,11 +1225,20 @@ export class Store {
     const usages = [targetId, ...sourceIds].map(usageOf);
     this.db
       .prepare(
-        `UPDATE memory_usage SET inject_count = ?, read_count = ? WHERE id = ?`,
+        `UPDATE memory_usage
+            SET inject_count = ?, read_count = ?,
+                last_injected_at = (SELECT MAX(last_injected_at) FROM memory_usage WHERE id IN (${[targetId, ...sourceIds].map(() => '?').join(',')})),
+                last_read_at     = (SELECT MAX(last_read_at)     FROM memory_usage WHERE id IN (${[targetId, ...sourceIds].map(() => '?').join(',')}))
+          WHERE id = ?`,
       )
       .run(
         usages.reduce((most, row) => Math.max(most, Number(row.inject_count ?? 0)), 0),
         usages.reduce((most, row) => Math.max(most, Number(row.read_count ?? 0)), 0),
+        // The most recent sighting of any parent: the merged entry was last needed when any of its parts was.
+        targetId,
+        ...sourceIds,
+        targetId,
+        ...sourceIds,
         targetId,
       );
 
@@ -2634,6 +2663,24 @@ export class Store {
     if (prepared.indexEcho) return 'disputed';
     if (prepared.instructionLike) return 'disputed';
     if (['candidate', 'verified', 'disputed'].includes(input.status)) return input.status;
+    // **An observation is testimony; a constraint or a procedure changes behaviour.**
+    //
+    // The v2 rewrite deleted the capture layer whose job was to check a quote against the transcript. Nothing grounds a
+    // model-written entry any more, so every write landed as `candidate` — a store that records nothing usable until a
+    // person clicks each row. That is how this product died the first time: thirteen captured candidates that review
+    // could never promote, and exactly one entry ever reached a prompt.
+    //
+    // The distinction that survives the deletion is the class, because it is a distinction about consequences:
+    //
+    //   episode   — "this happened, and here is where it happened". The model was present; the evidence is stored
+    //               beside it. A wrong episode misleads one recall.
+    //   boundary  — it changes what every future turn is allowed to do.
+    //   procedure — it changes what every future turn will do, step by step.
+    //
+    // The last two alter behaviour everywhere, so they wait for a person. Episodes inform, so they do not.
+    const writeClass = input.class;
+    if (writeClass === 'episode') return 'verified';
+    if (writeClass === 'boundary' || writeClass === 'procedure') return 'candidate';
     if (prepared.instructionLike) return 'disputed';
     // An import or a session summary is not testimony: neither is something the
     // user just said, so neither can be verified by a quote.

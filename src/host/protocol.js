@@ -58,6 +58,7 @@ export const PROTOCOL_BODY = [
   '## 记忆协议（dsh-loci）',
   '',
   '命中才动手；没命中就不调用，不"顺便记一条"。一次命中多条，分别记。',
+  '**记完 ≠ 生效**：`episode` 立刻可作为参考；`boundary` / `procedure` 默认 candidate，要人在 Memory 面板批准。工具会告诉你；**你也必须告诉用户**。',
   '',
   '- **[失败/被纠正]** 报错、退出码非 0、输出不符预期，或用户说"不对"、否掉你的方案——**且你已改正**',
   '  → `loci_record class=episode`：situation / attempt / outcome / next / evidence（贴报错或那条调用）',
