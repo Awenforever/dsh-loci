@@ -40,10 +40,10 @@
 | 字段 | 回答什么 | wording | claim | 合并 |
 |---|---|---|---|---|
 | `class` | `episode` 我知道 / `boundary` 我不许 / `procedure` 我会做 | 继承 | 继承 | 必须同类 |
-| `kind` | 旧分类（v12 起降级为展示用，`class` 才是语义） | 继承 | 继承 | 目标 |
-| `applies` | `always` 每个任务都适用 / `topic` 主题出现才适用 | 继承 | 继承 | 取 `topic`（保守） |
-| `importance` / `pinned` | 人给的权重 | 继承 | 继承 | 目标 |
-| `tier` | 注入排序层（由 `kind` 派生，内部） | 重算 | 重算 | 重算 |
+| `pinned` | 人要求它别动（唯一剩下的"常驻"信号） | 继承 | 继承 | 目标 |
+
+> `kind`（v20 删）、`applies`（v18 删）、`importance` 与 `tier`（v15 删）都曾在这里。
+> 它们的语义要么被 `class` 取代，要么只服务于"每轮自动注入"那个已经不存在的东西。
 
 ### 3.1 做法专有
 
@@ -137,7 +137,8 @@
 
 | 字段 | 回答什么 | wording | claim | 合并 |
 |---|---|---|---|---|
-| `status` | `candidate` / `verified` / `disputed` / `superseded` / `deleted` | 改文本即回 `candidate` | 同左 | **取最弱** |
+| `status` | 只是生命周期：`active` / `superseded` / `deleted`（v19 起） | `active` | `active` | 目标 |
+| `flags` 里的 `instruction-like` | 文本像命令，检索与注入都会扣留它 | 重算 | 重算 | 并集 |
 | `trust_source` | 谁背的书（`user` / `tool` / `extracted`） | 继承 | 继承 | 目标 |
 | `verified_at` / `verified_by` | 何时由谁验过 | 清空（文本变了） | 清空 | 目标 |
 | `valid_from` / `valid_to` | 何时起/止有效 | 新值 | 新值 | 新值 |

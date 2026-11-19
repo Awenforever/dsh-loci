@@ -17,8 +17,8 @@
 | §1.6 边界是一个代数 | 七个操作 + 完整字段 | **实现 0 个操作**。`constraint` 被塞进 `when_condition`；`exceptions` 无工具可写；无 `origin`/`check`/`state` |
 | §1.1 经历的证据锚 | `evidence: {toolCallSeq, toolResultSeq}` | **不存在**。全仓无 `toolCallSeq`；evidence 只有 `{quote}` |
 | §1.3 做法重验 | `verify_cmd` 会被执行，失败即降级 | **只存不跑**。无执行点、无 `verifiedAt`、无降级路径 |
-| §2 三个注入面 | 静态 / `systemPrompt.context()` / 工具 | **`systemPrompt.context()` 从未被使用**；静态段默认 2776 B ≈ 925 tokens，超 400 预算 |
-| §4 四个入口 | recall / record / revise / graduate | **实际注册 10 个**（v1 四个并存）；MCP 另暴露 v1 的四个 |
+| §2 三个注入面 | 静态 / `systemPrompt.context()` / 工具 | **前两个都已关闭**：`recallMode` 默认 `off`，静态段 0 字节；`systemPrompt.context()` 从未被使用。只剩工具一个面（2026-11-20 起） 预算 |
+| §4 四个入口 | recall / record / revise / graduate | **注册 5 个**：recall / record / revise / graduate / get（`get` 是"降落到单个神经元"，用户批准保留）；schema 6875 字符（目标 ≤7000）。MCP 是另一个面，仍暴露它自己的四个 |
 | §1.8 别名条件继承 | `wording` 继承、`claim` 不继承 | ✅ 已实现并有测试 |
 | §1.9 合并聚合 | 状态取最弱、生日取最早 | ✅ 已实现并有测试（此前算了不写，2026-11-19 修） |
 | §5 蒸馏 | 经历→做法→边界→升格 | 只有升格提案落地；前三级无自动化（也不应有） |
