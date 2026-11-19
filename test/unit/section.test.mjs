@@ -85,7 +85,7 @@ test('the byte budget is hard and the overflow is stated, not hidden', (t) => {
   });
   assert.ok(rendered.bytes <= 1024, `section must stay within budget, got ${rendered.bytes}`);
   assert.ok(rendered.hidden > 0);
-  assert.match(rendered.text, /more \(loci_search finds the rest/);
+  assert.match(rendered.text, /more \(loci_recall finds the rest/);
   assert.match(rendered.text, /of 120/);
   assert.ok(rendered.listed > 0, 'at least one line should still fit');
 });

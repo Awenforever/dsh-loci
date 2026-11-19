@@ -46,7 +46,7 @@ test('a missing id is explained, not just "not found"', (t) => {
   const { byName } = tools(t);
   const rendered = text(byName.get('loci_get'), { id: 'm_01ABC' }, { entry: undefined });
   assert.match(rendered, /No memory with that id/);
-  assert.match(rendered, /loci_search/);
+  assert.match(rendered, /loci_recall/);
 });
 
 

@@ -175,12 +175,10 @@ export function createTools(deps) {
   const recall = {
     name: 'loci_recall',
     description:
-      'Look up what is remembered about a topic before acting. Returns three groups in order of usability: ' +
-      'procedures (steps that work), boundaries (constraints that apply), episodes (what happened). ' +
-      'Every entry shows muProcessed / muNow / drift, so you can see how long it has been since it was last looked at ' +
-      '— a large drift on a stale-looking entry is worth checking with loci_get before relying on it. ' +
-      'Omit `query` to list what needs attention: entries with the largest drift and any pending challenges. ' +
-      'Narrow with scope/class/facet and call again rather than expecting one perfect query.',
+      'Look up what is remembered before acting. Three groups, most usable first: procedures (steps that work), ' +
+      'boundaries (constraints), episodes (what happened). Each entry carries muProcessed / muNow / drift; a large ' +
+      'drift means nobody has needed it for a while, so check it with loci_get before relying on it. Omit query to ' +
+      'list what needs attention. Narrow with scope or class and call again rather than expecting one perfect query.',
     parameters: {
       type: 'object',
       properties: {
@@ -296,12 +294,10 @@ export function createTools(deps) {
   const revise = {
     name: 'loci_revise',
     description:
-      'Change an existing memory. Pick the action, say why, and for `contest` supply the observation that made you ' +
-      'doubt it. `keep` means "I looked and it still holds": it changes nothing and resets the entry\'s drift, and it ' +
-      'is the right answer more often than any other. `contest` does not change the entry either — it records the ' +
-      'doubt with its evidence and leaves the decision to a person. Use `change` to say whether the claim survived: ' +
-      'wording keeps the old title searchable, claim does not, because the old title would then point at something ' +
-      'that says otherwise.',
+      'Change an existing memory: pick an action and say why. keep means "I looked and it still holds" — it changes ' +
+      'nothing and resets the drift, and it is the right answer more often than any other action. contest records a ' +
+      'doubt with its evidence and leaves the decision to a person. For rewrites, change says whether the claim ' +
+      'survived: wording keeps the old title searchable, claim does not.',
     parameters: {
       type: 'object',
       properties: {
@@ -310,9 +306,8 @@ export function createTools(deps) {
           type: 'string',
           enum: ['compress', 'prune', 'generalize', 'merge', 'delete', 'modify', 'strengthen', 'keep', 'contest'],
           description:
-            'compress/prune/generalize/modify rewrite the body (supply `content`); merge folds `target` ids into `id`; ' +
-            'delete soft-deletes; strengthen records that repeated use confirmed it; keep means looked and unchanged; ' +
-            'contest records a doubt without changing anything.',
+            'compress/prune/generalize/modify need content; merge folds target ids into id; delete soft-deletes; ' +
+            'strengthen records that repeated use confirmed it; keep means looked and unchanged; contest records a doubt.',
         },
         content: { type: 'string', description: 'The new body for compress/prune/generalize/modify.' },
         target: { type: 'array', items: { type: 'string' }, description: 'Source ids to fold in, for merge.' },
@@ -321,8 +316,8 @@ export function createTools(deps) {
           type: 'string',
           enum: ['wording', 'claim', 'reversal'],
           description:
-            'wording = same claim, better words (default); claim = the fact changed; reversal = the old claim was wrong. ' +
-            'Only wording inherits the old title, evidence and birth reading.',
+            'wording = same claim, better words (default); claim = the fact changed; reversal = the old claim was ' +
+            'wrong. Only wording inherits the old title and birth reading.',
         },
         kind: {
           type: 'string',
@@ -431,10 +426,10 @@ export function createTools(deps) {
   const record = {
     name: 'loci_record',
     description:
-      'Save something learned, in one of three shapes. `episode` = what was tried and what happened: situation, ' +
-      'attempt, outcome, next, and evidence pointing at a tool call or its output. `procedure` = how to do it: goal, ' +
-      'steps, outcomeKey, verifyCmd, and evidence that it ran end to end. `boundary` = what must not happen: the rule ' +
-      'as must/must-not, plus the observation that showed why. Best recorded after a failure that was then solved.',
+      'Save something learned, in one of three shapes. episode = what was tried and what happened (situation, ' +
+      'attempt, outcome, next). procedure = how to do it (goal, steps, outcomeKey, verifyCmd). boundary = what must ' +
+      'not happen, plus the observation that showed why. Every shape needs evidence a reader can point at. Best ' +
+      'recorded after a failure that was then solved.',
     parameters: {
       type: 'object',
       properties: {
@@ -464,8 +459,8 @@ export function createTools(deps) {
         outcomeKey: {
           type: 'string',
           description:
-            'procedure: the observable end state. Two procedures with the same goal and outcome but different steps ' +
-            'are alternatives, not duplicates, and are kept side by side.',
+            'procedure: the observable end state. Same goal and outcome but different steps means an alternative, ' +
+            'not a duplicate.',
         },
         verifyCmd: { type: 'string', description: 'procedure: how to re-run and confirm it still works.' },
         // boundary
@@ -628,8 +623,8 @@ export function createTools(deps) {
     name: 'loci_get',
     description:
       'Read one memory in full by id, with its revision history and the verbatim evidence behind it. ' +
-      'Use after `loci_search`, or when the injected index names an id you need the details of. ' +
-      'History shows what the fact used to be and when it was superseded — cite the current revision, not an old one.',
+      'Use after loci_recall, or when an entry carries an id you need the details of. ' +
+      'Cite the current revision, not an old one.',
     parameters: {
       type: 'object',
       properties: {
@@ -991,7 +986,7 @@ function renderSearch(value) {
     const snippet = String(hit.snippet ?? '').trim();
     if (snippet.length > 0) lines.push(`   ${renderSafe(snippet.replace(/\s+/g, ' ')).slice(0, 400)}`);
   });
-  if (value.hasMore) lines.push('next page: call loci_search again with the cursor above');
+  if (value.hasMore) lines.push('next page: call loci_recall again with the cursor above');
   // Never let a bounded window look like a complete answer.
   if (value.partial === true) {
     lines.push(
@@ -1004,7 +999,7 @@ function renderSearch(value) {
 function renderGet(value) {
   const entry = value?.entry;
   if (entry === undefined) {
-    return 'No memory with that id. It may have been purged, or the id was mistyped — use loci_search to find it.';
+    return 'No memory with that id. It may have been purged, or the id was mistyped — use loci_recall to find it.';
   }
   const lines = [
     `${entry.id}@${entry.revision} · ${entry.class} · ${entry.status} · ${entry.scope}:${entry.scopeLabel}`,
