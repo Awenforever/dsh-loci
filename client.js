@@ -132,10 +132,13 @@ window.__ModuleLoader__.load({
         const p = Number(entry.p);
         const vitality = vitalityOf(entry, R);
         const standing = entry.applies === 'always' || entry.pinned === true;
-        const importance = Math.min(5, Math.max(1, Number(entry.importance) || 3));
+        // Size used to carry `importance`, a v1 column dropped in migration 15. Reading a dropped field yields
+        // `undefined`, so `Number(undefined) || 3` quietly returned 3 for every entry: a visual channel that claimed to
+        // encode a judgement and encoded none. Kept at its old 3-value width so nothing moves on screen, but stated as
+        // the constant it always was — a channel with no data in it should not look like one with data.
         // Big enough that the four points read as points and not as a plus sign: a star needs roughly 12px
         // before its spikes are distinguishable from a cross.
-        const size = compact ? 14 : 12 + importance * 2.6;
+        const size = compact ? 14 : 20;
         const since = entry.sinceRecall;
         const pulse = since !== null && since !== undefined && Number(since) <= PULSE_WINDOW;
         return h(
