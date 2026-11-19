@@ -138,6 +138,42 @@ test('an imported row stays a candidate: it witnessed nothing here', async (t) =
   assert.equal(entry.status, 'candidate', 'an import carries evidence of something it did not observe');
 });
 
+test('a conversation-scoped write needs no sign-off, because it cannot travel', async (t) => {
+  // Re-homed from `tools.test.mjs`, which asserted this through `loci_write` before that tool was deleted. The property
+  // was never about the tool — the store owns the gate, and the tool only passed arguments to it.
+  //
+  // Inside the conversation it was recorded in, a memory reaches nothing else, so a person's click adds no information.
+  // The moment it leaves — promoted to the workspace — it follows every other conversation into a prompt, and the old
+  // rule applied there.
+  const { store, scopes, home } = harness(t);
+
+  const conversation = store.write({
+    kind: 'semantic',
+    trustSource: 'tool',
+    title: '模型自己猜的偏好',
+    body: '这条没有任何逐字证据。',
+    scope: 'session',
+    scopeKey: `session:${'session-local'}`,
+    scopeLabel: 'this conversation',
+  }).entry;
+  assert.equal(conversation.status, 'verified', 'a memory that cannot travel does not need approval');
+  assert.equal(conversation.scope, 'session');
+
+  // The boundary is still the boundary. Nothing gates it into a queue any more, but a write to the workspace still has
+  // to be grounded, and an ungrounded one is not silently promoted.
+  const across = store.write({
+    kind: 'semantic',
+    trustSource: 'tool',
+    title: '另一条猜测',
+    body: '这条也没有证据。',
+    scope: 'workspace',
+    scopeKey: scopes.workspace,
+    scopeLabel: 'workspace',
+  }).entry;
+  assert.equal(across.status, 'candidate', 'leaving the conversation does not come free');
+  void home;
+});
+
 test('a person can still override the status explicitly', async (t) => {
   const { store, call } = harness(t);
   const result = await call('loci_record', boundary);

@@ -79,7 +79,11 @@ test('an explicit empty scope set answers nothing, not everything', (t) => {
 
 // 3. Every id-addressed write op respects the read set, not just get/forget.
 
-test('a foreign id cannot be revised, pinned, restored or merged through the tools', async (t) => {
+test('a foreign id cannot be revised, merged or contested through the tools', async (t) => {
+  // The guard lives on the mutation path. It used to live on `loci_write`; when that tool was deleted the guard went
+  // with it and `loci_revise` accepted any id at all for one commit. The read path (`loci_get`) kept its check
+  // throughout, which is exactly the inversion that lets a gap like this survive review: one path looks protected, so
+  // the other is assumed to be.
   const { store, scopes, home } = openTestStore(t);
   const foreign = store.write({
     ...workspaceFields(scopes),
@@ -88,30 +92,26 @@ test('a foreign id cannot be revised, pinned, restored or merged through the too
     title: '另一个项目的约定',
     body: '不该被本会话改动。',
   });
-  const tools = createTools({ store, config: () => effectiveConfig({}), log: undefined, capture: undefined });
-  const write = tools.find((tool) => tool.name === 'loci_write');
+  const tools = createTools({ store, config: () => effectiveConfig({}), log: undefined });
+  const revise = tools.find((tool) => tool.name === 'loci_revise');
 
   const elsewhere = mkdtempSync(join(tmpdir(), 'loci-foreign-'));
   t.after(() => rmSync(elsewhere, { recursive: true, force: true }));
   const exec = fakeExec('session-other', elsewhere);
   assert.notEqual(elsewhere, home);
 
-  for (const op of ['update', 'pin', 'unpin', 'restore']) {
+  for (const action of ['compress', 'prune', 'modify', 'delete', 'strengthen', 'keep', 'contest', 'merge']) {
     await assert.rejects(
-      () => write.execute({ op, id: foreign.entry.id, title: '改写', body: '改写' }, exec),
+      () => revise.execute({ action, id: foreign.entry.id, content: '改写', evidence: 'e', target: [foreign.entry.id] }, exec),
       /not in this session's scope/,
-      `${op} must refuse a foreign id`,
+      `${action} must refuse a foreign id`,
     );
   }
-  await assert.rejects(
-    () => write.execute({ op: 'merge', id: foreign.entry.id, sourceIds: [foreign.entry.id] }, exec),
-    /not in this session's scope/,
-  );
 
-  // Nothing changed: still verified, still not pinned by a stranger.
+  // Nothing changed: still verified, still the same text.
   const after = store.get(foreign.entry.id).entry;
   assert.equal(after.status, 'verified');
-  assert.equal(after.pinned, false);
+  assert.equal(after.body, '不该被本会话改动。');
 });
 // 4. A missing cwd must not borrow the Host process directory.
 

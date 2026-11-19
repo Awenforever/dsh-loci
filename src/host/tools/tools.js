@@ -160,311 +160,6 @@ function renderEntryLine(hit) {
 export function createTools(deps) {
   const { store, config, log, capture } = deps;
 
-  const write = {
-    name: 'loci_write',
-    description:
-      'Save one durable fact, convention, decision, or lesson to long-term memory, or revise an existing entry. ' +
-      'Use it when the user states a lasting rule ("always", "never", "we agreed"), corrects something you will need next session, ' +
-      'or when you find a non-obvious pitfall worth not repeating. Do not save progress, temporary state, or secrets. ' +
-      '`evidenceQuote` must be a verbatim quote from this conversation: without it the entry is stored as unverified and is not injected.',
-    parameters: {
-      type: 'object',
-      properties: {
-        op: {
-          type: 'string',
-          enum: ['create', 'update', 'merge', 'pin', 'unpin', 'restore'],
-          description:
-            'create (default) saves a new entry; update revises by id and returns the entry to review unless the text is unchanged; merge folds duplicate ids into one target (the sources are superseded, not deleted); pin/unpin/restore manage an existing id. Trust is never set here — only a person can verify or dispute.',
-        },
-        id: { type: 'string', description: 'Target memory id for update/pin/unpin/restore.' },
-        expectedRevision: { type: 'integer', description: 'Optimistic lock for update; mismatch returns the current revision.' },
-        kind: { type: 'string', enum: KINDS, description: 'semantic (fact), procedural (how-to), rule (hard constraint), episodic (event), working (this session only).' },
-        scope: { type: 'string', enum: SCOPES, description: 'Default workspace. Use global only for user-wide preferences.' },
-        title: { type: 'string', description: 'One line, self-contained: what a future session must know.' },
-        body: { type: 'string', description: 'The fact plus why it matters, and the exact command or path when relevant.' },
-        tags: { type: 'array', items: { type: 'string' } },
-        entities: { type: 'array', items: { type: 'string' }, description: 'Projects, hosts, files, tools this fact is about.' },
-        evidenceQuote: { type: 'string', description: 'Verbatim quote from the user that supports this entry.' },
-        sourceRef: {
-          type: 'string',
-          description: 'Where this fact lives in the repository, e.g. "src/host/store.js:120". Shown by loci_get so a reader can check it.',
-        },
-        pattern: {
-          type: 'string',
-          description: 'For kind "procedural": the reusable shape of the problem, e.g. "a script edits a file and the quoting silently mangles it".',
-        },
-        fix: {
-          type: 'string',
-          description: 'For kind "procedural": what actually worked, concretely enough to repeat.',
-        },
-        prevents: {
-          type: 'string',
-          description:
-            'For kind "procedural": what breaks without this lesson. Shown on the index line, because a rule without its consequence gets ignored.',
-        },
-        whenCondition: {
-          type: 'string',
-          description:
-            'The condition under which this statement is true, when it is not unconditionally true. ' +
-            'Use it whenever the fact has a premise: "the VM is reachable as long as invictus is" is not ' +
-            'a standing truth, it is a conditional one, and storing it without the condition invites the ' +
-            'model to reason from it when the premise is false. Also used for a lesson\'s situation. ' +
-            'Stored and shown with the entry; it does not by itself decide injection.',
-        },
-        relations: {
-          type: 'array',
-          description:
-            'Other entries this one touches. "conflicts" records that they disagree and a person must decide; "extends" records that this adds to that and both still hold. Neither replaces the other entry the way an update does.',
-          items: {
-            type: 'object',
-            properties: {
-              id: { type: 'string' },
-              relation: { type: 'string', enum: ['conflicts', 'extends'] },
-            },
-            required: ['id', 'relation'],
-            additionalProperties: false,
-          },
-        },
-        evidenceNote: { type: 'string' },
-        validFrom: { type: 'string', description: 'ISO time the fact became true (default: now).' },
-        ttlDays: { type: 'integer', description: 'Close the fact after N days (default: no expiry).' },
-        pinned: { type: 'boolean' },
-        applies: {
-          type: 'string',
-          enum: ['topic', 'always'],
-          description:
-            'Whether this applies to every task, or only when its subject comes up (default: topic). ' +
-            'Ask one question: does the *thing this is about* appear in every task? ' +
-            '"AGENTS.md keeps only pointers", "final acceptance needs a screenshot", "find the port by PID" ' +
-            'are about how work is done, so they are always. "The grid card shows only flow deviation", ' +
-            '"the position toggle icon must not be plain arrows" are about one screen, so they are topic. ' +
-            'A hard constraint on one UI element is still topic — the constraint is firm, its subject is not ' +
-            'always present. When unsure, choose topic: topic entries are still found by retrieval, while a ' +
-            'wrong always costs every turn.',
-        },
-        importance: {
-          type: 'integer',
-          minimum: 1,
-          maximum: 5,
-          description:
-            'Your own judgement of how much this matters — a guess you are allowed to be wrong about, and ' +
-            'the system revises it later from what actually happens to the entry (how often it is ' +
-            'corrected, whether it is ever withdrawn). Do not treat this as a precision instrument: an ' +
-            'earlier design asked for "the cost of getting it wrong", which no one can know at write time, ' +
-            'and every entry ended up at the default. ' +
-            '5 = you would be surprised if it were not followed; 3 = useful; 1 = a note to self.',
-        },
-        sourceIds: {
-          type: 'array',
-          items: { type: 'string' },
-          description: 'For op:merge — entries to fold into id. They are marked superseded and stop being injected; their history stays readable.',
-        },
-        force: { type: 'boolean', description: 'Keep a near-duplicate instead of reporting it.' },
-      },
-      required: [],
-      additionalProperties: false,
-    },
-    output: {
-      schema: OUTPUT_SCHEMA,
-      render: (_args, value) => [{ type: 'text', text: renderWrite(value) }],
-    },
-    timeoutMs: 10_000,
-    isConcurrencySafe: () => false,
-    execute: async (args, exec) => {
-      const context = execContext(exec);
-      const op = oneOf(args, 'op', ['create', 'update', 'merge', 'pin', 'unpin', 'restore'], 'create');
-      const id = str(args, 'id', { fallback: undefined });
-      // Every id-addressed op has to respect the read set, not just the two literally named
-      // get/forget. `update` moved a foreign entry into this session's scope, `pin` changed
-      // how it sorts in another project's index, and `restore` could un-delete something a
-      // different project had removed.
-      const idScopeKeys = () => readScopeKeys(context.scopes, { includeGlobal: config('includeGlobal') });
-      if (id !== undefined && op !== 'create') assertInScope(store, id, idScopeKeys(), `loci_write ${op}`);
-
-      if (op === 'merge') {
-        if (id === undefined) throw new Error('id is required for merge (the entry to keep)');
-        const sourceIds = Array.isArray(args?.sourceIds) ? args.sourceIds.filter((value) => typeof value === 'string') : [];
-        if (sourceIds.length === 0) throw new Error('sourceIds is required for merge (at least one id to fold in)');
-        for (const sourceId of sourceIds) assertInScope(store, sourceId, idScopeKeys(), 'loci_write merge source');
-        const result = store.merge({
-          targetId: id,
-          sourceIds,
-          title: str(args, 'title', { fallback: undefined }),
-          body: str(args, 'body', { fallback: undefined }),
-          actor: 'tool',
-          reason: 'merged duplicates',
-        });
-        return { op, entry: result.entry, merged: result.merged, warnings: [], possibleDuplicates: [] };
-      }
-      if (op === 'pin' || op === 'unpin') {
-        if (id === undefined) throw new Error('id is required for pin/unpin');
-        return { op, entry: store.setPinned(id, op === 'pin'), warnings: [], possibleDuplicates: [] };
-      }
-      if (op === 'restore') {
-        if (id === undefined) throw new Error('id is required for restore');
-        store.forget(id, { mode: 'restore', actor: 'user' });
-        return { op, entry: store.get(id).entry, warnings: [], possibleDuplicates: [] };
-      }
-
-      // Where this write lands, when the model did not say. An explicit `scope` argument
-      // wins; otherwise the boundary a person chose for this conversation; otherwise the
-      // automatic rule, which is "the project if this directory really is inside one, else
-      // this conversation". The old rule was always `workspace`, which merges every product
-      // in a shared directory into one bucket.
-      const override = store.getSessionScope(context.sessionId);
-      const fallback = effectiveWriteScope(context.scopes, {
-        override,
-        configured: config('defaultScope'),
-      });
-      const scopeKind = oneOf(args, 'scope', SCOPES, fallback.scope);
-      const selected = selectScope(context.scopes, scopeKind);
-      const kind = oneOf(args, 'kind', KINDS, 'semantic');
-      const title = str(args, 'title', { fallback: undefined });
-      const body = str(args, 'body', { fallback: undefined });
-      const evidenceQuote = str(args, 'evidenceQuote', { fallback: undefined });
-      const tags = strList(args, 'tags', { maxItems: 16, maxChars: 48 });
-      const entities = strList(args, 'entities', { maxItems: 32, maxChars: 64 });
-      const ttlDays = int(args, 'ttlDays', { min: 1, max: 3650 });
-      const validFromRaw = str(args, 'validFrom', { fallback: undefined });
-      const validFrom = validFromRaw === undefined ? undefined : Date.parse(validFromRaw);
-      if (validFromRaw !== undefined && Number.isNaN(validFrom)) throw new Error('validFrom must be an ISO timestamp');
-      const now = Date.now();
-      const lastUserSeq = capture?.lastUserSeq?.(context.sessionId);
-
-      const base = {
-        kind,
-        scope: selected.scope,
-        scopeKey: selected.key,
-        scopeLabel: selected.label,
-        tags,
-        entities,
-        sourceSession: context.sessionId ?? null,
-        sourceEvent: Number.isSafeInteger(lastUserSeq) ? lastUserSeq : undefined,
-        sourceRef: str(args, 'sourceRef', { fallback: undefined }),
-        relations: Array.isArray(args?.relations) ? args.relations : undefined,
-        pattern: str(args, 'pattern', { fallback: undefined }),
-        fix: str(args, 'fix', { fallback: undefined }),
-        prevents: str(args, 'prevents', { fallback: undefined }),
-        whenCondition: str(args, 'whenCondition', { fallback: undefined }),
-        // The two fields that decide whether this entry is shown every turn or found by retrieval.
-        // `importance` had a column, a sort key and no caller for eleven releases; `applies` is new.
-        applies: oneOf(args, 'applies', ['topic', 'always'], undefined),
-          evidence: {
-          ...(evidenceQuote === undefined ? {} : { quote: evidenceQuote }),
-          ...(str(args, 'evidenceNote', { fallback: undefined }) === undefined
-            ? {}
-            : { note: str(args, 'evidenceNote', { fallback: undefined }) }),
-          ...(context.sessionId === undefined ? {} : { sessionId: context.sessionId }),
-          ...(Number.isSafeInteger(lastUserSeq) ? { eventSeq: lastUserSeq } : {}),
-        },
-        validFrom,
-        validTo: ttlDays === undefined ? undefined : now + ttlDays * DAY,
-        pinned: bool(args, 'pinned', false),
-        force: bool(args, 'force', false),
-        trustSource: 'tool',
-      };
-
-      // Feedback rides on the write rather than living in a report, because a model does not go looking for
-      // the health of its own memory — it reads tool results and nothing else. See
-      // `docs/MEMORY-CONTRACT.md` §5 and `write-feedback.js`.
-      const feedbackFor = () =>
-        writeFeedback({
-          store,
-          sessionId: context.sessionId,
-          scopeKeys: readScopeKeys(context.scopes, { includeGlobal: config('includeGlobal') }),
-        });
-      const withFeedback = (value) => {
-        const notes = feedbackFor();
-        return notes.length === 0 ? value : { ...value, feedback: notes };
-      };
-
-      if (op === 'update') {
-        if (id === undefined) throw new Error('id is required for update');
-        if (title === undefined || body === undefined) throw new Error('title and body are required for update');
-        const result = store.update(id, {
-          ...base,
-          title,
-          body,
-          expectedRevision: int(args, 'expectedRevision', { min: 1 }),
-        });
-        return withFeedback({ op, ...result });
-      }
-
-      if (title === undefined || body === undefined) throw new Error('title and body are required');
-      const result = store.write({ ...base, op: 'create', title, body });
-      return withFeedback({ op: 'create', ...result });
-    },
-  };
-
-  const searchTool = {
-    name: 'loci_search',
-    description:
-      'Find saved memory by meaning and keywords. Hybrid: CJK bigram full-text, entity match, optional vectors, fused and ranked. ' +
-      'Returns `total` and a `cursor`: page with the cursor when `hasMore` is true — never assume the first page is everything. ' +
-      'To list everything, set limit:50 and keep calling with the returned cursor until hasMore is false. ' +
-      'Omit `query` entirely to list the newest entries — that is how you answer "what do you remember?". ' +
-      'Use this before asking the user to repeat a convention, and after `loci_get` to see related facts.',
-    parameters: {
-      type: 'object',
-      properties: {
-        query: {
-          type: 'string',
-          description:
-            'What to look for. Chinese and English are both fine; short Chinese queries match substrings. Omit to list the newest entries.',
-        },
-        scope: { type: 'string', enum: SCOPES, description: 'Restrict to one scope. Omit to search session+workspace+project(+global).' },
-        kinds: { type: 'array', items: { type: 'string', enum: KINDS } },
-        tags: { type: 'array', items: { type: 'string' }, description: 'Require every listed tag.' },
-        status: { type: 'string', enum: ['verified', 'any'], description: 'Default verified. `any` also returns pending and disputed entries.' },
-        asOf: { type: 'string', description: 'ISO time: search what was true then (historical).' },
-        limit: { type: 'integer', description: 'Page size, 1..50 (default from settings).' },
-        cursor: { type: 'string', description: 'Opaque cursor from a previous page.' },
-        detail: { type: 'string', enum: ['snippet', 'overview', 'full'], description: 'Body detail: snippet (default), overview, full.' },
-        includeGlobal: { type: 'boolean', description: 'Include global-scope memories (default true).' },
-      },
-      required: [],
-      additionalProperties: false,
-    },
-    output: {
-      schema: OUTPUT_SCHEMA,
-      render: (_args, value) => [{ type: 'text', text: renderSearch(value) }],
-    },
-    timeoutMs: 15_000,
-    isConcurrencySafe: () => true,
-    execute: async (args, exec) => {
-      const context = execContext(exec);
-      const query = str(args, 'query', { fallback: '', maxChars: 500 });
-      const scopeKind = oneOf(args, 'scope', SCOPES, undefined);
-      const includeGlobal = bool(args, 'includeGlobal', config('includeGlobal'));
-      const status = oneOf(args, 'status', ['verified', 'any'], 'verified');
-      const asOfRaw = str(args, 'asOf', { fallback: undefined });
-      const asOf = asOfRaw === undefined ? undefined : Date.parse(asOfRaw);
-      if (asOfRaw !== undefined && Number.isNaN(asOf)) throw new Error('asOf must be an ISO timestamp');
-      const limit = int(args, 'limit', {
-        min: 1,
-        max: Math.max(1, Math.min(50, config('searchLimitMax'))),
-        fallback: Math.max(1, Math.min(50, config('searchLimitDefault'))),
-      });
-      const scopeKeys = readScopeKeys(context.scopes, { scope: scopeKind, includeGlobal });
-      const result = await search(store, {
-        query,
-        scopeKeys,
-        statuses: status === 'any' ? ['verified', 'candidate', 'disputed'] : ['verified'],
-        kinds: strList(args, 'kinds', { maxItems: 5, maxChars: 20 }),
-        tags: strList(args, 'tags', { maxItems: 8, maxChars: 48 }),
-        asOf,
-        limit,
-        cursor: str(args, 'cursor', { fallback: undefined }),
-        detail: oneOf(args, 'detail', ['snippet', 'overview', 'full'], 'snippet'),
-        sessionId: context.sessionId,
-        scopeKey: context.scopes.workspace,
-        channel: store.embedding,
-        now: Date.now(),
-      });
-      return result;
-    },
-  };
-
   /**
    * The single read entry point.
    *
@@ -657,7 +352,7 @@ export function createTools(deps) {
     },
     timeoutMs: 20_000,
     isConcurrencySafe: () => false,
-    execute: async (args) => {
+    execute: async (args, exec) => {
       const id = str(args, 'id', { required: true, maxChars: 64 });
       const action = oneOf(
         args,
@@ -666,6 +361,14 @@ export function createTools(deps) {
         undefined,
       );
       if (action === undefined) throw new Error('action is required');
+      // **A session may not rewrite a memory it cannot see.**
+      //
+      // This guard lived on `loci_write`, which this refactor deleted, and it was not carried over — so for one commit
+      // the mutation path had no scope check at all: any session could revise, merge or delete any entry in the store by
+      // id. `loci_get` kept its guard, which is how the gap was found: the read path was protected and the write path
+      // was not, the exact inversion that makes a bug like this survive review.
+      const context = execContext(exec);
+      assertInScope(store, id, readScopeKeys(context.scopes, { includeGlobal: config('includeGlobal') }), action);
       const reason = str(args, 'reason', { fallback: undefined, maxChars: 400 });
       const change = oneOf(args, 'change', ['wording', 'claim', 'reversal'], 'wording');
 
@@ -728,12 +431,10 @@ export function createTools(deps) {
   const record = {
     name: 'loci_record',
     description:
-      'Save something learned, in one of three shapes. `episode` = what I tried and what happened: needs situation, ' +
-      'attempt, outcome and next, and the outcome must point at a tool call or its output, because a result you ' +
-      'cannot point at is a guess. `procedure` = how to do it: needs goal, steps, outcome and a verification ' +
-      'command, and it must have been run end to end. `boundary` = what must not happen: needs a constraint stated ' +
-      'as a rule, plus the observation that showed why. Prefer recording after a failure that was then solved — a ' +
-      'single success is not yet a lesson.',
+      'Save something learned, in one of three shapes. `episode` = what was tried and what happened: situation, ' +
+      'attempt, outcome, next, and evidence pointing at a tool call or its output. `procedure` = how to do it: goal, ' +
+      'steps, outcomeKey, verifyCmd, and evidence that it ran end to end. `boundary` = what must not happen: the rule ' +
+      'as must/must-not, plus the observation that showed why. Best recorded after a failure that was then solved.',
     parameters: {
       type: 'object',
       properties: {
@@ -968,40 +669,6 @@ export function createTools(deps) {
     },
   };
 
-  const forget = {
-    name: 'loci_forget',
-    description:
-      'Soft-delete a memory you know is wrong or obsolete, or restore one deleted by mistake. ' +
-      'Deletion keeps every revision in history and is recorded in the audit log; nothing is physically erased here. ' +
-      'Prefer this over writing a contradictory entry when the old one is simply false.',
-    parameters: {
-      type: 'object',
-      properties: {
-        id: { type: 'string' },
-        mode: { type: 'string', enum: ['soft', 'restore'], description: 'Default soft.' },
-        reason: { type: 'string', description: 'Why it is being removed; recorded in the audit log.' },
-      },
-      required: ['id'],
-      additionalProperties: false,
-    },
-    output: {
-      schema: OUTPUT_SCHEMA,
-      render: (_args, value) => [{ type: 'text', text: renderForget(value) }],
-    },
-    timeoutMs: 10_000,
-    isConcurrencySafe: () => false,
-    execute: async (args, exec) => {
-      const id = str(args, 'id', { required: true, maxChars: 64 });
-      const mode = oneOf(args, 'mode', ['soft', 'restore'], 'soft');
-      const reason = str(args, 'reason', { fallback: undefined, maxChars: 200 });
-      const context = execContext(exec);
-      // Without this, a model that had seen an id from another project could soft-delete
-      // it. Deletion is the one operation where an unscoped id is worse than a bad read.
-      assertInScope(store, id, readScopeKeys(context.scopes, { includeGlobal: config('includeGlobal') }), 'loci_forget');
-      return store.forget(id, { mode, reason, actor: 'model' });
-    },
-  };
-
   const stats = {
     name: 'loci_stats',
     description:
@@ -1080,7 +747,12 @@ export function createTools(deps) {
     },
   };
 
-  return [recall, record, write, searchTool, get, forget, stats, answerEval, revise, graduate];
+  // The four entry points plus `get`, which reads one entry and its history by id — something recall cannot do.
+  //
+  // `stats` and `answerEval` stay defined but are not registered: they are diagnostics, and a model doing a task does
+  // not need them. The panel reaches stats over HTTP and the CLI reaches both directly, so the only thing removing them
+  // from this list changes is what the model is charged for on every turn.
+  return [recall, record, get, revise, graduate];
 }
 
 /**
