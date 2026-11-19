@@ -131,7 +131,8 @@ window.__ModuleLoader__.load({
       const star = (entry) => {
         const p = Number(entry.p);
         const vitality = vitalityOf(entry, R);
-        const standing = entry.applies === 'always' || entry.pinned === true;
+        // `pinned` is the only standing signal now that `applies` is gone: a person asked for this one to stay put.
+        const standing = entry.pinned === true;
         // Size used to carry `importance`, a v1 column dropped in migration 15. Reading a dropped field yields
         // `undefined`, so `Number(undefined) || 3` quietly returned 3 for every entry: a visual channel that claimed to
         // encode a judgement and encoded none. Kept at its old 3-value width so nothing moves on screen, but stated as
@@ -887,14 +888,12 @@ window.__ModuleLoader__.load({
               'div',
               { className: 'loci-card-known' },
               h('span', { className: 'loci-card-known-tag' }, t('card.latest')),
-              // What kind of memory this is. Without it the card shows a memory and leaves the reader to guess
-              // whether it applies to every task or only to some topics — which is the one thing that decides
-              // whether they will ever see it again.
-              top?.applies === 'always'
-                ? h('span', { className: 'loci-card-chip is-standing' }, t('card.standing'))
-                : top?.applies === 'topic'
-                  ? h('span', { className: 'loci-card-chip' }, t('card.topical'))
-                  : null,
+              // What kind of memory this is. The chip used to read `applies` — always versus topical — which v17
+              // dropped along with the injector that needed it. `pinned` is the standing signal that survived: it is a
+              // person saying "keep this one where I can see it", which is the thing this line is trying to convey.
+              top?.pinned === true
+                ? h('span', { className: 'loci-card-chip is-standing' }, t('card.pinned'))
+                : null,
               top?.kind ? h('span', { className: 'loci-card-chip is-quiet' }, top.kind) : null,
               // The gauge takes whatever room is left and sits hard right.
               budgetBar({ injection, budget, indexBytes, t }),

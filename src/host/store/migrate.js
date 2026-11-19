@@ -506,6 +506,26 @@ export const SHIPPED_MIGRATIONS = [
       db.exec('DROP TABLE IF EXISTS memory_edge');
     },
   },
+  {
+    from: 17,
+    to: 18,
+    /**
+     * Drop `applies`.
+     *
+     * The column recorded whether a memory was standing (every task) or topical (only when its subject comes up). That
+     * distinction existed to drive an injector that had to choose, without a model, which rules to put in front of the
+     * model every turn. Recall is a tool the model calls now, so the list of results already says what matched.
+     *
+     * Its only reader left was the `facet` argument of `loci_recall`, which is removed in the same change. Nothing is
+     * lost: the text of a constraint says whether it is standing.
+     */
+    up(db) {
+      // The index names the column, so it has to go first: SQLite refuses DROP COLUMN while an index still references it,
+      // and reports the failure as "error in index ix_memory_applies after drop column".
+      db.exec('DROP INDEX IF EXISTS ix_memory_applies');
+      dropColumnIfPresent(db, 'memory', 'applies');
+    },
+  },
 ];
 
 /**

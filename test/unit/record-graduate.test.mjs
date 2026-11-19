@@ -143,7 +143,6 @@ test('a boundary is stored with its strength', async (t) => {
 
   assert.equal(result.entry.class, 'boundary');
   assert.equal(result.entry.strength, 'hard');
-  assert.equal(result.entry.applies, 'topic', 'the conservative default: only when the subject comes up');
 });
 
 test('a boundary without the rule itself is refused', async (t) => {

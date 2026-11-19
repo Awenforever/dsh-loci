@@ -194,11 +194,6 @@ export function createTools(deps) {
           enum: ['episode', 'boundary', 'procedure'],
           description: 'Restrict to one class. Omit to get all three, which is almost always what you want.',
         },
-        facet: {
-          type: 'string',
-          enum: ['any', 'always', 'topic'],
-          description: '`always` returns only constraints that apply to every task. Default any.',
-        },
         limit: { type: 'integer', description: 'Per group, 1..20 (default 5).' },
         detail: { type: 'string', enum: ['snippet', 'full'], description: 'Body detail. Snippet by default; full when you are about to follow the steps.' },
       },
@@ -216,7 +211,6 @@ export function createTools(deps) {
       const query = str(args, 'query', { fallback: '', maxChars: 500 });
       const scopeKind = oneOf(args, 'scope', SCOPES, undefined);
       const onlyClass = oneOf(args, 'class', ['episode', 'boundary', 'procedure'], undefined);
-      const facet = oneOf(args, 'facet', ['any', 'always', 'topic'], 'any');
       const limit = int(args, 'limit', { min: 1, max: 20, fallback: 5 });
       const detail = oneOf(args, 'detail', ['snippet', 'full'], 'snippet');
       const scopeKeys = readScopeKeys(context.scopes, { scope: scopeKind, includeGlobal: config('includeGlobal') });
@@ -249,7 +243,6 @@ export function createTools(deps) {
         if (entry === undefined || entry.validTo !== null) continue;
         const kind = entry.class ?? 'episode';
         if (onlyClass !== undefined && kind !== onlyClass) continue;
-        if (facet !== 'any' && kind === 'boundary' && entry.applies !== facet) continue;
         if (groups[kind] === undefined) continue;
         const withReading = withClock(entry, now);
         // Carry the provenance onto the grouped entry. `store.get` returns the row, but the labels are assembled by the
@@ -482,7 +475,6 @@ export function createTools(deps) {
           enum: ['hard', 'soft', 'advisory'],
           description: 'boundary: hard refuses, soft warns, advisory only records. Default hard.',
         },
-        applies: { type: 'string', enum: ['always', 'topic'], description: 'Default topic: only when the subject comes up.' },
       },
       required: ['class', 'title', 'body'],
       additionalProperties: false,
@@ -564,7 +556,6 @@ export function createTools(deps) {
         }
         fields = {
           strength: oneOf(args, 'strength', ['hard', 'soft', 'advisory'], 'hard'),
-          applies: oneOf(args, 'applies', ['always', 'topic'], 'topic'),
           whenCondition: constraint,
         };
       }

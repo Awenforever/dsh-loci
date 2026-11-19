@@ -96,8 +96,6 @@ function mapRow(row) {
     next: row.next_step ?? null,
     outcome: row.outcome ?? null,
     whenCondition: row.when_condition ?? null,
-    /** Whether this applies to every task or only when its subject comes up. */
-    applies: row.applies ?? 'topic',
     // ---------------------------------------------------------------- v12
     /** What this entry changes: what I know, what I may not do, or what I can do. */
     class: row.class ?? 'episode',
@@ -572,7 +570,6 @@ export class Store {
         pinned: input.pinned === true ? 1 : 0,
         // Anything other than an explicit 'always' is 'topic'. See `docs/MEMORY-CONTRACT.md` §1: the
         // conservative default is the point, because "we did not ask" is not evidence of standing.
-        applies: input.applies === 'always' ? 'always' : 'topic',
         contentHash,
         createdAt: now,
         now,
@@ -661,7 +658,6 @@ export class Store {
         // there was no way to tell whether the new prompt was working or being ignored — the first
         // question anyone would ask of a field that exists to be filled in.
         supplied: {
-          applies: input.applies !== undefined,
           whenCondition: input.whenCondition !== undefined,
         },
       },
@@ -770,10 +766,6 @@ export class Store {
           ? input.sourceEvent
           : (head.row.source_event ?? null),
         pinned: input.pinned === true ? 1 : Number(head.row.pinned),
-        // An update that does not restate `applies` keeps the previous verdict. Reclassifying is a
-        // decision, and silence is not one — fixing a typo in a title must not quietly turn a standing
-        // rule into a topical one.
-        applies: input.applies === 'always' ? 'always' : input.applies === 'topic' ? 'topic' : (head.row.applies ?? 'topic'),
         contentHash,
         // A revision that does not restate the lesson keeps the previous shape: fixing a
         // typo in the title must not silently erase why the lesson exists.
@@ -865,7 +857,6 @@ export class Store {
         redactions: prepared.redactions.length,
         flags: prepared.flags,
         supplied: {
-          applies: input.applies !== undefined,
           whenCondition: input.whenCondition !== undefined,
         },
       },
@@ -2326,7 +2317,7 @@ export class Store {
     const marks = Array.isArray(keys) && keys.length > 0 ? ` AND m.scope_key IN (${keys.map(() => '?').join(', ')})` : '';
     const rows = this.db
       .prepare(
-        `SELECT m.id, m.title, m.applies, m.pinned, u.p_base, u.mu_base,
+        `SELECT m.id, m.title, m.pinned, u.p_base, u.mu_base,
                 COALESCE(u.inject_count, 0) AS injections, m.mu_born
            FROM memory m
            JOIN memory_head h ON h.ord = m.ord
@@ -2348,7 +2339,6 @@ export class Store {
         // The fields a picture needs to say something a list cannot. `applies` decides the shape (a standing
         // rule is a different kind of thing from a topical note), and `sinceRecall` decides whether the dot
         // is pulsing: a recall writes `mu_base`, so μ elapsed since then is "how long ago it was woken".
-        applies: row.applies,
         pinned: Number(row.pinned) === 1,
         injections: Number(row.injections),
         sinceRecall: row.mu_base === null || row.mu_base === undefined ? null : Math.max(0, now - Number(row.mu_base)),
@@ -2955,13 +2945,13 @@ export class Store {
         `INSERT INTO memory (
            id, revision, kind, scope, scope_key, scope_label, title, title_norm, body, tags, entities,
            status, trust_source, flags, valid_from, valid_to, recorded_at, supersedes, superseded_by,
-           evidence, source_session, source_event, verified_at, verified_by, pinned, applies,
+           evidence, source_session, source_event, verified_at, verified_by, pinned,
            content_hash, created_at, updated_at, deleted_at,
            attempt, next_step, outcome, when_condition,
            class, mu_born, mu_processed, goal, outcome_key, steps, verify_cmd,
            strength, exceptions, lineage, aliases, revision_reason,
            source_session_title, hit_sessions
-         ) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,NULL,?,?,?,?,
+         ) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,NULL,?,?,?,?,
                    ?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
       )
       .run(
@@ -2990,7 +2980,6 @@ export class Store {
         row.verifiedAt,
         row.verifiedBy,
         row.pinned,
-        row.applies ?? 'topic',
         row.contentHash,
         row.createdAt,
         row.now,

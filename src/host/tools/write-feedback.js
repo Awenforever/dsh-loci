@@ -82,32 +82,5 @@ export function writeFeedback({ store, sessionId, scopeKeys = [] }) {
     /* ignore */
   }
 
-  // 3. Whether the applies verdict is being used too generously.
-  //
-  // `always` should be rare — see `docs/MEMORY-CONTRACT.md` §1. If most verified entries claim to apply to
-  // every task, the criterion has stopped discriminating and the core is filling up again, which is the
-  // exact failure this column was added to end.
-  try {
-    const clauses = keys === null ? '' : ` AND m.scope_key IN (${keys.map(() => '?').join(', ')})`;
-    const counts = store.db
-      .prepare(
-        `SELECT m.applies AS applies, COUNT(*) AS n
-           FROM memory m JOIN memory_head h ON h.ord = m.ord
-          WHERE h.status = 'verified' AND m.valid_to IS NULL${clauses}
-          GROUP BY m.applies`,
-      )
-      .all(...(keys ?? []));
-    const standing = Number(counts.find((row) => row.applies === 'always')?.n ?? 0);
-    const total = counts.reduce((sum, row) => sum + Number(row.n), 0);
-    if (total >= 10 && standing / total > 0.5) {
-      notes.push(
-        `${standing} of ${total} entries are marked always — that is far more than "applies to every task" should mean. ` +
-          'A topical rule marked always is shown on every turn forever.',
-      );
-    }
-  } catch {
-    /* ignore */
-  }
-
   return notes;
 }

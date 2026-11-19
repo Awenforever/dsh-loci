@@ -59,7 +59,7 @@ export function buildKnowledge(store, options = {}) {
   const marks = scopeKeys.map(() => '?').join(', ');
   const rows = store.db
     .prepare(
-      `SELECT id, kind, title, body, scope_label, status, pinned, applies,
+      `SELECT id, kind, title, body, scope_label, status, pinned,
               COALESCE(verified_at, updated_at) AS at
        FROM memory
        WHERE scope_key IN (${marks})
@@ -92,7 +92,6 @@ export function buildKnowledge(store, options = {}) {
       // Carried so the card can label what kind of memory this is. Without it the card shows a memory and
       // leaves the reader to guess whether it applies to everything or only to some topics — which is the one
       // thing that decides whether they will ever see it again.
-      applies: row.applies,
       at: Number(row.at) || null,
     })),
     pending,

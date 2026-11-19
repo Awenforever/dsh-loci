@@ -8,7 +8,7 @@
  */
 
 /** Schema version this build writes and expects. */
-export const SCHEMA_VERSION = 17;
+export const SCHEMA_VERSION = 18;
 
 /**
  * DDL for the v2 per-entry usage table.
@@ -142,14 +142,11 @@ CREATE TABLE IF NOT EXISTS memory (
   deleted_at     INTEGER,
   -- v7: the memory unit this entry was born at. The store's only clock.
   mu_born        REAL,
-  -- v8: whether this applies to every task or only when its subject comes up.
-  --
-  -- 'topic' is the default on purpose. Defaulting to 'always' would bake the bug this column exists to
-  -- fix into the default path: every rule would be injected every turn, which is exactly what the live
-  -- store showed — one rule about icon placement injected 397 times into a session about something else.
-  -- Entries written before v8 also become 'topic', because the honest reading of "we never asked" is
-  -- "not proven standing", not "standing".
-  applies        TEXT NOT NULL DEFAULT 'topic' CHECK (applies IN ('always', 'topic')),
+  -- v8 added applies here; v17 removed it. It marked a memory as standing (every task) or topical (only when its
+  -- subject comes up) — a distinction that paid for itself only while something injected memory every turn, because
+  -- the injector had to choose standing rules in advance, without a model. With recall as a tool the model calls, the
+  -- result list already says what matched, and the text says whether a constraint is standing. Its one remaining
+  -- reader was the facet argument, which existed only to filter on it.
   -- v12: what this entry changes. kind described a shape and measurement showed the shape predicted nothing —
   -- the same "rule" was sometimes a UI requirement and sometimes a hard-won lesson. Class asks a question with
   -- exactly three answers: what I know (episode), what I may not do (boundary), what I can do (procedure).
@@ -246,8 +243,6 @@ CREATE INDEX IF NOT EXISTS ix_memory_title ON memory (scope_key, title_norm);
 CREATE INDEX IF NOT EXISTS ix_memory_valid ON memory (valid_from, valid_to);
 CREATE INDEX IF NOT EXISTS ix_memory_order  ON memory (scope_key, status, pinned, created_at);
 CREATE INDEX IF NOT EXISTS ix_memory_recent ON memory (scope_key, status, created_at DESC);
--- v8: the core query asks for standing entries in scope; without this it scans every rule and filters.
-CREATE INDEX IF NOT EXISTS ix_memory_applies ON memory (scope_key, applies, status);
 CREATE INDEX IF NOT EXISTS ix_memory_source ON memory (source_session);
 
 CREATE TABLE IF NOT EXISTS memory_head (
