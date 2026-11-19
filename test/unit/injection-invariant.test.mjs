@@ -73,14 +73,23 @@ test('nothing constructs a raw role:"user" message literal', () => {
   assert.deepEqual(offenders, [], `raw user message literals found at ${offenders.join(', ')}`);
 });
 
-test('every recall injection path routes through withMessage', () => {
-  // The call sites that existed when the bug was found. If a new one appears it should be added here — that is
-  // the point: making someone write down the new path is what turns "remembered to validate" into a review step.
+test('nothing injects into a conversation any more', () => {
+  // This test used to assert the opposite: that every recall injection routed through `withMessage`, because 7.2.0
+  // shipped an injected message without an `id`, the Host refused it, and six conversations were lost. The fix was a
+  // factory every call site had to use.
+  //
+  // The whole surface is gone now, and the guarantee that replaces it is stronger and simpler: `index.js` must not
+  // touch the waterfall at all. A memory reaches a turn because the model called a tool, not because the plugin decided
+  // to put it there — so the failure mode this test was built around cannot recur, and the assertion becomes the
+  // absence rather than the discipline.
   const source = readFileSync(join(ROOT, 'index.js'), 'utf8');
-  const recallCalls = (source.match(/withRecallMessage\(decision,/g) ?? []).length;
-  assert.ok(recallCalls >= 2, `expected the slice and rescue paths, found ${recallCalls}`);
   assert.ok(
-    source.includes("import { injectedMessage, withMessage } from './inject/message.js'"),
-    'index.js must import the factory rather than build messages inline',
+    !source.includes("ctx.on('agent/pre-step'"),
+    'index.js must not register a pre-step handler: recall is a tool the protocol calls, not a message arriving',
   );
+  assert.ok(
+    !source.includes('injectedMessage'),
+    'index.js must not build injected messages: the surface went with both pre-step handlers',
+  );
+  assert.ok(!source.includes('withRecallMessage'), 'the injection helper must be gone, not merely unused');
 });

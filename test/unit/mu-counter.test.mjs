@@ -1,6 +1,5 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { composeSliceMessage, composeStable } from '../../src/host/recall/compose.js';
 import { DEFAULTS } from '../../src/host/config.js';
 import { deriveBandEdges, muBand, muDelta, quantile } from '../../src/host/store/mu.js';
 import { openTestStore, workspaceFields } from '../helpers.mjs';
@@ -111,23 +110,6 @@ test('C2: ordering prefers the used entry over the newer one', (t) => {
   assert.deepEqual(Object.keys(p.regions).sort(), ['compressing', 'digesting', 'entrance', 'forgotten', 'habitat', 'unknown']);
 });
 
-test('C3: the prompt states μ distances and never a calendar date', (t) => {
-  const { store, scopes } = openTestStore(t);
-  store.write({ ...workspaceFields(scopes), status: 'verified', trustSource: 'user', kind: 'rule', title: '删除前做断言', body: '先校验路径。' });
-  store.write({ ...workspaceFields(scopes), status: 'verified', trustSource: 'user', kind: 'semantic', title: 'atlas 的回滚窗口是三十分钟', body: '超过就升级。' });
-
-  const stable = composeStable({ store, scopeKeys: [scopes.workspace], scopeLabel: scopes.labels.workspace });
-  const slice = composeSliceMessage({ store, scopeKeys: [scopes.workspace], scopeLabel: scopes.labels.workspace, query: 'atlas 的回滚窗口多久？' });
-  for (const [name, text] of [['stable', stable.text], ['slice', slice.text]]) {
-    assert.doesNotMatch(text, /\d{4}-\d{2}-\d{2}/, `${name} must carry no calendar date`);
-    assert.match(text, /μ/, `${name} must state that positions are in memory units`);
-  }
-  // The line carries a *position* now, not an age. The invariant is unchanged: a μ number that places the
-  // entry, and never a calendar date.
-  assert.match(slice.text, /[+−]?\d+(?:\.\d+)? μ/, 'a line carries a position in μ');
-  assert.match(stable.text, /units of work, not dates/, 'and the unit is explained once');
-});
-
 test('the defaults keep retirement off and separate write from use', () => {
   assert.equal(DEFAULTS.muRetireAfter, 0, 'a threshold must come from a measured distribution, not a guess');
   assert.equal(DEFAULTS.muAddWeight, 1);
@@ -138,44 +120,10 @@ test('the defaults keep retirement off and separate write from use', () => {
   const oneInjection = muDelta(0, 4, 1, DEFAULTS.muUseWeight);
   const oneWrite = muDelta(1, 0, 1, DEFAULTS.muUseWeight, { accretion: 1 });
   assert.ok(oneWrite > oneInjection * 50, `a write must outweigh an injection by a wide margin (${oneWrite} vs ${oneInjection})`);
-  assert.equal(DEFAULTS.workingTtlDays, 0, 'wall-clock expiry is gone');
-  assert.equal(DEFAULTS.candidateTtlDays, 0);
-});
-
-test('the same entry reports the same age in the core and in the slice', (t) => {
-  // Shipped once with two different answers: the core joined `memory_usage` and found the real stamp,
-  // while the slice's candidate query selected `updated_at` and left `mu_touched` undefined, so every
-  // sliced entry read as "as far away as the clock has ever got". One entry, two ages, in one prompt.
-  const { store, scopes } = openTestStore(t);
-  store.write({
-    ...workspaceFields(scopes),
-    status: 'verified',
-    trustSource: 'user',
-    kind: 'rule',
-    applies: 'always',
-    title: '删除前做断言',
-    body: '先校验路径。',
-  });
-  // Age the clock so a real distance exists rather than a zero that hides the bug.
-  for (let i = 0; i < 5; i += 1) {
-    store.recordInjection({ bytes: 1, listed: 1, hidden: 0, ids: [] });
-  }
-  const stable = composeStable({ store, scopeKeys: [scopes.workspace], scopeLabel: 'x' });
-  const slice = composeSliceMessage({
-    store,
-    scopeKeys: [scopes.workspace],
-    scopeLabel: 'x',
-    query: '删除前做断言',
-  });
-  // The line format changed with the axis — a signed position instead of an age — but the property this
-  // test exists for did not: one entry must not carry two different answers in one prompt.
-  const ageIn = (text) => (text.match(/·\s(no position|[+−]?\d+(?:\.\d+)? μ)\s·/) ?? [])[0];
-  const coreAge = ageIn(stable.text);
-  const sliceAge = ageIn(slice.text);
-  assert.ok(coreAge !== undefined, 'the core states an age');
-  assert.ok(sliceAge !== undefined, 'the slice states an age');
-  // Both entries are the same row and neither has been injected, so both must read the same distance.
-  assert.equal(coreAge.trim(), sliceAge.trim(), 'one entry must not carry two ages');
+  // The wall-clock TTL keys are deleted outright: an expiry that nothing derives from is dead weight, and μ is a
+  // ruler rather than a trigger. Absence is the assertion.
+  assert.equal(DEFAULTS.workingTtlDays, undefined);
+  assert.equal(DEFAULTS.candidateTtlDays, undefined);
 });
 
 // ---------------------------------------------------------------- band calibration, from real data
@@ -233,7 +181,7 @@ test('an entry with no anchor is counted apart and kept out of every region', (t
 
 test('retirement is not derived from the band edges', () => {
   assert.equal(DEFAULTS.muRetireAfter, 0);
-  assert.equal(DEFAULTS.muBandEdges, 'auto');
+  assert.equal(DEFAULTS.muBandEdges, undefined, 'band edges are derived at runtime, not configured');
   const edges = deriveBandEdges(Array.from({ length: 40 }, (_, index) => index * 5));
   assert.equal(Object.keys(edges).includes('retire'), false, 'the derivation has no opinion on retirement');
 });

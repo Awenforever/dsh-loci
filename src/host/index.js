@@ -14,8 +14,7 @@ import { syncProtocol } from './protocol.js';
 import { readScopeKeys, resolveScopes } from './scope.js';
 import { Store } from './store/store.js';
 import { writeMeta } from './store/schema.js';
-import { createIndexSection, renderAssistBlock } from './inject/index-section.js';
-import { injectedMessage, withMessage } from './inject/message.js';
+import { createIndexSection } from './inject/index-section.js';
 import { createCompleter } from './record/model-route.js';
 import { registerTools } from './tools/tools.js';
 import { registerApiRoutes } from './api/routes.js';
@@ -23,8 +22,6 @@ import { UpdateChecker } from './update.js';
 import { detectHostVersion, hostLineOf } from './host-version.js';
 import { registerCommands } from './commands.js';
 import { runDoctor } from './doctor.js';
-import { rescueMiss } from './recall/rescue.js';
-import { composeSliceMessage } from './recall/compose.js';
 import { stripInjected } from './inject/fence.js';
 
 /** Version stamped into the database and diagnostics. */
@@ -59,25 +56,6 @@ function makeLogger(ctx) {
   };
 }
 
-/**
- * Append a recall block to the messages this step is about to send.
- *
- * Added rather than merged, because the system prompt section is already rendered by the time the
- * waterfall runs — and because a memory that arrives as conversation content is auditable in the
- * transcript, which a silently altered system prompt is not.
- *
- * **The message must satisfy the Host's `user/message` contract or the conversation will not reopen.**
- * 7.2.0 shipped this function without an `id`; the message worked for the rest of the session and the Host
- * refused it on the next load, which cost six conversations and 108 hand-repaired events. The shape now comes
- * from `inject/message.js`, so a call site cannot build an invalid one.
- *
- * @param decision - the waterfall's decision object.
- * @param text - the recall block.
- * @returns a new decision with one more message.
- */
-function withRecallMessage(decision, text) {
-  return withMessage(decision, injectedMessage({ text }));
-}
 
 /**
  * Extract the text of one message's content blocks.
@@ -428,145 +406,6 @@ export function apply(ctx, rawConfig = {}) {
   // instead, which meant a turn that changed the subject was handed memory about the old one and
   // nothing noticed, because a stale query that happens to match looks exactly like a hit.
   //
-  // So the section now renders only what does not depend on the question (rules, the count pointer, the
-  // pending notice), and everything query-dependent happens here, where the question exists.
-  disposers.push(
-    ctx.effect(
-      () =>
-        ctx.on('agent/pre-step', async (payload, next) => {
-          const decision = await next();
-          try {
-            if (read('recallMode') !== 'slice') return decision;
-            if (decision?.kind !== 'enter' || payload?.step !== 1) return decision;
-            const session = payload?.agent?.session;
-            if (session === undefined || (session.header?.delegationDepth ?? 0) > 0) return decision;
-            if (store.injectionExemptReason(session.id) !== undefined) return decision;
-            const query = firstUserText(decision.messages);
-            if (query.length < 2) return decision;
-
-            const scopes = resolveScopes({ sessionId: session.id, cwd: session.header?.cwd });
-            const scopeKeys = readScopeKeys(scopes, { includeGlobal: read('includeGlobal') });
-            const evaluatedAt = Date.now();
-
-            // The slice itself, synchronous and free.
-            const slice = composeSliceMessage({
-              store,
-              scopeKeys,
-              scopeLabel: scopes.labels.workspace,
-              query,
-              now: evaluatedAt,
-            });
-            if (slice.ids.length > 0) {
-              try {
-                store.audit.append('recall-slice', {
-                  sessionId: session.id,
-                  turn: payload?.turn ?? null,
-                  queryChars: query.length,
-                  tier: slice.slice.tier,
-                  ids: slice.ids,
-                  bytes: slice.bytes,
-                });
-              } catch {
-                /* diagnostic only */
-              }
-              return withRecallMessage(decision, slice.text);
-            }
-
-            // Nothing matched. Only now is a model call worth paying for.
-            if (read('recallRewrite') !== 'on-miss' || modelRoute.complete === undefined) return decision;
-            const rescue = await rescueMiss({
-              store,
-              sessionId: session.id,
-              scopeKeys,
-              scopeKey: scopes.workspace,
-              complete: modelRoute.complete,
-              now: evaluatedAt,
-              log,
-              query,
-              turnKey: payload?.turn,
-            });
-            if (rescue.rescued !== true || rescue.text.length === 0) return decision;
-            return withRecallMessage(decision, rescue.text);
-          } catch (error) {
-            log?.debug?.(`loci: recall slice failed: ${String(error?.message ?? error)}`);
-            return decision;
-          }
-        }),
-    ),
-  );
-
-  // Optional, bounded, once-per-session recall assist.
-  const assisted = new Set();
-  disposers.push(
-    ctx.effect(
-      () =>
-        ctx.on('agent/pre-step', async (payload, next) => {
-          const decision = await next();
-          try {
-            if (read('recallAssist') !== 'session-start') return decision;
-            if (decision?.kind !== 'enter' || payload?.step !== 1) return decision;
-            const session = payload?.agent?.session;
-            if (session === undefined || (session.header?.delegationDepth ?? 0) > 0) return decision;
-            // The assist is a second injection surface. An exemption that only covered the
-            // section would leave the manager shaped by exactly the memory it is curating, so
-            // both surfaces consult the same stored fact.
-            if (store.injectionExemptReason(session.id) !== undefined) return decision;
-            if (assisted.has(session.id)) return decision;
-            const query = firstUserText(decision.messages);
-            if (query.length < 2) return decision;
-            const scopes = resolveScopes({ sessionId: session.id, cwd: session.header?.cwd });
-            const assistScopeKeys = readScopeKeys(scopes, { includeGlobal: read('includeGlobal') });
-            // One instant, used for the evaluation *and* the record. Reading the clock
-            // twice would make the recorded time disagree with the time the ranking saw,
-            // and R3 asks that a replay of (snapshot, query, scopes, now) reproduce the
-            // same ids — which only holds if both halves use the same value.
-            const evaluatedAt = Date.now();
-            const snapshotRev = store.indexRev?.() ?? null;
-            const assist = await renderAssistBlock({
-              store,
-              scopeKeys: assistScopeKeys,
-              query,
-              maxBytes: read('recallAssistBytes'),
-              sessionId: session.id,
-              scopeKey: scopes.workspace,
-              now: evaluatedAt,
-            });
-            assisted.add(session.id);
-            if (assisted.size > ASSIST_MEMORY) assisted.clear();
-            if (assist.text.length === 0) return decision;
-            // Record it. This path injected entries into the conversation and wrote
-            // nothing anywhere, so the panel could not answer "why did this appear in
-            // that session" — the project's own R4 rule, broken by its own feature.
-            try {
-              store.recordInjection({
-                sessionId: session.id,
-                scopeKey: scopes.workspace,
-                cwd: scopes.cwd,
-                bytes: assist.bytes,
-                listed: assist.ids.length,
-                hidden: 0,
-                ids: assist.ids,
-                source: 'assist',
-                ts: evaluatedAt,
-                indexRev: snapshotRev,
-              });
-            } catch (error) {
-              // Recording must never break the turn it is recording.
-              log.warn(`loci: could not record the recall injection: ${String(error?.message ?? error)}`);
-            }
-            return withMessage(
-              decision,
-              injectedMessage({ text: assist.text, summary: 'memory recall' }),
-            );
-          } catch (error) {
-            log.warn(`loci: recall assist failed: ${String(error?.message ?? error)}`);
-            return decision;
-          }
-        }),
-      'loci: recall assist',
-    ),
-  );
-
   // Background maintenance: TTLs, index repair, query-planner statistics, and
   // (when enabled) embedding backfill. Never on the request path.
   if (read('maintenanceMode') === 'sweep') {

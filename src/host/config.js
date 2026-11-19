@@ -56,7 +56,6 @@ export const DEFAULTS = Object.freeze({
   /** Longest single index line (title is clipped to fit). */
   indexLineMaxChars: 120,
   /** 'off' | 'session-start' — one bounded assist block on the first step. */
-  recallAssist: 'off',
   /**
    * What the plugin puts into the prompt without being asked.
    *
@@ -72,7 +71,7 @@ export const DEFAULTS = Object.freeze({
    * Default is `index`: the model should not have to ask in order to know that memory exists, and a static list is
    * the cheapest way to say it. `slice` remains reachable for comparison but nothing selects it by itself.
    */
-  recallMode: 'index',
+  recallMode: 'off',
   /**
    * Whether a missed retrieval may be rescued by asking a model for other words.
    *
@@ -83,7 +82,6 @@ export const DEFAULTS = Object.freeze({
    *
    * `off`: no model call on a miss. Nothing else changes.
    */
-  recallRewrite: 'on-miss',
   /**
    * Who decides what to remember.
    *
@@ -96,11 +94,8 @@ export const DEFAULTS = Object.freeze({
    * reader would keep is never recorded. The cost is one model call per finished conversation,
    * and the pass spends nothing when there is nothing to read.
    */
-  curatorMode: 'session-end',
   /** Byte ceiling for that assist block. */
-  recallAssistBytes: 512,
   /** 'rules' | 'off' — deterministic durable-fact capture at turn end. */
-  captureMode: 'rules',
   /** Auto-verify a captured statement when its quote is found in the session. */
   autoVerifyCaptured: true,
   /**
@@ -118,11 +113,8 @@ export const DEFAULTS = Object.freeze({
    */
   autoVerifyConversationMemory: true,
   /** Most capture passes per session. */
-  captureMaxPerSession: 3,
   /** How long after a completed turn the capture pass runs. */
-  captureDebounceMs: 30000,
   /** Longest sentence the statement extractor will keep. */
-  captureMaxPerStatementChars: 200,
   /**
    * Write one episodic session summary when a root agent is disposed.
    *
@@ -134,22 +126,16 @@ export const DEFAULTS = Object.freeze({
    * Turning it on is still supported for the case it serves: a chronological record of what happened
    * in a session, read in the panel rather than injected.
    */
-  summaryOnDispose: false,
   /**
    * 'off' | 'on' | 'turn' | 'session' — background extraction of preferences stated
    * in passing. 'on' and 'turn' mean one pass per turn (noisy: one proposal per
    * turn becomes a review chore). 'session' means one digest when the session ends,
    * which is the mode a heavy user asked for: five proposals, one sitting.
    */
-  extractMode: 'off',
   /** How many candidates one session-end digest may propose. */
-  extractSessionMaxCandidates: 5,
   /** Hard cap on extraction calls per hour; exhausting it is silent. */
-  extractMaxCallsPerHour: 6,
   /** How many candidates one extraction run may write. */
-  extractMaxCandidates: 3,
   /** Wall-clock budget for one model call. */
-  extractTimeoutMs: 20000,
   /** 'sweep' | 'off' — periodic TTL/merge/reindex maintenance. */
   maintenanceMode: 'sweep',
   /** Hours between maintenance sweeps. */
@@ -198,9 +184,7 @@ export const DEFAULTS = Object.freeze({
    * The key is kept so existing profiles that set it do not fail to load; it is deliberately not
    * consulted unless non-zero, and CHANGELOG marks it deprecated.
    */
-  candidateTtlDays: 0,
   /** Days a `working` entry survives. `0` by default since 5.0.0 — see `candidateTtlDays`. */
-  workingTtlDays: 0,
   /**
    * Weight of the growth component in one memory unit: `log(wAdd*add + wUse*use + 1)`.
    *
@@ -239,7 +223,6 @@ export const DEFAULTS = Object.freeze({
    * Entries with no μ history (`mu_touched = 0`) are excluded from the derivation — they sit at
    * `p = muNow` and would otherwise dominate the high percentiles while saying nothing about age.
    */
-  muBandEdges: 'auto',
   /** Allow `op:'purge'` to physically delete revisions. */
   allowHardDelete: false,
   /**
@@ -254,7 +237,6 @@ export const DEFAULTS = Object.freeze({
   /** Registry used by that check; point it at a mirror when npmjs.org is slow. */
   updateRegistry: 'https://registry.npmjs.org',
   /** 'error' | 'info' | 'debug'. */
-  logLevel: 'info',
 });
 
 /**
@@ -263,9 +245,7 @@ export const DEFAULTS = Object.freeze({
  */
 export const ENUMS = Object.freeze({
   defaultScope: ['auto', 'session', 'workspace', 'project', 'global'],
-  recallAssist: ['off', 'session-start'],
-  recallMode: ['off', 'slice', 'index'],
-  recallRewrite: ['on-miss', 'off'],
+  recallMode: ['off', 'index'],
   /**
    * When a model decides what to remember, instead of a regular expression deciding it.
    *
@@ -276,13 +256,9 @@ export const ENUMS = Object.freeze({
    * Off by default until the transport that reaches a model has been exercised in a real Host;
    * turning it on is a config change, not a code change.
    */
-  curatorMode: ['off', 'session-end'],
-  captureMode: ['rules', 'off'],
-  extractMode: ['off', 'on', 'turn', 'session'],
   maintenanceMode: ['sweep', 'off'],
   secretPolicy: ['redact', 'reject'],
   vectorMode: ['off', 'http'],
-  logLevel: ['error', 'info', 'debug'],
 });
 
 function buildSchema() {
@@ -293,29 +269,9 @@ function buildSchema() {
     rulesMaxBytes: z.number().step(1).min(0).max(8192).default(DEFAULTS.rulesMaxBytes).volatile(),
     indexMaxEntries: z.number().step(1).min(1).max(2000).default(DEFAULTS.indexMaxEntries).volatile(),
     indexLineMaxChars: z.number().step(1).min(40).max(400).default(DEFAULTS.indexLineMaxChars).volatile(),
-    recallAssist: z.union(ENUMS.recallAssist).default(DEFAULTS.recallAssist).volatile(),
     recallMode: z.union(ENUMS.recallMode).default(DEFAULTS.recallMode).volatile(),
-    recallRewrite: z.union(ENUMS.recallRewrite).default(DEFAULTS.recallRewrite).volatile(),
-    curatorMode: z.union(ENUMS.curatorMode).default(DEFAULTS.curatorMode).volatile(),
-    recallAssistBytes: z.number().step(1).min(128).max(2048).default(DEFAULTS.recallAssistBytes).volatile(),
-    captureMode: z.union(ENUMS.captureMode).default(DEFAULTS.captureMode).volatile(),
     autoVerifyCaptured: z.boolean().default(DEFAULTS.autoVerifyCaptured).volatile(),
     autoVerifyConversationMemory: z.boolean().default(DEFAULTS.autoVerifyConversationMemory).volatile(),
-    captureMaxPerSession: z.number().step(1).min(0).max(20).default(DEFAULTS.captureMaxPerSession).volatile(),
-    captureDebounceMs: z.number().step(500).min(0).max(600000).default(DEFAULTS.captureDebounceMs).volatile(),
-    captureMaxPerStatementChars: z.number().step(1).min(40).max(400).default(DEFAULTS.captureMaxPerStatementChars).volatile(),
-    summaryOnDispose: z.boolean().default(DEFAULTS.summaryOnDispose).volatile(),
-    extractMode: z.union(ENUMS.extractMode).default(DEFAULTS.extractMode).volatile(),
-    extractMaxCallsPerHour: z.number().step(1).min(0).max(240).default(DEFAULTS.extractMaxCallsPerHour).volatile(),
-    extractMaxCandidates: z.number().step(1).min(0).max(20).default(DEFAULTS.extractMaxCandidates).volatile(),
-    extractSessionMaxCandidates: z
-      .number()
-      .step(1)
-      .min(0)
-      .max(20)
-      .default(DEFAULTS.extractSessionMaxCandidates)
-      .volatile(),
-    extractTimeoutMs: z.number().step(500).min(1000).max(120000).default(DEFAULTS.extractTimeoutMs).volatile(),
     maintenanceMode: z.union(ENUMS.maintenanceMode).default(DEFAULTS.maintenanceMode).volatile(),
     maintenanceIntervalHours: z.number().step(0.5).min(0.5).max(168).default(DEFAULTS.maintenanceIntervalHours).volatile(),
     auditMaxBytes: z.number().step(1024).min(65536).max(268435456).default(DEFAULTS.auditMaxBytes),
@@ -333,16 +289,12 @@ function buildSchema() {
     searchLimitDefault: z.number().step(1).min(1).max(50).default(DEFAULTS.searchLimitDefault).volatile(),
     searchLimitMax: z.number().step(1).min(1).max(50).default(DEFAULTS.searchLimitMax).volatile(),
     includeGlobal: z.boolean().default(DEFAULTS.includeGlobal).volatile(),
-    candidateTtlDays: z.number().step(1).min(0).max(3650).default(DEFAULTS.candidateTtlDays).volatile(),
-    workingTtlDays: z.number().step(1).min(0).max(3650).default(DEFAULTS.workingTtlDays).volatile(),
     muAddWeight: z.number().min(0).max(100).default(DEFAULTS.muAddWeight).volatile(),
     muUseWeight: z.number().min(0).max(100).default(DEFAULTS.muUseWeight).volatile(),
     muRetireAfter: z.number().min(0).max(1e9).default(DEFAULTS.muRetireAfter).volatile(),
-    muBandEdges: z.union(['auto', 'fixed']).default(DEFAULTS.muBandEdges).volatile(),
     allowHardDelete: z.boolean().default(DEFAULTS.allowHardDelete),
     updateCheck: z.boolean().default(DEFAULTS.updateCheck).volatile(),
     updateRegistry: z.string().default(DEFAULTS.updateRegistry).volatile(),
-    logLevel: z.union(ENUMS.logLevel).default(DEFAULTS.logLevel).volatile(),
   });
 }
 

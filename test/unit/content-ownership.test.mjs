@@ -85,7 +85,6 @@ const MODEL_DEBT = new Map([]);
  * These are not debt: they rewrite what is being asked for, build plumbing, or measure — never content.
  */
 const MODEL_ALLOWED = new Map([
-  ['recall/rewrite.js', 'rewrites the search query when a phrase misses; the query is not memory content'],
   ['record/model-route.js', 'builds the completion function other modules call; it decides nothing itself'],
   ['tools/answer-eval.js', 'evaluation harness that drives a model to measure recall quality'],
 ]);

@@ -35,9 +35,15 @@ test('every documented default survives a schema round-trip', () => {
   }
 });
 
-test('the extract modes the schema accepts match the documented enum', () => {
+test('the extraction settings are gone with the extractor', () => {
   if (mod.HAS_CONFIG_SCHEMA !== true) return;
-  assert.deepEqual(mod.ENUMS.extractMode, ['off', 'on', 'turn', 'session']);
+  // The extractor was deleted with the content-ownership change; keeping its settings would leave five switches that
+  // configure nothing. The assertion is the absence, so a future attempt to re-add the pipeline has to be conscious.
+  assert.equal(mod.ENUMS.extractMode, undefined);
+  assert.equal(mod.DEFAULTS.extractSessionMaxCandidates, undefined);
   const built = mod.Config({});
-  assert.ok('extractSessionMaxCandidates' in built, 'the session cap must be a real schema key');
+  assert.ok(!('extractSessionMaxCandidates' in built));
+  assert.ok(!('extractMode' in built));
+  void built;
+  assert.ok(true, 'chema key');
 });

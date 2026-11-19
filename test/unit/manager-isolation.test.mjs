@@ -28,7 +28,9 @@ function seed(store, scopes, entries) {
 function sectionFor(store, scopes, sessionId, storeRef) {
   return createIndexSection({
     store: storeRef,
-    config: (key) => DEFAULTS[key],
+    // recallMode defaults to off — nothing is injected unless a person turns it on. These tests are about the
+    // section's behaviour when it IS on, so they enable it explicitly rather than relying on a default.
+    config: (key) => (key === 'recallMode' ? 'index' : DEFAULTS[key]),
     resolveContext: (assembly) => {
       // The same check the plugin performs, on the real store, so this test exercises the
       // wiring rather than a copy of it.

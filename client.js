@@ -1830,20 +1830,6 @@ window.__ModuleLoader__.load({
             ], values.defaultScope ?? 'workspace'),
           }),
           h(Field, {
-            label: t('settings.capture'),
-            children: select('captureMode', [
-              { value: 'rules', label: t('captureRules') },
-              { value: 'off', label: t('off') },
-            ], values.captureMode ?? 'rules'),
-          }),
-          h(Field, {
-            label: t('settings.assist'),
-            children: select('recallAssist', [
-              { value: 'off', label: t('off') },
-              { value: 'session-start', label: 'session-start' },
-            ], values.recallAssist ?? 'off'),
-          }),
-          h(Field, {
             label: t('settings.maintenance'),
             children: select('maintenanceMode', [
               { value: 'sweep', label: 'every 6h' },

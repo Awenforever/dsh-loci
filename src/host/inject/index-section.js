@@ -16,7 +16,6 @@
  * @module dsh-loci/inject/index-section
  */
 import { search } from '../store/search.js';
-import { composeStable } from '../recall/compose.js';
 import { indexTitle, renderSafe } from './sanitize.js';
 
 /** Stable section name; other plugins can target it. */
@@ -243,27 +242,11 @@ export function createIndexSection(options) {
     // instead — a switch that turns one thing off and another on is worse than having no switch.
     if (config('recallMode') === 'off') return '';
 
-    // Slice mode. The section renders only the part that does not depend on the current question;
-    // the query-dependent slice is injected by `agent/pre-step`, which is the only surface that can
-    // see what was actually just asked (see `composeStable`).
+    // The `slice` branch is gone with the surface it fed.
     //
-    // Everything here is synchronous by necessity: a prompt section's `text` cannot await, and its
-    // context carries no session and no messages.
-    if (config('recallMode') === 'slice') {
-      const composed = composeStable({
-        store,
-        scopeKeys: context.scopeKeys,
-        scopeLabel: context.scopeLabel,
-        now: Date.now(),
-      });
-      record(context, {
-        bytes: composed.bytes,
-        listed: composed.ids.length,
-        hidden: Math.max(0, composed.remaining - composed.ids.length),
-        ids: composed.ids,
-      });
-      return composed.text;
-    }
+    // It rendered the question-independent half here and left the query-dependent half to `agent/pre-step`, which was
+    // the only place that could see what had just been asked. That handler is deleted: recall is now a tool the protocol
+    // tells the model to call, so there is no second half to compose and no reason to split the section in two.
 
     // Trust changes bump `index_rev`; the date and the config are part of the key
     // so that an entry expiring at midnight or a budget change is not served from
