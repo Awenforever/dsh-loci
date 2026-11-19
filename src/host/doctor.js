@@ -281,31 +281,34 @@ export function runDoctor(options) {
           WHERE h.status = 'verified' AND m.valid_to IS NULL`,
       )
       .get().n;
-    const pending = store.countPending(store.allScopeKeys(), {});
+    const pending = store.countAttention(store.allScopeKeys(), { archived: false });
+    // Nothing injects any more, so "no prompt assembly" is the expected state rather than evidence of a fault. What the
+    // row can still usefully say is whether the store is reachable and what a recall would find.
     if (last === undefined) {
       checks.push(
         check(
           'injection',
-          verified > 0 ? 'warn' : 'ok',
+          'ok',
           verified > 0
-            ? `${verified} verified entr${verified === 1 ? 'y' : 'ies'} but no prompt assembly recorded yet`
-            : 'nothing verified yet, so nothing is being injected',
+            ? `injection is off by design; ${verified} verified entr${verified === 1 ? 'y' : 'ies'} available to loci_recall` +
+                (pending > 0 ? ` · ${pending} withheld (quarantined)` : '')
+            : 'nothing verified yet, and injection is off by design',
         ),
       );
     } else {
       const when = new Date(last.ts).toISOString().replace('T', ' ').slice(0, 16);
-      const detail =
-        `${last.bytes} bytes, ${last.listed} entr${last.listed === 1 ? 'y' : 'ies'} listed` +
-        ` at ${when} (${last.source}) · ${verified} verified · ${pending} awaiting review`;
-      // Zero bytes with verified entries present means the section is not reaching the prompt,
-      // or every verified entry is outside the session's read scope. Either way it is a fault,
-      // not a quiet empty state.
-      checks.push(check('injection', last.bytes > 0 ? 'ok' : verified > 0 ? 'fail' : 'ok', detail));
+      // A record from an older build is a fact about the past, not a fault now: say when it was and move on.
+      checks.push(
+        check(
+          'injection',
+          'ok',
+          `injection is off by design; last record was ${last.bytes} bytes at ${when} (${last.source})` +
+            ` · ${verified} verified · ${pending} withheld`,
+        ),
+      );
     }
-    // A candidate nobody can review is not a queue — it is a dead end. The capture layer
-    // records episodic session summaries, and review is limited to rule/semantic/procedural,
-    // so on a fresh store the Review tab stays empty forever and `Latest` never moves. Say so
-    // as a row instead of leaving it to be rediscovered by hand.
+    // A quarantined entry in a kind the panel does not list is a row nobody can act on. It is not a queue — it is a dead
+    // end — and naming it is better than leaving it to be rediscovered by hand.
     const stuck = store.db
       .prepare(
         `SELECT COUNT(*) AS n FROM memory m JOIN memory_head h ON h.ord = m.ord
@@ -316,9 +319,10 @@ export function runDoctor(options) {
     if (stuck > 0) {
       checks.push(
         check(
-          'review queue',
+          'dead end',
           'warn',
-          `${stuck} candidate${stuck === 1 ? '' : 's'} can never be reviewed: they are captured session summaries (episodic) and review covers ${REVIEWABLE_KINDS.join(', ')} only — so nothing here can be promoted into the prompt`,
+          `${stuck} candidate${stuck === 1 ? '' : 's'} in a kind the panel cannot list — nothing in the UI can reach ` +
+            'them, so they are a dead end rather than a queue',
         ),
       );
     }

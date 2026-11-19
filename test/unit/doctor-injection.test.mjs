@@ -28,8 +28,10 @@ test('with no assembly yet it says so instead of pretending', (t) => {
   assert.match(injection.detail, /nothing verified yet|no prompt assembly recorded/);
 });
 
-test('a recorded injection reports bytes, entries and time', (t) => {
+test('a stale injection record is reported as history, not as a fault', (t) => {
   const { store, paths } = openTestStore(t);
+  // Builds before 8.0.0 recorded every prompt assembly. Those rows are still in the audit history, and the doctor should
+  // read them as "this is what used to happen" rather than as advice to restore the behaviour.
   store.recordInjection({
     sessionId: 'session-doctor',
     scopeKey: 'workspace:abc',
@@ -40,57 +42,38 @@ test('a recorded injection reports bytes, entries and time', (t) => {
     ts: Date.now(),
   });
   const injection = row(run(store, paths), 'injection');
-  assert.equal(injection.status, 'ok');
+  assert.equal(injection.status, 'ok', 'a past injection is not a current problem');
+  assert.match(injection.detail, /injection is off by design/);
   assert.match(injection.detail, /323 bytes/);
-  assert.match(injection.detail, /1 entry listed/);
-  assert.match(injection.detail, /section/);
 });
 
-test('zero bytes with verified entries is a failure, not an empty state', (t) => {
+test('verified entries and no assembly is the designed state, not a fault', (t) => {
   const { store, paths } = openTestStore(t);
-  store.write(
-    {
-      kind: 'rule',
-      scope: 'global',
-      scopeKey: 'global:',
-      scopeLabel: 'global',
-      title: 'Never force-push a shared branch',
-      body: 'Force-pushing rewrites history other people already pulled.',
-      status: 'verified',
-    },
-    { actor: 'user' },
-  );
-  store.recordInjection({
-    sessionId: 'session-doctor',
-    scopeKey: 'workspace:abc',
-    bytes: 0,
-    listed: 0,
-    hidden: 0,
-    ts: Date.now(),
-  });
+  store.write({ kind: 'rule', scope: 'global', scopeKey: 'global:', trustSource: 'user', title: '一条规则', body: '正文。' });
   const injection = row(run(store, paths), 'injection');
-  assert.equal(injection.status, 'fail', 'a verified entry that never reaches the prompt is a fault');
+  // This assertion used to be its own inverse. It was right when a prompt section was supposed to fill every turn; now an
+  // empty section is what "injection is off by design" means.
+  assert.equal(injection.status, 'ok');
+  assert.match(injection.detail, /injection is off by design/);
+  assert.match(injection.detail, /verified entr(y|ies) available to loci_recall/);
 });
 
-test('candidates that can never be reviewed are named as a dead end', (t) => {
+test('a candidate in a kind the panel cannot list is named as a dead end', (t) => {
   const { store, paths } = openTestStore(t);
-  store.write(
-    {
-      kind: 'episodic',
-      scope: 'session',
-      scopeKey: 'session:x',
-      scopeLabel: 'session x',
-      title: 'Session summary',
-      body: 'We worked on the scope model and shipped 3.8.0.',
-      status: 'candidate',
-    },
-    { actor: 'user' },
-  );
-  const queue = row(run(store, paths), 'review queue');
-  assert.ok(queue !== undefined, 'a stuck candidate must produce a row');
-  assert.equal(queue.status, 'warn');
-  assert.match(queue.detail, /never be reviewed/);
-  assert.match(queue.detail, /episodic/);
+  // A quarantined row of a kind the Archive tab does not list: nothing in the UI can reach it, which is the dead end this
+  // row exists to name. `working` is exactly that kind.
+  const entry = store.write({
+    kind: 'working',
+    scope: 'session',
+    scopeKey: 'session:dead-end',
+    trustSource: 'tool',
+    title: '无从处置的草稿',
+    body: '正文。',
+  }).entry;
+  store.setTrust(entry.id, 'candidate', { actor: 'panel' });
+  const deadEnd = row(run(store, paths), 'dead end');
+  assert.ok(deadEnd !== undefined, 'the row must exist when there is a stuck candidate');
+  assert.match(deadEnd.detail, /1 candidate/);
 });
 
 test('a reviewable candidate does not trigger the dead-end warning', (t) => {
@@ -103,7 +86,7 @@ test('a reviewable candidate does not trigger the dead-end warning', (t) => {
       scopeLabel: 'session x',
       title: 'Rollback window is thirty minutes',
       body: 'Decide within thirty minutes or escalate.',
-      status: 'candidate',
+      status: 'disputed',
     },
     { actor: 'user' },
   );

@@ -1640,27 +1640,46 @@ export class Store {
    * @param scopeKeys - explicit scope keys (never a wildcard).
    * @returns the count of candidate and disputed entries.
    */
-  countPending(scopeKeys, options = {}) {
+  /**
+   * How many entries in these scopes a person might want to look at.
+   *
+   * It used to count `candidate`, which was the review queue. Nothing produces candidates any more, so that number was
+   * permanently zero — a badge that never lights up teaches the reader that the feature is dead.
+   *
+   * Two callers want different answers, and the difference is the point:
+   *
+   *   - the **panel badge** counts what a person set aside *and* what the store quarantined, because both are things
+   *     they may want to open the panel and deal with;
+   *   - the **prompt notice** counts only what was quarantined. An archived entry was put away deliberately by the person
+   *     reading it; announcing it on every turn would be reminding them of a decision they already made. A disputed
+   *     entry is different: the store withheld it on its own, and a reader deserves to know something was kept back.
+   *
+   * @param scopeKeys - explicit scope keys (never a wildcard).
+   * @param options - `kinds` to restrict, `archived` (default true) to include what was set aside.
+   * @returns the count.
+   */
+  countAttention(scopeKeys, options = {}) {
     if (scopeKeys.length === 0) return 0;
     const now = options.now ?? this.now();
-    // Only rows a person can actually act on. Episodic summaries are candidates by design —
-    // they are history, not claims, and Review hides them — so counting them made the
-    // sidebar announce work with nowhere to do it.
-    const kinds = Array.isArray(options.kinds) && options.kinds.length > 0 ? options.kinds : REVIEWABLE_KINDS;
+    const kinds = Array.isArray(options.kinds) && options.kinds.length > 0 ? options.kinds : undefined;
+    const withArchived = options.archived !== false;
     const marks = scopeKeys.map(() => '?').join(', ');
-    const kindMarks = kinds.map(() => '?').join(', ');
+    const kindClause = kinds === undefined ? '' : ` AND m.kind IN (${kinds.map(() => '?').join(', ')})`;
+    const statusClause = withArchived
+      ? "(m.status IN ('disputed', 'candidate') OR m.archived_at IS NOT NULL)"
+      : "m.status IN ('disputed', 'candidate')";
     return Number(
       this.db
         .prepare(
           `SELECT COUNT(*) AS n FROM memory m
-           WHERE m.status IN ('candidate', 'disputed') AND m.deleted_at IS NULL
+           WHERE ${statusClause} AND m.deleted_at IS NULL
              AND (m.valid_to IS NULL OR m.valid_to > ?)
-             AND m.kind IN (${kindMarks})
-             AND m.scope_key IN (${marks})`,
+             AND m.scope_key IN (${marks})${kindClause}`,
         )
-        .get(now, ...kinds, ...scopeKeys)?.n ?? 0,
+        .get(now, ...scopeKeys, ...(kinds ?? [])).n,
     );
   }
+
 
   /**
    * Verified rules for the rules block, newest last.

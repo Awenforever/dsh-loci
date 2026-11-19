@@ -99,7 +99,7 @@ export function renderIndexBody(options) {
   const total = truncatedByCount ? store.countIndex(scopeKeys, now) : visible.length;
   // Counted always, rendered only when it is not zero: an empty queue must cost
   // exactly zero bytes, or the "0 bytes when empty" promise is a lie.
-  const pending = store.countPending(scopeKeys);
+  const pending = store.countAttention(scopeKeys, { archived: false });
   if (rules.length === 0 && visible.length === 0 && pending === 0) return empty;
 
   const headLines = [FENCE_OPEN];
@@ -286,7 +286,7 @@ export function createIndexSection(options) {
     // The pending count is part of the key: if it is not, a newly queued candidate
     // stays invisible until something else invalidates the cache, which defeats
     // the whole point of the notice.
-    const pending = store.countPending(context.scopeKeys);
+    const pending = store.countAttention(context.scopeKeys, { archived: false });
     const key = `${context.scopeKeys.join(',')}|${store.indexRev()}|${configKey}|${day}|${pending}`;
     const cached = cache.get(key);
     if (cached !== undefined) {

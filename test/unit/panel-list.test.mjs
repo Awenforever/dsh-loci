@@ -44,7 +44,7 @@ test('the list route honours `kinds` as well as `kind`', async (t) => {
   assert.equal(plural.body.items[0].kind, 'rule');
 });
 
-test('an expired candidate stops being counted as pending', (t) => {
+test('an expired quarantined entry stops being counted', (t) => {
   const { store, scopes } = openTestStore(t);
   store.write({
     ...workspaceFields(scopes),
@@ -58,7 +58,7 @@ test('an expired candidate stops being counted as pending', (t) => {
 
   // `countPending` ignored `valid_to`, so the injected notice counted rows that no
   // review list would ever show — a nag that could not reach zero.
-  assert.equal(store.countPending([scopes.workspace]), 1, 'only the live candidate counts');
+  assert.equal(store.countAttention([scopes.workspace]), 1, 'only the live candidate counts');
 
   const rendered = renderIndexBody({
     store,

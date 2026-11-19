@@ -27,7 +27,7 @@ test('an empty store injects nothing at all, even with the notice wired in', (t)
   assert.equal(rendered.bytes, 0);
 });
 
-test('a pending candidate is announced, and says it is absent on purpose', (t) => {
+test('a quarantined entry is announced, and says it is absent on purpose', (t) => {
   const { store, scopes } = openTestStore(t);
   store.write({ ...workspaceFields(scopes), kind: 'semantic', trustSource: 'tool', title: '模型写的候选', body: '没有引文。' });
   const rendered = render(store, scopes);

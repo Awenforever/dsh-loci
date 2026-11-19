@@ -230,8 +230,9 @@ window.__ModuleLoader__.load({
       'card.openedTip': 'Times one was then looked up in full',
       'card.budget': 'section',
       'card.budgetTip': 'Bytes the memory section took in the last prompt, against its budget',
-      'card.review': 'Review',
+      'card.archive': 'Archive',
       'card.pendingHint': '{n} item(s) waiting for you in Review.',
+      'card.archiveHint': '{n} item(s) set aside or quarantined — open Archive to look.',
       'card.latest': 'Latest',
       'card.standing': 'always',
       'card.topical': 'topic',
@@ -306,7 +307,7 @@ window.__ModuleLoader__.load({
       'panel.feed': 'Feed',
       'panel.index': 'Index',
       'panel.search': 'Search',
-      'panel.review': 'Review',
+      'panel.archive': 'Archive',
       'panel.stats': 'Stats',
       'panel.refresh': 'Refresh',
       'panel.loading': 'Loading…',
@@ -351,6 +352,14 @@ window.__ModuleLoader__.load({
       'panel.candidates': 'Candidates',
       'panel.disputed': 'Disputed',
       'panel.noCandidates': 'Nothing waiting for review.',
+      'panel.archiveHint': 'Things you set aside, and entries the store quarantined because their text reads like an instruction. Restoring one puts it back in recall; nothing here is waiting for a verdict.',
+      'panel.archived': 'Set aside',
+      'panel.noArchived': 'Nothing set aside.',
+      'panel.unarchive': 'Restore',
+      'panel.archivedOn': 'set aside',
+      'panel.noDisputed': 'Nothing quarantined.',
+      'panel.clearDispute': 'Clear',
+      'panel.open': 'Open',
       'panel.reviewHint': 'Only entries that could be injected are listed. A summary of a past session is history, not a claim.',
       'panel.reject': 'Reject',
       'panel.digestOf': '{n} proposed together',
@@ -946,14 +955,14 @@ window.__ModuleLoader__.load({
               {
                 type: 'button',
                 className: 'loci-card-hint loci-card-hint-action',
-                title: t('card.pendingHint').replace('{n}', String(pending)),
+                title: t('card.archiveHint').replace('{n}', String(pending)),
                 onClick: (event) => {
                   event.stopPropagation();
-                  requestedTab = 'review';
+                  requestedTab = 'archive';
                   open?.();
                 },
               },
-              `${t('card.review')} ${pending} →`,
+              `${t('card.archive')} ${pending} →`,
             )
           : null,
       );
@@ -1323,14 +1332,11 @@ window.__ModuleLoader__.load({
       );
     }
 
-    function ReviewTab({ t, onOpen, onChanged }) {
-      // Only the kinds that could actually reach the prompt are reviewable. An
-      // episodic session summary is history: it is never injected, so parking it
-      // here forever is how the queue became a wall nobody reads.
-      // The same three kinds the store counts as pending, so the badge and the list agree.
-      const reviewable = 'kinds=rule,semantic,procedural';
-      const candidates = useJson(`/list?status=candidate&limit=50&${reviewable}`);
-      const disputed = useJson(`/list?status=disputed&limit=50&${reviewable}`);
+    function ArchiveTab({ t, onOpen, onChanged }) {
+      // What a person shelves, and what the store quarantined on its own. Neither is a queue waiting for a verdict:
+      // one is a decision already made and reversible, the other is a small list of text that reads like an order.
+      const archived = useJson('/archived');
+      const disputed = useJson('/list?status=disputed&limit=50&kinds=rule,semantic,procedural');
       const [busy, setBusy] = useState(undefined);
       const [failed, setFailed] = useState(undefined);
       const act = async (path, body, id) => {
@@ -1338,29 +1344,12 @@ window.__ModuleLoader__.load({
         setFailed(undefined);
         try {
           await apiFetch(path, { method: 'POST', body: JSON.stringify(body) });
-          candidates.reload();
+          archived.reload();
           disputed.reload();
           onChanged?.();
         } catch (failure) {
-          // A swallowed click is worse than a visible error: the user cannot tell
-          // "it worked" from "nothing happened".
+          // A swallowed click is worse than a visible error: the user cannot tell "it worked" from "nothing happened".
           setFailed(`${body.id ?? 'bulk'}: ${String(failure?.message ?? failure)}`);
-        } finally {
-          setBusy(undefined);
-        }
-      };
-      const verifyMany = async (items) => {
-        setBusy('bulk');
-        setFailed(undefined);
-        try {
-          for (const item of items) {
-            await apiFetch('/verify', { method: 'POST', body: JSON.stringify({ id: item.id, status: 'verified' }) });
-          }
-          candidates.reload();
-          disputed.reload();
-          onChanged?.();
-        } catch (failure) {
-          setFailed(String(failure?.message ?? failure));
         } finally {
           setBusy(undefined);
         }
@@ -1374,102 +1363,70 @@ window.__ModuleLoader__.load({
             'div',
             { className: 'loci-main' },
             h('div', { className: 'loci-name' }, item.title),
-            item.snippet ? h('div', { className: 'loci-snippet' }, item.snippet) : null,
-            h('div', { className: 'loci-meta' }, h('span', null, t(`kind.${item.kind}`)), item.scope ? h('span', null, item.scope) : null),
-          ),
-          h('div', { className: 'loci-actions' }, actions, h('button', { type: 'button', className: 'loci-btn is-quiet', onClick: () => onOpen(item.id) }, '→')),
-        );
-      // A session digest arrives as a batch. Showing five identical-shaped rows with
-      // no grouping is what turns one sitting into five decisions; grouping lets the
-      // reviewer confirm the batch that was proposed together.
-      const bySession = (items) => {
-        const groups = new Map();
-        for (const item of items) {
-          const key = item.sourceSession ?? '';
-          const list = groups.get(key);
-          if (list === undefined) groups.set(key, [item]);
-          else list.push(item);
-        }
-        return groups;
-      };
-      const sessionGroups = (items) =>
-        [...bySession(items).entries()]
-          .filter(([key, list]) => key !== '' && list.length > 1)
-          .map(([key, list]) =>
             h(
               'div',
-              { key, className: 'loci-meta', style: { margin: '10px 0 4px', alignItems: 'center' } },
-              h('span', null, `${t('panel.digestOf').replace('{n}', String(list.length))} · ${key.slice(0, 12)}`),
-              h('span', { className: 'loci-grow' }),
-              h(
-                'button',
-                { type: 'button', className: 'loci-btn is-primary', disabled: busy !== undefined, onClick: () => verifyMany(list) },
-                t('panel.verifyGroup').replace('{n}', String(list.length)),
-              ),
+              { className: 'loci-meta' },
+              h('span', null, t(`kind.${item.kind}`)),
+              item.archivedAt
+                ? h('span', null, `${t('panel.archivedOn')} ${new Date(item.archivedAt).toLocaleDateString()}`)
+                : null,
             ),
-          );
-      const block = (title, state, actions) =>
+          ),
+          h('div', { className: 'loci-actions' }, actions, h('button', {
+            type: 'button',
+            className: 'loci-btn',
+            onClick: () => onOpen?.(item.id),
+          }, t('panel.open'))),
+        );
+      const block = (title, state, empty, actions) =>
         h(
           'div',
           null,
           h(
             'div',
             { className: 'loci-meta', style: { margin: '18px 0 8px', alignItems: 'center' } },
-            h('div', { className: 'loci-section', style: { margin: 0 } }, `${title} (${state.data?.total ?? 0})`),
-            h('span', { className: 'loci-grow' }),
-            state.data?.items?.length
-              ? h(
-                  'button',
-                  {
-                    type: 'button',
-                    className: 'loci-btn',
-                    disabled: busy !== undefined,
-                    onClick: () => verifyMany(state.data.items),
-                  },
-                  t('panel.verifyAll').replace('{n}', String(state.data.items.length)),
-                )
-              : null,
+            h('div', { className: 'loci-section', style: { margin: 0 } }, `${title} (${state.data?.items?.length ?? state.data?.entries?.length ?? 0})`),
           ),
-          state.data?.items?.length
-            ? [sessionGroups(state.data.items), ...state.data.items.map((item) => row(item, actions(item)))]
-            : h('div', { className: 'loci-muted' }, t('panel.noCandidates')),
+          (state.data?.entries ?? state.data?.items ?? []).length
+            ? (state.data?.entries ?? state.data?.items).map((item) => row(item, actions(item)))
+            : h('div', { className: 'loci-muted' }, empty),
         );
-      const candidateActions = (item) => [
-        h(
-          'button',
-          { key: 'v', type: 'button', className: 'loci-btn is-primary', disabled: busy !== undefined, onClick: () => act('/verify', { id: item.id, status: 'verified' }, item.id) },
-          t('panel.verify'),
-        ),
+      const archivedActions = (item) => [
         h(
           'button',
           {
-            key: 'r',
+            key: 'u',
             type: 'button',
-            className: 'loci-btn is-danger',
+            className: 'loci-btn is-primary',
             disabled: busy !== undefined,
-            onClick: () => act('/delete', { id: item.id, mode: 'soft', reason: 'rejected in review' }, item.id),
+            onClick: () => act('/archive', { id: item.id, archived: false, reason: 'restored from the archive tab' }, item.id),
           },
-          t('panel.reject'),
+          t('panel.unarchive'),
         ),
       ];
       const disputedActions = (item) => [
         h(
           'button',
-          { key: 'v', type: 'button', className: 'loci-btn is-primary', disabled: busy !== undefined, onClick: () => act('/verify', { id: item.id, status: 'verified' }, item.id) },
-          t('panel.verify'),
+          {
+            key: 'v',
+            type: 'button',
+            className: 'loci-btn',
+            disabled: busy !== undefined,
+            onClick: () => act('/verify', { id: item.id, status: 'verified' }, item.id),
+          },
+          t('panel.clearDispute'),
         ),
       ];
       return h(
         'div',
         null,
-        h(ErrorLine, { error: candidates.error ?? disputed.error, t }),
-        failed !== undefined ? h('div', { className: 'loci-error' }, `${t('panel.actionFailed')}: ${failed}`) : null,
-        h('div', { className: 'loci-muted' }, t('panel.reviewHint')),
-        block(t('panel.candidates'), candidates, candidateActions),
-        block(t('panel.disputed'), disputed, disputedActions),
+        h(ErrorLine, { error: archived.error ?? disputed.error, t }),
+        failed !== undefined ? h('div', { className: 'loci-error' }, `${t('panel.actionFailed')} ${failed}`) : null,
+        h('div', { className: 'loci-muted' }, t('panel.archiveHint')),
+        block(t('panel.archived'), archived, t('panel.noArchived'), archivedActions),
+        block(t('panel.disputed'), disputed, t('panel.noDisputed'), disputedActions),
       );
     }
-
     function StatsTab({ t }) {
       const { data, error, loading, reload } = useJson('/stats', { intervalMs: 15_000 });
       if (loading && data === undefined) return h('div', { className: 'loci-muted' }, t('panel.loading'));
@@ -1673,7 +1630,7 @@ window.__ModuleLoader__.load({
           { id: 'feed', label: t('panel.feed') },
           { id: 'index', label: t('panel.index') },
           { id: 'search', label: t('panel.search') },
-          { id: 'review', label: t('panel.review') },
+          { id: 'archive', label: t('panel.archive') },
           { id: 'stats', label: t('panel.stats') },
         ],
         [t],
@@ -1702,8 +1659,8 @@ window.__ModuleLoader__.load({
                 ? h(IndexTab, { t, key: `index-${nonce}` })
                 : tab === 'search'
                   ? h(SearchTab, { t, onOpen: setSelected })
-                  : tab === 'review'
-                    ? h(ReviewTab, { t, onOpen: setSelected, onChanged: changed })
+                  : tab === 'archive'
+                    ? h(ArchiveTab, { t, onOpen: setSelected, onChanged: changed })
                     : h(StatsTab, { t }),
         ),
       );
