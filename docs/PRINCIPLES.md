@@ -124,11 +124,20 @@ v2 从"发生过的事"里记，而发生过的事一定能指向一次工具调
 | **客户端侧能加载** | Web UI 完整渲染；loci 注册的侧栏卡片显示 `Memory v8.0.0` 与 "Nothing saved yet"；`consoleErrors: []` |
 | 不污染用户环境 | 全部在 `$env:TEMP\dsh-loci-p0` 与 VM 的 `vm-desktop-copy` 里做，用完删除 |
 
-**尚未验证**：面板本身（Archive 页）没有截图成功——侧栏卡片与导航项点击后，面板 dock 没有打开。
-DOM 里存在 `.loci-root`，说明 UI 挂上了，但打开方式没找到。**不要声称面板验收通过。**
+**面板已验收**（同一轮，截图在 `.shots/`）：`Feed` 与 `Archive` 两页都渲染正确。
+Archive 页文案是 v2 的（"nothing here is waiting for a verdict"）；**Feed 页图例曾是 v1 的**，
+已修（`client.js`，提交 `15fbe06`）。
 
-VM 里曾出现 Web UI 停在 "Loading plugins…"，同期本机同样流程正常——所以那是 VM 那个新建 profile 的
-环境问题，不是 8.0.0 阻塞加载器。**但这条只有一次对照，不算强结论。**
+### 怎么打开面板（省下我猜错的那些步骤）
+
+1. 新 home 首次进入会弹"开始使用 / 添加 API Key"**模态遮罩**——任何点击都打在遮罩上。
+   **按 Escape 关掉它**，不需要凭据。
+2. 窗口窄时侧栏会**折叠到屏幕外**（x 为负）。裸 CDP 默认 750×451，必须
+   `Emulation.setDeviceMetricsOverride` 到 1440×900，坐标才与截图一致。
+3. 点侧栏 `Memory` 行即打开，`.loci-root` 铺满右侧；页签顺序 `Feed | Index | Search | Archive | Stats`。
+
+**仍未验证**：Stats 页在"从未装配过提示词"时的表现（它的"injections / bytes / dead weight"
+只在 `recallMode: 'index'` 下才是有意义的量，默认 off 时应说明而不是显示恒零）。
 
 ---
 
