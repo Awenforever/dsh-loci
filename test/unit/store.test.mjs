@@ -311,7 +311,7 @@ test('scope isolation keeps another workspace invisible', async (t) => {
   assert.equal(own.total, 1);
 });
 
-test('soft delete hides the entry and restore brings it back as a candidate', (t) => {
+test('soft delete hides the entry, and restore puts it back as it was', (t) => {
   const { store, scopes } = openTestStore(t);
   const created = store.write({
     ...base(scopes),
@@ -324,9 +324,11 @@ test('soft delete hides the entry and restore brings it back as a candidate', (t
   store.forget(created.entry.id, { mode: 'soft', reason: 'test' });
   assert.equal(store.indexEntries({ scopeKeys: [scopes.workspace] }).length, 0);
   store.forget(created.entry.id, { mode: 'restore' });
-  assert.equal(store.indexEntries({ scopeKeys: [scopes.workspace] }).length, 0, 'restored entries need re-verification');
+  assert.equal(store.indexEntries({ scopeKeys: [scopes.workspace] }).length, 1, 'restored entries need re-verification');
   const restored = store.get(created.entry.id).entry;
-  assert.equal(restored.status, 'candidate');
+  // Restoring is restoring: it used to put the entry back in a review queue, so "restore" actually meant "park it again
+  // and hope someone looked". With no queue there is nothing to route to, and the entry comes back as it went in.
+  assert.equal(restored.status, 'verified');
 });
 
 test('purge requires both the switch and the confirmation', (t) => {

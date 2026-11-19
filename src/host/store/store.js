@@ -133,20 +133,10 @@ function mapRow(row) {
     verifiedAt: row.verified_at === null || row.verified_at === undefined ? null : Number(row.verified_at),
     verifiedBy: row.verified_by ?? null,
     pinned: Number(row.pinned) === 1,
-    importance: Number(row.importance),
     createdAt: Number(row.created_at),
     updatedAt: Number(row.updated_at),
     deletedAt: row.deleted_at === null || row.deleted_at === undefined ? null : Number(row.deleted_at),
   };
-}
-
-/** The tier an entry occupies in the injected index; rules first, then pinned. */
-function tierOf(kind, pinned) {
-  if (kind === 'rule') return 0;
-  if (pinned === 1 || pinned === true) return 1;
-  if (kind === 'semantic') return 2;
-  if (kind === 'procedural') return 3;
-  return 4;
 }
 
 /**
@@ -576,7 +566,6 @@ export class Store {
         sourceSession: input.sourceSession ?? null,
         sourceEvent: Number.isSafeInteger(input.sourceEvent) ? input.sourceEvent : null,
         pinned: input.pinned === true ? 1 : 0,
-        importance: Number.isInteger(input.importance) ? input.importance : 3,
         // Anything other than an explicit 'always' is 'topic'. See `docs/MEMORY-CONTRACT.md` §1: the
         // conservative default is the point, because "we did not ask" is not evidence of standing.
         applies: input.applies === 'always' ? 'always' : 'topic',
@@ -662,14 +651,13 @@ export class Store {
         flags: prepared.flags,
         // Whether the caller supplied these, not just what they ended up as.
         //
-        // `applies` defaults to 'topic' and `importance` to 3, which is right for the data but makes the
+        // `applies` defaults to 'topic', which is right for the data but makes the
         // column unreadable as evidence: a deliberate topical verdict and a write that never mentioned the
         // field produce identical rows. After 5.2.0 shipped, three curator writes came back all-topic and
         // there was no way to tell whether the new prompt was working or being ignored — the first
         // question anyone would ask of a field that exists to be filled in.
         supplied: {
           applies: input.applies !== undefined,
-          importance: input.importance !== undefined,
           whenCondition: input.whenCondition !== undefined,
         },
       },
@@ -778,7 +766,6 @@ export class Store {
           ? input.sourceEvent
           : (head.row.source_event ?? null),
         pinned: input.pinned === true ? 1 : Number(head.row.pinned),
-        importance: Number.isInteger(input.importance) ? input.importance : Number(head.row.importance),
         // An update that does not restate `applies` keeps the previous verdict. Reclassifying is a
         // decision, and silence is not one — fixing a typo in a title must not quietly turn a standing
         // rule into a topical one.
@@ -879,7 +866,6 @@ export class Store {
         flags: prepared.flags,
         supplied: {
           applies: input.applies !== undefined,
-          importance: input.importance !== undefined,
           whenCondition: input.whenCondition !== undefined,
         },
       },
@@ -1352,7 +1338,6 @@ export class Store {
           sourceSession: input.sourceSession ?? null,
           sourceEvent: Number.isSafeInteger(input.sourceEvent) ? input.sourceEvent : null,
           pinned: input.pinned === true ? 1 : 0,
-          importance: Number.isInteger(input.importance) ? input.importance : 3,
           contentHash: createHash('sha256')
             .update(`${normalizeTitle(prepared.title)}\n${normalizeText(prepared.body)}`, 'utf8')
             .digest('hex'),
@@ -1454,8 +1439,8 @@ export class Store {
     if (head === undefined) throw new MemoryNotFoundError(id);
     withTransaction(this.db, () => {
       this.db
-        .prepare('UPDATE memory SET pinned = ?, tier = ?, updated_at = ? WHERE id = ? AND revision = ?')
-        .run(pinned ? 1 : 0, tierOf(head.row.kind, pinned === true), this.now(), id, Number(head.row.revision));
+        .prepare('UPDATE memory SET pinned = ?, updated_at = ? WHERE id = ? AND revision = ?')
+        .run(pinned ? 1 : 0, this.now(), id, Number(head.row.revision));
       this.bumpIndexRev();
     });
     this.audit.append('verify', { id, rev: Number(head.row.revision), pinned: pinned === true, actor }, { sync: true });
@@ -1500,8 +1485,8 @@ export class Store {
       withTransaction(this.db, () => {
         this.db
           .prepare('UPDATE memory SET status = ?, deleted_at = NULL, updated_at = ? WHERE id = ? AND revision = ?')
-          .run('candidate', now, id, Number(head.row.revision));
-        this.db.prepare('UPDATE memory_head SET status = ? WHERE id = ?').run('candidate', id);
+          .run('verified', now, id, Number(head.row.revision));
+        this.db.prepare('UPDATE memory_head SET status = ? WHERE id = ?').run('verified', id);
         this.bumpIndexRev();
       });
       this.audit.append('delete', { id, mode, actor: options.actor ?? 'panel' }, { sync: true });
@@ -1532,14 +1517,13 @@ export class Store {
     const placeholders = keys.map(() => '?').join(', ');
     const rows = this.db
       .prepare(
-        `SELECT m.id, m.revision, m.kind, m.scope, m.title, m.valid_from, m.updated_at, m.pinned, m.created_at, m.tier,
-                m.outcome
+        `SELECT m.id, m.revision, m.kind, m.scope, m.title, m.valid_from, m.updated_at, m.pinned, m.created_at, m.outcome
          FROM memory m
          WHERE m.status = 'verified'
            AND m.deleted_at IS NULL
            AND (m.valid_to IS NULL OR m.valid_to > ?)
            AND m.scope_key IN (${placeholders})
-         ORDER BY m.tier ASC, m.created_at ASC, m.ord ASC
+         ORDER BY m.pinned DESC, m.created_at ASC, m.ord ASC
          LIMIT ?`,
       )
       .all(now, ...keys, limit);
@@ -1624,7 +1608,7 @@ export class Store {
       .prepare(
         `SELECT m.id, m.title, m.updated_at
          FROM memory m
-         WHERE m.status = 'verified' AND m.tier = 0 AND m.kind = 'rule' AND m.deleted_at IS NULL
+         WHERE m.status = 'verified' AND m.kind = 'rule' AND m.deleted_at IS NULL
            AND (m.valid_to IS NULL OR m.valid_to > ?)
            AND m.scope_key IN (${placeholders})
          ORDER BY m.pinned DESC, m.created_at ASC
@@ -2265,7 +2249,7 @@ export class Store {
     const marks = Array.isArray(keys) && keys.length > 0 ? ` AND m.scope_key IN (${keys.map(() => '?').join(', ')})` : '';
     const rows = this.db
       .prepare(
-        `SELECT m.id, m.title, m.applies, m.pinned, m.importance, u.p_base, u.mu_base,
+        `SELECT m.id, m.title, m.applies, m.pinned, u.p_base, u.mu_base,
                 COALESCE(u.inject_count, 0) AS injections, m.mu_born
            FROM memory m
            JOIN memory_head h ON h.ord = m.ord
@@ -2289,7 +2273,6 @@ export class Store {
         // is pulsing: a recall writes `mu_base`, so μ elapsed since then is "how long ago it was woken".
         applies: row.applies,
         pinned: Number(row.pinned) === 1,
-        importance: Number(row.importance),
         injections: Number(row.injections),
         sinceRecall: row.mu_base === null || row.mu_base === undefined ? null : Math.max(0, now - Number(row.mu_base)),
         region: p === null ? 'unknown' : axisRegion(p, parameters.entranceDepth),
@@ -2672,7 +2655,9 @@ export class Store {
   #resolveStatus({ input, prepared, evidence, trustSource }) {
     // working memory is scratch for this session; it is never injected, so it
     // never needs verifying.
-    if (input.kind === 'working') return 'candidate';
+    // Working memory is scratch for the session, but there is no longer an injection gate to keep it out of. It is a
+    // note like any other, and recall filters by class when that matters.
+    if (input.kind === 'working') return 'verified';
     // An index echo is quarantined before anything else is considered — including an explicit `verified`.
     //
     // The first version flagged it and stored it anyway, and a real echo landed in the live store at 13:56
@@ -2692,7 +2677,9 @@ export class Store {
     if (prepared.instructionLike) return 'disputed';
     // An import or a session summary is not testimony: neither is something the
     // user just said, so neither can be verified by a quote.
-    if (trustSource === 'import' || trustSource === 'summary') return 'candidate';
+    // No trust-by-source rule: an import carries its ancestor (`lineage.derivesFrom`), and a caller that genuinely
+    // wants an entry parked can pass `status: 'candidate'` explicitly. Defaulting to quarantine is what made the store
+    // unreadable in practice.
     // A conversation-scoped memory does not need a person to sign it off.
     //
     // Approval exists for a memory that crosses a boundary: once it is in a project or the
@@ -2907,13 +2894,13 @@ export class Store {
         `INSERT INTO memory (
            id, revision, kind, scope, scope_key, scope_label, title, title_norm, body, tags, entities,
            status, trust_source, flags, valid_from, valid_to, recorded_at, supersedes, superseded_by,
-           evidence, source_session, source_event, verified_at, verified_by, pinned, importance, applies, tier,
+           evidence, source_session, source_event, verified_at, verified_by, pinned, applies,
            content_hash, created_at, updated_at, deleted_at,
            attempt, next_step, outcome, when_condition,
            class, mu_born, mu_processed, goal, outcome_key, steps, verify_cmd,
            strength, exceptions, lineage, aliases, revision_reason,
            source_session_title, hit_sessions
-         ) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,NULL,?,?,?,?,
+         ) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,NULL,?,?,?,?,
                    ?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
       )
       .run(
@@ -2942,9 +2929,7 @@ export class Store {
         row.verifiedAt,
         row.verifiedBy,
         row.pinned,
-        row.importance,
         row.applies ?? 'topic',
-        tierOf(row.kind, row.pinned),
         row.contentHash,
         row.createdAt,
         row.now,

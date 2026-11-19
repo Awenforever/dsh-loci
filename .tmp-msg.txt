@@ -1,0 +1,24 @@
+feat(store)!: v16 removes the two rank columns, and nothing produces `candidate` any more
+
+**The ranks are gone.** `tier` sorted the injected index by a hand-assigned priority — and the index is opt-in now, and
+`pinned` already says "a person asked for this not to drift", so the number sorted nothing a fact did not already say.
+`importance` had a column, a sort key and no caller for eleven releases. Both dropped in migration 16, and the index
+that named `tier` is replaced by one over `pinned`.
+
+That deletion touches the fifty-column `#insertRevision` VALUES list, which is the single most fragile thing in this
+codebase: one miscounted placeholder shifts every column after it, the types often coerce, and the corruption surfaces
+weeks later as "the body is in tags". So the arithmetic is now a test rather than a habit —
+`insert-alignment.test.mjs` asserts column count equals value count, that the literal NULL binds `deleted_at`, that
+every listed column exists on the table, and that the three removed columns stay removed.
+
+**Nothing produces `candidate`.** It was a quarantine for v1's extractor, which turned conversation into memories nobody
+had vouched for. The extractor is deleted; `loci_record` refuses an entry without an observation. What remained was a
+value that nothing should produce — and a review queue that is permanently empty is worse than no queue at all, because
+the panel shows a page that will never have anything on it.
+
+Four producers stopped: working memory is a note like any other now that no injection gate keeps it out; imports carry
+their ancestor instead of being parked; and restoring a deleted entry restores it rather than routing it back to a queue
+that no longer exists. The value stays legal in the CHECK constraint — SQLite cannot alter one in place — but the code
+no longer emits it.
+
+401 tests, coverage 90.45 / 72.61 / 84.62.

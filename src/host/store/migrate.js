@@ -467,6 +467,27 @@ export const SHIPPED_MIGRATIONS = [
       db.exec('CREATE INDEX IF NOT EXISTS ix_memory_archived ON memory (archived_at)');
     },
   },
+  {
+    from: 15,
+    to: 16,
+    /**
+     * The two v1 rank columns go.
+     *
+     * `tier` sorted the injected index by a hand-assigned priority. The index is opt-in now, and `pinned` already means
+     * "a person asked for this not to drift", so the number sorted nothing a fact did not already say. `importance` had
+     * a column, a sort key and no caller for eleven releases — the same shape of dead weight as `disabled`.
+     *
+     * The index that named `tier` is replaced rather than dropped: the query it served still exists, it just orders by
+     * `pinned` now.
+     */
+    up(db) {
+      db.exec('DROP INDEX IF EXISTS ix_memory_tier');
+      // SQLite refuses to drop a column an index still names, so the replacement comes first.
+      db.exec('CREATE INDEX IF NOT EXISTS ix_memory_order ON memory (scope_key, status, pinned, created_at)');
+      dropColumnIfPresent(db, 'memory', 'tier');
+      dropColumnIfPresent(db, 'memory', 'importance');
+    },
+  },
 ];
 
 /**
@@ -494,6 +515,24 @@ export const SHIPPED_MIGRATIONS = [
  * @param from - current column name.
  * @param to - new column name.
  */
+/**
+ * Drop a column when it is still there.
+ *
+ * A migration that assumes a column exists fails on a database that has already been through a later one; one that
+ * assumes it does not fails on a database that has not. Both are cheap to check.
+ *
+ * @param db - open database.
+ * @param table - table name.
+ * @param column - column name.
+ */
+function dropColumnIfPresent(db, table, column) {
+  const present = db
+    .prepare('PRAGMA table_info(' + table + ')')
+    .all()
+    .map((row) => row.name);
+  if (!present.includes(column)) return;
+  db.exec('ALTER TABLE ' + table + ' DROP COLUMN ' + column);
+}
 function renameColumnIfPresent(db, table, from, to) {
   const present = db
     .prepare('PRAGMA table_info(' + table + ')')

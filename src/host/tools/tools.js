@@ -349,8 +349,7 @@ export function createTools(deps) {
         // The two fields that decide whether this entry is shown every turn or found by retrieval.
         // `importance` had a column, a sort key and no caller for eleven releases; `applies` is new.
         applies: oneOf(args, 'applies', ['topic', 'always'], undefined),
-        importance: Number.isInteger(args?.importance) ? args.importance : undefined,
-        evidence: {
+          evidence: {
           ...(evidenceQuote === undefined ? {} : { quote: evidenceQuote }),
           ...(str(args, 'evidenceNote', { fallback: undefined }) === undefined
             ? {}

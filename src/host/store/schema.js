@@ -8,7 +8,7 @@
  */
 
 /** Schema version this build writes and expects. */
-export const SCHEMA_VERSION = 15;
+export const SCHEMA_VERSION = 16;
 
 /**
  * DDL for the v2 per-entry usage table.
@@ -126,8 +126,6 @@ CREATE TABLE IF NOT EXISTS memory (
   verified_at    INTEGER,
   verified_by    TEXT,
   pinned         INTEGER NOT NULL DEFAULT 0,
-  tier           INTEGER NOT NULL DEFAULT 2,
-  importance     INTEGER NOT NULL DEFAULT 3,
   content_hash   TEXT NOT NULL,
   -- v3: a lesson's shape, renamed in v15 to say what they actually hold.
   --
@@ -246,7 +244,7 @@ CREATE INDEX IF NOT EXISTS ix_memory_scope ON memory (scope_key, status, kind, u
 CREATE INDEX IF NOT EXISTS ix_memory_hash  ON memory (scope_key, content_hash);
 CREATE INDEX IF NOT EXISTS ix_memory_title ON memory (scope_key, title_norm);
 CREATE INDEX IF NOT EXISTS ix_memory_valid ON memory (valid_from, valid_to);
-CREATE INDEX IF NOT EXISTS ix_memory_tier   ON memory (scope_key, status, tier, created_at);
+CREATE INDEX IF NOT EXISTS ix_memory_order  ON memory (scope_key, status, pinned, created_at);
 CREATE INDEX IF NOT EXISTS ix_memory_recent ON memory (scope_key, status, created_at DESC);
 -- v8: the core query asks for standing entries in scope; without this it scans every rule and filters.
 CREATE INDEX IF NOT EXISTS ix_memory_applies ON memory (scope_key, applies, status);
