@@ -8,6 +8,7 @@
  * @module dsh-loci/tools
  */
 import { readScopeKeys, resolveScopes, selectScope, effectiveWriteScope } from '../scope.js';
+import { resolveChain } from '../provenance.js';
 import { search } from '../store/search.js';
 import { indexTitle, renderSafe } from '../inject/sanitize.js';
 import { MemoryNotFoundError, MemoryRejectedError, RevisionConflictError } from '../store/store.js';
@@ -110,7 +111,37 @@ function execContext(exec) {
   const session = exec?.agent?.session;
   const sessionId = session?.id;
   const cwd = session?.header?.cwd;
-  return { sessionId, scopes: resolveScopes({ sessionId, cwd }), header: session?.header };
+  return {
+    sessionId,
+    cwd,
+    scopes: resolveScopes({ sessionId, cwd }),
+    header: session?.header,
+    // The agent that is running, when the host has told us. It arrives asynchronously as
+    // `agent-preset/selected`, so a write can genuinely happen before it is known — and a guessed agent would poison
+    // the path that readers are supposed to trust without descending.
+    agentPreset: session?.header?.agentPreset ?? session?.agentPreset ?? undefined,
+  };
+}
+
+/**
+ * Where a memory is being written from, in the shape the store expects.
+ *
+ * Only `loci_record` computes this. Every other write path — the panel, the CLI, importers — predates the tree, and
+ * giving them a path would mean guessing the agent and the device for a memory that may have been born elsewhere. A
+ * missing path is honest and readable; a wrong one is trusted and wrong.
+ *
+ * @param context - the execution context from `execContext`.
+ * @returns `{path, nodeId, provenance}`.
+ */
+function writeProvenance(context, sessionTitle) {
+  const chain = resolveChain({
+    sessionId: context.sessionId,
+    sessionTitle,
+    workspaceKey: context.scopes?.workspace,
+    workspaceLabel: context.scopes?.labels?.workspace,
+    agentPreset: context.agentPreset,
+  });
+  return { path: chain.path, nodeId: chain.nodeId, provenance: chain.chain };
 }
 
 /** Compact one entry for a tool result. */
@@ -835,6 +866,9 @@ export function createTools(deps) {
         // The session is the directory: record which conversation produced this, and what it was called.
         sourceSessionTitle: str(args, 'sessionTitle', { fallback: undefined, maxChars: 200 }) ?? null,
         hitSessions: [{ id: context.sessionId, workspace: context.scopes?.workspace, mu: store.muNow() }],
+        // v14: the memory's place in the provenance tree. This is what lets a later reader decide whether the memory
+        // applies to their situation from the path alone — without opening it.
+        ...writeProvenance(context, str(args, 'sessionTitle', { fallback: undefined, maxChars: 200 })),
         ...fields,
       });
       return result;

@@ -151,10 +151,11 @@ test('the schema version is the number the migration claims', () => {
   const db = new DatabaseSync(':memory:');
   seedV11(db);
   migrate(db, { quiet: true });
-  // Pinned to whatever the current version is; the point of the assertion is that `migrate()` writes the same
-  // number the module exports, so a database never claims a version it was not migrated to.
-  assert.equal(SCHEMA_VERSION, 13);
+  // Asserted against the module's own constant, not a literal: the point is that `migrate()` writes the same number the
+  // module exports, so a database never claims a version it was not migrated to. Pinning a literal here would only mean
+  // every future migration has to edit this test.
   const stored = db.prepare("SELECT value FROM meta WHERE key = 'schema_version'").get();
   assert.equal(Number(stored.value), SCHEMA_VERSION);
+  assert.equal(Number(db.prepare('PRAGMA user_version').get().user_version), SCHEMA_VERSION);
   db.close();
 });

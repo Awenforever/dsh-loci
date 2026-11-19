@@ -104,6 +104,8 @@
 | `scope` / `scope_key` / `scope_label` | 作用范围（session/workspace/project/global） | 继承 | 继承 | **必须同 scope**，否则拒绝 |
 | `source_session` | 它**出生**在哪个会话 | 不变 | 不变 | 目标的；其余进 `lineage.contributions` |
 | `source_session_title` | 那个会话的标题——最高密度的语义摘要 | 不变 | 不变 | 目标的 |
+| `node_id` | 出生节点（会话节点） | 不变 | 不变 | 目标的 |
+| `path` | **完整谱系链**，根在前：`user:/device:/agent:/workspace:/session:` | 不变 | 不变 | 目标的 |
 
 > **溯源是无条件的。** `source_session` 及其标题描述的是历史，不是当前结论——结论变了，
 > 它出生在哪仍然没变。这与别名/证据正相反：那些服务于**当前内容**，所以随内容变。
@@ -208,3 +210,29 @@ hit_workspaces(m) = |{ workspace(s) : s ∈ hit_sessions(m) }|
 | `loci_record` | 按类校验的三条拒绝规则 |
 | `loci_graduate` | 写 `state=proposed` 的边界，面板列出待批准 |
 | 面板"待批准"页 | C 方案的 UI 部分 |
+
+### 2.5 谱系节点表 
+ode（v14）
+
+记忆的出身不是标签，是一棵树：
+
+`
+user:king_ / device:<MachineGuid> / agent:<presetId> / workspace:<dir hash> / session:<id>
+`
+
+| 列 | 含义 |
+|---|---|
+| id | `kind:key`。key 若本身带前缀会被归一化（workspace:a1 不会变成 workspace:workspace:a1） |
+| kind | user / device / gent / workspace / session |
+| parent_id | 上一层；根为 NULL |
+| label | 人看得懂的名字（会话标题、项目名、设备别名）。**空标签只由先来的写入填，后来的不会清空** |
+| liases | 同一节点的其它叫法（主机名就是设备节点的别名） |
+
+**身份选择的三条事实**：
+
+- **设备**用 MachineGuid（Windows）/ /etc/machine-id（Linux），不是主机名——主机名可改，改名不该让节点搬家
+- **用户**是**配置**的，不是推导的：唯一的跨设备连接依据，写在 userUid；留空即 user:local，两台机器不会误合并
+- **agent** 来自 gent-preset/selected 事件，是异步的，写入时可能还不知道 → 记 unknown，不猜
+
+**路径以 / 结尾**，否则 session:s1/ 会前缀匹配上 session:s10/。
+不可追溯的旧行路径以 unknown:/ 开头，表示上层无从考证——**不伪造祖先**。

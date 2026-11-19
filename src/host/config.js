@@ -160,6 +160,19 @@ export const DEFAULTS = Object.freeze({
   auditKeep: 5,
   /** Bigram Jaccard at which a write reports a possible duplicate. */
   dedupeSimilarity: 0.8,
+  /**
+   * Who this store belongs to.
+   *
+   * The one provenance node that must be configured, because it is the only fact that can join two machines into one
+   * tree: no local hardware detail can tell you that the laptop and the tower belong to the same person. Leave it empty
+   * and the store is `user:local` — honest about not knowing, rather than pretending, and safe, because two machines
+   * with unrelated ids never merge by accident.
+   *
+   * Set the same value on every device you want to share memory with.
+   */
+  userUid: '',
+  /** What to call that person in the tree. Display only; the uid is what identifies. */
+  userName: '',
   /** 'redact' | 'reject' — what a high-confidence secret pattern does on write. */
   secretPolicy: 'redact',
   /** 'off' | 'http' — optional embedding channel. */
@@ -308,6 +321,9 @@ function buildSchema() {
     auditMaxBytes: z.number().step(1024).min(65536).max(268435456).default(DEFAULTS.auditMaxBytes),
     auditKeep: z.number().step(1).min(1).max(20).default(DEFAULTS.auditKeep),
     dedupeSimilarity: z.number().min(0.5).max(1).default(DEFAULTS.dedupeSimilarity).volatile(),
+    // Restart-scoped, not volatile: changing who the store belongs to rewrites the tree, so it must not happen mid-run.
+    userUid: z.string().max(120).default(DEFAULTS.userUid),
+    userName: z.string().max(120).default(DEFAULTS.userName),
     secretPolicy: z.union(ENUMS.secretPolicy).default(DEFAULTS.secretPolicy).volatile(),
     vectorMode: z.union(ENUMS.vectorMode).default(DEFAULTS.vectorMode).volatile(),
     vectorEndpoint: z.string().default(DEFAULTS.vectorEndpoint).volatile(),

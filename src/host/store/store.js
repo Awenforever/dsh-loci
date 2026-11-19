@@ -27,6 +27,7 @@ import { META_KEYS, SCHEMA_VERSION, databaseVersion, readMeta, writeMeta } from 
 import { normalizeText, tokenStream, tokenize, buildQueryPlan } from './tokenize.js';
 import { cleanText, normalizeTitle, prepareForStorage } from '../inject/sanitize.js';
 import { assertInside } from '../paths.js';
+import { upsertChain } from '../provenance.js';
 
 /**
  * Relations a caller may declare between two facts.
@@ -124,6 +125,10 @@ function mapRow(row) {
     /** Citation back to the code or document the fact came from. */
     sourceRef: JSON.parse(row.evidence ?? '{}').ref ?? null,
     sourceSession: row.source_session ?? null,
+    // v14: the place in the provenance tree this memory came from. `path` is the whole chain, root first, and it is
+    // what a reader uses to decide whether the memory applies here without reading it.
+    nodeId: row.node_id ?? null,
+    path: row.path ?? null,
     sourceEvent: row.source_event === null || row.source_event === undefined ? null : Number(row.source_event),
     verifiedAt: row.verified_at === null || row.verified_at === undefined ? null : Number(row.verified_at),
     verifiedBy: row.verified_by ?? null,
@@ -605,6 +610,13 @@ export class Store {
         hitSessions: Array.isArray(input.hitSessions) ? input.hitSessions : [],
       });
       this.#linkRelations(id, 1, input.relations, now);
+      // v14: where this memory comes from. The path is written by a second statement rather than added to
+      // `#insertRevision`'s fifty-column VALUES list, because that list's placeholder count is the single most
+      // fragile thing in this file — it has already drifted once and produced a silent column shift. Two statements
+      // inside the same transaction are cheap; a miscounted placeholder is not.
+      if (typeof input.path === 'string' && input.path !== '') {
+        this.#attachProvenance(id, 1, input.provenance, input.nodeId ?? null, input.path, now);
+      }
       // A new memory is growth, and growth is one of the two things that move the clock. It also
       // stamps the entry's own birth so its distance can be computed later without guessing.
       // **A write advances the clock by how novel it was, not by one.**
@@ -2845,6 +2857,26 @@ export class Store {
    * @param relations - caller-supplied `[{id, relation}]`.
    * @param now - timestamp.
    */
+  /**
+   * Record where a memory came from, on the row and in the tree.
+   *
+   * The chain is upserted first so the path always resolves: a path pointing at a node that does not exist would be
+   * worse than no path, because a reader would trust it.
+   *
+   * @param id - memory id.
+   * @param revision - revision number.
+   * @param chain - root-first node list, or undefined when only `path` is known.
+   * @param nodeId - the birth node.
+   * @param path - materialised chain.
+   * @param now - timestamp.
+   */
+  #attachProvenance(id, revision, chain, nodeId, path, now) {
+    if (Array.isArray(chain) && chain.length > 0) upsertChain(this.db, chain, now);
+    this.db
+      .prepare('UPDATE memory SET node_id = ?, path = ? WHERE id = ? AND revision = ?')
+      .run(nodeId ?? null, path, id, revision);
+  }
+
   #linkRelations(id, revision, relations, now) {
     if (!Array.isArray(relations) || relations.length === 0) return;
     const link = this.db.prepare(

@@ -8,7 +8,7 @@
  */
 
 /** Schema version this build writes and expects. */
-export const SCHEMA_VERSION = 13;
+export const SCHEMA_VERSION = 14;
 
 /**
  * DDL for the v2 per-entry usage table.
@@ -26,6 +26,26 @@ export const SCHEMA_VERSION = 13;
  * `fix` split the problem from the remedy, and `when_condition` records the situation
  * the lesson was written for — stored, shown, never used to decide injection.
  */
+/**
+ * The provenance tree, in its own constant so migration 14 can create it on an upgraded database.
+ *
+ * A new database gets it from `SCHEMA_SQL`; an old one has never seen the table, and a migration that assumed otherwise
+ * failed with "no such table: node" the first time it ran against a real v13 file.
+ */
+export const NODE_DDL = `
+CREATE TABLE IF NOT EXISTS node (
+  id         TEXT PRIMARY KEY,
+  kind       TEXT NOT NULL CHECK (kind IN ('user', 'device', 'agent', 'workspace', 'session')),
+  parent_id  TEXT,
+  label      TEXT NOT NULL DEFAULT '',
+  aliases    TEXT NOT NULL DEFAULT '[]',
+  created_at INTEGER NOT NULL,
+  last_seen  INTEGER NOT NULL
+);
+CREATE INDEX IF NOT EXISTS ix_node_parent ON node (parent_id);
+CREATE INDEX IF NOT EXISTS ix_node_kind   ON node (kind);
+`;
+
 export const MEMORY_LESSON_DDL = `
 ALTER TABLE memory ADD COLUMN pattern TEXT;
 ALTER TABLE memory ADD COLUMN fix TEXT;
@@ -171,8 +191,34 @@ CREATE TABLE IF NOT EXISTS memory (
   -- returned together for one question, so summing double-counts while a set counts an occasion once. How many
   -- distinct workspaces appear here is the evidence a global scope claim should rest on, instead of a guess.
   hit_sessions   TEXT NOT NULL DEFAULT '[]',
+  -- v14: where this memory comes from, as a place in the provenance tree rather than a flat scope label.
+  --
+  -- node_id points at the session node it was born in; path is the whole chain materialised as
+  -- user:u/device:d/agent:a/workspace:w/session:s. The path is redundant on purpose: a subtree query becomes a
+  -- string prefix match instead of a recursive walk, and — more importantly — the path travels with every search
+  -- result, so a reader can tell where a memory came from without descending into it.
+  node_id        TEXT,
+  path           TEXT,
   UNIQUE (id, revision)
 );
+
+-- v14: the provenance tree. Every memory is born in a session, that session belongs to a workspace, run by an agent,
+-- on a device, used by a person. That chain is not metadata — it is the semantics a reader uses to decide whether a
+-- memory applies here.
+CREATE TABLE IF NOT EXISTS node (
+  id         TEXT PRIMARY KEY,
+  kind       TEXT NOT NULL CHECK (kind IN ('user', 'device', 'agent', 'workspace', 'session')),
+  parent_id  TEXT,
+  label      TEXT NOT NULL DEFAULT '',
+  aliases    TEXT NOT NULL DEFAULT '[]',
+  created_at INTEGER NOT NULL,
+  last_seen  INTEGER NOT NULL
+);
+
+CREATE INDEX IF NOT EXISTS ix_node_parent ON node (parent_id);
+CREATE INDEX IF NOT EXISTS ix_node_kind   ON node (kind);
+CREATE INDEX IF NOT EXISTS ix_memory_node ON memory (node_id);
+CREATE INDEX IF NOT EXISTS ix_memory_path ON memory (path);
 
 CREATE INDEX IF NOT EXISTS ix_memory_class   ON memory (scope_key, class, status);
 CREATE INDEX IF NOT EXISTS ix_memory_source_session ON memory (source_session);

@@ -41,7 +41,6 @@ test('migration seeds hit_sessions with objects, not bare strings', () => {
   assert.equal(typeof hits[0], 'object', `expected an object element, got ${JSON.stringify(hits[0])}`);
   assert.equal(hits[0].id, 'session-v12', 'the birth session must be recoverable by id');
 
-  assert.equal(SCHEMA_VERSION, 13);
   db.close();
 });
 

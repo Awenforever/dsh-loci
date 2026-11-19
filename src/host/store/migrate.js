@@ -12,7 +12,7 @@
 import { copyFileSync, existsSync, readdirSync, rmSync, statSync } from 'node:fs';
 import { join } from 'node:path';
 import { backupTo, tableCounts, withTransaction } from './db.js';
-import { MEMORY_LESSON_DDL, MEMORY_USAGE_DDL } from './schema.js';
+import { MEMORY_LESSON_DDL, MEMORY_USAGE_DDL, NODE_DDL } from './schema.js';
 import {
   META_KEYS,
   SCHEMA_VERSION,
@@ -379,6 +379,67 @@ export const SHIPPED_MIGRATIONS = [
       `);
 
       db.exec('CREATE INDEX IF NOT EXISTS ix_memory_source_session ON memory (source_session)');
+    },
+  },
+  {
+    from: 13,
+    to: 14,
+    /**
+     * Provenance becomes a tree instead of a flat scope label.
+     *
+     * Every memory is born in a session; that session belongs to a workspace, run by an agent, on a device, used by a
+     * person. That chain is not metadata — it is the semantics a reader uses to decide whether a memory applies here.
+     * A memory about the Hermes upgrade can be judged irrelevant to a GitHub question from its path alone, without
+     * reading the body.
+     *
+     * Nothing is invented for existing rows.
+     *
+     * The only thing an old row can prove is the session it names in `source_session`. The workspace, agent and device
+     * it ran on are not recorded anywhere, and the current machine is not necessarily the one that produced it. So the
+     * chain is built as far as the evidence goes and the rest is marked `unknown` — a wrong ancestor is worse than a
+     * missing one, because the whole point of the path is to be trusted without descending into it.
+     */
+    up(db) {
+      // An upgraded database has never seen this table; a new one gets it from SCHEMA_SQL. A migration that assumed
+      // otherwise failed with "no such table: node" the first time it ran against a real v13 file.
+      db.exec(NODE_DDL);
+      addColumnIfMissing(db, 'memory', 'node_id', 'TEXT');
+      addColumnIfMissing(db, 'memory', 'path', 'TEXT');
+
+      // Seed the tree with what the old rows can prove: one unknown-rooted chain per distinct session.
+      const sessions = db
+        .prepare(
+          `SELECT DISTINCT source_session, source_session_title
+             FROM memory
+            WHERE source_session IS NOT NULL AND source_session != ''
+              AND (path IS NULL OR path = '')`,
+        )
+        .all();
+
+      const insertNode = db.prepare(
+        `INSERT INTO node (id, kind, parent_id, label, aliases, created_at, last_seen)
+         VALUES (?, ?, ?, ?, '[]', ?, ?)
+         ON CONFLICT(id) DO UPDATE SET last_seen = excluded.last_seen,
+                                       label = CASE WHEN node.label = '' THEN excluded.label ELSE node.label END`,
+      );
+      const updateRow = db.prepare('UPDATE memory SET node_id = ?, path = ? WHERE source_session = ?');
+      const now = Date.now();
+
+      for (const row of sessions) {
+        const sessionNode = `session:${row.source_session}`;
+        // A leading `unknown:` segment means the levels above this one were never recorded. The trailing slash is not
+        // decoration: every path ends with one so that a subtree prefix match cannot confuse `session:s1` with
+        // `session:s10`.
+        const path = `unknown:/${sessionNode}/`;
+        insertNode.run(sessionNode, 'session', null, row.source_session_title ?? '', now, now);
+        updateRow.run(sessionNode, path, row.source_session);
+      }
+
+      // Rows with no session at all get no path rather than a fabricated one; they are still readable and searchable.
+      db.exec('CREATE INDEX IF NOT EXISTS ix_node_parent ON node (parent_id)');
+      db.exec('CREATE INDEX IF NOT EXISTS ix_node_kind ON node (kind)');
+      db.exec('CREATE INDEX IF NOT EXISTS ix_memory_node ON memory (node_id)');
+      db.exec('CREATE INDEX IF NOT EXISTS ix_memory_path ON memory (path)');
     },
   },
 ];
