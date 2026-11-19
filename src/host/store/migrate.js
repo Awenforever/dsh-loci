@@ -488,6 +488,24 @@ export const SHIPPED_MIGRATIONS = [
       dropColumnIfPresent(db, 'memory', 'importance');
     },
   },
+  {
+    from: 16,
+    to: 17,
+    /**
+     * Drop the relation graph.
+     *
+     * The table recorded supersession twice — once as a row here, once in the `supersedes` column — and offered
+     * `conflicts` / `extends` that no tool ever wrote, because `loci_record` and `loci_revise` never pass a relations
+     * argument. A table nothing can write, read by one renderer that therefore never had output, is a schema describing a
+     * capability the product does not have.
+     *
+     * The relations that ARE recorded stay where they are: `lineage.derivesFrom` on the entry, and `supersedes` /
+     * `superseded_by` as columns. Nothing is lost by dropping this table; the duplicate is.
+     */
+    up(db) {
+      db.exec('DROP TABLE IF EXISTS memory_edge');
+    },
+  },
 ];
 
 /**

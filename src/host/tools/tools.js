@@ -1045,19 +1045,6 @@ function renderGet(value) {
   if (typeof quote === 'string' && quote.length > 0) {
     lines.push('', `evidence: “${renderSafe(quote)}”${entry.sourceSession ? ` (session ${entry.sourceSession})` : ''}`);
   }
-  // Declared relations are the only place a partial correction is visible: the entry
-  // itself reads as one fact, and "this disagrees with m_yyy on one clause" lives here.
-  const relations = (Array.isArray(value.edges) ? value.edges : []).filter(
-    (edge) => edge.relation === 'conflicts' || edge.relation === 'extends',
-  );
-  if (relations.length > 0) {
-    lines.push('', 'relations:');
-    for (const edge of relations) {
-      const other = edge.src_id === entry.id ? edge.dst_id : edge.src_id;
-      const direction = edge.src_id === entry.id ? '→' : '←';
-      lines.push(`- ${edge.relation} ${direction} ${other}`);
-    }
-  }
   const history = Array.isArray(value.history) ? value.history : [];
   if (history.length > 1) {
     lines.push('', `history: ${history.length} revisions`);

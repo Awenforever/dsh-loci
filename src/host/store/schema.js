@@ -8,7 +8,7 @@
  */
 
 /** Schema version this build writes and expects. */
-export const SCHEMA_VERSION = 16;
+export const SCHEMA_VERSION = 17;
 
 /**
  * DDL for the v2 per-entry usage table.
@@ -278,15 +278,9 @@ CREATE TABLE IF NOT EXISTS memory_entity (
 );
 CREATE INDEX IF NOT EXISTS ix_memory_entity_entity ON memory_entity (entity_id);
 
-CREATE TABLE IF NOT EXISTS memory_edge (
-  src_id     TEXT NOT NULL,
-  src_rev    INTEGER NOT NULL,
-  dst_id     TEXT NOT NULL,
-  dst_rev    INTEGER NOT NULL,
-  relation   TEXT NOT NULL,
-  created_at INTEGER NOT NULL,
-  PRIMARY KEY (src_id, src_rev, dst_id, dst_rev, relation)
-);
+-- v17: the relation graph is gone. It recorded supersession twice (once here, once in the supersedes column) and
+-- offered conflicts / extends that no tool ever wrote. The relations this store does keep -- where a memory came from,
+-- and what it replaced -- live on the entry as lineage and supersedes.
 
 CREATE TABLE IF NOT EXISTS embedding (
   ord        INTEGER PRIMARY KEY,

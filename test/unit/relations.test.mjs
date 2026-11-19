@@ -1,90 +1,58 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { RELATIONS } from '../../src/host/store/store.js';
 import { openTestStore, workspaceFields } from '../helpers.mjs';
 
 /**
- * A correction is rarely a full replacement. "The rollback window is 45 minutes now,
- * but database changes still get 30" contradicts the old entry on one clause and
- * agrees on another. Superseding it destroys the part that is still true, so both
- * facts have to stay readable and the disagreement has to be visible.
+ * The relation graph is gone; supersession is the relation that remains.
+ *
+ * `memory_edge` held `conflicts` and `extends` plus a duplicate copy of supersession. Nothing could write the first two —
+ * `loci_record` and `loci_revise` never passed a relations argument — and the third was already in the `supersedes`
+ * column, so the table described a capability the product did not have. What records a relation now is that column.
  */
-function writeRule(store, scopes, title, body, extra = {}) {
-  return store.write({ ...workspaceFields(scopes), kind: 'rule', trustSource: 'user', title, body, ...extra });
-}
 
-test('only conflicts and extends may be declared by a caller', () => {
-  assert.deepEqual([...RELATIONS].sort(), ['conflicts', 'extends']);
-});
-
-test('a declared conflict is stored as an edge and survives a read', (t) => {
+test('a revision records what it replaced, in the column readers use', (t) => {
   const { store, scopes } = openTestStore(t);
-  const old = writeRule(store, scopes, '回滚窗口 30 分钟', '超过 30 分钟必须人工决策。');
-  const updated = writeRule(store, scopes, '回滚窗口 45 分钟', '回滚 45 分钟，但数据库变更仍是 30 分钟。', {
-    relations: [{ id: old.entry.id, relation: 'conflicts' }],
-  });
-
-  const fetched = store.get(updated.entry.id);
-  const conflicts = fetched.edges.filter((edge) => edge.relation === 'conflicts');
-  assert.equal(conflicts.length, 1);
-  assert.equal(conflicts[0].dst_id, old.entry.id);
-  // The old entry is still reachable: a conflict is not a deletion.
-  assert.equal(store.get(old.entry.id).entry.status, 'verified');
-});
-
-test('an extension leaves both entries verified and injectable', (t) => {
-  const { store, scopes } = openTestStore(t);
-  const base = writeRule(store, scopes, '删除前做路径断言', '任何删除前校验绝对路径。');
-  writeRule(store, scopes, '删除还要求白名单', '除路径断言外，目标必须在白名单根内。', {
-    relations: [{ id: base.entry.id, relation: 'extends' }],
-  });
-  const injected = store.indexEntries({ scopeKeys: [scopes.workspace] });
-  assert.equal(injected.length, 2, 'an extension does not demote the entry it extends');
-});
-
-test('a relation does not raise trust: a candidate stays a candidate', (t) => {
-  const { store, scopes } = openTestStore(t);
-  const base = writeRule(store, scopes, '已核实的一条', '正文。');
-  const candidate = store.write({
+  const first = store.write({
     ...workspaceFields(scopes),
     kind: 'semantic',
-    trustSource: 'tool',
-    title: '模型写的',
-    body: '没有引文。',
-    relations: [{ id: base.entry.id, relation: 'extends' }],
-  });
-  assert.equal(candidate.entry.status, 'candidate');
-  assert.equal(store.indexEntries({ scopeKeys: [scopes.workspace] }).length, 1);
-});
-
-test('unknown relations, self references and missing targets are ignored, not fatal', (t) => {
-  const { store, scopes } = openTestStore(t);
-  const written = writeRule(store, scopes, '带一堆坏关系的一条', '正文。', {
-    relations: [
-      { id: 'm_does_not_exist', relation: 'conflicts' },
-      { id: 'who_knows', relation: 'supersedes' },
-      null,
-      { id: 'x' },
-    ],
-  });
-  const edges = store.get(written.entry.id).edges.filter(
-    (edge) => edge.relation === 'conflicts' || edge.relation === 'extends',
-  );
-  assert.deepEqual(edges, []);
-});
-
-test('a self reference is refused', (t) => {
-  const { store, scopes } = openTestStore(t);
-  const written = writeRule(store, scopes, '自指', '正文。');
-  // Re-write with a relation pointing at itself.
-  store.update(written.entry.id, {
-    ...workspaceFields(scopes),
-    kind: 'rule',
     trustSource: 'user',
-    title: '自指',
-    body: '正文二。',
-    relations: [{ id: written.entry.id, relation: 'conflicts' }],
+    title: '回滚窗口 45 分钟',
+    body: '数据库例外 30 分钟。',
+  }).entry;
+
+  const second = store.update(first.id, {
+    expectedRevision: first.revision,
+    title: '回滚窗口 45 分钟',
+    body: '数据库例外改为 20 分钟。',
+  }).entry;
+
+  assert.equal(Number(second.revision), 2);
+  const head = store.get(second.id).entry;
+  assert.equal(head.supersedes, `${first.id}@1`, 'the second revision names the first, with no edge table involved');
+});
+
+test('the old revision is kept and marked superseded, not deleted', (t) => {
+  const { store, scopes } = openTestStore(t);
+  const first = store.write({
+    ...workspaceFields(scopes),
+    kind: 'semantic',
+    trustSource: 'user',
+    title: '一条会被替代的记忆',
+    body: '旧内容。',
+  }).entry;
+  store.update(first.id, {
+    expectedRevision: first.revision,
+    title: '一条会被替代的记忆',
+    body: '新内容。',
   });
-  const edges = store.get(written.entry.id).edges.filter((edge) => edge.relation === 'conflicts' && edge.src_id === edge.dst_id);
-  assert.deepEqual(edges, []);
+
+  const history = store.get(first.id).history;
+  assert.equal(history.length, 2, 'both revisions survive');
+  assert.equal(history[0].status, 'superseded', 'the replaced revision is marked, not removed');
+  assert.equal(store.get(first.id).entry.body, '新内容。', 'the head carries the new text');
+  // The head's trust grade is deliberately not asserted: it is the v1 rule that an edit re-opens verification, and that
+  // rule is on its way out (docs/STATUS-SPLIT-NOTES.md). A test that pinned it would have to be rewritten twice.
+  //
+  // `history` rows also omit `body` on purpose — a past revision is addressed by its text in `loci_get --history`, not
+  // returned whole, so this asserts on the head rather than on the row.
 });

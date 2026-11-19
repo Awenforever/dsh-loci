@@ -208,7 +208,6 @@ export const COUNTED_TABLES = Object.freeze([
   'memory_head',
   'entity',
   'memory_entity',
-  'memory_edge',
   'embedding',
 ]);
 

@@ -37,7 +37,7 @@ import { upsertChain } from '../provenance.js';
  * disagree and a person must decide", `extends` says "this adds to that and both
  * hold". Neither changes what is injected — an entry still needs its own verification.
  */
-export const RELATIONS = Object.freeze(new Set(['conflicts', 'extends']));
+export const RELATIONS = Object.freeze(new Set());
 
 /** Ids that were revoked or never existed. */
 export class MemoryNotFoundError extends Error {
@@ -602,7 +602,7 @@ export class Store {
         sourceSessionTitle: typeof input.sourceSessionTitle === 'string' ? input.sourceSessionTitle : null,
         hitSessions: Array.isArray(input.hitSessions) ? input.hitSessions : [],
       });
-      this.#linkRelations(id, 1, input.relations, now);
+      // The relation graph is gone: relations that are recorded live on the entry as `lineage` and `supersedes`.
       // v14: where this memory comes from. The path is written by a second statement rather than added to
       // `#insertRevision`'s fifty-column VALUES list, because that list's placeholder count is the single most
       // fragile thing in this file — it has already drifted once and produced a silent column shift. Two statements
@@ -842,17 +842,13 @@ export class Store {
           ? input.hitSessions
           : parseJsonArray(head.row.hit_sessions),
       });
-      this.db
-        .prepare(
-          `INSERT OR IGNORE INTO memory_edge (src_id, src_rev, dst_id, dst_rev, relation, created_at)
-           VALUES (?, ?, ?, ?, 'supersedes', ?)`,
-        )
-        .run(id, revision, id, Number(head.row.revision), now);
+      // Supersession used to be recorded twice — in the `supersedes` column and as a `memory_edge` row. The
+      // edge copy is gone with the rest of the graph; the column is the record, and every reader uses it.
       // A revision is not always a full replacement. "The rollback window is 45 minutes
       // now, but database changes still get 30" contradicts the old entry on one clause
       // and agrees on another; superseding it would destroy the part that is still true.
       // Callers can therefore declare a weaker relation and both facts stay readable.
-      this.#linkRelations(id, revision, input.relations, now);
+      // Relations are recorded as lineage and supersedes, not as edges.
       this.bumpIndexRev();
       return inserted;
     });
@@ -1450,11 +1446,7 @@ export class Store {
             return mapped;
           })
       : [];
-    const edges = this.db
-      .prepare('SELECT relation, src_id, src_rev, dst_id, dst_rev, created_at FROM memory_edge WHERE src_id = ? OR dst_id = ?')
-      .all(id, id)
-      .map((edge) => ({ ...edge }));
-    return { entry: mapRow(row), history, edges };
+    return { entry: mapRow(row), history };
   }
 
   /**
@@ -1540,7 +1532,6 @@ export class Store {
         }
         this.db.prepare('DELETE FROM memory WHERE id = ?').run(id);
         this.db.prepare('DELETE FROM memory_head WHERE id = ?').run(id);
-        this.db.prepare('DELETE FROM memory_edge WHERE src_id = ? OR dst_id = ?').run(id, id);
         this.#recomputeTokenStats();
         this.bumpIndexRev();
       });
@@ -2957,22 +2948,6 @@ export class Store {
       .run(nodeId ?? null, path, id, revision);
   }
 
-  #linkRelations(id, revision, relations, now) {
-    if (!Array.isArray(relations) || relations.length === 0) return;
-    const link = this.db.prepare(
-      `INSERT OR IGNORE INTO memory_edge (src_id, src_rev, dst_id, dst_rev, relation, created_at)
-       VALUES (?, ?, ?, ?, ?, ?)`,
-    );
-    for (const relation of relations) {
-      if (relation === null || typeof relation !== 'object') continue;
-      const target = typeof relation.id === 'string' ? relation.id : '';
-      const kind = relation.relation;
-      if (target.length === 0 || !RELATIONS.has(kind) || target === id) continue;
-      const other = this.#headRow(target);
-      if (other === undefined || other.status === 'deleted') continue;
-      link.run(id, revision, target, Number(other.row.revision), kind, now);
-    }
-  }
 
   #insertRevision(row) {
     const result = this.db
