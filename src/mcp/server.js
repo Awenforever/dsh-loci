@@ -79,7 +79,7 @@ if (allowWrite) {
   TOOLS.push({
     name: 'loci_write',
     description:
-      'Propose a durable fact to the user\'s memory. It is stored as a candidate (never injected) until the user verifies it. Never write secrets.',
+      'Store a durable fact in the user\'s memory. It is usable immediately; the record carries which client wrote it, because an external client has no session to attest to. Never write secrets.',
     inputSchema: {
       type: 'object',
       properties: {
@@ -170,6 +170,10 @@ async function callTool(name, args) {
       const requested = requestedScope(args);
       const writeScope = requested === undefined || requested === 'session' ? 'workspace' : requested;
       const scopeKey = readScopeKeys(scopes, { scope: writeScope, includeGlobal: false })[0] ?? scopes.workspace;
+      // An external client is grounded by what it can attest to: which client called, and the claim itself. It has
+      // no session and no preset, so the provenance chain says `unknown` rather than inventing a machine or an agent —
+      // a guessed ancestor is worse than a missing one, because the path is meant to be trusted without descending.
+      const client = String(args?.client ?? process.env.DSH_LOCI_MCP_CLIENT ?? 'external-mcp');
       const result = store.write({
         kind: ['semantic', 'procedural', 'rule', 'episodic'].includes(args?.kind) ? args.kind : 'semantic',
         scope: writeScope,
@@ -179,9 +183,14 @@ async function callTool(name, args) {
         body: String(args?.body ?? ''),
         tags: Array.isArray(args?.tags) ? args.tags : [],
         entities: Array.isArray(args?.entities) ? args.entities : [],
-        trustSource: 'import',
+        trustSource: 'tool',
+        status: 'verified',
+        flags: ['imported'],
+        lineage: { derivesFrom: { kind: 'mcp', client } },
+        path: `unknown:/agent:dsh@unknown/workspace:${scopeKey}/session:unknown/`,
+        nodeId: 'session:unknown',
       });
-      return `stored ${result.entry.id} as ${result.entry.status}; it is not injected until the user verifies it`;
+      return `stored ${result.entry.id} as ${result.entry.status} (via ${client})`;
     }
     default:
       throw new Error(`unknown tool: ${name}`);

@@ -125,6 +125,10 @@ function mapRow(row) {
     /** Citation back to the code or document the fact came from. */
     sourceRef: JSON.parse(row.evidence ?? '{}').ref ?? null,
     sourceSession: row.source_session ?? null,
+    // v15/v16 lifecycle. `archivedAt` is "I know this exists and I am deliberately not using it" — reversible intent,
+    // distinct from `deletedAt`, which is removal. It has to travel on the entry, or the flag is only a column.
+    archivedAt: row.archived_at === null || row.archived_at === undefined ? null : Number(row.archived_at),
+    name: row.name ?? null,
     // v14: the place in the provenance tree this memory came from. `path` is the whole chain, root first, and it is
     // what a reader uses to decide whether the memory applies here without reading it.
     nodeId: row.node_id ?? null,
@@ -990,6 +994,64 @@ export class Store {
    * @param input - `sessionId` (required), `workspace` key, `mu` reading.
    * @returns the entry, or null when the id is unknown (a hit on a deleted entry is not an error).
    */
+  /**
+   * Set or clear the archived flag.
+   *
+   * Archiving is a third state beside "deleted" and "active", and it exists because those two are not enough: a person
+   * often knows perfectly well that a memory exists and is still true, and simply does not want it turning up any more.
+   * Deleting it would be a lie about the world; keeping it active is what makes recall noisy. `archived_at` says exactly
+   * that, and it is reversible without leaving a trace in the history, because nothing about the memory changed.
+   *
+   * Archived entries stay readable by id and listable in the panel; they stop appearing in recall, which is the surface
+   * the flag is about.
+   *
+   * @param id - memory id.
+   * @param archived - true to archive, false to bring it back.
+   * @param options - `actor`, `reason`.
+   * @returns the entry.
+   */
+  archive(id, archived = true, options = {}) {
+    this.#assertWritable();
+    const head = this.#headRow(id);
+    if (head === undefined) throw new MemoryNotFoundError(id);
+    const now = this.now();
+    withTransaction(this.db, () => {
+      this.db
+        .prepare('UPDATE memory SET archived_at = ?, updated_at = ? WHERE id = ? AND revision = ?')
+        .run(archived ? now : null, now, id, Number(head.row.revision));
+      this.bumpIndexRev();
+    });
+    this.audit.append(
+      archived ? 'archive' : 'unarchive',
+      { id, actor: options.actor ?? 'tool', reason: options.reason ?? null },
+      { sync: true },
+    );
+    return this.get(id).entry;
+  }
+
+  /**
+   * The archived entries, newest first — what a person opens the panel to look at after "I know it exists".
+   *
+   * @param options - `limit`, `offset`.
+   * @returns `{entries, total}`.
+   */
+  archivedEntries(options = {}) {
+    const limit = Math.max(1, Math.min(500, options.limit ?? 100));
+    const offset = Math.max(0, options.offset ?? 0);
+    const total = Number(
+      this.db.prepare('SELECT COUNT(*) AS n FROM memory WHERE archived_at IS NOT NULL AND deleted_at IS NULL').get().n,
+    );
+    const ids = this.db
+      .prepare(
+        `SELECT id FROM memory
+          WHERE archived_at IS NOT NULL AND deleted_at IS NULL
+          ORDER BY archived_at DESC LIMIT ? OFFSET ?`,
+      )
+      .all(limit, offset)
+      .map((row) => row.id);
+    return { entries: ids.map((id) => this.get(id).entry), total };
+  }
+
   recordHit(id, input = {}) {
     const sessionId = typeof input.sessionId === 'string' ? input.sessionId : undefined;
     if (sessionId === undefined || sessionId.length === 0) return null;

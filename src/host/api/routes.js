@@ -348,6 +348,18 @@ export function registerApiRoutes(ctx, deps) {
     return json({ entry: store.setTrust(id, status === 'disputed' ? 'disputed' : 'verified', { actor: 'panel', evidence }) });
   });
 
+  // Archive is the third answer beside keep and delete: the memory is still true, and the person does not want it
+  // turning up. The panel needs both halves — the list of what is shelved, and the switch to put something back.
+  route('/api/loci/archived', ['GET'], async () => json(store.archivedEntries({ limit: 200 })));
+
+  route('/api/loci/archive', ['POST'], async (request) => {
+    const parsed = await readJson(request);
+    if (parsed.error !== undefined) return parsed.error;
+    const { id, archived, reason } = parsed.value;
+    if (typeof id !== 'string') return json({ error: 'id is required' }, 400);
+    return json({ entry: store.archive(id, archived !== false, { actor: 'panel', reason }) });
+  });
+
   route('/api/loci/delete', ['POST'], async (request) => {
     const parsed = await readJson(request);
     if (parsed.error !== undefined) return parsed.error;

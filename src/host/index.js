@@ -25,7 +25,7 @@ import { runDoctor } from './doctor.js';
 import { stripInjected } from './inject/fence.js';
 
 /** Version stamped into the database and diagnostics. */
-export const VERSION = '7.2.1';
+export const VERSION = '8.0.0';
 
 /** Optional collaborators; without them the plugin still serves tools. */
 export const inject = ['systemPrompt', 'tools'];

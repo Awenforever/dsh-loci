@@ -163,6 +163,10 @@ function filterSql(base, alias = 'm') {
   }
   parts.push(`${alias}.status IN (${base.statuses.map(() => '?').join(', ')})`);
   params.push(...base.statuses);
+  // Archived entries are deliberately out of the way, so recall does not return them. They are not hidden — `loci_get`
+  // reads one by id and the panel lists them — because "I know this exists and I am not using it" is a state a person
+  // chose, not a fact to erase.
+  if (base.includeArchived !== true) parts.push(`${alias}.archived_at IS NULL`);
   if (Array.isArray(base.kinds) && base.kinds.length > 0) {
     parts.push(`${alias}.kind IN (${base.kinds.map(() => '?').join(', ')})`);
     params.push(...base.kinds);
@@ -447,6 +451,7 @@ export async function search(store, request) {
     scopeKeys: Array.isArray(request.scopeKeys) ? request.scopeKeys : [],
     within: Array.isArray(request.within) ? request.within : [],
     excluding: Array.isArray(request.excluding) ? request.excluding : [],
+    includeArchived: request.includeArchived === true,
   };
   const limit = Math.max(1, Math.min(scoped.limit ?? 10, 50));
   const detail = DETAIL_CHARS[scoped.detail] === undefined ? 'snippet' : scoped.detail;
@@ -464,6 +469,7 @@ export async function search(store, request) {
     // node id also selects everything beneath it). Empty means the whole tree.
     within: Array.isArray(request.within) ? request.within : [],
     excluding: Array.isArray(request.excluding) ? request.excluding : [],
+    includeArchived: request.includeArchived === true,
     statuses: scoped.statuses ?? ['verified'],
     kinds: scoped.kinds,
     now: scoped.now ?? Date.now(),

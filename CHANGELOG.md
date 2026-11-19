@@ -4,6 +4,103 @@ All notable changes to this project are documented here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/); the project follows
 [Semantic Versioning](https://semver.org/spec/v2.0.0.html) from 1.0.0.
 
+## [8.0.0] — 2026-11-19
+
+**The model decides what it remembers.** This release replaces the three v1 assumptions underneath everything: that the
+plugin knows what to put in a prompt, that a memory is trusted or not, and that where a memory lives is a directory.
+
+Breaking, in the order they will be felt:
+
+### The plugin no longer injects anything
+
+Both `agent/pre-step` handlers are gone, with the whole slice surface behind them: `recall/compose.js`,
+`recall/rescue.js`, `recall/rewrite.js`, `recall/prompts.js`, `inject/message.js` — 960 lines and four test files.
+
+The first decided what the model would see before each turn and injected it as a user message. The second did a
+once-per-session assist, and on a miss spent a model call rewriting the query to find something. Together they are "the
+plugin decides", which is the thing this release hands back.
+
+`recallMode` defaults to `off`. `slice` is no longer a mode. `recallAssist`, `recallRewrite` and `recallAssistBytes` are
+deleted, along with fifteen other settings that configured a pipeline which no longer exists (`captureMode`,
+`curatorMode`, `extractMode` and its caps and timeouts, `summaryOnDispose`, the wall-clock TTLs, `muBandEdges`,
+`logLevel`). An installed store now puts nothing about your memory in a prompt unless the model asks for it.
+
+### Memory has a provenance tree
+
+Every memory records where it came from: `user / device / agent / workspace / session`, materialised as a path on the
+row. That path is not metadata — it is the semantics a reader uses to decide whether a memory applies, which is what
+makes retrieval the boundary instead of a filter:
+
+    from: session「排查代理端口」 ← workspace「hermes」 ← agent「DeepSeek Harness 0.2.2-rc.3」 ← device「invictus」
+
+`loci_recall` searches the whole tree by default and narrows only when asked: `within` unions subtrees, `excluding`
+subtracts, and naming no place means everything. A lesson learned in another conversation is now visible to the problem
+that needs it.
+
+- **device** is keyed by `MachineGuid` (Windows) or `/etc/machine-id`, not the hostname — a tree whose nodes move when a
+  laptop is renamed is not a tree. Platform and OS release travel as aliases.
+- **agent** is DeepSeek Harness and its version, not the agent preset. "Only reproduces on that release" is the question
+  provenance exists to answer; a preset id can never answer it. The preset moved to the session node.
+- **user** is configured (`userUid`), because it is the only fact that can join two machines into one tree. Unset means
+  `user:local` — honest about not knowing, and safe.
+
+Migration 14 builds the tree for existing rows as far as the evidence goes. The only thing an old row can prove is the
+session it names, so the rest is prefixed `unknown:` — a wrong ancestor is worse than a missing one.
+
+### `candidate` is no longer produced
+
+It was a quarantine for v1's extractor, which turned conversation into memories nobody had vouched for. The extractor
+is gone, `loci_record` refuses an entry without an observation, and a queue nobody empties does not vet memory — it
+hides it. Imported entries keep their ancestors (`lineage.derivesFrom` plus `flags: ['imported']`) instead of being
+parked.
+
+Four producers stopped: working memory, imports, restores, and the MCP facade. The value stays legal in the CHECK
+constraint — SQLite cannot alter one in place — but nothing emits it.
+
+### `importance` and `tier` are deleted
+
+`tier` sorted the injected index by a hand-assigned priority, and the index is opt-in now. `importance` had a column, a
+sort key and no caller for eleven releases. Migration 16 drops both; ordering is `pinned`, then creation order.
+
+### Ten tools become five
+
+17,092 characters of tool schema became 7,859 — 4,273 tokens to 1,965, paid on every turn whether a tool is called or
+not. `loci_write` alone was a third of the surface, for operations that already existed in `loci_record` and
+`loci_revise`. `loci_search` duplicated `loci_recall`; `loci_forget` duplicated `loci_revise --action delete`.
+
+`loci_stats` and `loci_answer_eval` left the registration but not the codebase: they are diagnostics, and the panel and
+CLI reach them directly.
+
+### Archive, and two clocks
+
+`archived_at` is the third answer beside keep and delete: the memory is still true and the person does not want it
+turning up. Reversible, out of recall, still readable by id.
+
+`recall` and `get` print the saved instant next to the drift. μ is the internal clock and the only one any decision
+consults; the calendar is the external frame, and the only thing that lets a model understand "as we discussed just
+now". The rule is symmetric and both halves are tested: μ cannot answer a calendar question, and the calendar cannot
+answer "is this still fresh".
+
+### Fixed
+
+- Deleting `loci_write` took the scope guard with it, so `loci_revise` accepted any id for one commit. `loci_get` kept
+  its guard throughout — the read path looked protected, so the write path was assumed to be. Eight actions against a
+  foreign id are now refused, with a test.
+- `merge()` computed the weakest status and the earliest birth reading, then wrote neither: merging verified with
+  candidate produced a verified entry, laundering an unverified claim into a fact.
+- `merge()` was three separate commits, so a failure between them left the target rewritten while the sources stayed
+  live and injectable.
+- Migration 12→13 seeded `hit_sessions` with bare strings while every reader filtered for objects, so the seed was
+  invisible on write and erased on the first hit.
+- A revision that did not restate a field erased it: `loci_revise --action compress` cleared the title, the evidence and
+  the provenance of every entry it touched.
+- Aliases were in the full-text index but not in admission, so a rewritten entry could not be found by the words that
+  used to work.
+- The `pattern`/`fix`/`prevents` columns held an episode's attempt, next step and outcome under a lesson's names;
+  `prevents` most obviously, promising a counterfactual and delivering a report. Migration 15 renames them.
+- `disabled` was added in v15 because a rival plugin has the field: no reader, no meaning distinct from the two states
+  that already existed. Removed in the same migration.
+
 ## [7.2.1] — 2026-11-18
 
 **Sessions written by 7.1.0–7.2.0 could not be reopened.** This is a data-integrity fix; upgrade even if nothing

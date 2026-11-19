@@ -357,7 +357,7 @@ export function createTools(deps) {
       const action = oneOf(
         args,
         'action',
-        ['compress', 'prune', 'generalize', 'merge', 'delete', 'modify', 'strengthen', 'keep', 'contest'],
+        ['compress', 'prune', 'generalize', 'merge', 'delete', 'modify', 'strengthen', 'keep', 'contest', 'archive', 'unarchive'],
         undefined,
       );
       if (action === undefined) throw new Error('action is required');
@@ -388,6 +388,13 @@ export function createTools(deps) {
         if (evidence === undefined) throw new Error('contest requires evidence: a doubt without an observation is a guess');
         const result = store.contest(id, { kind, evidence, note: reason });
         return { action, entry: withClock(result.entry, store.muNow()), changed: false, contest: result.contest };
+      }
+
+      // Archiving is the third answer beside "keep" and "delete": the memory is still true, and the person simply does
+      // not want it turning up. Deleting would be a lie about the world; keeping it active is what makes recall noisy.
+      if (action === 'archive' || action === 'unarchive') {
+        const entry = store.archive(id, action === 'archive', { actor: 'tool', reason });
+        return { action, entry: withClock(entry, store.muNow()), changed: true };
       }
 
       if (action === 'merge') {
