@@ -1408,6 +1408,11 @@ export class Store {
           verifiedBy: status === 'verified' ? trustSource : null,
           verifiedAt: status === 'verified' ? now : null,
         });
+        // The provenance tree, same as a single write. An import has no session to derive it from, so the caller
+        // computes the chain and it is attached here — otherwise every imported row is a memory of unknown origin.
+        if (typeof input.path === 'string' && input.path !== '') {
+          this.#attachProvenance(id, 1, input.provenance, input.nodeId ?? null, input.path, now);
+        }
         ids.push(id);
       }
       this.bumpIndexRev();

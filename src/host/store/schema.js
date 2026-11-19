@@ -35,7 +35,7 @@ export const SCHEMA_VERSION = 16;
 export const NODE_DDL = `
 CREATE TABLE IF NOT EXISTS node (
   id         TEXT PRIMARY KEY,
-  kind       TEXT NOT NULL CHECK (kind IN ('user', 'device', 'agent', 'workspace', 'session')),
+  kind       TEXT NOT NULL CHECK (kind IN ('user', 'device', 'agent', 'workspace', 'session', 'client', 'cli')),
   parent_id  TEXT,
   label      TEXT NOT NULL DEFAULT '',
   aliases    TEXT NOT NULL DEFAULT '[]',
@@ -222,7 +222,7 @@ CREATE TABLE IF NOT EXISTS memory (
 -- memory applies here.
 CREATE TABLE IF NOT EXISTS node (
   id         TEXT PRIMARY KEY,
-  kind       TEXT NOT NULL CHECK (kind IN ('user', 'device', 'agent', 'workspace', 'session')),
+  kind       TEXT NOT NULL CHECK (kind IN ('user', 'device', 'agent', 'workspace', 'session', 'client', 'cli')),
   parent_id  TEXT,
   label      TEXT NOT NULL DEFAULT '',
   aliases    TEXT NOT NULL DEFAULT '[]',

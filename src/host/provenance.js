@@ -29,6 +29,15 @@ import { hostname, release } from 'node:os';
 export const NODE_KINDS = Object.freeze(['user', 'device', 'agent', 'workspace', 'session']);
 
 /**
+ * The kinds a *leaf* may have — that is, what asked for the memory to be written.
+ *
+ * A conversation is not the only author. An external MCP client writes with its own identity, and a person at a command
+ * line writes with theirs, and both deserve to be named: the question "where did this memory come from, and should I
+ * believe it?" has no answer if every non-conversational origin collapses into the same anonymous node.
+ */
+export const LEAF_KINDS = Object.freeze(['session', 'client', 'cli']);
+
+/**
  * Strip a redundant `kind:` prefix from a key.
  *
  * Callers hand over whatever their layer calls this thing: `resolveScopes()` already returns `workspace:<hash>`, while
@@ -185,10 +194,26 @@ export function resolveChain(input = {}) {
   const preset = typeof input.agentPreset === 'string' && input.agentPreset !== '' ? input.agentPreset : 'unknown';
   const workspaceKey =
     typeof input.workspaceKey === 'string' && input.workspaceKey !== '' ? input.workspaceKey : 'unknown';
-  const sessionKey = typeof input.sessionId === 'string' && input.sessionId !== '' ? input.sessionId : 'unknown';
+
+  // The leaf is whatever asked for this memory, and it is not always a conversation.
+  //
+  //   session:<id>        a DSH conversation, recorded by the model inside it
+  //   client:<name>@<ver> an external MCP client, which has no session and no preset
+  //   cli:<os user>       a person at a command line, importing or writing directly
+  //
+  // Naming the origin is not bookkeeping. A memory whose author cannot be identified cannot be judged: "is this mine, is
+  // it another agent's, was it injected?" is the first question anyone asks of a store that writes to itself.
+  const originInput = input.origin ?? {};
+  const originKind = LEAF_KINDS.includes(originInput.kind) ? originInput.kind : 'session';
+  const originKey =
+    typeof originInput.key === 'string' && originInput.key !== ''
+      ? originInput.key
+      : typeof input.sessionId === 'string' && input.sessionId !== ''
+        ? input.sessionId
+        : 'unknown';
 
   // Platform and OS version travel with the device: a bug that only reproduces on win32 10.0.22631 is invisible to a
-  // tree that records only a hostname.
+  // tree that records only a hostname. `deviceIdentity` already carries them; a caller may add one more.
   const deviceAliases = [...(device.aliases ?? [])];
   if (typeof input.devicePlatform === 'string' && input.devicePlatform !== '') deviceAliases.push(input.devicePlatform);
 
@@ -202,11 +227,16 @@ export function resolveChain(input = {}) {
       label: typeof input.workspaceLabel === 'string' && input.workspaceLabel !== '' ? input.workspaceLabel : workspaceKey,
     },
     {
-      id: nodeId('session', sessionKey),
-      kind: 'session',
-      label: typeof input.sessionTitle === 'string' ? input.sessionTitle : '',
-      // The preset is a property of this conversation's run, so it belongs here rather than replacing the harness.
-      aliases: preset === 'unknown' ? [] : [`preset:${preset}`],
+      id: nodeId(originKind, originKey),
+      kind: originKind,
+      label:
+        typeof originInput.label === 'string' && originInput.label !== ''
+          ? originInput.label
+          : typeof input.sessionTitle === 'string'
+            ? input.sessionTitle
+            : '',
+      // The preset is a property of a conversation's run, so it belongs on the session leaf when there is one.
+      aliases: originKind === 'session' && preset !== 'unknown' ? [`preset:${preset}`] : [],
     },
   ];
 

@@ -42,6 +42,9 @@ const scopes = resolveScopes({
 
 const { store, paths } = openFacadeStore({ home, readOnly: !allowWrite });
 
+/** Who is calling, as of the `initialize` handshake. Replaced per connection. */
+let mcpClient = { key: 'unnamed-mcp-client@unknown', label: 'unnamed MCP client' };
+
 const TOOLS = [
   {
     name: 'loci_search',
@@ -187,8 +190,9 @@ async function callTool(name, args) {
         status: 'verified',
         flags: ['imported'],
         lineage: { derivesFrom: { kind: 'mcp', client } },
-        path: `unknown:/agent:dsh@unknown/workspace:${scopeKey}/session:unknown/`,
-        nodeId: 'session:unknown',
+        // The leaf names the client, not a session it does not have.
+        path: `unknown:/agent:dsh@unknown/workspace:${scopeKey}/client:${mcpClient.key}/`,
+        nodeId: `client:${mcpClient.key}`,
       });
       return `stored ${result.entry.id} as ${result.entry.status} (via ${client})`;
     }
@@ -219,6 +223,13 @@ rl.on('line', (line) => {
   void (async () => {
     try {
       if (method === 'initialize') {
+        // The client names itself during the handshake. It was being ignored, so every external write landed as
+        // `session:unknown` — an author nobody could identify, which is the one thing a self-writing store must not
+        // have. `clientInfo` is optional in the spec; a client that omits it is recorded as an unnamed MCP client.
+        const info = params?.clientInfo ?? {};
+        const name = typeof info.name === 'string' && info.name !== '' ? info.name : 'unnamed-mcp-client';
+        const version = typeof info.version === 'string' && info.version !== '' ? info.version : 'unknown';
+        mcpClient = { key: `${name}@${version}`, label: `${name} ${version} via MCP` };
         send({
           jsonrpc: '2.0',
           id,

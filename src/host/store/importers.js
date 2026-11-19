@@ -25,6 +25,7 @@
  */
 import { existsSync, readFileSync, readdirSync, statSync } from 'node:fs';
 import { basename, join } from 'node:path';
+import { resolveChain } from '../provenance.js';
 
 /** How many files a single import will read; a runaway directory must not hang. */
 const MAX_FILES = 5000;
@@ -286,7 +287,32 @@ export function importPeer(store, request) {
   const entries = from === 'auto-memory' ? readAutoMemory(dir, request) : readClaudeMemory(dir, request);
   if (request?.dryRun === true) return { from, read: entries.length, imported: 0, skipped: entries.length, errors: [] };
   if (entries.length === 0) return { from, read: 0, imported: 0, skipped: 0, errors: [] };
-  const ids = store.writeMany(entries, { source: `import:${from}` });
+  // The person running the command is the author of what lands, and provenance should say so rather than "unknown". An
+  // import is not anonymous just because no model wrote it: "who put this in my store" has an answer, and it is the
+  // account that typed `loci import`.
+  const cliOrigin = request?.origin ?? {
+    kind: 'cli',
+    key: typeof process.env.USERNAME === 'string' && process.env.USERNAME !== '' ? process.env.USERNAME : 'unknown',
+    label: `import via CLI (${from})`,
+  };
+  const withOrigin = entries.map((entry) => {
+    // Each imported entry gets a real path, computed here rather than left to the caller: a CLI import has no session
+    // object to derive one from, and an imported memory with no provenance is exactly the "where did this come from"
+    // problem the tree exists to answer.
+    const chain = resolveChain({
+      origin: cliOrigin,
+      workspaceKey: entry.scopeKey,
+      workspaceLabel: entry.scopeLabel,
+    });
+    return {
+      ...entry,
+      path: chain.path,
+      nodeId: chain.nodeId,
+      provenance: chain.chain,
+      origin: cliOrigin,
+    };
+  });
+  const ids = store.writeMany(withOrigin, { source: `import:${from}` });
   return { from, read: entries.length, imported: ids.length, skipped: 0, errors: [] };
 }
 
