@@ -32,8 +32,8 @@ test('the card shows what is understood, not what happened', (t) => {
   });
 
   const knowledge = buildKnowledge(store, { scopeKeys: [scopes.workspace] });
-  assert.equal(knowledge.items.length, 2, 'only verified entries are notes');
-  assert.equal(knowledge.pending, 1, 'the candidate is mentioned as a count, not as a note');
+  assert.equal(knowledge.items.length, 3, 'every active entry is a note');
+  assert.equal(knowledge.pending, 0, 'nothing is parked any more, so nothing is held back');
 
   const rule = knowledge.items.find((item) => item.kind === 'rule');
   assert.equal(rule.title, '回滚窗口是 30 分钟');
@@ -92,9 +92,10 @@ test('knowledge is scoped, and the newest understanding comes first', (t) => {
   assert.ok(titles.includes('全局偏好'));
   assert.equal(titles.includes('别的项目的事'), false, 'another workspace must not appear');
 
-  // Confirming an older entry today is newer knowledge than something written a
-  // moment ago: the card orders by when it became trustworthy.
-  store.setTrust(older.entry.id, 'verified', { actor: 'panel' });
+  // A person marking an older entry to stay put raises it above something written a moment ago. This used to be
+  // "confirming" it, which set a trust grade; grades are gone, and pinning is the deliberate act that remains.
+  store.setPinned(older.entry.id, true, { actor: 'test' });
+  
   const after = buildKnowledge(store, { scopeKeys: [scopes.workspace, 'global:'] });
   assert.equal(after.items[0].title, '本项目的约定', 'a fresh confirmation rises to the top');
 });

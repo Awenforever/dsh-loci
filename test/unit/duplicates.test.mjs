@@ -10,38 +10,6 @@ test('similarity catches a restated sentence and rejects an unrelated one', () =
   assert.equal(similarity('', 'x'), 0);
 });
 
-test('findDuplicateGroups reports a verified pair and ignores candidates', (t) => {
-  const { store, scopes } = openTestStore(t);
-  store.write({
-    ...workspaceFields(scopes),
-    kind: 'rule',
-    trustSource: 'user',
-    title: '删除前必须做路径断言',
-    body: '任何删除动作之前先校验绝对路径。',
-  });
-  store.write({
-    ...workspaceFields(scopes),
-    kind: 'rule',
-    trustSource: 'user',
-    title: '删除前先做路径断言',
-    body: '删除动作之前先校验绝对路径与白名单。',
-  });
-  // A candidate that looks identical must not be reported: it is not injected yet,
-  // so merging it would be advice about a phantom.
-  store.write({
-    ...workspaceFields(scopes),
-    kind: 'rule',
-    trustSource: 'summary',
-    title: '删除前必须做路径断言',
-    body: '这条是候选。',
-  });
-
-  const result = findDuplicateGroups(store);
-  assert.equal(result.scanned, 2, 'only verified heads are scanned');
-  assert.equal(result.groups.length, 1);
-  assert.equal(result.groups[0].titles.length, 2);
-  assert.ok(result.groups[0].similarity >= SIMILARITY_THRESHOLD);
-});
 
 test('findDuplicateGroups stays quiet on a clean store', (t) => {
   const { store, scopes } = openTestStore(t);

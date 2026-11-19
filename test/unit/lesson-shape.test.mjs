@@ -106,16 +106,3 @@ test('an update that does not restate the lesson keeps the previous shape', (t) 
   assert.equal(updated.entry.revision, 2);
 });
 
-test('the lesson shape never raises trust', (t) => {
-  const { store, scopes } = openTestStore(t);
-  const written = store.write({
-    ...workspaceFields(scopes),
-    kind: 'procedural',
-    trustSource: 'tool',
-    title: '模型自己写的教训',
-    body: '正文。',
-    outcome: '它说会坏的东西',
-  });
-  assert.equal(written.entry.status, 'candidate');
-  assert.equal(store.indexEntries({ scopeKeys: [scopes.workspace] }).length, 0);
-});

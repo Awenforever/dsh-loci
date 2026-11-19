@@ -187,5 +187,5 @@ test('the previous revision is kept, not deleted', (t) => {
   // The new text has not been verified by anyone, and trust is bound to the exact words that were verified — so an
   // edit re-opens verification rather than inheriting the previous verdict. This is v1 behaviour and it is right:
   // a revision is new wording, and nobody has vouched for it yet.
-  assert.equal(revisions[1].status, 'candidate');
+  assert.equal(revisions[1].status, 'active');
 });

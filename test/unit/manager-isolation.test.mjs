@@ -20,7 +20,7 @@ import { openTestStore, workspaceFields } from '../helpers.mjs';
 
 function seed(store, scopes, entries) {
   for (const entry of entries) {
-    store.write({ ...workspaceFields(scopes), status: 'verified', trustSource: 'user', ...entry });
+    store.write({ ...workspaceFields(scopes), status: 'active', trustSource: 'user', ...entry });
   }
 }
 

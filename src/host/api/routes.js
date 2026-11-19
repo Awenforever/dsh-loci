@@ -265,7 +265,7 @@ export function registerApiRoutes(ctx, deps) {
     const scopeKeys = adminScopeKeys(store, url.searchParams.get('scope'));
     const status = url.searchParams.get('status');
     const statuses = status === 'any' || status === null
-      ? ['verified', 'candidate', 'disputed']
+      ? ['active']
       : status.split(',').filter(Boolean);
     // Accept both spellings. The panel sent `kinds=` while this read `kind=`, so the
     // review tab's "only injectable kinds" filter was a no-op: every session summary
@@ -326,7 +326,7 @@ export function registerApiRoutes(ctx, deps) {
     //
     // The store derives trust from `trustSource` and the content, and passing a
     // caller-supplied status here did two bad things: it let any same-origin script
-    // assert a status directly, and `?? 'verified'` skipped the instruction-like
+    // assert a status directly, and `?? 'active'` skipped the instruction-like
     // quarantine, so a panel write of instruction-shaped text landed as verified
     // instead of disputed. `trustSource: 'user'` above already means "a person
     // asserted this", which is what made the entry verified in the first place.
@@ -345,7 +345,7 @@ export function registerApiRoutes(ctx, deps) {
     const { id, status, evidence } = parsed.value;
     if (typeof id !== 'string') return json({ error: 'id is required' }, 400);
     if (status === 'pin' || status === 'unpin') return json({ entry: store.setPinned(id, status === 'pin', 'panel') });
-    return json({ entry: store.setTrust(id, status === 'disputed' ? 'disputed' : 'verified', { actor: 'panel', evidence }) });
+    return json({ entry: store.setTrust(id, status === 'active' ? 'active' : 'active', { actor: 'panel', evidence }) });
   });
 
   // Archive is the third answer beside keep and delete: the memory is still true, and the person does not want it

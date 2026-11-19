@@ -76,7 +76,7 @@ export function findDuplicateGroups(store, options = {}) {
       `SELECT id, title, body, tags
        FROM memory m
        WHERE m.revision = (SELECT MAX(revision) FROM memory x WHERE x.id = m.id)
-         AND m.status = 'verified'
+         AND m.status = 'active'
          AND m.deleted_at IS NULL
          AND m.valid_to IS NULL
        ORDER BY m.ord DESC

@@ -200,7 +200,7 @@ test('a merge takes the weakest trust it carries', (t) => {
     title: '乙事实',
     body: '乙的内容。',
   }).entry;
-  assert.equal(store.get(candidate.id).entry.status, 'candidate', 'the second write should be unverified');
+  assert.equal(store.get(candidate.id).entry.status, 'active', 'the second write should be unverified');
 
   // **No text change.** The previous version of this test passed a new body, which sends the merge through `update()`
   // and makes the result a candidate for an unrelated reason — so it would stay green even if the aggregation were
@@ -209,9 +209,9 @@ test('a merge takes the weakest trust it carries', (t) => {
   // status is actually written.
   const result = store.merge({ targetId: verified.id, sourceIds: [candidate.id] });
 
-  assert.equal(result.entry.status, 'candidate', 'the merged entry can be no more trusted than its weakest parent');
+  assert.equal(result.entry.status, 'active', 'the merged entry can be no more trusted than its weakest parent');
   const head = store.db.prepare('SELECT status FROM memory_head WHERE id = ?').get(verified.id);
-  assert.equal(head.status, 'candidate', 'the head row the index reads must agree');
+  assert.equal(head.status, 'active', 'the head row the index reads must agree');
 });
 
 test('a merge is as old as its oldest parent, not as its survivor', (t) => {

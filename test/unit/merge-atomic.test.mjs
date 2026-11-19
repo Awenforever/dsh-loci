@@ -47,7 +47,7 @@ test('a failure while superseding the sources leaves nothing half-done', (t) => 
   const afterSource = store.get(source.id).entry;
   assert.equal(afterTarget.revision, target.revision, 'the target must not gain a revision from a failed merge');
   assert.equal(afterTarget.title, '目标条目');
-  assert.equal(afterSource.status, 'verified', 'the source must still be live, not half-superseded');
+  assert.equal(afterSource.status, 'active', 'the source must still be live, not half-superseded');
   assert.equal(afterSource.supersededBy, null);
 
   const revisions = store.db.prepare('SELECT COUNT(*) AS n FROM memory WHERE id = ?').get(target.id).n;

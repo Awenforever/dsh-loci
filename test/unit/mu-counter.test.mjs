@@ -26,12 +26,12 @@ test('a write advances the clock by how novel it was, not by one', (t) => {
   // v10 moved the driver from counts to change. The first write into an empty store is maximally novel, so it
   // contributes the full `log(2)`; a second write of the same content contributes almost nothing.
   const { store, scopes } = openTestStore(t);
-  store.write({ ...workspaceFields(scopes), status: 'verified', trustSource: 'user', kind: 'semantic', title: 'a', body: 'b' });
+  store.write({ ...workspaceFields(scopes), status: 'active', trustSource: 'user', kind: 'semantic', title: 'a', body: 'b' });
   const after = store.muNow();
   assert.ok(Math.abs(after - muDelta(1, 0)) < 1e-9, `expected log(2), got ${after}`);
 
   const beforeRepeat = store.muNow();
-  store.write({ ...workspaceFields(scopes), status: 'verified', trustSource: 'user', kind: 'semantic', title: 'a', body: 'b' });
+  store.write({ ...workspaceFields(scopes), status: 'active', trustSource: 'user', kind: 'semantic', title: 'a', body: 'b' });
   const repeatCost = store.muNow() - beforeRepeat;
   assert.ok(repeatCost < 0.05, `remembering the same fact twice must cost almost nothing, got ${repeatCost}`);
 
@@ -46,16 +46,16 @@ test('a write advances the clock by how novel it was, not by one', (t) => {
 test('a supersede advances the clock in full, because the world moved rather than grew', (t) => {
   // Adding a fact and invalidating one are different events: the second requires forgetting, not remembering.
   const { store, scopes } = openTestStore(t);
-  const first = store.write({ ...workspaceFields(scopes), status: 'verified', trustSource: 'user', kind: 'semantic', title: '规则甲', body: '原内容。' });
+  const first = store.write({ ...workspaceFields(scopes), status: 'active', trustSource: 'user', kind: 'semantic', title: '规则甲', body: '原内容。' });
   const before = store.muNow();
-  store.update(first.entry.id, { ...workspaceFields(scopes), status: 'verified', trustSource: 'user', kind: 'semantic', title: '规则甲', body: '改后的内容。' });
+  store.update(first.entry.id, { ...workspaceFields(scopes), status: 'active', trustSource: 'user', kind: 'semantic', title: '规则甲', body: '改后的内容。' });
   const cost = store.muNow() - before;
   assert.ok(cost >= Math.log(1), `a correction should advance at least a full unit, got ${cost}`);
 });
 
 test('use barely advances it, and the two weights are honoured', (t) => {
   const { store, scopes } = openTestStore(t, { muAddWeight: 2, muUseWeight: 3 });
-  store.write({ ...workspaceFields(scopes), status: 'verified', trustSource: 'user', kind: 'semantic', title: 'a', body: 'b' });
+  store.write({ ...workspaceFields(scopes), status: 'active', trustSource: 'user', kind: 'semantic', title: 'a', body: 'b' });
   const afterWrite = store.muNow();
   assert.ok(Math.abs(afterWrite - muDelta(1, 0, 2, 3)) < 1e-9, 'w_add applies');
   store.recordInjection({ bytes: 10, listed: 1, hidden: 0, ids: [] });
@@ -82,8 +82,8 @@ test('C1: nothing expires because the calendar advanced', (t) => {
   const { store, scopes } = openTestStore(t);
   // Both a working entry and a candidate, dated ten years back in wall clock.
   const tenYearsAgo = Date.now() - 10 * 365 * 86_400_000;
-  store.write({ ...workspaceFields(scopes), status: 'candidate', trustSource: 'tool', kind: 'working', title: 'old working', body: 'x', validFrom: tenYearsAgo });
-  store.write({ ...workspaceFields(scopes), status: 'candidate', trustSource: 'tool', kind: 'semantic', title: 'old candidate', body: 'y', validFrom: tenYearsAgo });
+  store.write({ ...workspaceFields(scopes), status: 'active', trustSource: 'tool', kind: 'working', title: 'old working', body: 'x', validFrom: tenYearsAgo });
+  store.write({ ...workspaceFields(scopes), status: 'active', trustSource: 'tool', kind: 'semantic', title: 'old candidate', body: 'y', validFrom: tenYearsAgo });
   store.db.prepare('UPDATE memory SET created_at = ?').run(tenYearsAgo);
 
   const summary = store.maintenance();
@@ -95,8 +95,8 @@ test('C1: nothing expires because the calendar advanced', (t) => {
 
 test('C2: ordering prefers the used entry over the newer one', (t) => {
   const { store, scopes } = openTestStore(t);
-  const used = store.write({ ...workspaceFields(scopes), status: 'verified', trustSource: 'user', kind: 'semantic', title: 'deploy 灰度窗口', body: '同一个问题。' });
-  const fresh = store.write({ ...workspaceFields(scopes), status: 'verified', trustSource: 'user', kind: 'semantic', title: 'deploy 灰度窗口', body: '同一个问题。' });
+  const used = store.write({ ...workspaceFields(scopes), status: 'active', trustSource: 'user', kind: 'semantic', title: 'deploy 灰度窗口', body: '同一个问题。' });
+  const fresh = store.write({ ...workspaceFields(scopes), status: 'active', trustSource: 'user', kind: 'semantic', title: 'deploy 灰度窗口', body: '同一个问题。' });
   // Push the clock forward, then record a read of the older one: use must win over write order.
   store.recordInjection({ bytes: 1, listed: 2, hidden: 0, ids: [used.entry.id, fresh.entry.id] });
   store.recordRead(used.entry.id);
@@ -163,8 +163,8 @@ test('an entry with no anchor is counted apart and kept out of every region', (t
   // "no anchor pair" — a row that cannot be placed. Both must stay out of the summaries: putting a row with
   // no position into a region count would be reporting a place it does not have.
   const { store, scopes } = openTestStore(t);
-  const placed = store.write({ ...workspaceFields(scopes), status: 'verified', trustSource: 'user', kind: 'semantic', title: 'a', body: 'b' });
-  const unanchored = store.write({ ...workspaceFields(scopes), status: 'verified', trustSource: 'user', kind: 'semantic', title: 'c', body: 'd' });
+  const placed = store.write({ ...workspaceFields(scopes), status: 'active', trustSource: 'user', kind: 'semantic', title: 'a', body: 'b' });
+  const unanchored = store.write({ ...workspaceFields(scopes), status: 'active', trustSource: 'user', kind: 'semantic', title: 'c', body: 'd' });
   for (let i = 0; i < 5; i += 1) store.recordInjection({ bytes: 1, listed: 0, hidden: 0, ids: [] });
   store.recordInjection({ bytes: 1, listed: 1, hidden: 0, ids: [placed.entry.id] });
   store.db.prepare('UPDATE memory_usage SET p_base = NULL, mu_base = NULL WHERE id = ?').run(unanchored.entry.id);

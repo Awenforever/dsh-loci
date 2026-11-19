@@ -526,6 +526,41 @@ export const SHIPPED_MIGRATIONS = [
       dropColumnIfPresent(db, 'memory', 'applies');
     },
   },
+  {
+    from: 18,
+    to: 19,
+    /**
+     * Status becomes a lifecycle instead of a trust grade.
+     *
+     * The old values said how much to believe a row. That question is gone: every row the store writes carries an
+     * observation, so "verified" was a constant; nothing parks a row as a candidate; and "disputed" describes the words
+     * (they read like an order) rather than the memory, which the instruction-like flag already records.
+     *
+     * The information is moved, not dropped: a quarantined row gains instruction-like, and one that had been parked gains
+     * ungrounded, so a reader can still see it was never backed by an observation.
+     */
+    up(db) {
+      const hasTable = db.prepare("SELECT name FROM sqlite_master WHERE type='table' AND name='memory'").get();
+      if (hasTable !== undefined) {
+        db.exec(
+          "UPDATE memory SET flags = CASE" +
+            " WHEN status = 'disputed' AND instr(flags, 'instruction-like') = 0 THEN json_insert(flags, '$[#]', 'instruction-like')" +
+            " WHEN status = 'candidate' AND instr(flags, 'ungrounded') = 0 THEN json_insert(flags, '$[#]', 'ungrounded')" +
+            ' ELSE flags END' +
+            " WHERE status IN ('disputed', 'candidate')",
+        );
+      }
+      rebuildMemoryTable(
+        db,
+        "status IN ('candidate','verified','disputed','superseded','deleted')",
+        "status IN ('active','superseded','deleted')",
+        {
+          status:
+            "CASE status WHEN 'candidate' THEN 'active' WHEN 'verified' THEN 'active' WHEN 'disputed' THEN 'active' ELSE status END",
+        },
+      );
+    },
+  },
 ];
 
 /**
@@ -580,6 +615,72 @@ function renameColumnIfPresent(db, table, from, to) {
   if (!present.includes(from)) return;
   db.exec('ALTER TABLE ' + table + ' RENAME COLUMN ' + from + ' TO ' + to);
 }
+/**
+ * Whether a table currently has a column.
+ *
+ * Migrations run in order and each assumes the shape the previous one left. A database restored from a snapshot, or built
+ * from a newer schema and stamped with an older version, breaks that assumption — and the failure is a bare
+ * "no such column" from inside a step that would otherwise be a no-op.
+ *
+ * @param db - open database.
+ * @param table - table name.
+ * @param column - column name.
+ * @returns true when the column exists.
+ */
+function hasColumn(db, table, column) {
+  try {
+    return db.prepare('PRAGMA table_info(' + table + ')').all().some((row) => row.name === column);
+  } catch {
+    return false;
+  }
+}
+
+/**
+ * Rebuild the memory table with a new CHECK constraint.
+ *
+ * SQLite cannot alter a constraint in place, so the table is recreated and every row copied BY NAME. Copying by name rather
+ * than by position is the point: a positional copy is how a column shift becomes "the body is in tags" weeks later.
+ *
+ * @param db - open database, inside a transaction.
+ * @param oldCheck - the constraint text as it appears in the existing DDL.
+ * @param newCheck - its replacement.
+ * @param transforms - per-column SQL expressions applied during the copy.
+ */
+function rebuildMemoryTable(db, oldCheck, newCheck, transforms = {}) {
+  const ddl = db.prepare("SELECT sql FROM sqlite_master WHERE type='table' AND name='memory'").get()?.sql;
+  if (typeof ddl !== 'string') throw new Error('memory table not found');
+
+  const indexes = db
+    .prepare("SELECT name, sql FROM sqlite_master WHERE type='index' AND tbl_name='memory' AND sql IS NOT NULL")
+    .all();
+  for (const index of indexes) db.exec('DROP INDEX IF EXISTS ' + index.name);
+
+  const rebuilt = ddl
+    .replace(/^CREATE TABLE\s+("?memory"?)/i, 'CREATE TABLE memory_rebuilt')
+    .replace(oldCheck, newCheck);
+  if (!rebuilt.includes(newCheck)) throw new Error('the new constraint did not land; the old text may differ');
+  db.exec(rebuilt);
+
+  const columns = db.prepare('PRAGMA table_info(memory)').all().map((row) => row.name);
+  const quoted = columns.map((name) => '"' + name + '"');
+  const selected = columns.map((name) => {
+    const expression = transforms[name];
+    return expression === undefined ? '"' + name + '"' : expression + ' AS "' + name + '"';
+  });
+  db.exec('INSERT INTO memory_rebuilt (' + quoted.join(', ') + ') SELECT ' + selected.join(', ') + ' FROM memory');
+  db.exec('DROP TABLE memory');
+  db.exec('ALTER TABLE memory_rebuilt RENAME TO memory');
+
+  for (const index of indexes) {
+    try {
+      db.exec(index.sql);
+    } catch {
+      // An index naming a dropped column cannot come back; the schema's own list omits it too.
+    }
+  }
+}
+
+
 function addColumnIfMissing(db, table, column, type) {
   const present = db
     .prepare('PRAGMA table_info(' + table + ')')

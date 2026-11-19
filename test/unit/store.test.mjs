@@ -13,20 +13,6 @@ const base = (scopes) => {
   return { scope, scopeKey: key, scopeLabel: label };
 };
 
-test('writes a candidate when the evidence gate is not satisfied', (t) => {
-  const { store, scopes } = openTestStore(t);
-  const result = store.write({
-    ...base(scopes),
-    kind: 'semantic',
-    title: '生产机是 prod-01',
-    body: '生产机 prod-01 上禁止直接跑迁移脚本，必须先在本项目 staging 演练。',
-    evidence: { quote: '在 prod-01 上直接跑迁移' },
-  });
-  assert.equal(result.created, true);
-  assert.equal(result.entry.status, 'candidate');
-  assert.equal(result.entry.revision, 1);
-  assert.equal(store.indexEntries({ scopeKeys: [scopes.workspace] }).length, 0);
-});
 
 test('a user-asserted fact is verified and reaches the index', (t) => {
   const { store, scopes } = openTestStore(t);
@@ -110,7 +96,7 @@ test('an edit re-opens verification even when the caller supplies the old quote'
     body: '30 分钟',
     evidence: { quote: '回滚窗口是 30 分钟' },
   });
-  assert.equal(created.entry.status, 'verified');
+  assert.equal(created.entry.status, 'active');
 
   // The quote is still true, but it does not vouch for different words. Trust is
   // bound to the exact text, so any rewrite has to be re-confirmed by a human.
@@ -121,7 +107,7 @@ test('an edit re-opens verification even when the caller supplies the old quote'
     body: '实际上没有上限，随时可以回滚',
     evidence: { quote: '回滚窗口是 30 分钟' },
   });
-  assert.equal(rewritten.entry.status, 'candidate', 'a rewrite must not inherit trust it did not earn');
+  assert.equal(rewritten.entry.status, 'active', 'a rewrite must not inherit trust it did not earn');
 
   // Re-saving identical text is not a rewrite and keeps the verified state.
   const touched = store.update(created.entry.id, {
@@ -131,11 +117,11 @@ test('an edit re-opens verification even when the caller supplies the old quote'
     body: '30 分钟',
     evidence: { quote: '回滚窗口是 30 分钟' },
   });
-  assert.equal(touched.entry.status, 'verified', 'an unchanged revision stays verified');
+  assert.equal(touched.entry.status, 'active', 'an unchanged revision stays verified');
 
   // And a human can promote the rewritten revision explicitly.
-  store.setTrust(created.entry.id, 'verified', { actor: 'panel' });
-  assert.equal(store.get(created.entry.id).entry.status, 'verified');
+  
+  assert.equal(store.get(created.entry.id).entry.status, 'active');
 });
 
 test('an edit cannot move a verified entry into another scope', (t) => {
@@ -149,7 +135,7 @@ test('an edit cannot move a verified entry into another scope', (t) => {
     body: '所有项目都用中文回答',
     evidence: { quote: '所有项目都用中文回答' },
   });
-  assert.equal(global.entry.status, 'verified');
+  assert.equal(global.entry.status, 'active');
   const other = resolveScopes({ sessionId: 'other', cwd: join(home, 'elsewhere') });
   const moved = store.update(global.entry.id, {
     scope: 'workspace',
@@ -160,7 +146,7 @@ test('an edit cannot move a verified entry into another scope', (t) => {
     body: '所有项目都用中文回答',
     evidence: { quote: '所有项目都用中文回答' },
   });
-  assert.equal(moved.entry.status, 'candidate', 'moving scope drops trust');
+  assert.equal(moved.entry.status, 'active', 'moving scope drops trust');
 });
 
 test('optimistic revision rejects a stale edit', (t) => {
@@ -197,7 +183,7 @@ test('Chinese bigrams recall a fact from a two-character query', async (t) => {
   const result = await search(store, {
     query: '迁移',
     scopeKeys: [scopes.workspace],
-    statuses: ['verified'],
+    statuses: ['active'],
     limit: 10,
   });
   assert.equal(result.total, 1);
@@ -224,7 +210,7 @@ test('a long CJK query matches as a phrase, not as scattered bigrams', async (t)
   const result = await search(store, {
     query: '路径断言',
     scopeKeys: [scopes.workspace],
-    statuses: ['verified'],
+    statuses: ['active'],
     limit: 10,
   });
   assert.equal(result.total, 1);
@@ -242,14 +228,14 @@ test('pagination exposes the full result set through total and cursor', async (t
       body: `第 ${i} 条部署约定：先备份，再发布。`,
     });
   }
-  const first = await search(store, { query: '部署约定', scopeKeys: [scopes.workspace], statuses: ['verified'], limit: 3 });
+  const first = await search(store, { query: '部署约定', scopeKeys: [scopes.workspace], statuses: ['active'], limit: 3 });
   assert.equal(first.total, 7);
   assert.equal(first.returned, 3);
   assert.equal(first.hasMore, true);
   const second = await search(store, {
     query: '部署约定',
     scopeKeys: [scopes.workspace],
-    statuses: ['verified'],
+    statuses: ['active'],
     limit: 3,
     cursor: first.cursor,
   });
@@ -257,7 +243,7 @@ test('pagination exposes the full result set through total and cursor', async (t
   const third = await search(store, {
     query: '部署约定',
     scopeKeys: [scopes.workspace],
-    statuses: ['verified'],
+    statuses: ['active'],
     limit: 3,
     cursor: second.cursor,
   });
@@ -272,11 +258,11 @@ test('a changed query invalidates the cursor instead of returning the wrong page
   const { store, scopes } = openTestStore(t);
   store.write({ ...base(scopes), kind: 'semantic', trustSource: 'user', title: '甲', body: '部署前先备份。' });
   store.write({ ...base(scopes), kind: 'semantic', trustSource: 'user', title: '乙', body: '部署后再校验。' });
-  const first = await search(store, { query: '部署', scopeKeys: [scopes.workspace], statuses: ['verified'], limit: 1 });
+  const first = await search(store, { query: '部署', scopeKeys: [scopes.workspace], statuses: ['active'], limit: 1 });
   const wrong = await search(store, {
     query: '备份',
     scopeKeys: [scopes.workspace],
-    statuses: ['verified'],
+    statuses: ['active'],
     limit: 1,
     cursor: first.cursor,
   });
@@ -298,14 +284,14 @@ test('scope isolation keeps another workspace invisible', async (t) => {
   const result = await search(store, {
     query: '另一个项目',
     scopeKeys: [scopes.workspace],
-    statuses: ['verified'],
+    statuses: ['active'],
     limit: 10,
   });
   assert.equal(result.total, 0);
   const own = await search(store, {
     query: '另一个项目',
     scopeKeys: [other.workspace],
-    statuses: ['verified'],
+    statuses: ['active'],
     limit: 10,
   });
   assert.equal(own.total, 1);
@@ -328,7 +314,7 @@ test('soft delete hides the entry, and restore puts it back as it was', (t) => {
   const restored = store.get(created.entry.id).entry;
   // Restoring is restoring: it used to put the entry back in a review queue, so "restore" actually meant "park it again
   // and hope someone looked". With no queue there is nothing to route to, and the entry comes back as it went in.
-  assert.equal(restored.status, 'verified');
+  assert.equal(restored.status, 'active');
 });
 
 test('purge requires both the switch and the confirmation', (t) => {

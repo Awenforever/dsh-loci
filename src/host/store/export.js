@@ -189,7 +189,7 @@ export function importMarkdown(store, paths, options = {}) {
         body: parsed.body,
         tags: Array.isArray(parsed.front.tags) ? parsed.front.tags : [],
         entities: Array.isArray(parsed.front.entities) ? parsed.front.entities : [],
-        status: 'candidate',
+        status: 'active',
         trustSource: 'import',
         sourceRef: typeof parsed.front.source_ref === 'string' ? parsed.front.source_ref : undefined,
         evidence: { note: `imported from ${file}` },

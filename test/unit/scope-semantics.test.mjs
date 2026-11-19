@@ -110,7 +110,7 @@ test('a foreign id cannot be revised, merged or contested through the tools', as
 
   // Nothing changed: still verified, still the same text.
   const after = store.get(foreign.entry.id).entry;
-  assert.equal(after.status, 'verified');
+  assert.equal(after.status, 'active');
   assert.equal(after.body, '不该被本会话改动。');
 });
 // 4. A missing cwd must not borrow the Host process directory.

@@ -30,7 +30,7 @@ test('migration seeds hit_sessions with objects, not bare strings', () => {
   db.prepare(
     `INSERT INTO memory (id, revision, kind, scope, scope_key, title, title_norm, body, status, valid_from,
                          recorded_at, content_hash, mu_born, source_session, created_at, updated_at)
-     VALUES ('m_old', 1, 'semantic', 'global', 'g', 't', 't', 'b', 'verified', 1, 1, 'h', 1, 'session-v12', 1, 1)`,
+     VALUES ('m_old', 1, 'semantic', 'global', 'g', 't', 't', 'b', 'active', 1, 1, 'h', 1, 'session-v12', 1, 1)`,
   ).run();
 
   migrate(db, { quiet: true });

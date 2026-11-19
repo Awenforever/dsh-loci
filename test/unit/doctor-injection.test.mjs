@@ -70,7 +70,7 @@ test('a candidate in a kind the panel cannot list is named as a dead end', (t) =
     title: '无从处置的草稿',
     body: '正文。',
   }).entry;
-  store.setTrust(entry.id, 'candidate', { actor: 'panel' });
+  
   const deadEnd = row(run(store, paths), 'dead end');
   assert.ok(deadEnd !== undefined, 'the row must exist when there is a stuck candidate');
   assert.match(deadEnd.detail, /1 candidate/);
@@ -86,7 +86,7 @@ test('a reviewable candidate does not trigger the dead-end warning', (t) => {
       scopeLabel: 'session x',
       title: 'Rollback window is thirty minutes',
       body: 'Decide within thirty minutes or escalate.',
-      status: 'disputed',
+      status: 'active',
     },
     { actor: 'user' },
   );

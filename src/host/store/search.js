@@ -167,6 +167,18 @@ function filterSql(base, alias = 'm') {
   // reads one by id and the panel lists them — because "I know this exists and I am not using it" is a state a person
   // chose, not a fact to erase.
   if (base.includeArchived !== true) parts.push(`${alias}.archived_at IS NULL`);
+
+  // Instruction-shaped text and index echoes are withheld, and this is the only gate left.
+  //
+  // It used to be the disputed status. The status said something about the memory; the real fact is about the words —
+  // they read like an order — and the sanitiser records that as a flag. Consulting the flag keeps the protection and
+  // gains what a status never had: the flag travels with the entry, so a reader can be told why it was withheld.
+  if (base.includeQuarantined !== true) {
+    parts.push(
+      `(COALESCE(${alias}.flags, '[]') NOT LIKE '%"instruction-like"%'` +
+        ` AND COALESCE(${alias}.flags, '[]') NOT LIKE '%"index-echo"%')`,
+    );
+  }
   if (Array.isArray(base.kinds) && base.kinds.length > 0) {
     parts.push(`${alias}.kind IN (${base.kinds.map(() => '?').join(', ')})`);
     params.push(...base.kinds);
@@ -285,7 +297,7 @@ async function vectorCandidates(store, base, ids) {
           .prepare(
             `SELECT e.ord, e.vec, m.id FROM embedding e JOIN memory m ON m.ord = e.ord
               JOIN memory_head h ON h.ord = m.ord
-             WHERE e.model = ? AND h.status = 'verified' AND m.valid_to IS NULL
+             WHERE e.model = ? AND h.status = 'active' AND m.valid_to IS NULL
                AND m.scope_key IN (${(base.scopeKeys ?? []).map(() => '?').join(', ') || "''"})
              LIMIT ?`,
           )
@@ -470,7 +482,8 @@ export async function search(store, request) {
     within: Array.isArray(request.within) ? request.within : [],
     excluding: Array.isArray(request.excluding) ? request.excluding : [],
     includeArchived: request.includeArchived === true,
-    statuses: scoped.statuses ?? ['verified'],
+    includeQuarantined: request.includeQuarantined === true,
+    statuses: scoped.statuses ?? ['active'],
     kinds: scoped.kinds,
     now: scoped.now ?? Date.now(),
     asOf: Number.isFinite(scoped.asOf) ? scoped.asOf : undefined,
@@ -740,7 +753,7 @@ function listRecent(store, request, options) {
   const { limit, detail, started } = options;
   const filter = filterSql({
     scopeKeys: request.scopeKeys,
-    statuses: request.statuses ?? ['verified'],
+    statuses: request.statuses ?? ['active'],
     kinds: request.kinds,
     now: request.now ?? Date.now(),
     asOf: Number.isFinite(request.asOf) ? request.asOf : undefined,
@@ -801,7 +814,7 @@ function hashForListing(request) {
   return queryHash({
     query: '',
     scopeKeys: request.scopeKeys,
-    statuses: request.statuses ?? ['verified'],
+    statuses: request.statuses ?? ['active'],
     kinds: request.kinds,
     tags: request.tags,
     asOf: Number.isFinite(request.asOf) ? request.asOf : undefined,

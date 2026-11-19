@@ -133,7 +133,7 @@ export function runDoctor(options) {
       .prepare(
         `SELECT m.mu_processed AS processed
            FROM memory m JOIN memory_head h ON h.ord = m.ord
-          WHERE h.status = 'verified' AND m.valid_to IS NULL`,
+          WHERE h.status = 'active' AND m.valid_to IS NULL`,
       )
       .all();
     let fresh = 0;
@@ -278,7 +278,7 @@ export function runDoctor(options) {
     const verified = store.db
       .prepare(
         `SELECT COUNT(*) AS n FROM memory m JOIN memory_head h ON h.ord = m.ord
-          WHERE h.status = 'verified' AND m.valid_to IS NULL`,
+          WHERE h.status = 'active' AND m.valid_to IS NULL`,
       )
       .get().n;
     const pending = store.countAttention(store.allScopeKeys(), { archived: false });
@@ -312,7 +312,7 @@ export function runDoctor(options) {
     const stuck = store.db
       .prepare(
         `SELECT COUNT(*) AS n FROM memory m JOIN memory_head h ON h.ord = m.ord
-          WHERE h.status = 'candidate' AND m.valid_to IS NULL
+          WHERE h.status = 'active' AND m.valid_to IS NULL
             AND m.kind NOT IN (${REVIEWABLE_KINDS.map(() => '?').join(',')})`,
       )
       .get(...REVIEWABLE_KINDS).n;

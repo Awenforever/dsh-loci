@@ -112,7 +112,7 @@ test('importPeer lands everything usable, in one scope, with its ancestors', (t)
 
   const rows = store.db.prepare("SELECT status, trust_source, scope_key, title FROM memory").all();
   assert.equal(rows.length, 1);
-  assert.equal(rows[0].status, 'verified', 'an import carries its ancestor and is usable');
+  assert.equal(rows[0].status, 'active', 'an import carries its ancestor and is usable');
   const lineage = JSON.parse(store.db.prepare('SELECT lineage FROM memory WHERE title = ?').get(rows[0].title).lineage);
   assert.equal(lineage.derivesFrom.source, 'auto-memory', 'the ancestor is recorded, not discarded');
   assert.equal(rows[0].trust_source, 'import');

@@ -40,7 +40,7 @@ const record = (playground, sessionId, overrides) => {
 
 const find = (store, request) =>
   search(store, {
-    statuses: ['verified', 'candidate', 'disputed'],
+    statuses: ['active'],
     limit: 20,
     detail: 'snippet',
     sessionId: 'session-reader',

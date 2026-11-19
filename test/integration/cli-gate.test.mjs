@@ -68,7 +68,7 @@ test('purge is refused when the config forbids hard delete', (t) => {
   const memoryRoot = ensureMemoryRoot(join(home, 'memory', 'loci'));
   const store = new Store({ memoryRoot, paths: layout(memoryRoot), config: effectiveConfig({ home }), pluginVersion: '2.5.0' });
   const survived = store.get(id);
-  assert.equal(survived.entry.status, 'verified');
+  assert.equal(survived.entry.status, 'active');
   assert.ok(survived.history.length >= 1, 'every revision is still present');
   store.close();
 });

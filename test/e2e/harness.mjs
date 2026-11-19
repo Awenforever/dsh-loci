@@ -101,7 +101,7 @@ const writeRun = await runTask(writePrompt);
 record('write session exited cleanly', writeRun.code === 0, `exit ${writeRun.code}`);
 const afterWrite = store.stats();
 record('one entry stored', afterWrite.heads >= 1, `${afterWrite.heads} entries`);
-const entries = store.list({ scopeKeys: store.allScopeKeys(), statuses: ['verified'], limit: 10, offset: 0 });
+const entries = store.list({ scopeKeys: store.allScopeKeys(), statuses: ['active'], limit: 10, offset: 0 });
 const target = entries.items.find((item) => item.title.includes('发布') || item.title.includes('staging') || item.title.includes('canary'));
 record('entry is verified (quote gate passed)', target !== undefined, target === undefined ? `statuses: ${JSON.stringify(afterWrite.byStatus)}` : target.id);
 // Also `record(..., true)` before. The real property: the section the write session saw

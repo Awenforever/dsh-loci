@@ -169,7 +169,7 @@ export function readAutoMemory(dir, options = {}) {
         //
         // The origin travels with the entry — `flags: ['imported']` for a cheap filter, `lineage.derivesFrom` for the
         // full chain — so a reader can see it came from elsewhere without having to trust a status flag about it.
-        status: 'verified',
+        status: 'active',
         trustSource: 'import',
         flags: ['imported'],
         lineage: {
@@ -231,7 +231,7 @@ export function readClaudeMemory(dir, options = {}) {
       tags: [],
       entities: [],
       // Same reasoning as the auto-memory bridge: the ancestor is recorded, not hidden behind a status flag.
-      status: 'verified',
+      status: 'active',
       trustSource: 'import',
       flags: ['imported'],
       lineage: {

@@ -27,7 +27,7 @@ async function seed(t) {
 }
 
 const run = async (store, scopes, query) =>
-  search(store, { query, scopeKeys: [scopes.workspace], statuses: ['verified'], limit: 5, detail: 'snippet' });
+  search(store, { query, scopeKeys: [scopes.workspace], statuses: ['active'], limit: 5, detail: 'snippet' });
 
 test('a sentence with one unfamiliar word still finds the entry', async (t) => {
   const { store, scopes } = await seed(t);

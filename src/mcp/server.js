@@ -132,7 +132,7 @@ async function callTool(name, args) {
       const result = await search(store, {
         query,
         scopeKeys,
-        statuses: ['verified'],
+        statuses: ['active'],
         limit: Math.max(1, Math.min(50, Number(args?.limit ?? 10))),
         cursor: typeof args?.cursor === 'string' ? args.cursor : undefined,
         detail: ['snippet', 'overview', 'full'].includes(args?.detail) ? args.detail : 'snippet',
@@ -187,7 +187,7 @@ async function callTool(name, args) {
         tags: Array.isArray(args?.tags) ? args.tags : [],
         entities: Array.isArray(args?.entities) ? args.entities : [],
         trustSource: 'tool',
-        status: 'verified',
+        status: 'active',
         flags: ['imported'],
         lineage: { derivesFrom: { kind: 'mcp', client } },
         // The leaf names the client, not a session it does not have.

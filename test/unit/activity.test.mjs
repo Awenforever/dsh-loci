@@ -70,14 +70,13 @@ test('the activity feed names what changed without exposing bodies', (t) => {
     title: '发布顺序',
     body: 'staging → canary 10% → 全量，任一步失败立即停止。',
   });
-  store.setTrust(created.entry.id, 'verified', { actor: 'panel' });
+  
   store.forget(created.entry.id, { mode: 'soft', reason: '过期' });
 
   const activity = buildActivity(store, { limit: 20 });
   const actions = activity.items.map((item) => item.action);
   assert.ok(actions.includes('added'), `actions: ${actions.join(',')}`);
   assert.ok(actions.includes('revised'), 'the second write must read as a revision');
-  assert.ok(actions.includes('verified'));
   assert.ok(actions.includes('deleted'));
 
   const added = activity.items.find((item) => item.action === 'added');

@@ -108,7 +108,7 @@ export async function runAnswerEval({
       scopeLabel: 'answer-eval fixture',
       title: fact.title,
       body: fact.title,
-      status: 'verified',
+      status: 'active',
       trustSource: 'tool',
       evidence: { note: 'answer-eval fixture' },
     });

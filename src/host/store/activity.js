@@ -63,18 +63,21 @@ export function buildKnowledge(store, options = {}) {
               COALESCE(verified_at, updated_at) AS at
        FROM memory
        WHERE scope_key IN (${marks})
-         AND status = 'verified'
+         AND status = 'active'
          AND valid_to IS NULL
        ORDER BY pinned DESC, at DESC
        LIMIT ?`,
     )
     .all(...scopeKeys, limit);
 
+  // What is held back from the model. It used to count parked candidates; parking is gone, so the honest number is the
+  // one the badge uses too: entries withheld because the text reads like an instruction, or because it echoed the index.
   const pending = Number(
     store.db
       .prepare(
         `SELECT COUNT(*) AS n FROM memory
-         WHERE scope_key IN (${marks}) AND status = 'candidate' AND valid_to IS NULL`,
+         WHERE scope_key IN (${marks}) AND status = 'active' AND valid_to IS NULL
+           AND (COALESCE(flags, '[]') LIKE '%"instruction-like"%' OR COALESCE(flags, '[]') LIKE '%"index-echo"%')`,
       )
       .get(...scopeKeys)?.n ?? 0,
   );
@@ -206,7 +209,7 @@ function normalize(event, row, title) {
     case 'verify':
       return {
         ...base,
-        action: event.pinned === true ? 'pinned' : event.pinned === false ? 'unpinned' : 'verified',
+        action: event.pinned === true ? 'pinned' : event.pinned === false ? 'unpinned' : 'active',
         to: event.status ?? null,
         actor: event.actor ?? null,
       };

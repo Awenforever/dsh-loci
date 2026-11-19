@@ -22,7 +22,7 @@ import { openTestStore, workspaceFields } from '../helpers.mjs';
 const R = AXIS_DEFAULTS.entranceDepth;
 
 function write(store, scopes, entry) {
-  return store.write({ ...workspaceFields(scopes), status: 'verified', trustSource: 'user', ...entry });
+  return store.write({ ...workspaceFields(scopes), status: 'active', trustSource: 'user', ...entry });
 }
 const positionOfId = (store, scopes, id) =>
   store.muPositions({ scopeKeys: [scopes.workspace] }).entries.find((entry) => entry.id === id)?.p;

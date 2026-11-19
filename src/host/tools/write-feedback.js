@@ -44,7 +44,7 @@ export function writeFeedback({ store, sessionId, scopeKeys = [] }) {
           `SELECT m.id, COALESCE(u.inject_count, 0) AS injections
              FROM memory m JOIN memory_head h ON h.ord = m.ord
              LEFT JOIN memory_usage u ON u.id = m.id
-            WHERE h.status = 'verified' AND m.valid_to IS NULL AND m.source_session = ?
+            WHERE h.status = 'active' AND m.valid_to IS NULL AND m.source_session = ?
             ORDER BY m.created_at DESC LIMIT ?`,
         )
         .all(sessionId, RECENT_WINDOW);
@@ -72,7 +72,7 @@ export function writeFeedback({ store, sessionId, scopeKeys = [] }) {
     const pending = store.db
       .prepare(
         `SELECT COUNT(*) AS n FROM memory_head h JOIN memory m ON m.ord = h.ord
-          WHERE h.status = 'candidate' AND m.valid_to IS NULL${clauses}`,
+          WHERE h.status = 'active' AND m.valid_to IS NULL${clauses}`,
       )
       .get(...(keys ?? [])).n;
     if (Number(pending) > 0) {

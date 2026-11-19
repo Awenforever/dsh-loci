@@ -54,7 +54,7 @@ function seedV11(db) {
   const insert = db.prepare(
     `INSERT INTO memory (id, revision, kind, scope, scope_key, title, title_norm, body, status, valid_from,
                          recorded_at, content_hash, mu_born, compact_level, created_at, updated_at)
-     VALUES (?, 1, ?, 'global', 'g', ?, ?, ?, 'verified', 1, 1, ?, ?, 2, 1, 1)`,
+     VALUES (?, 1, ?, 'global', 'g', ?, ?, ?, 'active', 1, 1, ?, ?, 2, 1, 1)`,
   );
   insert.run('m_epi', 'episodic', 'a failed attempt', 'a failed attempt', 'body', 'h1', 10.5);
   insert.run('m_rule', 'rule', 'do not do that', 'do not do that', 'body', 'h2', 20.5);
@@ -63,7 +63,7 @@ function seedV11(db) {
 
   const head = db.prepare('INSERT INTO memory_head (id, ord, revision, status) VALUES (?, ?, ?, ?)');
   for (const row of db.prepare('SELECT ord, id, revision FROM memory').all()) {
-    head.run(row.id, row.ord, row.revision, 'verified');
+    head.run(row.id, row.ord, row.revision, 'active');
   }
 }
 

@@ -23,7 +23,7 @@ async function find(store, scopes, query) {
   const result = await search(store, {
     query,
     scopeKeys: [scopes.workspace],
-    statuses: ['verified', 'candidate', 'disputed'],
+    statuses: ['active'],
     limit: 10,
     detail: 'snippet',
     sessionId: 'session-alias',

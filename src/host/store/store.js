@@ -8,7 +8,7 @@
  * - `memory_head` always points at the newest row of each chain;
  * - `index_rev` changes only when the injected index could change, so a
  *   read-only turn never invalidates the prompt prefix;
- * - an injection gate of `status = 'verified'` is enforced here, not by
+ * - an injection gate of `status = 'active'` is enforced here, not by
  *   callers, so no surface can inject an unverified fact by accident.
  * @module dsh-loci/store
  */
@@ -326,7 +326,7 @@ function compositeInheritance(rows, options = {}) {
     // **The weakest trust wins.** A merged entry asserts everything its parents asserted, so it can only be as
     // trustworthy as the least trustworthy thing folded into it — treating it otherwise would launder a candidate
     // into a verified fact by merging it with one.
-    status: weakest(TRUST_RANK, rows.map((row) => row.status), 'candidate'),
+    status: weakest(TRUST_RANK, rows.map((row) => row.status), 'active'),
     // Same reasoning for a boundary's strength: synthesising two constraints must not silently produce a harder
     // one than the caller asked for.
     strength: weakest(STRENGTH_RANK, rows.map((row) => row.strength ?? 'hard'), 'hard'),
@@ -367,7 +367,7 @@ function compositeInheritance(rows, options = {}) {
 }
 
 /** Statuses that may be injected or returned by default. */
-export const INJECTABLE_STATUSES = Object.freeze(['verified']);
+export const INJECTABLE_STATUSES = Object.freeze(['active']);
 
 /**
  * The kinds a person can review. Everything else — episodic summaries, working notes — is
@@ -483,7 +483,7 @@ export class Store {
     }
     const trustSource = input.trustSource ?? 'tool';
     const evidence = prepared.evidence ?? {};
-    const status = this.#resolveStatus({ input, prepared, evidence, trustSource });
+    const status = this.#resolveStatus();
 
     const lesson = this.#lessonFields(input);
     const contentHash = createHash('sha256')
@@ -573,8 +573,8 @@ export class Store {
         contentHash,
         createdAt: now,
         now,
-        verifiedBy: status === 'verified' ? (input.verifiedBy ?? trustSource) : null,
-        verifiedAt: status === 'verified' ? now : null,
+        verifiedBy: status === 'active' ? (input.verifiedBy ?? trustSource) : null,
+        verifiedAt: status === 'active' ? now : null,
         ...lesson,
         // ---------------------------------------------------------------- v12
         //
@@ -731,7 +731,7 @@ export class Store {
     const keepsVerification = sameScope && this.#textWasVerified(id, contentHash);
     const status =
       input.status ??
-      (prepared.indexEcho || prepared.instructionLike ? 'disputed' : keepsVerification ? 'verified' : 'candidate');
+      (prepared.indexEcho || prepared.instructionLike ? 'active' : keepsVerification ? 'active' : 'active');
 
     const ord = withTransaction(this.db, () => {
       this.db
@@ -775,8 +775,8 @@ export class Store {
         whenCondition: lesson.whenCondition ?? head.row.when_condition ?? null,
         createdAt: Number(head.row.created_at),
         now,
-        verifiedBy: status === 'verified' ? (input.verifiedBy ?? 'tool') : null,
-        verifiedAt: status === 'verified' ? now : null,
+        verifiedBy: status === 'active' ? (input.verifiedBy ?? 'tool') : null,
+        verifiedAt: status === 'active' ? now : null,
         // ---------------------------------------------------------------- v12
         //
         // **A revision is the same memory in a new form — but only as far as it still is.** Everything that made
@@ -1356,7 +1356,7 @@ export class Store {
         const kind = ['working', 'episodic', 'semantic', 'procedural', 'rule'].includes(input.kind)
           ? input.kind
           : 'semantic';
-        const status = ['candidate', 'verified', 'disputed'].includes(input.status) ? input.status : 'candidate';
+        const status = 'active';
         const trustSource = input.trustSource ?? 'import';
         this.#insertRevision({
           id,
@@ -1392,8 +1392,8 @@ export class Store {
             .digest('hex'),
           createdAt: now,
           now,
-          verifiedBy: status === 'verified' ? trustSource : null,
-          verifiedAt: status === 'verified' ? now : null,
+          verifiedBy: status === 'active' ? trustSource : null,
+          verifiedAt: status === 'active' ? now : null,
         });
         // The provenance tree, same as a single write. An import has no session to derive it from, so the caller
         // computes the chain and it is attached here — otherwise every imported row is a memory of unknown origin.
@@ -1440,42 +1440,6 @@ export class Store {
     return { entry: mapRow(row), history };
   }
 
-  /**
-   * Change only the trust state of the head revision.
-   * @param id - memory id.
-   * @param status - `verified` | `disputed` | `candidate`.
-   * @param options - `actor`, `evidence`.
-   */
-  setTrust(id, status, options = {}) {
-    this.#assertWritable();
-    if (!['verified', 'disputed', 'candidate'].includes(status)) {
-      throw new MemoryRejectedError(`unsupported trust status: ${status}`);
-    }
-    const head = this.#headRow(id);
-    if (head === undefined) throw new MemoryNotFoundError(id);
-    const now = this.now();
-    const evidence = options.evidence === undefined ? head.row.evidence : JSON.stringify(options.evidence);
-    withTransaction(this.db, () => {
-      this.db
-        .prepare(
-          `UPDATE memory SET status = ?, evidence = ?, verified_at = ?, verified_by = ?, updated_at = ?
-           WHERE id = ? AND revision = ?`,
-        )
-        .run(
-          status,
-          evidence,
-          status === 'verified' ? now : null,
-          status === 'verified' ? (options.actor ?? 'panel') : null,
-          now,
-          id,
-          Number(head.row.revision),
-        );
-      this.db.prepare('UPDATE memory_head SET status = ? WHERE id = ?').run(status, id);
-      this.bumpIndexRev();
-    });
-    this.audit.append('verify', { id, rev: Number(head.row.revision), status, actor: options.actor ?? 'panel' }, { sync: true });
-    return this.get(id).entry;
-  }
 
   /**
    * Pin or unpin the head revision.
@@ -1534,8 +1498,8 @@ export class Store {
       withTransaction(this.db, () => {
         this.db
           .prepare('UPDATE memory SET status = ?, deleted_at = NULL, updated_at = ? WHERE id = ? AND revision = ?')
-          .run('verified', now, id, Number(head.row.revision));
-        this.db.prepare('UPDATE memory_head SET status = ? WHERE id = ?').run('verified', id);
+          .run('active', now, id, Number(head.row.revision));
+        this.db.prepare('UPDATE memory_head SET status = ? WHERE id = ?').run('active', id);
         this.bumpIndexRev();
       });
       this.audit.append('delete', { id, mode, actor: options.actor ?? 'panel' }, { sync: true });
@@ -1568,7 +1532,9 @@ export class Store {
       .prepare(
         `SELECT m.id, m.revision, m.kind, m.scope, m.title, m.valid_from, m.updated_at, m.pinned, m.created_at, m.outcome
          FROM memory m
-         WHERE m.status = 'verified'
+         WHERE m.status = 'active'
+      AND COALESCE(m.flags, '[]') NOT LIKE '%"instruction-like"%'
+      AND COALESCE(m.flags, '[]') NOT LIKE '%"index-echo"%'
            AND m.deleted_at IS NULL
            AND (m.valid_to IS NULL OR m.valid_to > ?)
            AND m.scope_key IN (${placeholders})
@@ -1603,7 +1569,10 @@ export class Store {
       this.db
         .prepare(
           `SELECT COUNT(*) AS n FROM memory m
-           WHERE m.status = 'verified' AND m.deleted_at IS NULL
+           WHERE m.status = 'active'
+             AND COALESCE(m.flags, '[]') NOT LIKE '%"instruction-like"%'
+             AND COALESCE(m.flags, '[]') NOT LIKE '%"index-echo"%'
+             AND m.deleted_at IS NULL
              AND (m.valid_to IS NULL OR m.valid_to > ?) AND m.scope_key IN (${marks})`,
         )
         .get(now, ...scopeKeys)?.n ?? 0,
@@ -1644,12 +1613,16 @@ export class Store {
     if (scopeKeys.length === 0) return 0;
     const now = options.now ?? this.now();
     const kinds = Array.isArray(options.kinds) && options.kinds.length > 0 ? options.kinds : undefined;
+    // Quarantine is a flag, not a status: text that reads like an order, or an entry produced by echoing the index
+    // back into the store. Both are withheld from retrieval, so both are things a person may want to know about.
+    const quarantined =
+      `(COALESCE(m.flags, '[]') LIKE '%"instruction-like"%' OR COALESCE(m.flags, '[]') LIKE '%"index-echo"%')`;
     const withArchived = options.archived !== false;
     const marks = scopeKeys.map(() => '?').join(', ');
     const kindClause = kinds === undefined ? '' : ` AND m.kind IN (${kinds.map(() => '?').join(', ')})`;
     const statusClause = withArchived
-      ? "(m.status IN ('disputed', 'candidate') OR m.archived_at IS NOT NULL)"
-      : "m.status IN ('disputed', 'candidate')";
+      ? `(m.archived_at IS NOT NULL OR ${quarantined})`
+      : quarantined;
     return Number(
       this.db
         .prepare(
@@ -1676,7 +1649,10 @@ export class Store {
       .prepare(
         `SELECT m.id, m.title, m.updated_at
          FROM memory m
-         WHERE m.status = 'verified' AND m.kind = 'rule' AND m.deleted_at IS NULL
+         WHERE m.status = 'active' AND m.kind = 'rule'
+      AND COALESCE(m.flags, '[]') NOT LIKE '%"instruction-like"%'
+      AND COALESCE(m.flags, '[]') NOT LIKE '%"index-echo"%'
+           AND m.deleted_at IS NULL
            AND (m.valid_to IS NULL OR m.valid_to > ?)
            AND m.scope_key IN (${placeholders})
          ORDER BY m.pinned DESC, m.created_at ASC
@@ -1940,7 +1916,7 @@ export class Store {
   list(options = {}) {
     const keys = options.scopeKeys ?? [];
     if (keys.length === 0) return { items: [], total: 0 };
-    const statuses = options.statuses ?? ['verified'];
+    const statuses = options.statuses ?? ['active'];
     const kinds = Array.isArray(options.kinds) && options.kinds.length > 0 ? options.kinds : null;
     const keyMarks = keys.map(() => '?').join(', ');
     const statusMarks = statuses.map(() => '?').join(', ');
@@ -2053,7 +2029,7 @@ export class Store {
       this.db
         .prepare(
           `SELECT COUNT(*) AS n FROM memory m JOIN memory_head h ON h.ord = m.ord
-           WHERE h.status = 'candidate' AND m.deleted_at IS NULL AND m.kind IN (${kindMarks})
+           WHERE h.status = 'active' AND m.deleted_at IS NULL AND m.kind IN (${kindMarks})
              AND (m.valid_to IS NULL OR m.valid_to > ?)${marks}`,
         )
         .get(...REVIEWABLE_KINDS, this.now(), ...keys)?.n ?? 0,
@@ -2062,7 +2038,7 @@ export class Store {
       this.db
         .prepare(
           `SELECT COUNT(*) AS n FROM memory m JOIN memory_head h ON h.ord = m.ord
-           WHERE h.status = 'disputed' AND m.kind IN (${kindMarks})
+           WHERE h.status = 'active' AND m.kind IN (${kindMarks})
              AND (m.valid_to IS NULL OR m.valid_to > ?)${marks}`,
         )
         .get(...REVIEWABLE_KINDS, this.now(), ...keys)?.n ?? 0,
@@ -2322,7 +2298,7 @@ export class Store {
            FROM memory m
            JOIN memory_head h ON h.ord = m.ord
            LEFT JOIN memory_usage u ON u.id = m.id
-          WHERE h.status = 'verified' AND m.valid_to IS NULL${marks}`,
+          WHERE h.status = 'active' AND m.valid_to IS NULL${marks}`,
       )
       .all(...(Array.isArray(keys) ? keys : []));
 
@@ -2507,7 +2483,7 @@ export class Store {
         `SELECT m.ord, m.title, m.body FROM memory m
          JOIN memory_head h ON h.ord = m.ord
          LEFT JOIN embedding e ON e.ord = m.ord
-         WHERE e.ord IS NULL AND h.status = 'verified' AND m.deleted_at IS NULL
+         WHERE e.ord IS NULL AND h.status = 'active' AND m.deleted_at IS NULL
          LIMIT ?`,
       )
       .all(limit);
@@ -2593,7 +2569,7 @@ export class Store {
       const candidates = this.db
         .prepare(
           `UPDATE memory SET valid_to = ?, updated_at = ?
-            WHERE status = 'candidate' AND valid_to IS NULL
+            WHERE status = 'active' AND valid_to IS NULL
               AND ${stale}`,
         )
         .run(now, now, cutoffMu);
@@ -2719,60 +2695,21 @@ export class Store {
     return hits.slice(0, 5);
   }
 
-  #resolveStatus({ input, prepared, evidence, trustSource }) {
-    // working memory is scratch for this session; it is never injected, so it
-    // never needs verifying.
-    // Working memory is scratch for the session, but there is no longer an injection gate to keep it out of. It is a
-    // note like any other, and recall filters by class when that matters.
-    if (input.kind === 'working') return 'verified';
-    // An index echo is quarantined before anything else is considered — including an explicit `verified`.
-    //
-    // The first version flagged it and stored it anyway, and a real echo landed in the live store at 13:56
-    // with `flags: ["index-echo"]` and full trust: the feedback loop continuing with a label on it. A caller
-    // claiming `verified` is exactly the case that cannot be trusted here, because the extractor that
-    // produced the echo believed it had found a rule.
-    if (prepared.indexEcho) return 'disputed';
-    if (prepared.instructionLike) return 'disputed';
-    if (['candidate', 'verified', 'disputed'].includes(input.status)) return input.status;
-    // The store cannot tell whether an evidence argument was *required*; only the caller knows that.
-    //
-    // `candidate` exists because v1's extractor produced memories nobody had vouched for. That extractor is gone. The
-    // v2 entry point (`loci_record`) refuses an entry with no evidence, so by the time it reaches this method the
-    // grounding is guaranteed — and it says so with an explicit `status`. A caller that merely *has* an evidence field
-    // (a legacy `loci_write` with a citation, an imported row) has not earned the same confidence, and the conservative
-    // fallback below stays exactly as it was.
-    if (prepared.instructionLike) return 'disputed';
-    // An import or a session summary is not testimony: neither is something the
-    // user just said, so neither can be verified by a quote.
-    // No trust-by-source rule: an import carries its ancestor (`lineage.derivesFrom`), and a caller that genuinely
-    // wants an entry parked can pass `status: 'candidate'` explicitly. Defaulting to quarantine is what made the store
-    // unreadable in practice.
-    // A conversation-scoped memory does not need a person to sign it off.
-    //
-    // Approval exists for a memory that crosses a boundary: once it is in a project or the
-    // workspace, a wrong one follows every other conversation into a prompt. Inside the
-    // conversation it came from, the blast radius is that conversation, so a click adds no
-    // information — and requiring one is what froze this product: on the live store, thirteen
-    // captured candidates could never be reviewed (review covers rule/semantic/procedural and
-    // accepts neither episodic nor session-scoped writes), so nothing was ever promoted and
-    // exactly one entry ever reached a prompt.
-    //
-    // Promotion re-opens verification by construction, not by a separate rule: moving an entry
-    // to another scope makes `sameScope` false on the next write, which drops it back to
-    // candidate. A fact that leaves its conversation still has to earn its way out.
-    if (
-      input.scope === 'session' &&
-      this.live('autoVerifyConversationMemory') !== false
-    ) {
-      return 'verified';
-    }
-    // A rule the capture layer lifted out of the user's own message **is**
-    // testimony — it carries the sentence verbatim. It goes through the same
-    // quote gate as a model-supplied quote instead of being parked in the review
-    // queue forever, which is what "everything needs a click" used to mean.
-    if (trustSource === 'rule' && this.live('autoVerifyCaptured') === false) return 'candidate';
-    if (trustSource === 'user') return 'verified';
-    return this.#quoteVerifies(evidence, input) ? 'verified' : 'candidate';
+  /**
+   * The lifecycle status of a new row.
+   *
+   * It is always active, and this method exists as the one place that says so rather than as a decision table. It used to
+   * grade a new row into verified, candidate or disputed — how much to believe it — and every one of those questions is
+   * answered elsewhere now: whether the text is instruction-shaped is a fact about the text, recorded by the sanitiser as
+   * a flag; whether a row is grounded is enforced by the tool layer, which refuses an entry with no observation; and there
+   * is no queue between written and removed.
+   *
+   * Superseded and deleted are reached through merge and forget, never by asking for them at write time.
+   *
+   * @returns 'active'.
+   */
+  #resolveStatus() {
+    return 'active';
   }
 
   /**

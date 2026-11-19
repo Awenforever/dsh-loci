@@ -72,7 +72,7 @@ export function registerCommands(ctx, deps) {
             const result = await search(store, {
               query,
               scopeKeys,
-              statuses: ['verified'],
+              statuses: ['active'],
               limit: 10,
               detail: 'snippet',
               channel: store.embedding,
@@ -87,8 +87,8 @@ export function registerCommands(ctx, deps) {
             return { kind: 'success', text: lines.join('\n') };
           }
           case 'review': {
-            const pending = store.list({ scopeKeys, statuses: ['candidate'], limit: 50, offset: 0 });
-            const disputed = store.list({ scopeKeys, statuses: ['disputed'], limit: 50, offset: 0 });
+            const pending = store.list({ scopeKeys, statuses: ['active'], limit: 50, offset: 0 });
+            const disputed = store.list({ scopeKeys, statuses: ['active'], limit: 50, offset: 0 });
             const lines = [`candidates: ${pending.total}`, `disputed: ${disputed.total}`];
             for (const item of pending.items.slice(0, 15)) lines.push(`  candidate ${item.id} · ${item.title}`);
             for (const item of disputed.items.slice(0, 15)) lines.push(`  disputed  ${item.id} · ${item.title}`);

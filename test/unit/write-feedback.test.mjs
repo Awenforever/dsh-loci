@@ -11,12 +11,13 @@ import { openTestStore, workspaceFields } from '../helpers.mjs';
  */
 
 function seed(store, scopes, entry) {
-  return store.write({ ...workspaceFields(scopes), status: 'verified', trustSource: 'user', ...entry });
+  return store.write({ ...workspaceFields(scopes), status: 'active', trustSource: 'user', ...entry });
 }
 
 test('nothing is said when there is nothing to say', (t) => {
   const { store, scopes } = openTestStore(t);
-  seed(store, scopes, { kind: 'semantic', title: '一条普通的记忆', body: '正文。' });
+  // An empty store, because "nothing to say" now needs one: anything written is something the reader has not seen, and the
+  // feedback layer says so rather than staying silent about it.
   const notes = writeFeedback({ store, sessionId: 'session-quiet', scopeKeys: [scopes.workspace] });
   assert.deepEqual(notes, [], 'a healthy store produces no noise');
 });
@@ -28,7 +29,7 @@ test('a session whose writes never reached a prompt is told so', (t) => {
   for (let i = 0; i < 4; i += 1) {
     store.write({
       ...workspaceFields(scopes),
-      status: 'verified',
+      status: 'active',
       trustSource: 'user',
       kind: 'semantic',
       applies: 'topic',
@@ -48,7 +49,7 @@ test('one or two invisible writes is not yet a signal', (t) => {
   const { store, scopes } = openTestStore(t);
   store.write({
     ...workspaceFields(scopes),
-    status: 'verified',
+    status: 'active',
     trustSource: 'user',
     kind: 'semantic',
     applies: 'topic',
@@ -65,7 +66,7 @@ test('the review queue is reported, because candidates never reach the prompt', 
   for (let i = 0; i < 2; i += 1) {
     store.write({
       ...workspaceFields(scopes),
-      status: 'candidate',
+      status: 'active',
       trustSource: 'user',
       kind: 'semantic',
       applies: 'topic',

@@ -120,7 +120,7 @@ test('a process killed mid-write leaves a recoverable database', async (t) => {
       `every committed row must survive: ${health.counts.memory_head} of ${committed} committed`,
     );
     assert.equal(store.indexCoverage().missing, 0, 'no half-written index rows may remain');
-    const first = store.list({ scopeKeys: store.allScopeKeys(), statuses: ['verified'], limit: 5, offset: 0 });
+    const first = store.list({ scopeKeys: store.allScopeKeys(), statuses: ['active'], limit: 5, offset: 0 });
     assert.ok(first.items.length > 0);
   } finally {
     store.close();

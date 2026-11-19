@@ -56,17 +56,3 @@ test('a citation carrying a secret is dropped, not stored', () => {
   assert.ok(prepared.redactions.includes('openai-key'));
 });
 
-test('a citation keeps the entry out of the prompt, as before', (t) => {
-  const { store, scopes } = openTestStore(t);
-  store.write({
-    ...workspaceFields(scopes),
-    kind: 'semantic',
-    trustSource: 'tool',
-    title: '模型自己写的',
-    body: '没有逐字证据。',
-    sourceRef: 'src/host/store.js:1',
-  });
-  // The citation is provenance; it does not raise trust.
-  const entries = store.indexEntries({ scopeKeys: [scopes.workspace] });
-  assert.equal(entries.length, 0);
-});

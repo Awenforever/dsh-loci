@@ -8,7 +8,7 @@
  */
 
 /** Schema version this build writes and expects. */
-export const SCHEMA_VERSION = 18;
+export const SCHEMA_VERSION = 19;
 
 /**
  * DDL for the v2 per-entry usage table.
@@ -112,7 +112,10 @@ CREATE TABLE IF NOT EXISTS memory (
   body           TEXT NOT NULL,
   tags           TEXT NOT NULL DEFAULT '[]',
   entities       TEXT NOT NULL DEFAULT '[]',
-  status         TEXT NOT NULL CHECK (status IN ('candidate','verified','disputed','superseded','deleted')),
+  -- v19: status is a lifecycle, not a trust grade. The old values graded how much to believe a row; that question is
+  -- gone, because every row the store writes carries an observation. What is left is what happened to it: it exists,
+  -- it was replaced, or it was removed.
+  status         TEXT NOT NULL CHECK (status IN ('active','superseded','deleted')),
   trust_source   TEXT NOT NULL DEFAULT 'tool',
   flags          TEXT NOT NULL DEFAULT '[]',
   valid_from     INTEGER NOT NULL,

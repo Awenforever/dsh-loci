@@ -61,7 +61,7 @@ test('export then import round-trips the entries the user had', (t) => {
   assert.deepEqual(result.errors, []);
 
   const candidates = store.db
-    .prepare("SELECT title, scope_key, trust_source, status FROM memory WHERE status = 'candidate' AND deleted_at IS NULL")
+    .prepare("SELECT title, scope_key, trust_source, status FROM memory WHERE status = 'active' AND deleted_at IS NULL")
     .all();
   const imported = candidates.filter((row) => row.trust_source === 'import');
   assert.equal(imported.length, 2, 'every imported row lands as a candidate, whatever its source status was');

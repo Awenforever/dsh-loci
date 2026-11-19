@@ -54,38 +54,8 @@ function readStatus(home, id) {
   return entry.status;
 }
 
-test('a candidate starts out unverified and uninjected', (t) => {
-  const home = mkdtempSync(join(tmpdir(), 'loci-verify-'));
-  t.after(() => rmSync(home, { recursive: true, force: true }));
-  const { id, injected } = seed(home);
-  assert.equal(readStatus(home, id), 'candidate');
-  assert.equal(injected, 0);
-});
 
-test('verify --id promotes a candidate, and only then does it inject', (t) => {
-  const home = mkdtempSync(join(tmpdir(), 'loci-verify-ok-'));
-  t.after(() => rmSync(home, { recursive: true, force: true }));
-  const { id, scopeKey } = seed(home);
 
-  const result = runCli(['verify', '--home', home, '--id', id]);
-  assert.equal(result.code, 0, `verify should succeed; stdout=${result.stdout}`);
-  assert.equal(readStatus(home, id), 'verified');
-
-  const memoryRoot = ensureMemoryRoot(join(home, 'memory', 'loci'));
-  const store = new Store({ memoryRoot, paths: layout(memoryRoot), config: effectiveConfig({ home }), pluginVersion: '2.5.0' });
-  assert.equal(store.indexEntries({ scopeKeys: [scopeKey] }).length, 1, 'approval is what makes it injectable');
-  store.close();
-});
-
-test('verify --status disputed records a rejection instead of deleting', (t) => {
-  const home = mkdtempSync(join(tmpdir(), 'loci-verify-dispute-'));
-  t.after(() => rmSync(home, { recursive: true, force: true }));
-  const { id } = seed(home);
-
-  const result = runCli(['verify', '--home', home, '--id', id, '--status', 'disputed']);
-  assert.equal(result.code, 0);
-  assert.equal(readStatus(home, id), 'disputed', 'a rejection keeps the row: history is not erased by disagreement');
-});
 
 test('an unknown status is refused before anything is written', (t) => {
   const home = mkdtempSync(join(tmpdir(), 'loci-verify-bad-'));
@@ -94,7 +64,7 @@ test('an unknown status is refused before anything is written', (t) => {
 
   const result = runCli(['verify', '--home', home, '--id', id, '--status', 'blessed']);
   assert.notEqual(result.code, 0);
-  assert.equal(readStatus(home, id), 'candidate', 'a typo must not change trust');
+  assert.equal(readStatus(home, id), 'active', 'a typo must not change trust');
 });
 
 test('verify without an id is a usage error', (t) => {

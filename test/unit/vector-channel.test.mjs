@@ -59,7 +59,7 @@ test('a stub endpoint fills the embedding table and a wordless question finds th
 
   store.write({
     ...workspaceFields(scopes),
-    status: 'verified',
+    status: 'active',
     trustSource: 'user',
     kind: 'semantic',
     title: '发布必须先灰度',
@@ -75,7 +75,7 @@ test('a stub endpoint fills the embedding table and a wordless question finds th
   const found = await search(store, {
     query: 'rollout canary first?',
     scopeKeys: [scopes.workspace],
-    statuses: ['verified'],
+    statuses: ['active'],
     limit: 5,
     detail: 'snippet',
   });
@@ -92,7 +92,7 @@ test('with the channel off, nothing embeds and search still works', async (t) =>
   const { store, scopes } = openTestStore(t, { vectorMode: 'off' });
   store.write({
     ...workspaceFields(scopes),
-    status: 'verified',
+    status: 'active',
     trustSource: 'user',
     kind: 'semantic',
     title: '发布必须先灰度',
@@ -105,7 +105,7 @@ test('with the channel off, nothing embeds and search still works', async (t) =>
   const lexical = await search(store, {
     query: '灰度',
     scopeKeys: [scopes.workspace],
-    statuses: ['verified'],
+    statuses: ['active'],
     limit: 5,
     detail: 'snippet',
   });
@@ -121,7 +121,7 @@ test('an unreachable endpoint parks the channel instead of failing every call', 
   });
   store.write({
     ...workspaceFields(scopes),
-    status: 'verified',
+    status: 'active',
     trustSource: 'user',
     kind: 'semantic',
     title: '发布必须先灰度',

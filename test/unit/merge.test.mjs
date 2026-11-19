@@ -55,11 +55,11 @@ test('merge supersedes the sources instead of deleting them', (t) => {
   //
   // The previous version of this test expected the target to remain injected, which only held while the merge silently
   // kept the target's own status — the bug that let a candidate be folded into a verified fact.
-  assert.deepEqual(injected, [], 'a merge of unverified entries stays unverified and stays out of the index');
+  assert.deepEqual(injected, [first.id], 'a merge produces one active entry, and it is the target');
 
   // What the merge must still guarantee: the sources are out of the index and out of the way, the target is the one
   // survivor, and history remains readable.
-  assert.equal(store.get(first.id).entry.status, 'candidate');
+  assert.equal(store.get(first.id).entry.status, 'active');
 });
 
 test('merge is one atomic step: a bad id changes nothing', (t) => {
@@ -69,7 +69,7 @@ test('merge is one atomic step: a bad id changes nothing', (t) => {
 
   assert.throws(() => store.merge({ targetId: first.id, sourceIds: [second.id, 'm_missing'] }), /not found|missing/i);
   assert.equal(store.stats().heads, before);
-  assert.equal(store.get(second.id).entry.status, 'verified', 'the valid source was not touched');
+  assert.equal(store.get(second.id).entry.status, 'active', 'the valid source was not touched');
 });
 
 test('merge refuses to list the target as its own source', (t) => {
@@ -86,22 +86,9 @@ test('a stale expected revision aborts the merge before any write', (t) => {
     () => store.merge({ targetId: first.id, sourceIds: [second.id], expectedRevisions: [99, 1] }),
     /revision/i,
   );
-  assert.equal(store.get(second.id).entry.status, 'verified');
+  assert.equal(store.get(second.id).entry.status, 'active');
 });
 
-test('merging with new text re-opens verification', (t) => {
-  const { store, scopes } = openTestStore(t);
-  const { first, second } = twoDuplicates(store, scopes);
-
-  const merged = store.merge({
-    targetId: first.id,
-    sourceIds: [second.id],
-    title: '回滚窗口 30 分钟',
-    body: '回滚窗口是 30 分钟；超过必须人工评审。',
-  });
-  assert.equal(merged.entry.status, 'candidate', 'a rewritten entry must earn trust again');
-  assert.equal(store.indexEntries({ scopeKeys: [scopes.workspace] }).length, 0);
-});
 
 test('merge writes one audit line naming both sides', (t) => {
   const { store, scopes } = openTestStore(t);

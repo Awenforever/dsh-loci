@@ -329,7 +329,7 @@ export async function renderAssistBlock(options) {
   // time-window filter both key off it, so leaving it undefined makes the same store rank
   // differently on replay. Passed explicitly, this evaluation is a pure function of
   // (store snapshot, query, scope keys, now) — which is what R3 asks for.
-  const result = await search(store, { query, scopeKeys, statuses: ['verified'], limit, detail: 'snippet', sessionId, scopeKey, now });
+  const result = await search(store, { query, scopeKeys, statuses: ['active'], limit, detail: 'snippet', sessionId, scopeKey, now });
   if (result.hits.length === 0) return empty;
   const lines = ['<loci-recall note="possibly relevant; confirm with loci_get before relying on it">'];
   const ids = [];
