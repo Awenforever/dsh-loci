@@ -11,6 +11,7 @@
 import { mkdirSync, readdirSync, readFileSync, statSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { assertInside } from '../paths.js';
+import { resolveChain } from '../provenance.js';
 import { SCOPE_KINDS } from '../scope.js';
 
 /** Current projection format version, written into every file's front matter. */
@@ -43,6 +44,12 @@ export function toMarkdown(entry) {
     `scope_key: ${scalar(entry.scopeKey)}`,
     `title: ${scalar(entry.title)}`,
     `status: ${scalar(entry.status)}`,
+    // Without this a round trip turns every boundary and procedure back into an episode, because the importer has nothing to
+    // restore and falls back to the default class.
+    `class: ${scalar(entry.class)}`,
+    // Where it sat when it was written. Observational: an import keeps it as ancestry rather than adopting it, because
+    // the device and workspace it names belong to the machine that exported it.
+    `path: ${scalar(entry.path)}`,
     `trust_source: ${scalar(entry.trustSource)}`,
     `valid_from: ${entry.validFrom}`,
     `valid_to: ${entry.validTo === null ? 'null' : entry.validTo}`,
@@ -149,6 +156,12 @@ export function exportMarkdown(store, paths) {
  * @param options - `dir`, `scopeKey`, `scopeLabel` (used only when a file has no scope).
  * @returns `{imported, skipped, errors}`.
  */
+/** The OS user this import is running as; an empty key would build a path segment nobody can resolve. */
+function importOriginKey() {
+  const name = typeof process.env.USERNAME === 'string' && process.env.USERNAME !== '' ? process.env.USERNAME : 'unknown';
+  return name;
+}
+
 export function importMarkdown(store, paths, options = {}) {
   const dir = assertInside(paths.root, options.dir ?? paths.markdown);
   const fallbackScopeKey = options.scopeKey ?? 'workspace:imported';
@@ -188,9 +201,26 @@ export function importMarkdown(store, paths, options = {}) {
         tags: Array.isArray(parsed.front.tags) ? parsed.front.tags : [],
         entities: Array.isArray(parsed.front.entities) ? parsed.front.entities : [],
         status: 'active',
+        class: typeof parsed.front.class === 'string' ? parsed.front.class : undefined,
         trustSource: 'import',
         sourceRef: typeof parsed.front.source_ref === 'string' ? parsed.front.source_ref : undefined,
         evidence: { note: `imported from ${file}` },
+        // Where it entered this store. An import has no session to inherit a chain from, so it is attributed to the CLI
+        // origin on this device — that is the truth about where it came from, and the exporting machine's own location is
+        // kept beside it as originPath rather than adopted as if it were here.
+        ...(() => {
+          const chain = resolveChain({ origin: { kind: 'cli', key: importOriginKey(), label: 'import (markdown)' }, workspaceKey: scopeKey, workspaceLabel: scopeKey });
+          return { path: chain.path, nodeId: chain.nodeId, provenance: chain.chain };
+        })(),
+
+        // The chain this entry gets is its own, computed here. The exported one travels as ancestry.
+        lineage: {
+          derivesFrom: {
+            kind: 'import',
+            file,
+            originPath: typeof parsed.front.path === 'string' ? parsed.front.path : null,
+          },
+        },
       });
       imported += 1;
       if (batch.length >= 200) flush();
