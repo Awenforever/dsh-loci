@@ -11,6 +11,36 @@ plugin knows what to put in a prompt, that a memory is trusted or not, and that 
 
 Breaking, in the order they will be felt:
 
+### The trust grades are gone (migration 19)
+
+`status` said how much to believe a row: `verified`, `candidate`, `disputed`. Every row this plugin writes carries an
+observation, so `verified` was a constant pretending to be a finding; nothing parks a row as a candidate; and `disputed`
+describes the words — they read like an order — which the sanitiser already recorded as `instruction-like`.
+
+`status` is now only a lifecycle: `active`, `superseded`, `deleted`. The information the old values carried moves rather
+than vanishing: a quarantined row gains `instruction-like`, a parked one gains `ungrounded`.
+
+`setTrust` is deleted. The panel's verify action is pin-only, because holding an entry steady is the one verdict a person can
+still pass.
+
+Moving the quarantine check from a status to a flag also fixed a real hole: the gate had been applied to search but not to the
+static index or the rules block, so instruction-shaped text could still reach a prompt through the section.
+
+### Two classifiers that served the injector are deleted
+
+`applies` (migration 18) marked a memory standing or topical. That distinction only paid for itself while something injected
+memory every turn and had to choose, without a model, which rules to put in front of it. Its last reader was the `facet`
+argument of `loci_recall`, removed with it.
+
+`kind` (migration 20) described the shape of a memory with five values, and the v12 measurement had already shown the shape
+predicted nothing — the same rule was sometimes a UI requirement and sometimes a hard-won lesson. `class` asks the question
+that does, and every row's class was derived from its kind at v12, so this drops a duplicate.
+
+### The tool surface is five entries and 6875 characters
+
+`loci_recall`, `loci_record`, `loci_revise`, `loci_graduate`, `loci_get`. The schema is paid for on every turn; this is
+the first release where it fits its budget.
+
 ### The plugin no longer injects anything
 
 Both `agent/pre-step` handlers are gone, with the whole slice surface behind them: `recall/compose.js`,
