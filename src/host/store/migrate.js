@@ -575,6 +575,22 @@ export const SHIPPED_MIGRATIONS = [
      * so this drops a duplicate rather than information.
      */
     up(db) {
+      // Recover the class kind was carrying for rows that never got one, before the column that holds it disappears.
+      //
+      // The old `loci_write` took `kind` and not `class`, so write() stored the DDL default. For those rows the class column
+      // says 'episode' because nobody set it, not because anyone chose it, and kind is the only honest record of what they
+      // were. The condition is narrow on purpose: a row whose class is already something else was set deliberately and is
+      // left alone.
+      if (hasColumn(db, 'memory', 'kind') && hasColumn(db, 'memory', 'class')) {
+        db.exec(
+          "UPDATE memory SET class = CASE kind" +
+            "   WHEN 'rule' THEN 'boundary'" +
+            "   WHEN 'procedural' THEN 'procedure'" +
+            '   ELSE class END' +
+            " WHERE class = 'episode' AND kind IN ('rule', 'procedural')",
+        );
+      }
+
       // The index names the column, so it is dropped and recreated without it.
       db.exec('DROP INDEX IF EXISTS ix_memory_scope');
       dropColumnIfPresent(db, 'memory', 'kind');
