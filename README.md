@@ -81,8 +81,9 @@ migration finishes, and the table says which is which, because a reader deserves
 | `loci_revise` | after recalling; when surprised | The only mutation path: compress, prune, generalize, merge, delete, modify, strengthen, **keep**, contest. `keep` is a real answer and resets the entry's drift. `contest` records a doubt and changes nothing — a person decides. |
 | `loci_graduate` | when a lesson keeps recurring | Proposes promotion into `AGENTS.md`. It only ever proposes; the plugin never edits that file. |
 
-**Recording is not the same as taking effect.** An `episode` is live immediately; a `boundary` or `procedure` starts as
-`candidate` and waits for a person, because those change what every future turn may or will do.
+**Evidence is the bar.** `loci_record` refuses an entry that carries no observation, and with one it is live
+immediately — no approval step. Approval belongs to promotion into `AGENTS.md`, which loads on every turn. A memory
+that waits in a review queue is a memory the model will not have.
 
 Legacy, still present and scheduled for removal: `loci_write`, `loci_search`, `loci_get`, `loci_forget`. They duplicate
 the four above, and their schemas are most of the tool-definition token cost. `loci_stats` and `loci_answer_eval` are

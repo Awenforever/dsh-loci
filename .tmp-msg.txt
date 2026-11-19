@@ -1,0 +1,26 @@
+fix(trust)!: evidence is the bar, not a person's click
+
+I had boundary and procedure wait for human approval, and that was wrong on the design's own terms. The user asked why,
+and the honest answer is that I had re-implemented the exact mechanism whose failure I had already cited: on the v1
+store, thirteen captured candidates were never reviewed and exactly one entry ever reached a prompt.
+
+`candidate` is a quarantine for machine-extracted guesses. v1's extractor produced memories nobody had vouched for, so a
+person had to sign each one. That extractor is deleted. The author is now the working model, and `loci_record` refuses
+an entry that carries no observation.
+
+So the grounding is the evidence, and the rule follows from who can enforce it:
+
+- `loci_record` refuses without evidence, so it writes `verified`. All three classes. Recording something the model
+  witnessed does not need a second signature.
+- Everything else keeps the old conservative fallback untouched. A legacy write that merely carries a citation, or an
+  imported row, has not earned the same confidence -- an import witnessed nothing here.
+- Instruction-shaped content is still quarantined as `disputed` regardless of who wrote it, because the shape is the
+  problem, not the author.
+
+Procedures now require evidence too: until `verify_cmd` is actually executed, the output of running it end to end is
+the ground that stops a procedure from being a plausible-looking guess.
+
+Approval stays where it belongs and nowhere else: promoting a lesson into AGENTS.md, which loads on every turn and is
+wrong everywhere at once when it is wrong.
+
+423 tests.

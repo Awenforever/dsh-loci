@@ -2663,24 +2663,13 @@ export class Store {
     if (prepared.indexEcho) return 'disputed';
     if (prepared.instructionLike) return 'disputed';
     if (['candidate', 'verified', 'disputed'].includes(input.status)) return input.status;
-    // **An observation is testimony; a constraint or a procedure changes behaviour.**
+    // The store cannot tell whether an evidence argument was *required*; only the caller knows that.
     //
-    // The v2 rewrite deleted the capture layer whose job was to check a quote against the transcript. Nothing grounds a
-    // model-written entry any more, so every write landed as `candidate` — a store that records nothing usable until a
-    // person clicks each row. That is how this product died the first time: thirteen captured candidates that review
-    // could never promote, and exactly one entry ever reached a prompt.
-    //
-    // The distinction that survives the deletion is the class, because it is a distinction about consequences:
-    //
-    //   episode   — "this happened, and here is where it happened". The model was present; the evidence is stored
-    //               beside it. A wrong episode misleads one recall.
-    //   boundary  — it changes what every future turn is allowed to do.
-    //   procedure — it changes what every future turn will do, step by step.
-    //
-    // The last two alter behaviour everywhere, so they wait for a person. Episodes inform, so they do not.
-    const writeClass = input.class;
-    if (writeClass === 'episode') return 'verified';
-    if (writeClass === 'boundary' || writeClass === 'procedure') return 'candidate';
+    // `candidate` exists because v1's extractor produced memories nobody had vouched for. That extractor is gone. The
+    // v2 entry point (`loci_record`) refuses an entry with no evidence, so by the time it reaches this method the
+    // grounding is guaranteed — and it says so with an explicit `status`. A caller that merely *has* an evidence field
+    // (a legacy `loci_write` with a citation, an imported row) has not earned the same confidence, and the conservative
+    // fallback below stays exactly as it was.
     if (prepared.instructionLike) return 'disputed';
     // An import or a session summary is not testimony: neither is something the
     // user just said, so neither can be verified by a quote.

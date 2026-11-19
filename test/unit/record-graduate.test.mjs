@@ -82,6 +82,7 @@ const procedure = {
   steps: ['从 credentials 读 key', '签一个 cookie', '打开目标页面', '截图'],
   outcomeKey: '一张真实窗口的 png',
   verifyCmd: 'node scripts/diag/dsh-ui-shot.mjs',
+  evidence: 'dsh-ui-shot.mjs 退出码 0，产出 1007x686 png',
 };
 
 test('a procedure is stored with its tree fields', async (t) => {

@@ -753,6 +753,15 @@ export function createTools(deps) {
       const evidence = requiredText(args, 'evidence', { maxChars: 4000 });
       const scopeKeys = readScopeKeys(context.scopes, { scope: scopeKind, includeGlobal: false });
 
+      // Every class below requires an observation, and the requirement is enforced here — so by the time this call
+      // reaches the store the grounding is guaranteed, and the tool says so instead of leaving the store to guess.
+      //
+      // `candidate` was a quarantine for v1's extractor, which produced memories nobody had vouched for. There is no
+      // extractor now: the author is the working model and the observation is stored beside the claim. Requiring a
+      // person to approve each of these is not a safety measure, it is the tax that stalled this product the first
+      // time — thirteen captured candidates that were never reviewed, and one entry ever reaching a prompt.
+      const status = 'verified';
+
       // Each class states what it must supply, and refuses rather than filling in a default.
       let fields = {};
       if (cls === 'episode') {
@@ -776,6 +785,11 @@ export function createTools(deps) {
         const verifyCmd = str(args, 'verifyCmd', { fallback: undefined, maxChars: 500 });
         if (verifyCmd === undefined) {
           throw new Error('a procedure needs verifyCmd: a procedure nobody can re-run is a story about the past');
+        }
+        if (evidence === undefined) {
+          // Until `verifyCmd` is actually executed (still to come), the grounding for "this was run end to end" is the
+          // observation of that run. Requiring it is what stops a procedure from being a plausible-looking guess.
+          throw new Error('a procedure needs evidence: the output of running it end to end');
         }
         const goal = str(args, 'goal', { fallback: undefined, maxChars: 300 });
         if (goal === undefined) throw new Error('a procedure needs goal');
@@ -812,6 +826,10 @@ export function createTools(deps) {
         title,
         body: fields.whenCondition !== undefined && cls === 'episode' ? body : body,
         trustSource: 'tool',
+        // The evidence requirement is enforced above, so this writes with its grounding established. Saying so here —
+        // rather than leaving the store to infer it from the presence of an evidence field — is what keeps the old
+        // conservative fallback intact for callers that merely happen to carry a citation.
+        status,
         evidence: { quote: evidence },
         sourceSession: context.sessionId,
         // The session is the directory: record which conversation produced this, and what it was called.
