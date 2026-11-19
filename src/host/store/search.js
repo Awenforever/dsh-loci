@@ -79,6 +79,10 @@ function queryHash(request) {
   const parts = [
     normalizeText(request.query),
     [...request.scopeKeys].sort().join(','),
+    // The partition is part of the identity of a result set: two searches whose only difference is which subtrees they
+    // looked in must not share a cached answer.
+    [...(request.within ?? [])].sort().join(','),
+    [...(request.excluding ?? [])].sort().join(','),
     [...request.statuses].sort().join(','),
     [...(request.kinds ?? [])].sort().join(','),
     [...(request.tags ?? [])].sort().join(','),
@@ -88,14 +92,75 @@ function queryHash(request) {
 }
 
 /**
+ * The provenance partition: which parts of the tree to look in, and which to leave out.
+ *
+ * **Recall is the boundary.** Nothing is hidden from a reader by the system; the reader narrows when it has a reason,
+ * and the narrowing is expressed in the same currency as the memory itself — a place in the tree. `within` unions the
+ * named subtrees, `excluding` subtracts from the result. Together that is set algebra: (union of within) minus (union
+ * of excluding), with "everything" as the default when neither is given.
+ *
+ * Matching is `substr(path, 1, n) = prefix` rather than `LIKE prefix%`, because a node key may legitimately contain
+ * `%` and `_` — a Windows path in a workspace key, for one — and a wildcard there would silently widen the subtree.
+ *
+ * Rows with no path at all (written before the tree existed, or by a caller that could not attest to provenance) are
+ * never *included* by `within`, because claiming they belong to a subtree would be inventing an ancestor. They are not
+ * excluded by `excluding` either: they are simply outside the region being subtracted.
+ *
+ * @param base - normalized request.
+ * @param alias - table alias for `memory`.
+ * @returns `{sql, params}` for the partition alone, or `{sql: '1=1', params: []}` when neither bound is set.
+ */
+function partitionSql(base, alias = 'm') {
+  const within = (Array.isArray(base.within) ? base.within : []).filter((id) => typeof id === 'string' && id !== '');
+  const excluding = (Array.isArray(base.excluding) ? base.excluding : []).filter(
+    (id) => typeof id === 'string' && id !== '',
+  );
+  const clauses = [];
+  const params = [];
+
+  // A node matches when it appears anywhere in the chain, not only at the root.
+  //
+  // The path is root-first — `user:u/device:d/agent:a/workspace:w/session:s/` — so an ancestor such as `user:u` is a
+  // prefix while a leaf such as `session:s` is a suffix. The single form that covers every position is a segment
+  // search over the slash-delimited chain; the root-prefix form is kept alongside it because that one can use the
+  // index on `path`, and naming an ancestor is the common case.
+  const subtree = (ids) => {
+    const clauses = [];
+    for (const id of ids) {
+      const node = id.endsWith('/') ? id.slice(0, -1) : id;
+      const prefix = `${node}/`;
+      clauses.push(`(substr(COALESCE(${alias}.path, ''), 1, ?) = ? OR instr('/' || COALESCE(${alias}.path, ''), ?) > 0)`);
+      params.push(prefix.length, prefix, `/${node}/`);
+    }
+    return `(${clauses.join(' OR ')})`;
+  };
+
+  if (within.length > 0) clauses.push(subtree(within));
+  if (excluding.length > 0) clauses.push(`NOT ${subtree(excluding)}`);
+  if (clauses.length === 0) return { sql: '1=1', params: [] };
+  return { sql: clauses.join(' AND '), params };
+}
+
+/**
  * The SQL predicate shared by every candidate query.
  * @param base - normalized request.
  * @param alias - table alias for `memory`.
  * @returns `{sql, params}`.
  */
 function filterSql(base, alias = 'm') {
-  const parts = [`${alias}.scope_key IN (${base.scopeKeys.map(() => '?').join(', ')})`];
-  const params = [...base.scopeKeys];
+  const partition = partitionSql(base, alias);
+  const parts = [];
+  const params = [];
+  // Either the reader named a place in the tree, or the caller still partitions by the legacy scope. When it named
+  // neither, the search covers the whole tree — that is the new default, and it is the point: a lesson from another
+  // session is visible unless the reader says otherwise.
+  if (partition.sql !== '1=1') {
+    parts.push(partition.sql);
+    params.push(...partition.params);
+  } else if (base.scopeKeys.length > 0) {
+    parts.push(`${alias}.scope_key IN (${base.scopeKeys.map(() => '?').join(', ')})`);
+    params.push(...base.scopeKeys);
+  }
   parts.push(`${alias}.status IN (${base.statuses.map(() => '?').join(', ')})`);
   params.push(...base.statuses);
   if (Array.isArray(base.kinds) && base.kinds.length > 0) {
@@ -114,7 +179,7 @@ function filterSql(base, alias = 'm') {
 
 /** One row hydrated for scoring. */
 const ROW_COLUMNS =
-  'm.ord, m.id, m.revision, m.kind, m.scope, m.scope_key, m.scope_label, m.title, m.body, m.tags, m.aliases, m.status, m.valid_from, m.valid_to, m.recorded_at, m.updated_at, m.pinned';
+  'm.ord, m.id, m.revision, m.kind, m.scope, m.scope_key, m.scope_label, m.title, m.body, m.tags, m.aliases, m.path, m.status, m.valid_from, m.valid_to, m.recorded_at, m.updated_at, m.pinned';
 
 /**
  * Full-text candidates, in index order, bounded.
@@ -374,10 +439,19 @@ export function lexicalDetail(row, plan) {
  */
 export async function search(store, request) {
   const started = Date.now();
-  const limit = Math.max(1, Math.min(request.limit ?? 10, 50));
-  const detail = DETAIL_CHARS[request.detail] === undefined ? 'snippet' : request.detail;
-  const query = String(request.query ?? '').trim();
-  if (query.length === 0) return listRecent(store, request, { limit, detail, started });
+  // A caller that partitions by provenance tree has no legacy scope to name, and forcing it to pass an empty array
+  // would be an argument about history rather than about the search. Normalised here so every downstream reader — the
+  // hash, the filter, the recent list — sees the same shape.
+  const scoped = {
+    ...request,
+    scopeKeys: Array.isArray(request.scopeKeys) ? request.scopeKeys : [],
+    within: Array.isArray(request.within) ? request.within : [],
+    excluding: Array.isArray(request.excluding) ? request.excluding : [],
+  };
+  const limit = Math.max(1, Math.min(scoped.limit ?? 10, 50));
+  const detail = DETAIL_CHARS[scoped.detail] === undefined ? 'snippet' : scoped.detail;
+  const query = String(scoped.query ?? '').trim();
+  if (query.length === 0) return listRecent(store, scoped, { limit, detail, started });
 
   const plan = buildQueryPlan(query, { hub: store.hubPredicate?.() });
   if (plan.match.length === 0 && plan.fallbackChars.length === 0) {
@@ -385,23 +459,27 @@ export async function search(store, request) {
   }
   const base = {
     query,
-    scopeKeys: request.scopeKeys,
-    statuses: request.statuses ?? ['verified'],
-    kinds: request.kinds,
-    now: request.now ?? Date.now(),
-    asOf: Number.isFinite(request.asOf) ? request.asOf : undefined,
+    scopeKeys: scoped.scopeKeys,
+    // The provenance bounds. `within` unions subtrees, `excluding` subtracts from the result; both are node ids (a
+    // node id also selects everything beneath it). Empty means the whole tree.
+    within: Array.isArray(request.within) ? request.within : [],
+    excluding: Array.isArray(request.excluding) ? request.excluding : [],
+    statuses: scoped.statuses ?? ['verified'],
+    kinds: scoped.kinds,
+    now: scoped.now ?? Date.now(),
+    asOf: Number.isFinite(scoped.asOf) ? scoped.asOf : undefined,
     plan,
     // Defaulted here rather than required from every caller.
     //
-    // It used to be `request.channel`, and no caller passed one — so the vector channel was configured,
+    // It used to be `scoped.channel`, and no caller passed one — so the vector channel was configured,
     // health-reported, and never once consulted. A capability that every call site forgets to enable is
     // not a capability; the store already owns the channel, so the search uses it unless told otherwise.
-    channel: request.channel ?? store.embedding,
+    channel: scoped.channel ?? store.embedding,
   };
-  const hash = queryHash({ ...base, tags: request.tags });
-  const cursor = decodeCursor(request.cursor);
+  const hash = queryHash({ ...base, tags: scoped.tags });
+  const cursor = decodeCursor(scoped.cursor);
   const emptyPage = { total: 0, matchedTotal: 0, partial: false, returned: 0, limit, hasMore: false, cursor: null, channels: [], tookMs: 0, hits: [] };
-  if (request.cursor !== undefined && cursor === undefined) return { ...emptyPage, error: 'cursor-invalid' };
+  if (scoped.cursor !== undefined && cursor === undefined) return { ...emptyPage, error: 'cursor-invalid' };
   if (cursor !== undefined && cursor.hash !== hash) return { ...emptyPage, error: 'cursor-mismatch' };
   const offset = cursor?.offset ?? 0;
 
@@ -509,7 +587,7 @@ export async function search(store, request) {
 
   let page = windowed;
   if (Array.isArray(request.tags) && request.tags.length > 0) {
-    const allowed = tagAllowedIds(store, base, request.tags);
+    const allowed = tagAllowedIds(store, base, scoped.tags);
     page = windowed.filter((entry) => allowed.has(entry.row.id));
   }
 
@@ -518,6 +596,9 @@ export async function search(store, request) {
   const nextOffset = offset + slice.length;
   const hasMore = nextOffset < total;
   const hits = slice.map((entry) => hydrateOne(entry, detail));
+  // One lookup for the whole page, not one per hit: a path of ids is precise but unreadable, and the labels are the
+  // part that lets a reader decide anything from it.
+  attachPathLabels(store, hits);
   const tookMs = Date.now() - started;
   const result = {
     total,
@@ -533,8 +614,8 @@ export async function search(store, request) {
     hits,
   };
   store.recordRecall?.({
-    sessionId: request.sessionId,
-    scopeKey: request.scopeKey,
+    sessionId: scoped.sessionId,
+    scopeKey: scoped.scopeKey,
     query,
     total,
     returned: hits.length,
@@ -550,6 +631,47 @@ export async function search(store, request) {
  * @param detail - snippet/overview/full.
  * @returns the hit.
  */
+/**
+ * Attach the human-readable labels for each hit's provenance path.
+ *
+ * A path of ids (`session:28851ce6-...`) is precise but tells a reader nothing they can act on. With labels it reads
+ * as "会话「排查代理端口」→ 工作区「hermes」→ 设备「invictus」", which is the form that makes a relevance judgement
+ * possible without opening the memory.
+ *
+ * Best effort: a missing node table (an old database mid-migration) must not fail a search.
+ *
+ * @param store - the store, for its database handle.
+ * @param hits - hydrated hits, mutated in place.
+ */
+function attachPathLabels(store, hits) {
+  const ids = new Set();
+  for (const hit of hits) {
+    for (const id of String(hit.path ?? '').split('/')) if (id !== '') ids.add(id);
+  }
+  if (ids.size === 0) return;
+  let labels;
+  try {
+    const marks = [...ids].map(() => '?').join(', ');
+    labels = new Map(
+      store.db
+        .prepare(`SELECT id, kind, label FROM node WHERE id IN (${marks})`)
+        .all(...ids)
+        .map((row) => [row.id, row]),
+    );
+  } catch {
+    return;
+  }
+  for (const hit of hits) {
+    hit.pathLabels = String(hit.path ?? '')
+      .split('/')
+      .filter((id) => id !== '')
+      .map((id) => {
+        const row = labels.get(id);
+        return { id, kind: row?.kind ?? id.split(':')[0], label: row?.label ?? '' };
+      });
+  }
+}
+
 function hydrateOne(entry, detail) {
   const row = entry.row;
   const body = String(row.body ?? '');
@@ -562,6 +684,11 @@ function hydrateOne(entry, detail) {
     scope: row.scope,
     scopeKey: row.scope_key,
     scopeLabel: row.scope_label,
+    // The provenance path travels with the result. It is not decoration: it is how a reader decides whether this
+    // memory applies without opening it, which is what makes "recall is the boundary" work at all.
+    path: row.path ?? null,
+    // Filled by `attachPathLabels` once the page is assembled — one query per page, not per hit.
+    pathLabels: [],
     title: row.title,
     status: row.status,
     snippet: text,

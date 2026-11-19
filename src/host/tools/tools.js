@@ -527,6 +527,11 @@ export function createTools(deps) {
       const found = await search(store, {
         query,
         scopeKeys,
+        // The provenance bounds. Naming a place in the tree is a stronger, more honest statement than a scope: "these
+        // sessions, not that one" is something the reader actually knows, while a scope is something the machine
+        // guessed from a directory.
+        within: strList(args, 'within', { maxItems: 8, maxChars: 160 }),
+        excluding: strList(args, 'excluding', { maxItems: 8, maxChars: 160 }),
         statuses: ['verified', 'candidate', 'disputed'],
         limit: Math.min(50, limit * 4),
         detail,
@@ -550,6 +555,10 @@ export function createTools(deps) {
         if (facet !== 'any' && kind === 'boundary' && entry.applies !== facet) continue;
         if (groups[kind] === undefined) continue;
         const withReading = withClock(entry, now);
+        // Carry the provenance onto the grouped entry. `store.get` returns the row, but the labels are assembled by the
+        // search from the node table, and they are the readable half of the path.
+        withReading.path = hit.path ?? entry.path ?? null;
+        withReading.pathLabels = hit.pathLabels ?? [];
         // Record the hit before returning: a session using a memory is evidence of where that memory belongs, and
         // the set — unlike `inject_count` — counts one occasion once. It is also how a `global` proposal eventually
         // accumulates the evidence to be worth making.
@@ -1147,6 +1156,30 @@ function renderGraduate(value) {
   return lines.join('\n');
 }
 
+/**
+ * One readable line for where an entry came from.
+ *
+ * The path is the semantics, so it has to be legible: ids alone (`session:28851ce6-...`) tell a reader nothing they can
+ * act on, while "session「排查代理端口」← workspace「hermes」← device「invictus」" lets them decide without opening the
+ * entry. Leaf first, because that is the most specific fact and the one most likely to decide the question.
+ *
+ * @param entry - a recall group entry.
+ * @returns a short string, or '' when no provenance was recorded.
+ */
+function renderOrigin(entry) {
+  const labels = Array.isArray(entry.pathLabels) ? entry.pathLabels : [];
+  if (labels.length === 0) return '';
+  const parts = [];
+  // Skip the user and device levels from the tail-first list: the session and workspace carry the meaning, and the
+  // device matters only when it is not the one we are on.
+  for (const node of [...labels].reverse()) {
+    if (node.kind === 'user') continue;
+    const text = node.label === '' ? node.id : node.label;
+    parts.push(node.kind === 'session' ? `session「${text}」` : `${node.kind}「${text}」`);
+  }
+  return parts.join(' ← ');
+}
+
 function renderRecall(value) {
   const head = value.total === 0
     ? `nothing remembered for "${value.query}" (clock ${value.now.toFixed(1)})`
@@ -1177,6 +1210,11 @@ function renderRecall(value) {
         entry.steps.forEach((step, index) => lines.push(`    ${index + 1}. ${step}`));
       }
       if (entry.verifyCmd) lines.push(`    verify: ${entry.verifyCmd}`);
+      // Where it came from. Rendered because it is the part a reader uses to judge applicability: an entry from
+      // another project, another device or another session is not noise to be filtered out, it is information that
+      // may or may not apply — and only this line lets the reader tell which.
+      const origin = renderOrigin(entry);
+      if (origin !== '') lines.push(`    from: ${origin}`);
     }
   }
   if (value.note) lines.push('', value.note);

@@ -1,0 +1,31 @@
+feat(recall): the tree is the boundary, and results carry their path
+
+Phase B. Search no longer partitions by directory; it searches the whole tree by default and narrows only when the
+reader names a place.
+
+`within` unions subtrees, `excluding` subtracts from the result: (union of within) minus (union of excluding), with
+everything as the default. That is the whole set algebra, and it is enough — an intersection is two recalls.
+
+The behaviour change that matters is the default. A lesson about GitHub authentication learned in last month's session
+is now visible to today's GitHub problem instead of being filtered out because the two happened in different
+directories. That is the point of the design: a memory from another branch is not noise to suppress, it is information
+whose applicability the reader judges — and to judge it, the reader needs the path.
+
+So results carry `path` and `pathLabels`, and `loci_recall` prints them:
+
+    from: session「排查代理端口」 ← workspace「hermes」 ← agent「ptc」 ← device「invictus」
+
+Leaf first, because the most specific fact is the one that decides.
+
+Two matching details that are easy to get wrong and were:
+
+- The path is root-first, so an ancestor like `user:u` is a prefix while a leaf like `session:s` is a suffix. Matching
+  only prefixes silently returned nothing for the common case of naming a session. It now matches the node anywhere in
+  the slash-delimited chain, with the root-prefix form kept alongside it so SQLite can still use the index.
+- Matching uses `substr`/`instr` rather than LIKE, because node keys can contain `%` and `_` — a Windows path inside a
+  workspace key does — and a wildcard there would quietly widen the subtree the reader asked for.
+
+A caller that partitions by tree no longer has to pass the legacy `scopeKeys`; when it passes neither, the search covers
+everything.
+
+451 tests, coverage 90.12 / 73.44 / 85.06.
