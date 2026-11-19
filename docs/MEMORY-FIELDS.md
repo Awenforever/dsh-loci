@@ -2,7 +2,7 @@
 
 > 读者：dsh-loci 维护者。用途：单一权威的属性清单——每条记忆**当前实际拥有**什么字段，
 > 每个字段回答什么问题，以及它在 `wording` / `claim` / 合并时的继承规则。
-> as-of：2026-11-18 · schema v12 · 2026-11-18 由 schema.js 与 store.js 的 `mapRow` 逐列核对得出。
+> as-of：2026-11-19 · schema v13 · 2026-11-18 由 schema.js 与 store.js 的 `mapRow` 逐列核对得出。
 
 按**它回答什么**分组，不按数据表分组——表结构是巧合，问题才是设计。
 
@@ -62,11 +62,23 @@
 | `strength` | `hard` 拒绝 / `soft` 提示 / `advisory` 仅记录 | 继承 | 继承 | **取最弱** |
 | `exceptions` | 明示例外 | 继承 | 继承 | **并集** |
 
-### 3.3 已废弃但仍占位
+### 3.3 `pattern` / `fix` / `prevents`：**仍在写，而且其中两个装错了东西**
 
-| 字段 | 状态 |
-|---|---|
-| `pattern` / `fix` / `prevents` | v3 的"教训三件套"，已被 `steps` / `outcome_key` / `verify_cmd` 取代。**保留但不再写**，等下一次迁移清掉 |
+这三个是 v3 的"教训三件套"。**上一版本文档说它们"保留但不再写"，那是错的**——`loci_record` 每记一条
+`episode` 都在写它们，映射如下：
+
+| 旧列 | 实际装的是 | 语义是否对得上 |
+|---|---|---|
+| `when_condition` | `situation`（什么条件下发生） | 勉强对 |
+| `pattern` | `attempt`（我试了什么） | **不对**——`pattern` 的原意是"问题的可复用形态" |
+| `fix` | `next`（下次怎么做） | 对 |
+| `prevents` | `outcome`（实际发生了什么） | **不对**——`prevents` 的原意是"没有这条会坏什么" |
+
+后果：`loci_get` 会把它们以 `pattern` / `fix` / `prevents` 的标签渲染给模型，读者看到的字段名与内容不符；
+验收判据 §8.3「凭 `toolCallSeq` 回放」也因此不可能成立——evidence 里只有一句自由文本。
+
+**待办**：为 episode 增加四个真列（`situation` / `attempt` / `outcome` / `next`），迁移 13→14 搬过去，
+然后清空这三列。在那之前，**任何依赖这三个字段名去理解内容的代码或人都应该读上面这张映射表**。
 
 ## 4. 时钟（μ）
 

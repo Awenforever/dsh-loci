@@ -44,6 +44,7 @@ const notColumns = new Set([
   'loci_graduate',
   'loci_recall',
   'loci_record',
+  'loci_get',
   'workspace',
   'project',
   'session',
