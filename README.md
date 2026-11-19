@@ -69,15 +69,24 @@ node "$HOME/.dsh/profiles/<profile>/node_modules/dsh-loci/scripts/cli.mjs" docto
 Inside a chat there are zero-token slash commands too: `/loci`, `/loci review`,
 `/loci doctor`, `/loci export`.
 
-## The five tools
+## The tools
 
-| Tool | Use |
-|---|---|
-| `loci_write` | Save, revise, or merge facts. `evidenceQuote` must be verbatim; without it the entry is a candidate. `op:'merge'` folds duplicate ids into one — the sources are superseded, never deleted. |
-| `loci_search` | Hybrid search. Returns `total`, `hasMore`, `cursor`; `detail` is snippet/overview/full. Omit `query` to list the newest entries. |
-| `loci_get` | Full text plus revision history and the evidence quote. |
-| `loci_forget` | Soft-delete (history kept) or restore. |
-| `loci_stats` | Counts, budget use, channel health, database location. |
+The design is **four entry points**, one per moment memory is needed. The v1 tools are still registered while the
+migration finishes, and the table says which is which, because a reader deserves to know what it is actually getting.
+
+| Tool | Moment | Use |
+|---|---|---|
+| `loci_recall` | before acting | What do I know about this? Returns procedures, then boundaries, then episodes — in that order, because a procedure lets you finish, a boundary stops you doing the wrong thing, and an episode only helps you understand. Every entry carries its clock: `muProcessed`, `muNow`, `drift`. |
+| `loci_record` | after failing, or when constrained | Three shapes, each with what it must supply. `episode` needs situation/attempt/outcome/next **and evidence**; `procedure` needs goal/steps/outcomeKey/**verifyCmd**; `boundary` needs the rule as must/must-not **and the observation that showed why**. A missing piece is refused, never defaulted. |
+| `loci_revise` | after recalling; when surprised | The only mutation path: compress, prune, generalize, merge, delete, modify, strengthen, **keep**, contest. `keep` is a real answer and resets the entry's drift. `contest` records a doubt and changes nothing — a person decides. |
+| `loci_graduate` | when a lesson keeps recurring | Proposes promotion into `AGENTS.md`. It only ever proposes; the plugin never edits that file. |
+
+**Recording is not the same as taking effect.** An `episode` is live immediately; a `boundary` or `procedure` starts as
+`candidate` and waits for a person, because those change what every future turn may or will do.
+
+Legacy, still present and scheduled for removal: `loci_write`, `loci_search`, `loci_get`, `loci_forget`. They duplicate
+the four above, and their schemas are most of the tool-definition token cost. `loci_stats` and `loci_answer_eval` are
+diagnostics, not memory access.
 
 Tool names are prefixed `loci_` on purpose: `ctx.tools.register` throws on a
 duplicate name, so two memory plugins both claiming `memory_search` would break
