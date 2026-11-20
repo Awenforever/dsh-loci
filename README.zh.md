@@ -1,5 +1,13 @@
 # dsh-loci · Loci 记忆宫殿
 
+> ⚠ **本文件已过期，不可作为依据。**
+>
+> 唯一权威架构文档：**docs/ARCHITECTURE.md**。
+>
+> 本文仍在描述 v1 的工具面（loci_write/loci_search/loci_forget）、candidate 状态与每轮注入，
+> 这些在 8.0.0 已全部删除。安装与工具栏需按 ARCHITECTURE 重写。
+
+
 **给 DeepSeek Harness 的长期记忆：提示词里只放「宫殿的索引」，每个房间按需推门。**
 
 [English](README.md) · [设计](docs/DESIGN.md) · [调研](docs/RESEARCH.md) · [运维](docs/OPERATIONS.md) · [安全](docs/SECURITY.md) · [验收](docs/ACCEPTANCE.md)

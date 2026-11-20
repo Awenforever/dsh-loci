@@ -1,5 +1,15 @@
 # DESIGN — dsh-loci v1.0.0
 
+> ⚠ **本文件已被取代（disputed）。**
+>
+> 唯一权威架构文档：**`docs/ARCHITECTURE.md`**；缺口与遗留清单：**`docs/GAP-AUDIT-2026-11-20.md`**。
+>
+> **仍然有效的部分**：证据两问（containment + 实质相关）与索引/分词形状不变量，已记入 ARCHITECTURE §2 与缺口审计 A1/C8
+>
+> 保留本文件而不是删除，有两个原因：源码里多处注释按节引用它（如 `axis.js` 引 `AXIS.md §4` 的 R 推导），
+> 删掉会留下断链；以及其中的**推理与失败记录**仍然成立，过时的只是一部分字段名与参数值。
+> **读它时不要把它当权威**：与 ARCHITECTURE 冲突时，一律以 ARCHITECTURE 为准。
+
 Status: implemented · Host target: DSH 0.2.2-rc.1 · Node ≥ 24.9 · SQLite via `node:sqlite`
 
 This is the implementation contract. Where it names a Host API, the file and line in

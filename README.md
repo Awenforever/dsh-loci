@@ -1,5 +1,13 @@
 # dsh-loci · Loci
 
+> ⚠ **本文件已过期，不可作为依据。**
+>
+> 唯一权威架构文档：**docs/ARCHITECTURE.md**。
+>
+> 本文仍在描述 v1 的工具面（loci_write/loci_search/loci_forget）、candidate 状态与每轮注入，
+> 这些在 8.0.0 已全部删除。安装与工具栏需按 ARCHITECTURE 重写。
+
+
 **A long-term memory for DeepSeek Harness where the prompt only ever sees the palace's index — every room is one lookup away.**
 
 [中文](README.zh.md) · [Design](docs/DESIGN.md) · [Research](docs/RESEARCH.md) · [Operations](docs/OPERATIONS.md) · [Security](docs/SECURITY.md) · [Acceptance](docs/ACCEPTANCE.md)
