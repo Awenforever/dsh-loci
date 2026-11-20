@@ -170,7 +170,7 @@
 
 ### VI. 默认不注入任何内容
 
-提示词里默认没有一条记忆内容；唯一常驻的是协议块（1156 字符），它只说**何时该调工具**。
+提示词里默认没有一条记忆内容；唯一常驻的是协议块（1313 字符），它只说**何时该调工具**。
 
 **为什么**：注入是**在模型不知情时替它做决定**。模型无法拒绝、无法核对、无法知道那是记忆还是指令。
 一旦注入，记忆就成了提示词的隐性作者，而错误会以"模型自己这么想的"形式出现——最难排查的一类。
@@ -774,15 +774,20 @@ CHECK (status IN ('active','superseded','deleted'))
 `change` 参数说明主张是否变过：`wording`（换措辞，旧标题仍可搜）/ `claim`（事实变了）/ `reversal`（原来错了）。
 **主张变了（尤其变反）必须传 `change=claim`**，否则旧别名与证据仍指向反面。
 
-> ### ⚠ 已知缺口：`loci_revise` 没有触发入口
+> ### 触发入口（2026-11-21 已补齐）
 >
-> 协议块里 `revise` 只出现一次，且是操作提示不是触发条件：
-> 「同类问题第二次出现 → `revise` 进第一条」。**没有 `[该复查]` 这样的规则。**
+> 五个工具现在**各有自己的触发条件**，写在协议块里：
 >
-> 后果是实质性的：模型只有在 `loci_recall` 的返回里看到 `reconcile` 提示时才知道有这回事——
-> **不 recall 就永远不会 revise**，而 `drift` 只涨不降（协议自己写了这句）。
+> | 工具 | 触发 |
+> |---|---|
+> | `loci_record` (episode / boundary / procedure) | 失败或被纠正 / 被约束 / 可重跑 |
+> | `loci_recall` | 用户提过去、即将做不可逆动作、重试失败过的做法 |
+> | `loci_revise` | **用到一条记忆之后要落账**：还成立就 `keep`，变了就 `modify` + `change=claim` |
 >
-> 这是设计缺口，不是文档缺口。补法见 §17。
+> 最后一条是 8.0.0 留下的缺口：`revise` 原先只在段落里出现过一次操作提示，没有 `[该复查]` 规则，
+> 于是**不 recall 就永远不会 revise**，而 `drift` 只涨不降。
+>
+> 已用会话日志的 `system/message` 实测确认新规则在投递（8 个活跃会话的最后一次渲染里都有 `[该复查]`）。
 
 ### `loci_graduate`
 
@@ -1014,6 +1019,19 @@ node dsh-prompt.mjs verify     # 读最新会话日志的 system/message，确�
 
 `memoryRoot` 默认 `~/.dsh/memory/loci`。
 
+**另有一处不在 `memoryRoot` 下，但属于这个插件的投递链**：
+
+```
+$DSH_HOME/prompts/
+  registry.json      提示段注册表（由 Prompt Registry 插件读取；loci-rules 条目 owner 为 dsh-loci）
+  loci-rules.md      协议正文，必须与 src/host/protocol.js 的 PROTOCOL_BODY 一致
+  .backup/<ts>/      每次写入前的自动备份
+```
+
+**这两份文本必须相同**，因为一条路径失败时另一条还在用：协议块进 `AGENTS.md`（user 角色、按目录发现），
+注册段进系统提示（system 角色、与 cwd 无关）。`loci doctor` 的 `protocol delivery` 行负责比对，
+不一致时给出重新同步的命令。
+
 ### 11.2 表（19 张：14 张自建 + 5 张 FTS5 影子表）
 
 `memory_fts` 是 FTS5 全文索引，自带 4 张影子表。**数表时别把它们当成设计的一部分。**
@@ -1135,7 +1153,8 @@ apply(ctx, rawConfig) → { store, paths, dispose() }
 1. **能力自检**：没有 `ctx.systemPrompt.section` 或 `ctx.tools.register` 就**拒绝激活并抛错**
    （注册会一调用就崩的工具，比不注册更糟）
 2. 解析 home / memoryRoot，建目录，打开 SQLite（**迁移在这里发生**）
-3. **装协议块**到 `AGENTS.md`（失败只记日志，不阻止加载——只读的 AGENTS.md 不该让插件起不来）
+3. **投递触发协议**：读 `prompts/registry.json`，若有 `owner: dsh-loci` 的启用条目就**跳过** AGENTS.md 块
+   （并移除旧版本遗留的块）；没有则安装块。失败只记日志，不阻止加载——只读的 AGENTS.md 不该让插件起不来
 4. `registerTools(ctx, …)` —— 五个工具
 5. `ctx.inject(['connection'], …)` → `registerApiRoutes`（无此服务则跳过）
 6. `ctx.inject(['commands'], …)` → CLI 子命令
@@ -1232,7 +1251,7 @@ dsh --profile web --no-open --port N   # 启动，打印 URL
 | **边界是一个代数** | 七种集合操作**一个都没实现**；`exceptions` 无工具可写 |
 | **`verify_cmd` 会被执行** | **只存不跑**，无执行点、无降级路径 |
 | **`toolCallSeq` 证据锚** | 不存在；`evidence` 只有 `{quote}` |
-| **`loci_revise` 的触发入口** | 协议块里没有 `[该复查]` 规则（见 §8） |
+| ~~`loci_revise` 的触发入口~~ | **已补**（2026-11-21）：协议块新增 `[该复查]`，见 §8 |
 | **扣留层的可靠性** | 14 条字面正则，实测召回 60% / 精确率 75%，且模型看不见被扣留的（见 §6.6） |
 | **星图的视觉语言** | 五个通道里四个建立在待删/已删字段上，重建属重画 |
 
@@ -1520,7 +1539,7 @@ Prompt Registry 是 dsh-loci 的**外部依赖**。它在另一个会话里开�
 | **边界是一个代数** | 真实 `boundary` 集合（成对/成组出现） | 七种集合操作可用 | 只依赖 boundary 记忆 |
 | **`verify_cmd` 执行** | `procedure` 里真实可执行的 `verifyCmd` 占比 | 能跑、失败能降级 | 只依赖 procedure 记忆 |
 | **`toolCallSeq` 证据锚** | 真实 `episode` 的 evidence 形态 | 证据可被机器验证 | 只依赖 episode 记忆 |
-| **`loci_revise` 触发规则** | **不需要数据** | 协议块里补 `[该复查]` 规则 | 随时可做 |
+| ~~`loci_revise` 触发规则~~ | **不需要数据** | **已完成（2026-11-21）** | — |
 
 **为什么把数据前提写进表里**：它防止两种常见失败——
 ① 没有素材就开始设计（做出来没人需要）；

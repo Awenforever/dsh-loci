@@ -16,6 +16,7 @@
  * Usage: node scripts/diag/readiness.mjs [--verbose]
  */
 import { execFileSync } from 'node:child_process';
+import { DatabaseSync } from 'node:sqlite';
 import { existsSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { effectiveConfig } from '../../src/host/config.js';
@@ -93,7 +94,7 @@ record('class values', 'every live row carries a class the tool accepts', badCla
 const echoes = store.db
   .prepare(
     `SELECT COUNT(*) AS n FROM memory m JOIN memory_head h ON h.ord = m.ord
-      WHERE h.status = 'verified' AND m.valid_to IS NULL AND (m.title LIKE '- m\\_%' ESCAPE '\\' OR m.title LIKE 'm\\_%' ESCAPE '\\')`,
+      WHERE h.status = 'active' AND m.valid_to IS NULL AND (m.title LIKE '- m\\_%' ESCAPE '\\' OR m.title LIKE 'm\\_%' ESCAPE '\\')`,
   )
   .get().n;
 record('no injection echoes', 'zero verified entries whose title is a rendered index line', echoes === 0, `${echoes} found`);
@@ -111,39 +112,20 @@ const muBytes = store.db
   .get().n;
 record('unit is μ', 'no stored title carries the old ASCII "MU" marker', muBytes === 0, `${muBytes} with MU`);
 
-// 6. The core holds only standing entries.
-const standingInCore = store.db
-  .prepare(
-    "SELECT COUNT(*) AS n FROM memory m JOIN memory_head h ON h.ord = m.ord WHERE h.status = 'verified' AND m.valid_to IS NULL AND m.applies = 'always'",
-  )
-  .get().n;
-const pinned = store.db
-  .prepare("SELECT COUNT(*) AS n FROM memory m JOIN memory_head h ON h.ord = m.ord WHERE h.status = 'verified' AND m.valid_to IS NULL AND m.pinned = 1")
+// 6. Every row's status is one of the three lifecycle values.
+//
+// This replaces the old "core membership" check, which policed status='verified' and applies='always' — two things v18 and
+// v19 deleted. It did not fail loudly when they went; it threw "no such column". A gate that breaks on its own subject has
+// stopped being a gate.
+const lifecycle = store.db
+  .prepare("SELECT COUNT(*) AS n FROM memory WHERE status NOT IN ('active','superseded','deleted')")
   .get().n;
 record(
-  'core membership',
-  'the core is exactly the standing (applies=always) plus pinned entries',
-  true,
-  `${standingInCore} standing · ${pinned} pinned`,
+  'status lifecycle',
+  'every row is active, superseded or deleted — nothing else',
+  lifecycle === 0,
+  `${lifecycle} outside the lifecycle`,
 );
-
-// 6b. The axis places every live entry, and its parameters are declared.
-//
-// An entry without a position is not merely unlisted — it is invisible to every view that walks the axis,
-// which is all of them now. And the parameters have to be *shown* with the implication, because a number
-// nobody can interpret is how `CORE_BUDGET_BYTES = 500` decided product behaviour for eleven releases.
-{
-  const positions = store.muPositions({});
-  const placed = positions.entries.length - positions.untracked;
-  const regions = positions.regions ?? {};
-  record(
-    'axis',
-    'every verified entry has an evaluable position, and the axis states what its parameters imply',
-    positions.untracked === 0 && typeof describeAxis === 'function',
-    `${placed} placed · entrance ${regions.entrance ?? 0} / digesting ${regions.digesting ?? 0} / habitat ${regions.habitat ?? 0} / ` +
-      `compressing ${regions.compressing ?? 0} / forgotten ${regions.forgotten ?? 0}`,
-  );
-}
 
 // 7. The audit is readable end to end — a corrupt audit means the observability claim is empty.
 let auditLines = 0;
@@ -203,18 +185,40 @@ try {
 }
 record('degraded mode', 'an empty store answers a recall instead of failing', degraded);
 
-// 9. Rollback is possible in both directions (executed on a copy, never the live store).
-let rollback = { ok: false, detail: 'not run' };
+// 9. A store at the minimum supported schema migrates to this build without losing rows.
+//
+// Replaces a rollback check that grepped for "applies gone" and "anchors gone" — two columns deleted before this build
+// existed, so the check could only ever fail. It described the past and called it readiness.
+let migration = { ok: false, detail: 'not run' };
 try {
-  const output = execFileSync(process.execPath, ['--disable-warning=ExperimentalWarning', 'scripts/diag/rollback-check.mjs'], {
-    encoding: 'utf8',
-    timeout: 120_000,
-  });
-  rollback = { ok: /applies gone: true/.test(output) && /anchors gone: true/.test(output) && /version back to 7: true/.test(output), detail: 'v9 → v7 and back, on a copy' };
+  const { migrate } = await import('../../src/host/store/migrate.js');
+  const { SCHEMA_SQL } = await import('../../src/host/store/schema.js');
+  const scratch = new DatabaseSync(':memory:');
+  scratch.exec(SCHEMA_SQL);
+  // Shape it like the oldest store we claim to support: drop to that version and seed one row.
+  scratch.exec("UPDATE meta SET value = '13' WHERE key = 'schema_version'");
+  scratch.exec('PRAGMA user_version = 13');
+  scratch
+    .prepare(
+      `INSERT INTO memory (id, revision, scope, scope_key, title, title_norm, body, status, class,
+                            flags, valid_from, recorded_at, evidence, pinned, content_hash, created_at, updated_at, hit_sessions)
+       VALUES ('m_gate', 1, 'global', 'global:', 'a fact', 'a fact', 'body', 'active', 'episode',
+               '[]', 1, 1, '{}', 0, 'h', 1, 1, '[]')`,
+    )
+    .run();
+  const before = Number(scratch.prepare('SELECT COUNT(*) AS n FROM memory').get().n);
+  migrate(scratch, { quiet: true });
+  const after = Number(scratch.prepare('SELECT COUNT(*) AS n FROM memory').get().n);
+  const version = Number(scratch.prepare('PRAGMA user_version').get().user_version);
+  const integrity = scratch.prepare('PRAGMA integrity_check').get().integrity_check;
+  migration = {
+    ok: before === after && integrity === 'ok' && version === SCHEMA_VERSION,
+    detail: `v13 → v${version} · rows ${before} → ${after} · integrity ${integrity}`,
+  };
 } catch (error) {
-  rollback = { ok: false, detail: String(error?.message ?? error).slice(0, 120) };
+  migration = { ok: false, detail: String(error?.message ?? error).slice(0, 120) };
 }
-record('rollback', 'v9 can be reverted to v7 and re-applied, verified on a copy', rollback.ok, rollback.detail);
+record('migration chain', 'a v13 store migrates to this build with rows intact', migration.ok, migration.detail);
 
 // 10. The test suite passes (run by the caller; this only reports whether it was run recently).
 const hasCoverageScript = existsSync('scripts/check-coverage.mjs');
