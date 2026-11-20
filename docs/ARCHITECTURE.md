@@ -159,7 +159,7 @@
 | class | 回答什么 | 必填 | 存放列 |
 |---|---|---|---|
 | `episode` | 我**知道**发生了什么 | `title` `body` `situation` `attempt` `outcome` `next` `evidence` | `when_condition`(situation) `attempt` `next_step` `outcome` `evidence` |
-| `boundary` | 我**不许**做什么 | `title` `body` `constraint` `evidence`（+ 可选 `strength`） | `when_condition`(constraint) `strength` `evidence` |
+| `boundary` | 我**不许**做什么 | `title` `body` `constraint` `evidence`（+ 可选 `strength`） | `when_condition`(**constraint 本身**) `strength` `evidence` |
 | `procedure` | 我**会**怎么做 | `title` `body` `goal` `steps[]` `outcomeKey` `verifyCmd` `evidence`（+ 可选 `when`） | `goal` `steps`(JSON) `outcome_key` `verify_cmd` `when_condition` `evidence` |
 
 **为什么是这三类**：它们对应三种不同的**可用性**，而不是三种题材。
@@ -175,6 +175,27 @@
 而后者不成立——`procedure` 的定义就是有步骤。填默认值等于伪造。
 
 `strength` 仅 `boundary` 使用：`hard`（拒绝）/ `soft`（提醒）/ `advisory`（仅记录），默认 `hard`。
+
+### 3.0 边界是无条件的（2026-11-20 人裁决）
+
+**一条 `boundary` 永远成立，没有"适用条件"这个字段，也不会加。**
+
+若某条禁令只在特定情况下成立，**把条件写进 `constraint` 那句话本身**：
+
+> ✅ 「**在改生产库时**，must not 直接跑迁移」
+> ❌ rule = "must not 直接跑迁移"，另有一个字段记 "改生产库时"
+
+**为什么不加那个字段**：带条件的禁令与无条件的禁令**本来就是两条不同的禁令**——
+"改生产库时不许 X" 和 "任何时候不许 X" 不是同一条东西。把它们塞进同一条、再加一个前提字段，
+就要在**检索时求值前提**、在**压缩时保护前提**、在**合并时比对前提**——一个求值系统就此长出来，
+而它要回答的问题（"现在算不算改生产库"）恰恰是模型在现场才能判断的。
+
+**推论**：如果需要两种条件，就记**两条** boundary。它们各自带自己的证据，各自可以被独立修订。
+
+> **`when_condition` 是一个"三名共用"的列**，这是有意的：[episode] 存 situation、
+> [procedure] 存 when、[boundary] 存 constraint 本身。**不要为了"一列一义"去拆列**——
+> 那会变成三个几乎不会同时有值的稀疏列。真正要守的是：**这三类都不允许把这一列写空**，
+> 因为它承载的是"这条记忆成立的场合"，丢了它就是撒谎（见 §16.1 与内容所有权对压缩的禁令）。
 
 ### 3.1 设计中的本体 vs 已实现的形状
 
