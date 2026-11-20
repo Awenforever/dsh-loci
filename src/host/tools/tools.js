@@ -561,7 +561,7 @@ export function createTools(deps) {
         scopeKey: scopeKeys[0] ?? context.scopes.workspace,
         scopeLabel: scopeKind,
         title,
-        body: fields.whenCondition !== undefined && cls === 'episode' ? body : body,
+        body,
         trustSource: 'tool',
         // The evidence requirement is enforced above, so this writes with its grounding established. Saying so here —
         // rather than leaving the store to infer it from the presence of an evidence field — is what keeps the old
