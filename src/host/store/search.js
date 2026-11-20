@@ -147,9 +147,26 @@ function partitionSql(base, alias = 'm') {
  * @param alias - table alias for `memory`.
  * @returns `{sql, params}`.
  */
+/**
+ * The count query for entries the quarantine gate removed.
+ *
+ * Built from the same filter list with the gate replaced by its own complement, so the count answers exactly "how many entries
+ * would have been considered if not for this gate" and nothing else.
+ * @returns SQL and params, or undefined when the caller asked to include them.
+ */
+function quarantinedCountSql(alias, parts, params, quarantineCondition, including) {
+  if (including) return undefined;
+  const without = parts.filter((part) => part !== `NOT ${quarantineCondition}`);
+  return {
+    sql: without.length === 0 ? quarantineCondition : `${without.join(' AND ')} AND ${quarantineCondition}`,
+    params: [...params],
+  };
+}
+
 function filterSql(base, alias = 'm') {
   const partition = partitionSql(base, alias);
   const parts = [];
+  let withheldSql;
   const params = [];
   // Either the reader named a place in the tree, or the caller still partitions by the legacy scope. When it named
   // neither, the search covers the whole tree — that is the new default, and it is the point: a lesson from another
@@ -173,12 +190,18 @@ function filterSql(base, alias = 'm') {
   // It used to be the disputed status. The status said something about the memory; the real fact is about the words —
   // they read like an order — and the sanitiser records that as a flag. Consulting the flag keeps the protection and
   // gains what a status never had: the flag travels with the entry, so a reader can be told why it was withheld.
+  // The quarantine gate, and the count of what it withheld.
+  //
+  // Naming the count is the point of option C: a model that is silently missing entries cannot tell "nothing matched" from
+  // "something matched and was removed", and the second is the case it most needs to know about. `withheld` is returned even
+  // when the caller asks for nothing else, so the absence is never invisible.
+  const quarantineCondition =
+    `(COALESCE(${alias}.flags, '[]') LIKE '%"instruction-like"%'` +
+    ` OR COALESCE(${alias}.flags, '[]') LIKE '%"index-echo"%')`;
   if (base.includeQuarantined !== true) {
-    parts.push(
-      `(COALESCE(${alias}.flags, '[]') NOT LIKE '%"instruction-like"%'` +
-        ` AND COALESCE(${alias}.flags, '[]') NOT LIKE '%"index-echo"%')`,
-    );
+    parts.push(`NOT ${quarantineCondition}`);
   }
+  withheldSql = quarantinedCountSql(alias, parts, params, quarantineCondition, base.includeQuarantined === true);
   if (Array.isArray(base.kinds) && base.kinds.length > 0) {
     parts.push(`${alias}.kind IN (${base.kinds.map(() => '?').join(', ')})`);
     params.push(...base.kinds);
@@ -190,7 +213,7 @@ function filterSql(base, alias = 'm') {
     parts.push(`(${alias}.valid_to IS NULL OR ${alias}.valid_to > ?)`);
     params.push(base.now);
   }
-  return { sql: parts.join(' AND '), params };
+  return { sql: parts.join(' AND '), params, withheldSql };
 }
 
 /** One row hydrated for scoring. */
@@ -619,11 +642,15 @@ export async function search(store, request) {
   // part that lets a reader decide anything from it.
   attachPathLabels(store, hits);
   const tookMs = Date.now() - started;
+  const withheld = withheldCount(store, filterSql(base));
   const result = {
     total,
     matchedTotal: fullText.matchedTotal,
     partial: fullText.matchedTotal === null || total < fullText.matchedTotal,
     returned: hits.length,
+    // What the gate removed. Present even at zero: a caller that cannot see the number cannot tell "nothing matched" from
+    // "something matched and was withheld", and the second is the case worth knowing about.
+    withheld,
     limit,
     hasMore,
     cursor: hasMore ? encodeCursor({ offset: nextOffset, hash }) : null,
@@ -749,6 +776,25 @@ function tagAllowedIds(store, base, tags) {
  * @param options - `limit`, `detail`, `started`.
  * @returns a search-shaped page.
  */
+/**
+ * How many entries the quarantine gate removed from this exact filter.
+ *
+ * Returns 0 when the caller asked to include them — the number would be meaningless then, and reporting it as "withheld"
+ * would be a lie.
+ *
+ * @param store - open store.
+ * @param filter - the result of `filterSql`.
+ * @returns the count.
+ */
+function withheldCount(store, filter) {
+  if (filter.withheldSql === undefined) return 0;
+  try {
+    return Number(store.db.prepare(`SELECT COUNT(*) AS n FROM memory m WHERE ${filter.withheldSql.sql}`).get(...filter.withheldSql.params)?.n ?? 0);
+  } catch {
+    return 0;
+  }
+}
+
 function listRecent(store, request, options) {
   const { limit, detail, started } = options;
   const filter = filterSql({
@@ -786,6 +832,7 @@ function listRecent(store, request, options) {
     matchedTotal: total,
     partial: false,
     returned: hits.length,
+    withheld: withheldCount(store, filter),
     limit,
     hasMore,
     cursor: hasMore ? encodeCursor({ offset: offset + hits.length, hash: hashForListing({ ...request, kinds: request.kinds }) }) : null,

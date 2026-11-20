@@ -194,6 +194,7 @@ export function createTools(deps) {
         },
         limit: { type: 'integer', description: 'Per group, 1..20 (default 5).' },
         detail: { type: 'string', enum: ['snippet', 'full'], description: 'Body detail. Snippet by default; full when you are about to follow the steps.' },
+          includeQuarantined: { type: 'boolean', description: 'Also return entries withheld as instruction-shaped.' },
       },
       required: [],
       additionalProperties: false,
@@ -224,6 +225,8 @@ export function createTools(deps) {
         statuses: ['active'],
         limit: Math.min(50, limit * 4),
         detail,
+        // Off by default. The count of what it withheld is reported either way, so the default is safe and still honest.
+        includeQuarantined: bool(args, 'includeQuarantined', false),
         sessionId: context.sessionId,
         scopeKey: context.scopes.workspace,
         channel: store.embedding,
@@ -267,6 +270,9 @@ export function createTools(deps) {
         query,
         now,
         total,
+        // Reported through the structured value as well as the rendered text: the renderer is the only consumer today, but a
+        // value-only field is what the panel and any future caller read, and one that exists in neither is not a feature.
+        withheld: Number(found.withheld ?? 0),
         groups,
         note:
           total === 0
@@ -891,6 +897,13 @@ function renderRecall(value) {
       const origin = renderOrigin(entry);
       if (origin !== '') lines.push(`    from: ${origin}`);
     }
+  }
+  // What the library withheld, said out loud.
+  //
+  // The gate removes entries before ranking, so an empty result is ambiguous: nothing matched, or something matched and was
+  // taken away. Only this line distinguishes them, and the second case is the one a reader must not be left guessing about.
+  if (Number(value.withheld) > 0) {
+    lines.push('', `${value.withheld} entr${value.withheld === 1 ? 'y' : 'ies'} withheld as instruction-shaped — pass includeQuarantined to see them`);
   }
   if (value.note) lines.push('', value.note);
   // The reconcile line must be rendered, not merely returned.

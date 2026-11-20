@@ -636,8 +636,9 @@ OR flags LIKE '%"index-echo"%'      -- 由回声索引产生
 > **失败方向是 fail-open**：14 条字面正则，判不出就返回 `false`，也就是放行。它不会抛错，
 > 所以"报错了怎么办"的答案是：它不会报错，它只是**悄悄漏掉**。
 >
-> **模型看不到被扣留的**：`loci_recall` 没有 `includeQuarantined` 参数，也不返回"有 N 条被扣留"。
-> 所以模型既看不见、也不知道它们存在、更无法判断。
+> **模型看不到被扣留的**：这一点已在 2026-11-21 修好——`loci_recall` 现在返回 `withheld` 计数，
+> 渲染成一行"\<N\> entries withheld as instruction-shaped — pass includeQuarantined to see them"，
+> 并提供 `includeQuarantined` 参数。**没有东西是不可见的了。**
 
 **已决定的方向（2026-11-20，人拍板）**：采用**方案 C** —— 默认仍扣留，但
 ① 返回里报告「N 条因形态被扣留」，② 提供 `includeQuarantined` 参数让人和模型都能拉开抽屉。
@@ -726,6 +727,7 @@ CHECK (status IN ('active','superseded','deleted'))
 | `class` | enum `episode/boundary/procedure` | 收窄 |
 | `limit` | int 1..20（默认 5） | **每组**条数 |
 | `detail` | enum `snippet/full` | 正文详略 |
+| `includeQuarantined` | boolean（默认 false） | 取回被形态扣留的条目；不传时返回 `withheld` 计数 |
 
 **触发**：`[该查]` —— 用户提过去（上次/以前/为什么当初/继续）；即将做不可逆动作；重试一个失败过的做法。
 
@@ -1264,11 +1266,14 @@ dsh --profile web --no-open --port N   # 启动，打印 URL
 
 | 一半 | 内容 | 属于 |
 |---|---|---|
-| **可见性** | 报告「N 条被扣留」+ 提供 `includeQuarantined`（方案 C） | **Phase 1，现在做** |
+| **可见性** | 报告「N 条被扣留」+ 提供 `includeQuarantined`（方案 C） | **Phase 1，已完成 2026-11-21** |
 | **准确性** | 召回/精确率达标 | **Phase 3，长期分支任务**，数据攒够才开工 |
 
-**可见性为什么现在就要做**：它不需要任何准确率。扣留 60% 准确、报告 100% 准确——
+**可见性为什么先做**：它不需要任何准确率。扣留 60% 准确、报告 100% 准确——
 "告诉模型有东西被扣留"这件事本身不会错。而它消除了最恶劣的性质：**模型不知道自己漏了什么。**
+
+**已实现**：`withheld` 计数随每次 recall 返回（含检索与非检索两条路径），渲染成一行提示，
+`includeQuarantined: true` 可取回。三条测试覆盖：计数被报告、取回后计数归零、干净结果不出现该提示。
 
 **准确性为什么不是门槛**：内测姿态下（§18.2），扣留的代价是"模型看不见，但**人在面板上看得见**"——
 可发现、可恢复。这不构成上线阻塞。真正的达标是长期任务，数据驱动的。
