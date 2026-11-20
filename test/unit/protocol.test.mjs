@@ -1,8 +1,8 @@
 import assert from 'node:assert/strict';
-import { mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { test } from 'node:test';
+import { after, test } from 'node:test';
 import {
   PROTOCOL_BEGIN,
   PROTOCOL_BODY,
@@ -20,7 +20,22 @@ import {
  * exactly as it was when we are asked to remove one that is not there.
  */
 
-const scratch = () => mkdtempSync(join(tmpdir(), 'loci-protocol-'));
+/** Every scratch directory this file makes, removed by the `after` hook below. */
+const scratchDirs = [];
+
+function cleanupScratch() {
+  for (const dir of scratchDirs) rmSync(dir, { recursive: true, force: true });
+  scratchDirs.length = 0;
+}
+
+const scratch = () => {
+  const dir = mkdtempSync(join(tmpdir(), 'loci-protocol-'));
+  scratchDirs.push(dir);
+  return dir;
+};
+
+after(cleanupScratch);
+
 
 const fileWith = (text) => {
   const dir = scratch();

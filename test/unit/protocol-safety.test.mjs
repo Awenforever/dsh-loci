@@ -1,8 +1,8 @@
 import assert from 'node:assert/strict';
-import { copyFileSync, mkdtempSync, readFileSync, readdirSync, writeFileSync } from 'node:fs';
+import { copyFileSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { test } from 'node:test';
+import { after, test } from 'node:test';
 import { PROTOCOL_BEGIN, PROTOCOL_END, syncProtocol } from '../../src/host/protocol.js';
 
 /**
@@ -12,7 +12,22 @@ import { PROTOCOL_BEGIN, PROTOCOL_END, syncProtocol } from '../../src/host/proto
  * "installed" in the log while the file has been changed in a way the person did not ask for.
  */
 
-const scratch = () => mkdtempSync(join(tmpdir(), 'loci-governance-'));
+/** Every scratch directory this file makes, removed by the `after` hook below. */
+const scratchDirs = [];
+
+function cleanupScratch() {
+  for (const dir of scratchDirs) rmSync(dir, { recursive: true, force: true });
+  scratchDirs.length = 0;
+}
+
+const scratch = () => {
+  const dir = mkdtempSync(join(tmpdir(), 'loci-governance-'));
+  scratchDirs.push(dir);
+  return dir;
+};
+
+after(cleanupScratch);
+
 const fileWith = (bytes) => {
   const file = join(scratch(), 'AGENTS.md');
   writeFileSync(file, bytes);

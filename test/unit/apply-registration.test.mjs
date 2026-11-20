@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { mkdtempSync, readFileSync } from 'node:fs';
+import { mkdtempSync, readFileSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test } from 'node:test';
@@ -80,50 +80,59 @@ function fakeContext({ withConnection = true } = {}) {
   return { ctx, registered };
 }
 
-function activate(options) {
+function activate(t, options) {
   const home = mkdtempSync(join(tmpdir(), 'loci-activate-'));
   const { ctx, registered } = fakeContext(options);
   const handle = apply(ctx, { home, recallMode: 'off' });
+  // One hook, in one order: disposal closes the store and takes the protocol back out, and only then can the directory go.
+  // Registering them as two hooks removed the directory first and failed with EPERM on the open database file.
+  t.after(() => {
+    try {
+      handle.dispose();
+    } finally {
+      rmSync(home, { recursive: true, force: true });
+    }
+  });
   return { home, registered, handle };
 }
 
-test('apply registers exactly the five tools the surface claims', () => {
-  const { registered, handle } = activate();
+test('apply registers exactly the five tools the surface claims', (t) => {
+  const { registered } = activate(t);
   assert.deepEqual([...registered.tools].sort(), EXPECTED_TOOLS, 'the tool surface is what the schema budget is spent on');
-  handle.dispose();
 });
 
-test('apply registers no tool whose name the design does not list', () => {
-  const { registered, handle } = activate();
+test('apply registers no tool whose name the design does not list', (t) => {
+  const { registered } = activate(t);
   for (const gone of ['loci_write', 'loci_search', 'loci_forget', 'loci_stats']) {
     assert.equal(registered.tools.includes(gone), false, `${gone} was removed from the surface`);
   }
-  handle.dispose();
 });
 
-test('the panel API mounts when a connection service is present', () => {
-  const { registered, handle } = activate();
+test('the panel API mounts when a connection service is present', (t) => {
+  const { registered } = activate(t);
   assert.ok(registered.routes.length > 0, 'the connection service was offered, so routes must mount');
   const paths = registered.routes.map((r) => r.path);
   for (const wanted of ['/api/loci/version', '/api/loci/list', '/api/loci/archived']) {
     assert.ok(paths.includes(wanted), `missing route ${wanted}`);
   }
   assert.equal(paths.every((p) => p.startsWith('/api/loci/')), true, 'the plugin only claims its own namespace');
-  handle.dispose();
 });
 
-test('without a connection service the tools still register', () => {
-  const { registered, handle } = activate({ withConnection: false });
+test('without a connection service the tools still register', (t) => {
+  const { registered } = activate(t, { withConnection: false });
   assert.deepEqual([...registered.tools].sort(), EXPECTED_TOOLS, 'a Host without the panel API still gets memory');
   assert.equal(registered.routes.length, 0, 'and nothing is mounted on a service that is not there');
-  handle.dispose();
 });
 
-test('activating twice does not leave the protocol block behind on dispose', () => {
-  const { home, handle } = activate();
+test('disposal takes the protocol block back out', (t) => {
+  const { home, handle } = activate(t);
   const installed = readFileSync(join(home, 'AGENTS.md'), 'utf8');
   assert.ok(installed.includes('dsh-loci:protocol'), 'activation installs the trigger protocol');
+
+  // Disposed here rather than by the hook, because the assertion is about what disposal does. The hook disposes again, which
+  // is harmless, and then removes the directory.
   handle.dispose();
+
   const after = readFileSync(join(home, 'AGENTS.md'), 'utf8');
   assert.equal(after.includes('dsh-loci:protocol'), false, 'disposal takes it back out');
 });

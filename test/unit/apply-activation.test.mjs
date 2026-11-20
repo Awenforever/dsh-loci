@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { mkdtempSync, readFileSync } from 'node:fs';
+import { mkdtempSync, readFileSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test } from 'node:test';
@@ -60,7 +60,7 @@ function fakeContext() {
 
 test('apply() activates and disposes without throwing', (t) => {
   const home = mkdtempSync(join(tmpdir(), 'loci-apply-'));
-  t.after(() => {});
+  t.after(() => rmSync(home, { recursive: true, force: true }));
 
   const { ctx, registered } = fakeContext();
   const handle = apply(ctx, { home });
@@ -81,7 +81,10 @@ test('apply() writes the protocol block into the home it was given', (t) => {
   const home = mkdtempSync(join(tmpdir(), 'loci-apply-'));
   const { ctx } = fakeContext();
   const handle = apply(ctx, { home });
-  t.after(() => handle.dispose());
+  t.after(() => {
+    handle.dispose();
+    rmSync(home, { recursive: true, force: true });
+  });
 
   const agents = readFileSync(join(home, 'AGENTS.md'), 'utf8');
   assert.ok(agents.includes('dsh-loci:protocol'), 'the protocol block must be installed in the configured home');
@@ -89,6 +92,7 @@ test('apply() writes the protocol block into the home it was given', (t) => {
 
 test('disposing removes the protocol block it installed', (t) => {
   const home = mkdtempSync(join(tmpdir(), 'loci-apply-'));
+  t.after(() => rmSync(home, { recursive: true, force: true }));
   const { ctx } = fakeContext();
   const handle = apply(ctx, { home });
   handle.dispose();
