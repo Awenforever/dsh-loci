@@ -16,8 +16,8 @@ const HELP = [
   'loci <command>',
   '  stats            counts, budget use, channel health',
   '  doctor           health checks with a three-state verdict',
-  '  search <query>   search the store (verified entries)',
-  '  review           entries waiting for verification',
+  '  search <query>   search the store',
+  '  review           what the library withheld, and what a person archived',
   '  export           write the Markdown projection',
   '  maintenance      run one maintenance pass now',
 ].join('\n');

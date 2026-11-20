@@ -1,167 +1,213 @@
 # dsh-loci · Loci
 
-> ⚠ **本文件已过期，不可作为依据。**
->
-> 唯一权威架构文档：**docs/ARCHITECTURE.md**。
->
-> 本文仍在描述 v1 的工具面（loci_write/loci_search/loci_forget）、candidate 状态与每轮注入，
-> 这些在 8.0.0 已全部删除。安装与工具栏需按 ARCHITECTURE 重写。
+**Long-term memory where the model decides what to remember.** A DeepSeek Harness plugin.
 
+> **The authority is [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md).** This file only covers installing and using it.
+> Why it is built this way, and what is still missing, lives there.
 
-**A long-term memory for DeepSeek Harness where the prompt only ever sees the palace's index — every room is one lookup away.**
+---
 
-[中文](README.zh.md) · [Design](docs/DESIGN.md) · [Research](docs/RESEARCH.md) · [Operations](docs/OPERATIONS.md) · [Security](docs/SECURITY.md) · [Acceptance](docs/ACCEPTANCE.md)
+## What it is
 
-```
-system prompt:  ~1.3k tokens, stable, one line per fact
-user asks     →  loci_search "发布顺序"   → total=3, one call
-needs detail  →  loci_get m_01J…           → full text + history + evidence
-```
+The model uses five tools to decide **for itself** what to record, when, and when to look it up. The plugin does not judge
+content — it owns shape, lineage, and the physics of the space.
 
-## Why it exists
+**It does:**
 
-Every memory plugin tested in this workspace failed one of two ways: it cost a
-fixed toll on every request (mnemon: +4.8 KB of system prompt, 16 tools), or it
-grew without bound (ledger-memory: 7 KB → 27 KB per turn). The ones that stayed
-cheap truncated recall silently (mnemon returned 4 of 20 requested rows;
-auto-memory's index holds about 27 Chinese entries).
+- Split memory into three classes — **what it knows** (episode), **what it must not do** (boundary), **how it does things**
+  (procedure). Each class has required fields; a missing one is refused, never defaulted.
+- Record **where each memory came from**: a chain of user → device → agent → workspace → session.
+- Run a **position dynamic** that keeps the memory space from growing without bound.
+- Retrieve, with **the retrieval range itself carrying meaning** (union and difference over subtrees of the tree).
 
-Loci is built around one rule: **the prompt holds an index, not a memory.**
+**It does not:**
 
-- Empty store → **0 bytes injected**. No header, no advice, nothing.
-- 100 entries → still one stable section, capped at a byte budget with an honest
-  "… +N more" footer.
-- A read-only turn → the section is byte-identical, so the prefix cache survives.
-- A broad question → `loci_search` returns `total` and a cursor, so "list them
-  all" is answerable.
+| Never | Why |
+|---|---|
+| **Inject memory content into the prompt automatically** | Injection decides things for the model without telling it |
+| **Rewrite `AGENTS.md` on its own** | It installs one delimited protocol block and removes it precisely on uninstall |
+| **Judge whether a memory is still true** | That is what the model does with `loci_revise` |
+| **Have a "pending review" state** | Measured: thirteen candidates were never reviewed, and the feature was effectively frozen |
 
-## What it remembers
+---
 
-![The sidebar note and the memory panel](marketplace/screenshots/sidebar-note.png)
+## Status (the honest version)
 
-| Layer | Kind | Injected? | Example |
-|---|---|---|---|
-| rules | `rule` | yes, first | "删除前必须做路径断言" |
-| semantic | `semantic` | yes, index line | "生产机是 prod-01" |
-| procedural | `procedural` | yes, index line | "发布顺序 staging → canary → 全量" |
-| episodic | `episodic` | yes, index line | "2026-11-13 会话摘要" |
-| working | `working` | no | scratch facts for this session only |
+| | Now |
+|---|---|
+| Version | **8.0.0**, schema v20 |
+| Distribution | **Not published to npm**; available from the repository |
+| Real model, end to end | **Not verified** — the tools register and the routes mount, but no real model has ever called them in a real session |
+| Trigger surface | Currently an `AGENTS.md` protocol block, **known not to be reliable enough**; moving to a named system-prompt section (architecture §9, §18.1.1) |
 
-Only `verified` entries are injected. Anything written without a verbatim quote
-from the conversation is stored as a **candidate** and waits in the panel for
-one click.
+**It is waiting on one thing**: a reliable trigger surface. Until that lands there is no internal test — because the "real
+usage" collected before it would not represent the product.
+
+---
 
 ## Install
 
-Inside the Harness profile that should have memory:
-
-```text
-Settings → Plugins → install from a directory or the market listing, or
-dsh plugin --profile <name> add dsh-loci
+```
+Settings → Plugins → install from a directory or the market listing
+# or
+dsh plugin --profile <profile> add dsh-loci
 ```
 
-The bundle adds one Host row (`dsh-loci`) and one Client half. Restart the
-Harness, then open **Settings → Loci** or the **Memory** panel in the sidebar.
+From a local tarball:
 
-Requirements: DSH `>=0.2.2-rc.1 <0.3.0-0`, Node `>=24.9.0` (the Harness ships it).
-No service and no native module.
+```powershell
+npm pack --quiet
+$env:DSH_HOME = "$env:TEMP\loci-test"
+dsh plugin --profile web add <path>\dsh-loci-8.0.0.tgz
+dsh --profile web --dump-config      # should list - id: dsh-loci
+```
 
-The package also ships a small CLI (`snapshot`, `export`, `import`, `doctor`,
-`stats`, `review`, `purge`, `migrate`, `rollback`). It is not on your `PATH` after a
-plugin install — call it through the profile:
+**Requirements**: DSH `>=0.2.2-rc.1 <0.3.0-0`, Node `>=24.9.0` (the Harness ships it).
+**No service, no native module, no build step.**
 
-```text
+---
+
+## The five tools
+
+| Tool | When | What it does |
+|---|---|---|
+| `loci_recall` | before acting | "What do I know about this?" Grouped **procedure → boundary → episode**: a procedure lets you finish, a boundary stops you doing the wrong thing, an episode only helps you understand. Omit `query` to list what has drifted furthest |
+| `loci_record` | after failing, being corrected, or being constrained | Three shapes, each with what it must supply. **A missing piece is refused, never defaulted** |
+| `loci_get` | recall gave a summary and you need the text | Full text, revision history, verbatim evidence |
+| `loci_revise` | after recalling; when surprised | The only mutation path: `keep` (still true), `modify`/`compress`/`prune`/`generalize`, `merge`, `strengthen`, `delete`, `contest` |
+| `loci_graduate` | a lesson keeps recurring | **Proposes** promotion into `AGENTS.md`. The plugin never edits that file |
+
+**Evidence is the bar.** An entry with no identifiable observation is not recorded; with one it is live immediately, with no
+approval step. Approval belongs to promotion into `AGENTS.md`, which loads on every turn.
+
+Tool names carry a `loci_` prefix because `ctx.tools.register` throws on a duplicate name — two memory plugins both claiming
+`memory_search` would break one of them.
+
+---
+
+## The panel
+
+The **Memory** card in the sidebar opens a panel with five pages:
+
+`Feed | Index | Search | Archive | Stats`
+
+- **Feed** — what was added, revised, archived, deleted
+- **Index** — what the model would see (only with `recallMode: 'index'`; the default is `off`, so this page is usually empty)
+- **Search** — across titles and bodies
+- **Archive** — **what the library withheld and what a person put down**. The page says it plainly: *nothing here is waiting
+  for a verdict*
+- **Stats** — usage
+
+> **Two things that cost me time**: a fresh home shows a sign-in modal on first entry — **press Escape** (no credentials
+> needed); and the viewport must be at least 1440×900 or the sidebar collapses off-screen.
+
+---
+
+## Command line
+
+Installing into a profile does **not** put it on `PATH`:
+
+```
 node "$HOME/.dsh/profiles/<profile>/node_modules/dsh-loci/scripts/cli.mjs" doctor --json
 ```
 
-Inside a chat there are zero-token slash commands too: `/loci`, `/loci review`,
-`/loci doctor`, `/loci export`.
+| Command | Purpose |
+|---|---|
+| `doctor` | Health checks with a three-state verdict; exit code 1 on failure |
+| `stats` | Counts, budget use, channel health |
+| `search <text>` | The same engine the model uses |
+| `review` | **What the library withheld** plus **what a person archived** |
+| `export` / `import` | Markdown projection and reading it back |
+| `snapshot` / `snapshots` / `rollback` | Snapshots and restore |
+| `migrate` / `reindex` / `maintenance` | Migration / rebuild the index / one maintenance pass |
+| `purge` | Hard delete (requires `allowHardDelete: true`) |
 
-## The tools
+**Zero-token commands inside a chat**: `/loci`, `/loci stats`, `/loci doctor`, `/loci search <q>`, `/loci review`,
+`/loci export`, `/loci maintenance`. They run against the Host without creating a model message — looking at what is
+remembered should not cost tokens.
 
-The design is **four entry points**, one per moment memory is needed. The v1 tools are still registered while the
-migration finishes, and the table says which is which, because a reader deserves to know what it is actually getting.
-
-| Tool | Moment | Use |
-|---|---|---|
-| `loci_recall` | before acting | What do I know about this? Returns procedures, then boundaries, then episodes — in that order, because a procedure lets you finish, a boundary stops you doing the wrong thing, and an episode only helps you understand. Every entry carries its clock: `muProcessed`, `muNow`, `drift`. |
-| `loci_record` | after failing, or when constrained | Three shapes, each with what it must supply. `episode` needs situation/attempt/outcome/next **and evidence**; `procedure` needs goal/steps/outcomeKey/**verifyCmd**; `boundary` needs the rule as must/must-not **and the observation that showed why**. A missing piece is refused, never defaulted. |
-| `loci_revise` | after recalling; when surprised | The only mutation path: compress, prune, generalize, merge, delete, modify, strengthen, **keep**, contest. `keep` is a real answer and resets the entry's drift. `contest` records a doubt and changes nothing — a person decides. |
-| `loci_graduate` | when a lesson keeps recurring | Proposes promotion into `AGENTS.md`. It only ever proposes; the plugin never edits that file. |
-
-**Evidence is the bar.** `loci_record` refuses an entry that carries no observation, and with one it is live
-immediately — no approval step. Approval belongs to promotion into `AGENTS.md`, which loads on every turn. A memory
-that waits in a review queue is a memory the model will not have.
-
-Legacy, still present and scheduled for removal: `loci_write`, `loci_search`, `loci_get`, `loci_forget`. They duplicate
-the four above, and their schemas are most of the tool-definition token cost. `loci_stats` and `loci_answer_eval` are
-diagnostics, not memory access.
-
-Tool names are prefixed `loci_` on purpose: `ctx.tools.register` throws on a
-duplicate name, so two memory plugins both claiming `memory_search` would break
-one of them.
-
-## Where you see it
-
-- **Sidebar note** — a small card beside Settings, like the quota and advisor
-  cards: a shadowed card in the sidebar footer with a status dot, a `updated <time>` stamp and numeric rows (verified / pending / disputed, index bytes against the budget, injected / opened / dead weight)
-  over one short paragraph of what the agent currently understands in this
-  project (a consensus, a lesson, a fact), plus one quiet line if something is
-  waiting for your review. It answers "did it take that in?" — no counters.
-  The version sits in small text with an explicit "check for updates", the only
-  path that touches the network.
-- **Memory panel** — the full view, opening on a **Feed** of every add, revision,
-  verification, pin, deletion and import, newest first.
-- **Settings → Loci** — the budget, capture mode, default scope, secret policy
-  and embedding channel.
-
-## Configuration
-
-Everything lives in the plugin's Loader row; Loci never reads a project file.
-The settings page writes the fields marked *live* without a restart.
-
-| Key | Default | Meaning |
-|---|---|---|
-| `sectionMaxBytes` | `3584` | hard byte budget for the injected section (max 16384) |
-| `rulesMaxBytes` | `1024` | ceiling for the rules block inside that budget |
-| `defaultScope` | `workspace` | scope a write lands in when it does not say |
-| `captureMode` | `rules` | deterministic capture of explicit durable statements |
-| `extractMode` | `off` | `session` asks the model once, when a session ends, for up to `extractSessionMaxCandidates` proposals — one sitting to review, not one per turn. `turn`/`on` keep the older per-turn behaviour. Always candidates, always budgeted |
-| `recallAssist` | `off` | one bounded first-turn recall block per session |
-| `maintenanceMode` | `sweep` | TTL, index repair, and embedding backfill every 6h |
-| `secretPolicy` | `redact` | redact high-confidence secrets, or refuse the write |
-| `vectorMode` | `off` | optional HTTP embedding channel; lexical always works |
-| `allowHardDelete` | `false` | enable `purge` in the CLI/panel |
-
-## What it will not do
-
-- Capture and the session summary are deterministic — no model call, so their cost is
-  visible and zero. The only model call is `extractMode`, which is **off** by default
-  and only runs when you set it.
-- No cloud, no telemetry. Three optional network paths, all off by default: the update
-  check (`updateCheck`), the HTTP embedding channel (`vectorMode: 'http'`), and session
-  extraction (which sends the recent conversation to your configured model through the
-  Harness).
-- Session reads use an explicit scope-key set, never a wildcard. The panel and export
-  enumerate every scope — an admin view, not a session read.
-- No physical deletion by default; `purge` needs a config switch, a confirmation,
-  and leaves an audit line.
+---
 
 ## Data
 
-`$DSH_HOME/memory/loci/` only:
+One place only: `$DSH_HOME/memory/loci/`
 
 ```
-memory.db            SQLite (WAL) — the transactional truth
-audit.jsonl          append-only: inject / recall / write / verify / delete
-backups/             pre-migration and manual snapshots (VACUUM INTO)
-markdown/            human-readable projection
-exports/             export bundles and import drops
+memory.db          SQLite (WAL)
+audit.jsonl        append-only: ids, byte counts, counts, event names — **never bodies**
+backups/           pre-migration and manual snapshots (VACUUM INTO)
+markdown/          a human-readable projection
+exports/           export bundles and import drops
 ```
 
-Uninstalling the plugin leaves the directory untouched, by design. Delete it
-yourself when you mean it.
+**Never stored**: tool results, full transcripts, model reasoning, credentials.
+**No telemetry.** Exactly three optional egress paths — the update check, the embedding channel, and session extraction — and they are all off by default.
+
+**Uninstalling does not delete the data** — an uninstall is not a decision to forget. Delete the directory when you mean it.
+
+---
+
+## Configuration
+
+Everything lives in the plugin's Loader row; Loci never reads a project file. The ones that matter most:
+
+| Key | Default | Meaning |
+|---|---|---|
+| `recallMode` | `off` | Whether the static section is on (**no memory content is injected by default**) |
+| `defaultScope` | `auto` | Where a write lands when it does not say |
+| `includeGlobal` | `true` | Whether retrieval includes global |
+| `userUid` | `""` | The user node's identity — the root of the lineage tree |
+| `allowHardDelete` | `false` | The hard-delete gate |
+| `secretPolicy` | `redact` | Redact, or refuse the write |
+| `vectorMode` | `off` | Optional embedding channel; lexical retrieval works without it |
+
+All thirty-one keys are in architecture §12.
+
+---
+
+## MCP facade (optional)
+
+Another agent, or another Harness, can read the same store read-only:
+
+```yaml
+- insert:
+    - id: mcp-loci
+      name: '@deepseek-ai/dsh-mcp-client'
+      config:
+        serverName: loci
+        transport: stdio
+        command: node
+        args: ['<absolute path to dsh-loci>/src/mcp/server.js']
+```
+
+**Read-only by default.** `--allow-write` lets an external agent propose a memory, but never certify one.
+
+---
+
+## Compatibility
+
+| DSH | Node | Result |
+|---|---|---|
+| 0.2.2-rc.1 | 24.13 | Fully verified (install, activate, write, cross-session recall, panel) |
+| 0.2.2-rc.1 | 22 / 24 | Passes on Linux (WSL2 Ubuntu 24.04) |
+| 0.2.2-rc.3 | 24.21 | **API surface verified** (`scripts/compat-probe.mjs` reads the installed `app.asar`, 5/5), not a boot test |
+
+**It degrades by feature, not by death**: no `connection` service means no panel API (the tools still work); no `commands`
+means no `/loci`; no embedding endpoint means lexical retrieval. Only `systemPrompt.section` and `tools.register` are hard
+requirements, and they are checked at activation.
+
+---
+
+## Where the design lives
+
+| File | Contents |
+|---|---|
+| **[docs/ARCHITECTURE.md](docs/ARCHITECTURE.md)** | **The only authority**: seven invariants, two clocks, the retrieval chain, the tool surface, storage, the roadmap, handover notes |
+| [docs/GAP-AUDIT-2026-11-20.md](docs/GAP-AUDIT-2026-11-20.md) | A to-do list, not an authority |
+| Everything else under `docs/` | Superseded; each file carries a banner stating its own status |
+
+---
 
 ## License
 
-MIT. See [NOTICE](NOTICE) for the research lineage of each mechanism.
+MIT. The research lineage of each mechanism is in [NOTICE](NOTICE).
