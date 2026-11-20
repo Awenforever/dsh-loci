@@ -1,4 +1,4 @@
-﻿# dsh-loci 理念与边界
+# dsh-loci 理念与边界
 
 > 读者：任何将要修改 dsh-loci 的人（包括我自己）。
 > 用途：**分清哪些是我们共同决定的、哪些是代码里继承来的**。每次动手前读一遍，
@@ -115,18 +115,30 @@ v2 从"发生过的事"里记，而发生过的事一定能指向一次工具调
 
 > **文档用现在时描述的东西，不一定是代码里有的东西。** 改之前先看对照表。
 
-### 已经验证过的（2026-11-19，8.0.0）
+### 已经验证过的（2026-11-20，8.0.0 · schema v20）
 
 | 结论 | 证据 |
 |---|---|
 | 能装进真实 DSH 0.2.2-rc.3 | VM 与本机一次性 home 各一个 profile，`pnpm add` 后 `--dump-config` 出现 `- id: dsh-loci` |
 | **宿主侧能加载，不阻塞启动** | `dsh --profile web --no-open` 正常监听并打印 URL |
-| **客户端侧能加载** | Web UI 完整渲染；loci 注册的侧栏卡片显示 `Memory v8.0.0` 与 "Nothing saved yet"；`consoleErrors: []` |
-| 不污染用户环境 | 全部在 `$env:TEMP\dsh-loci-p0` 与 VM 的 `vm-desktop-copy` 里做，用完删除 |
+| **客户端侧能加载** | Web UI 完整渲染；loci 注册的侧栏卡片显示 `Memory v8.0.0`；`consoleErrors: []` |
+| **`apply()` 注册的正是那五个工具** | `test/unit/apply-registration.test.mjs`：恰好 `loci_get/graduate/recall/record/revise`，且不含已删的 `loci_write`/`loci_search`/`loci_forget` |
+| **面板 API 会挂载** | 同上：给了 `connection` 服务时挂载且只占 `/api/loci/` 命名空间；没给时五个工具照常注册、零路由 |
+| **协议块装上也会取回** | 同上：激活后 `AGENTS.md` 有 `dsh-loci:protocol`，`dispose()` 后没有 |
+| **迁移链 13→20 在真实库副本上跑通** | 拷真实库到 TEMP、塞入每种旧形状的行：五种旧 status 映射正确、`pattern/fix/prevents` 改名、`node` 建表、`memory_edge` 删除、`integrity ok`。**真实库一个字节没动** |
+| 不污染用户环境 | 全部在 `$env:TEMP` 与 VM 的 `vm-desktop-copy` 里做，用完删除 |
 
-**面板已验收**（同一轮，截图在 `.shots/`）：`Feed` 与 `Archive` 两页都渲染正确。
+**面板已验收**（截图在 `.shots/`）：`Feed` 与 `Archive` 两页都渲染正确。
 Archive 页文案是 v2 的（"nothing here is waiting for a verdict"）；**Feed 页图例曾是 v1 的**，
 已修（`client.js`，提交 `15fbe06`）。
+
+### 尚未验证的，一条一条列出来
+
+1. **工具被真实模型在真实会话里调用过。** 注册与挂载有测试，但"模型真的调了 `loci_recall` 并据此行动"
+   没有——那需要在带凭据的实例里跑一轮，而我一直在临时 home 里做，那里没有凭据。
+2. **Stats 页在"从未装配过提示词"时的表现**（它的 injections/bytes/dead-weight 只在 `recallMode: 'index'`
+   下有意义，默认 off 时应说明而不是显示恒零）。
+3. **VM（win11-test）端到端**：SSH 与 `vmrun` 客户机操作当前都不可用。
 
 ### 怎么打开面板（省下我猜错的那些步骤）
 
@@ -135,9 +147,6 @@ Archive 页文案是 v2 的（"nothing here is waiting for a verdict"）；**Fee
 2. 窗口窄时侧栏会**折叠到屏幕外**（x 为负）。裸 CDP 默认 750×451，必须
    `Emulation.setDeviceMetricsOverride` 到 1440×900，坐标才与截图一致。
 3. 点侧栏 `Memory` 行即打开，`.loci-root` 铺满右侧；页签顺序 `Feed | Index | Search | Archive | Stats`。
-
-**仍未验证**：Stats 页在"从未装配过提示词"时的表现（它的"injections / bytes / dead weight"
-只在 `recallMode: 'index'` 下才是有意义的量，默认 off 时应说明而不是显示恒零）。
 
 ---
 
