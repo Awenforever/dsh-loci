@@ -7,6 +7,7 @@
  * removes all of it and leaves the database intact.
  * @module dsh-loci/host
  */
+import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { cfg, effectiveConfig } from './config.js';
 import { ensureMemoryRoot, layout, resolveDshHome, resolveMemoryRoot } from './paths.js';
@@ -135,7 +136,36 @@ export function apply(ctx, rawConfig = {}) {
   // tools work without the reminder — they are simply harder to discover.
   const agentsFile = join(home, 'AGENTS.md');
   let protocolInstalled = false;
+
+  // Skip the block when the system-prompt registry already carries this protocol.
+  //
+  // Both deliveries say the same thing, so installing both costs the text twice on every turn and leaves two copies that can
+  // drift apart. The registry is strictly the better delivery — system role, no directory discovery — so where it is present
+  // the block is redundant.
+  //
+  // The check reads the registry rather than a config flag on purpose: a flag would be one more thing to keep in sync with
+  // reality, while the registry either contains the entry or it does not. `owner` is what identifies it, so a person who
+  // copies the text into an entry of their own still suppresses the duplicate.
+  const registryPath = join(home, 'prompts', 'registry.json');
+  let registryCarriesProtocol = false;
   try {
+    const registry = JSON.parse(readFileSync(registryPath, 'utf8'));
+    const entries = Array.isArray(registry?.entries) ? registry.entries : [];
+    registryCarriesProtocol = entries.some((entry) => entry?.owner === 'dsh-loci' && entry?.enabled !== false);
+  } catch {
+    // No registry, or not readable: fall through and install the block. That is the zero-dependency path.
+  }
+
+  if (registryCarriesProtocol) {
+    log.info('loci: protocol is delivered by the prompt registry; AGENTS.md block not installed');
+    // Remove a block an older version left behind, so upgrading stops paying for it.
+    try {
+      const removed = syncProtocol(agentsFile, { apply: false });
+      if (removed.changed) log.info(`loci: removed the superseded AGENTS.md protocol block (${removed.action})`);
+    } catch (error) {
+      log.warn(`loci: could not remove the old protocol block: ${String(error?.message ?? error)}`);
+    }
+  } else try {
     const synced = syncProtocol(agentsFile, { apply: true });
     protocolInstalled = synced.action === 'installed' || synced.action === 'replaced' || synced.action === 'created';
     if (synced.changed) log.info(`loci: protocol ${synced.action} in ${agentsFile}`);

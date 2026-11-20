@@ -6,13 +6,14 @@
  * repairs are explicit commands (`reindex`, `maintenance`, `restore`).
  * @module dsh-loci/doctor
  */
-import { accessSync, constants, existsSync, readdirSync, statSync } from 'node:fs';
-import { join } from 'node:path';
+import { accessSync, constants, existsSync, readFileSync, readdirSync, statSync } from 'node:fs';
+import { dirname, join } from 'node:path';
 import { findDuplicateGroups } from './store/duplicates.js';
 import { REVIEWABLE_KINDS } from './store/store.js';
 import { detectInstructionLike, renderSafe } from './inject/sanitize.js';
 import { compareVersions } from './update.js';
 import { describeAxis } from './store/axis.js';
+import { PROTOCOL_BODY } from './protocol.js';
 
 /** One check result. */
 /**
@@ -117,6 +118,46 @@ export function runDoctor(options) {
     );
   } catch (error) {
     checks.push(check('injection exemption', 'warn', `could not read: ${String(error?.message ?? error)}`));
+  }
+
+  // How the trigger protocol reaches the model, and whether the two copies agree.
+  //
+  // Two delivery paths exist: the AGENTS.md block this plugin writes, and a named system-prompt section registered in the
+  // Prompt Registry. Where the registry carries it the block is skipped, so normally exactly one is live. The risk this row
+  // exists for is duplication drift — the same text in two files, edited in one and not the other.
+  try {
+    const home = dirname(dirname(paths.root));
+    let delivery = 'AGENTS.md block';
+    let detail = '';
+    let drifted = false;
+    try {
+      const registry = JSON.parse(readFileSync(join(home, 'prompts', 'registry.json'), 'utf8'));
+      const entry = (registry?.entries ?? []).find((e) => e?.owner === 'dsh-loci' && e?.enabled !== false);
+      if (entry) {
+        const installed = readFileSync(join(home, 'prompts', String(entry.file)), 'utf8').trim();
+        delivery = 'prompt registry';
+        if (installed === PROTOCOL_BODY.trim()) {
+          detail = `${entry.id} matches protocol.js`;
+        } else {
+          drifted = true;
+          checks.push(
+            check(
+              'protocol delivery',
+              'warn',
+              `${entry.id} differs from protocol.js · re-sync: node dsh-prompt.mjs text ${entry.id} <file.md>`,
+            ),
+          );
+        }
+      }
+    } catch (error) {
+      // No registry on this machine; the block is the delivery and there is nothing to compare.
+      if (process.env.LOCI_DOCTOR_DEBUG) console.error('[loci] protocol probe failed:', home, String(error?.message ?? error));
+    }
+    if (!drifted) {
+      checks.push(check('protocol delivery', 'ok', `${delivery}${detail ? ' · ' + detail : ''}`));
+    }
+  } catch (error) {
+    checks.push(check('protocol delivery', 'warn', `could not check: ${String(error?.message ?? error)}`));
   }
 
   // The store's only clock, and how far its entries sit from the working set.
