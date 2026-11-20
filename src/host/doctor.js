@@ -95,6 +95,30 @@ export function runDoctor(options) {
   const lastMaintenance = Number(health.migration?.to === undefined ? 0 : 0);
   checks.push(check('rows', 'ok', `${health.counts.memory} revisions · ${health.counts.memory_head} entries · ${health.counts.entity} entities`));
 
+  // The memory-manager exclusion, made visible.
+  //
+  // Section 9.9 of the architecture says a session whose job is to manage memory must never be given a memory section.
+  // Nothing registers an exemption today, because the role that needed one (the background curator) was deleted in
+  // 8.0.0 — so the invariant is vacuously true and the count is normally zero. Reporting it keeps that state from
+  // rotting invisibly: if this ever shows a non-zero count, someone has created a manager path and should be able to
+  // say which one.
+  try {
+    const exempt = Number(
+      store.db.prepare('SELECT COUNT(*) AS n FROM injection_exempt').get()?.n ?? 0,
+    );
+    checks.push(
+      check(
+        'injection exemption',
+        'ok',
+        exempt === 0
+          ? '0 sessions · expected while no memory-manager role exists (architecture §9.9)'
+          : `${exempt} session(s) exempt · a manager path exists and must be explainable`,
+      ),
+    );
+  } catch (error) {
+    checks.push(check('injection exemption', 'warn', `could not read: ${String(error?.message ?? error)}`));
+  }
+
   // The store's only clock, and how far its entries sit from the working set.
   //
   // Worth a row of its own because it is the one number that explains "why is this entry being
