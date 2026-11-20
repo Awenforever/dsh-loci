@@ -185,7 +185,8 @@ exports/           导出包与导入投放
 |---|---|---|
 | 0.2.2-rc.1 | 24.13 | 完整验证（安装、激活、写入、跨会话召回、面板） |
 | 0.2.2-rc.1 | 22 / 24 | Linux（WSL2 Ubuntu 24.04）通过 |
-| 0.2.2-rc.3 | 24.21 | **API 面验证**（`scripts/compat-probe.mjs` 读 `app.asar` 断言 5/5），非启动测试 |
+| 0.2.2-rc.3 | 24.21 | API 面验证 5/5（`scripts/compat-probe.mjs`），非启动测试 |
+| **0.2.2-rc.5** | 24.13 | **本机 API 面验证 5/5（2026-11-21）** —— 仍是 probe，不是启动测试 |
 
 **按特性降级，不是按死亡降级**：缺 `connection` 服务 → 没有面板 API（工具照常）；
 缺 `commands` → 没有 `/loci`；没有向量端点 → 词法检索。只有 `systemPrompt.section` 与

@@ -190,7 +190,8 @@ Another agent, or another Harness, can read the same store read-only:
 |---|---|---|
 | 0.2.2-rc.1 | 24.13 | Fully verified (install, activate, write, cross-session recall, panel) |
 | 0.2.2-rc.1 | 22 / 24 | Passes on Linux (WSL2 Ubuntu 24.04) |
-| 0.2.2-rc.3 | 24.21 | **API surface verified** (`scripts/compat-probe.mjs` reads the installed `app.asar`, 5/5), not a boot test |
+| 0.2.2-rc.3 | 24.21 | API surface verified 5/5 (`scripts/compat-probe.mjs`), not a boot test |
+| **0.2.2-rc.5** | 24.13 | **API surface verified 5/5 on this machine (2026-11-21)** — still a probe, not a boot test |
 
 **It degrades by feature, not by death**: no `connection` service means no panel API (the tools still work); no `commands`
 means no `/loci`; no embedding endpoint means lexical retrieval. Only `systemPrompt.section` and `tools.register` are hard
