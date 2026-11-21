@@ -1441,6 +1441,19 @@ Phase 4  全部 residual 完成 → 正式版，功能标准开放
 **关键性质：Phase 2 不是"等待"，它在生产数据。** 内测的每一次真实使用都在为 Phase 3 供料，
 所以"先用起来"和"把它做好"不是矛盾的——前者是后者的前提。
 
+**Phase 2 已开始（2026-11-21）。** 真实 `desktop` profile 里的状态：
+
+| 检查 | 证据 |
+|---|---|
+| 插件在跑 | `include:dsh-loci` `enabled=true` `fiberPhase=active`；安装报 `application: applied`，未重启 |
+| 装的是当前构建 | 依赖由 `7.2.1`（npm 旧版）改为 `link:` 仓库，`8.0.0` |
+| 触发面走注册表 | `~/.dsh/AGENTS.md` 7479 字节、**无协议块**；`doctor` 报 `prompt registry · loci-rules matches protocol.js` |
+| 新会话确实拿到 | 新建会话被问"有没有 loci 工具、系统提示里有没有记忆协议"，答**两个都有**，并贴出 `- **[失败/被纠正]**` 那一行 |
+
+**踩到的坑（环境层，不是产品层）**：工作区根 `default-workspace/package.json` 是 **0 字节**（无效 JSON，自 11-16 起），
+`plugin_manager` 的 pnpm 一读即崩（`ERR_PNPM_JSON_PARSE`），插件装不上。备份后写为 `{"private":true}`。
+**空文件损坏没有门禁**，同类问题会复发——已记入 residual。
+
 ### 18.1.1 Phase 1 的阻塞门槛：触发面必须可靠
 
 **这是 Phase 1 唯一会阻塞整个路线图的东西。** 其余 Phase 1 事项做不完只是少个功能；
