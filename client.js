@@ -104,7 +104,10 @@ window.__ModuleLoader__.load({
       const furthestLeft = placed.reduce((low, entry) => Math.min(low, Number(entry.p)), 0);
       const left = Math.min(-0.6 * R, furthestLeft * 1.05);
       const span = Math.max(1e-6, R - left);
-      const at = (p) => (compact ? 8 + ((Number(p) - left) / span) * 84 : ((Number(p) - left) / span) * 100);
+      // One mapping for the card and the panel: the same memory must sit at the same place in both pictures. The compact
+      // axis is not inset, so nothing has to be subtracted in one place and not the other; the star may overflow the track's
+      // end by half its width, which the card's padding absorbs.
+      const at = (p) => ((Number(p) - left) / span) * 100;
 
       // **A field, not a histogram.**
       //
@@ -140,7 +143,7 @@ window.__ModuleLoader__.load({
         // A quarter smaller than the first pass, at the user's request. The old note claimed 12px was the floor before
         // the spikes merge into a cross; the compact star is now 11px, so that floor is met by shape (spikes are
         // proportionally longer than they were) rather than by size.
-        const size = compact ? 8 : 11;
+        const size = compact ? 10 : 13;
         const since = entry.sinceRecall;
         const pulse = since !== null && since !== undefined && Number(since) <= PULSE_WINDOW;
         return h(
@@ -193,7 +196,7 @@ window.__ModuleLoader__.load({
         );
         const vitality = vitalityOf(lead, R);
         const standing = group.entries.some((entry) => entry.pinned === true);
-        const size = compact ? 8 : 11;
+        const size = compact ? 10 : 13;
         const pulse = group.entries.some((entry) => {
           const since = entry.sinceRecall;
           return since !== null && since !== undefined && Number(since) <= PULSE_WINDOW;
@@ -321,10 +324,12 @@ window.__ModuleLoader__.load({
       'card.archiveHint': '{n} item(s) set aside or quarantined — open Archive to look.',
       'card.withheldHint': '{n} kept out of recall because the text reads like an instruction. Open the panel to review.',
       'card.latest': 'Latest',
-      'card.muAgo': '{n}μ ago',
-      'card.touchedAgo': 'touched {n}μ ago',
+      'card.muPos': '{n}μ',
+      'card.touched': 'touched {n}μ',
+      'card.touchedTip': 'μ elapsed since this entry was written or last recalled',
+      'card.usedTip': 'How many times the full text was opened',
       'card.used': 'used {n}×',
-      'card.muHint': 'Position on the μ axis: {p}μ',
+      'card.muHint': 'Position on the μ axis; internal time, not wallpaper time',
       'card.standing': 'always',
       'card.topical': 'topic',
       'card.updated': 'updated',
@@ -532,10 +537,6 @@ window.__ModuleLoader__.load({
 /* What kind of memory it is: does it apply to every task, or only when the topic comes up. */
 /* Right-aligned on the tag line: margin-left:auto pushes it to the end of that line, while the title below keeps the full
    width because it is flex: 1 1 100%. */
-.loci-card-live { display: flex; gap: 5px; align-items: center; margin-top: 2px; font-size: 9px;
-  color: var(--dsw-alias-label-tertiary); font-variant-numeric: tabular-nums; }
-.loci-card-live-sep { opacity: .6; }
-
 .loci-card-known-mu { flex: 0 0 auto; margin-left: auto; font-size: 9px; letter-spacing: .02em;
   color: var(--dsw-alias-label-tertiary); font-variant-numeric: tabular-nums; }
 
@@ -986,27 +987,24 @@ window.__ModuleLoader__.load({
             onClick: () => open?.(),
           },
           h('style', null, CSS),
-          h(LociMark, { size: 10 }),
+          h(LociMark, { size: 12 }),
         );
       }
 
       // Resolved once, so the header line and the miniature below cannot describe different entries.
       const latestEntry = (data?.mu?.entries ?? []).find((entry) => entry.id === top?.id);
       const latestP = latestEntry !== undefined && Number.isFinite(Number(latestEntry.p)) ? Number(latestEntry.p) : null;
-      // `p` is a position, not an age. A memory enters at the entrance and walks left, so the μ it has actually travelled is
-      // its distance from the entrance — reporting `p` as "ago" would invert the reading and call a fresh memory an old one.
-      const entranceDepth = Number(data?.mu?.parameters?.entranceDepth) || 0;
       // Where this memory is on its way: the region is the model's own name for it, and it answers "how close is this to being
       // compressed" without a second picture.
       const latestRegion = latestEntry?.region ?? null;
-      // Whether it has ever been woken or opened. Presence and use are different facts, and only one of them is interesting.
-      const latestWoken =
+      // μ elapsed since the entry's anchor. A duration in μ, which is what "how recently was this touched" is judged by —
+      // it is *not* a calendar age, and the store does not distinguish an anchor written at creation from one written by a recall.
+      const latestTouched =
         latestEntry !== undefined && Number.isFinite(Number(latestEntry.sinceRecall))
           ? Math.round(Number(latestEntry.sinceRecall))
           : null;
       const latestUsageRow = usage.find((row) => row.id === top?.id);
       const latestUsed = latestUsageRow === undefined ? null : Number(latestUsageRow.reads ?? 0);
-      const latestAgo = latestP === null || entranceDepth <= 0 ? null : Math.max(0, Math.round(entranceDepth - latestP));
 
       const dotClass = stats.error !== undefined ? 'is-error' : withheld > 0 ? 'is-warn' : '';
       const stamp = data === undefined ? '' : stampOf(data.generatedAt ?? Date.now());
@@ -1034,7 +1032,7 @@ window.__ModuleLoader__.load({
           : h(
           'div',
           { className: 'loci-card-head' },
-          h('span', { className: 'loci-card-mark', 'aria-hidden': true }, h(LociMark, { size: 8 })),
+          h('span', { className: 'loci-card-mark', 'aria-hidden': true }, h(LociMark, { size: 10 })),
           h('span', { className: 'loci-card-title' }, t('card.title')),
           h(VersionLabel, { t, update: fresh ?? update.data, onCheck: check, checking }),
         // Only when there is something to say: amber for pending or disputed, red for an error. The
@@ -1083,7 +1081,9 @@ window.__ModuleLoader__.load({
                 : h('span', { className: 'loci-card-chip is-quiet' }, t(REGION_LABEL[latestRegion] ?? latestRegion)),
               // How far this memory has travelled, pushed to the far end of the same line. The raw position is in the
               // tooltip: the number on screen answers "how recent", which is the question the line is already asking.
-              latestAgo === null
+              // Its position on the μ axis — the same number the star carries in its tooltip, so the line and the picture
+              // cannot contradict each other.
+              latestP === null
                 ? null
                 : h(
                     'span',
@@ -1091,20 +1091,9 @@ window.__ModuleLoader__.load({
                       className: 'loci-card-known-mu',
                       title: t('card.muHint').replace('{p}', String(Math.round(latestP))),
                     },
-                    t('card.muAgo').replace('{n}', String(latestAgo)),
+                    t('card.muPos').replace('{n}', String(Math.round(latestP))),
                   ),
               h('span', { className: 'loci-card-known-text' }, latest),
-            )
-          : null,
-        // Presence versus use, in one line: `touched` is the age of the entry's anchor (creation or the last recall — the store
-        // does not distinguish them), `used` is how many times the full text was actually opened.
-        latestEntry !== undefined && (latestWoken !== null || latestUsed !== null)
-          ? h(
-              'div',
-              { className: 'loci-card-live' },
-              latestWoken === null ? null : h('span', null, t('card.touchedAgo').replace('{n}', String(latestWoken))),
-              latestWoken !== null && latestUsed !== null ? h('span', { className: 'loci-card-live-sep' }, '·') : null,
-              latestUsed === null ? null : h('span', null, t('card.used').replace('{n}', String(latestUsed))),
             )
           : null,
         // The miniature shows **one** entry — the latest, the same memory named above — not the whole store.
@@ -1148,6 +1137,19 @@ window.__ModuleLoader__.load({
                   index > 0 ? h('span', { className: 'loci-card-sep', 'aria-hidden': true }, '·') : null,
                   h('span', { className: item.tone, title: item.tip }, h('b', null, String(item.value)), ` ${item.label}`),
                 ]),
+                // The newest memory's own two facts, on the same line as the store's counts: they are all small numbers that
+                // answer "how much is here, and is it being used". `touched` is μ since its anchor, `used` is how many times
+                // the full text was actually opened.
+                latestTouched === null && latestUsed === null ? null : h('span', { className: 'loci-card-sep', 'aria-hidden': true }, '·'),
+                latestTouched === null
+                  ? null
+                  : h('span', { title: t('card.touchedTip') }, t('card.touched').replace('{n}', String(latestTouched))),
+                latestTouched !== null && latestUsed !== null
+                  ? h('span', { className: 'loci-card-sep', 'aria-hidden': true }, '·')
+                  : null,
+                latestUsed === null
+                  ? null
+                  : h('span', { title: t('card.usedTip') }, t('card.used').replace('{n}', String(latestUsed))),
                 h('span', { className: 'loci-card-foot-grow' }),
               );
             })()
@@ -1270,7 +1272,7 @@ window.__ModuleLoader__.load({
                 onFocus: () => setMarkHovered(true),
                 onBlur: () => setMarkHovered(false),
               },
-              showSwitch ? h(SwitchMark, { target: dockTarget }) : h(LociMark, { size: 8 }),
+              showSwitch ? h(SwitchMark, { target: dockTarget }) : h(LociMark, { size: 10 }),
             ),
             h('span', { className: 'loci-card-title' }, t('card.title')),
             h(VersionLabel, { t, update: update.data, onCheck: check, checking }),

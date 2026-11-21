@@ -40,7 +40,10 @@ const PAYLOADS = [
     usage: [{ id: 'm_1', status: 'active', injections: 0, reads: 2, title: 'a memory' }],
     mu: {
       now: 12.5,
-      entries: [{ id: 'm_1', class: 'episode', title: 'a memory', drift: 2, band: 'fresh' }],
+      entries: [
+        // A real shape: without `p` the axis places nothing, and any code reading a position takes a short-circuit.
+        { id: 'm_1', class: 'episode', title: 'a memory', p: 300, region: 'entrance', pinned: false, injections: 0, sinceRecall: 5, tracked: true },
+      ],
       regions: { entrance: 0, digesting: 1, habitat: 2, compressing: 0, forgotten: 0 },
       parameters: { entranceDepth: 400, recallBase: 30 },
       retireAfter: 0,
@@ -380,6 +383,9 @@ test('a docked card draws exactly one frame and one top bar', async () => {
       t: (key) => key,
       'data-panel-dock-item': 'loci-memory',
       style: { width: '100%' },
+      // Without `wide` the body takes its narrow-rail early return, so nothing below it is executed — the hole that let a
+      // ReferenceError in the full body pass every test.
+      wide: true,
     });
 
     assert.equal(countClass(tree, 'loci-card-root'), 1, 'a docked card must have exactly one framed root');
@@ -420,7 +426,7 @@ test('the side switch shows a dock glyph on hover, brand mark otherwise', async 
   };
   const { renderer, restore } = await mountClient({ dock });
   try {
-    const props = { t: (key) => key, 'data-panel-dock-item': 'loci-memory', style: { width: '100%' } };
+    const props = { t: (key) => key, 'data-panel-dock-item': 'loci-memory', style: { width: '100%' }, wide: true };
 
     renderer.reset();
     let tree = renderer.render(dockedComponent, props);
