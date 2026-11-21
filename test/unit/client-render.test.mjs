@@ -143,6 +143,17 @@ function createRenderer() {
     effects.length = 0;
   };
 
+  /**
+   * Render a component as a root.
+   *
+   * Calling a component directly skips the hook setup `createElement` does, and a hook then reads a null slot array. Real
+   * renderers always enter through a root, so this is the only supported way to start a pass.
+   */
+  const render = (fn, props) => {
+    enter(fn);
+    return fn(props);
+  };
+
   const runEffects = async () => {
     for (const { fn } of effects) {
       try {
@@ -156,7 +167,7 @@ function createRenderer() {
     await new Promise((resolve) => setTimeout(resolve, 0));
   };
 
-  return { react, reset, runEffects };
+  return { react, reset, render, runEffects };
 }
 
 /**
@@ -243,11 +254,12 @@ async function mountClient(options = {}) {
 
 /** Render one component twice: once as it mounts, once after its effects have produced data. */
 async function renderTwice(renderer, Component, props) {
+  const pass = { t: (key) => key, wide: true, ...props };
   renderer.reset();
-  Component({ t: (key) => key, wide: true, ...props });
+  renderer.render(Component, pass);
   await renderer.runEffects();
   renderer.reset();
-  Component({ t: (key) => key, wide: true, ...props });
+  renderer.render(Component, pass);
   await renderer.runEffects();
 }
 
@@ -278,7 +290,7 @@ test('the sidebar card renders as a card in the host slot', async () => {
       renderer.reset();
       await assert.doesNotReject(
         async () => {
-          card.component({ t: (key) => key, wide, openPanel: () => {} });
+          renderer.render(card.component, { t: (key) => key, wide, openPanel: () => {} });
         },
         `the card threw with wide=${wide}`,
       );

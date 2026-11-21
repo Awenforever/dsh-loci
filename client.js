@@ -982,12 +982,14 @@ window.__ModuleLoader__.load({
       // The dock renders this card once it is loaded; this registration stays as the fallback for a host without it.
       // Whether the dock is present is the whole test, deliberately: if it loaded and then failed to draw, that is its bug to
       // fix, and a card that second-guesses it would double-render during the transition.
-      // Until panel-dock draws its registered panels, the card lives in the host slot: the dock reports our panel in its
-      // registry (`panels()` lists loci-memory) and renders nothing, so trusting it means the card does not exist.
+      // HIDDEN (2026-11-21, at the user's request): the card was freezing the interface and intermittently showing a
+      // render-failure placeholder. Nothing below this line runs until it is re-enabled.
       //
-      // Flip this to the dock branch when the dock renders again:
-      //   const docked = typeof window !== 'undefined' && Boolean(window.__dshPanelDock);
-      //   if (docked) return null;
+      // Restore by deleting the next line. The dock branch was disabled for a different reason and is described in the
+      // commit that hid this; the panel is still registered with the dock so the crash, if any, stays reproducible in one
+      // place.
+      return null;
+      // eslint-disable-next-line no-unreachable
       const docked = false;
       return h(MemoryBody, Object.assign({}, props, { placement: 'left', chrome: 'own' }));
     }
@@ -999,6 +1001,9 @@ window.__ModuleLoader__.load({
      * from the dock rather than assumed, because the user can move the card and the frame has to follow.
      */
       function DockedCard(props) {
+        // HIDDEN (2026-11-21, at the user's request) — see MemoryCard. Delete this line to re-enable.
+        return null;
+        // eslint-disable-next-line no-unreachable
         const dock = typeof window !== 'undefined' ? window.__dshPanelDock : null;
         // Read the side from the dock instead of assuming it: the user can move this card, and the frame has to follow.
         const side = dock && typeof dock.getSide === 'function' ? dock.getSide(CARD_ID) : 'left';
