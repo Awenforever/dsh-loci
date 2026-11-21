@@ -101,7 +101,10 @@ function createRenderer() {
         else if (children.length > 1) merged.children = children;
         return type(merged);
       }
-      return null;
+      // Host elements come back as a descriptor rather than null, so a test can walk the tree and count chrome. Returning null
+      // made the previous guard blind to the failure it most needed to catch: a card that drew two frames and two headers
+      // because both the dock wrapper and the body believed they were the outermost element.
+      return { type, props: props ?? {}, children };
     },
     useState(initial) {
       const index = cursor;
@@ -321,6 +324,60 @@ test('the card still renders when a dock answers', async () => {
       () => renderTwice(renderer, card.component, { openPanel: () => {} }),
       'the host-slot fallback threw while a dock was present',
     );
+  } finally {
+    restore();
+  }
+});
+
+/**
+ * Count, in a rendered tree, how many elements carry a class.
+ * The shim returns host elements as `{type, props, children}`, so the tree is walkable.
+ */
+function countClass(node, name) {
+  if (node === null || node === undefined || typeof node !== 'object') return 0;
+  if (Array.isArray(node)) return node.reduce((n, child) => n + countClass(child, name), 0);
+  const className = typeof node.props?.className === 'string' ? node.props.className : '';
+  const here = className.split(/\s+/).includes(name) ? 1 : 0;
+  return here + countClass(node.children, name);
+}
+
+test('a docked card draws exactly one frame and one top bar', async () => {
+  // The freeze of 2026-11-21: DockedCard drew the outer frame and the top bar, and was also passing `chrome: 'own'`, so the body
+  // drew a second frame and a second header — two instances of the same component, eight polling endpoints, one stuttering
+  // sidebar. Neither surface was wrong on its own; the mode flag was.
+  let dockedComponent = null;
+  const dock = {
+    version: '0.6.0',
+    panels: () => [{ id: 'loci-memory', title: 'Memory', side: 'right' }],
+    getSide: () => 'right',
+    setSide: () => 'right',
+    toggleSide: () => 'right',
+    subscribe: () => () => {},
+    define: (definition) => {
+      dockedComponent = definition.component;
+      return () => {};
+    },
+  };
+  const { renderer, registrations, restore } = await mountClient({ dock });
+  try {
+    const card = registrations.find((entry) => entry.slot === 'sidebar.footer.action');
+    assert.ok(card, 'the sidebar card must be registered');
+
+    // With a dock present the host slot renders nothing: that is the handover working, and it must be all-or-nothing.
+    renderer.reset();
+    const slotTree = renderer.render(card.component, { t: (key) => key, wide: true, openPanel: () => {} });
+    assert.equal(slotTree, null, 'the host slot must render nothing while a dock is present');
+
+    assert.notEqual(dockedComponent, null, 'the dock must have been given a component');
+    renderer.reset();
+    const tree = renderer.render(dockedComponent, {
+      t: (key) => key,
+      'data-panel-dock-item': 'loci-memory',
+      style: { width: '100%' },
+    });
+
+    assert.equal(countClass(tree, 'loci-card-root'), 1, 'a docked card must have exactly one framed root');
+    assert.equal(countClass(tree, 'loci-card-head'), 1, 'a docked card must have exactly one top bar');
   } finally {
     restore();
   }

@@ -241,6 +241,8 @@ window.__ModuleLoader__.load({
         'Layered long-term memory: the prompt holds a stable index, full text is one lookup away, and only verified facts are injected.',
 
       'card.title': 'Memory',
+      'card.moveRight': 'Move to the right side',
+      'card.moveLeft': 'Move to the left side',
       'card.empty': 'Nothing saved yet',
       'card.metrics': 'Memory at a glance',
       'card.emptyHint': 'Ask the agent to remember something, then confirm it here.',
@@ -431,6 +433,8 @@ window.__ModuleLoader__.load({
 .loci-card-root.is-docked:hover { background: var(--dsw-specific-sidebar-fill, var(--dsw-alias-bg-module-platform)); }
 .loci-card-root.is-rail { flex: 0 0 auto; padding: 6px; align-items: center; justify-content: center; }
 .loci-card-head { display: flex; align-items: center; gap: 6px; min-width: 0; width: 100%; }
+.loci-card-side { display: inline-flex; align-items: center; justify-content: center; width: 18px; height: 18px; padding: 0; border: 0; border-radius: 4px; background: transparent; color: inherit; cursor: pointer; flex: 0 0 auto; }
+.loci-card-side:hover { background: var(--dsw-alias-bg-layer-2); }
 .loci-card-title { font-size: 13px; font-weight: 700; letter-spacing: -.01em; white-space: nowrap; }
 .loci-card-ver { flex: 0 0 auto; margin: 0; padding: 0; border: 0; background: transparent; color: var(--dsw-alias-label-secondary); font-size: 9px; line-height: 1.2; font-family: inherit; font-variant-numeric: tabular-nums; cursor: pointer; white-space: nowrap; }
 .loci-card-ver:hover { color: var(--dsw-alias-label-primary); }
@@ -783,8 +787,8 @@ window.__ModuleLoader__.load({
       // Which surface this card is drawn on. The dock can move a card between the sidebar and the band beside the
       // conversation, so the frame cannot assume it is always the left one.
       const placement = props?.placement === 'right' ? 'right' : 'left';
-      // When the dock is hosting this card it owns the top bar (panel-dock's CardShell), so the body must not draw its own.
-      const shell = props?.chrome === 'shell';
+      // `bare` means an enclosing component already drew the frame and the top bar; this then renders the inner content only.y must not draw its own.
+      const shell = props?.chrome === 'bare';
       // A compact readout, not a note: the counts are the reason a person looks at this
       // strip at all. The earlier version showed one prose sentence and no numbers, which
       // read as bare text inside the sidebar rather than as a card — and the audit's own
@@ -1005,7 +1009,6 @@ window.__ModuleLoader__.load({
         const dock = typeof window !== 'undefined' ? window.__dshPanelDock : null;
         // Read the side from the dock instead of assuming it: the user can move this card, and the frame has to follow.
         const side = dock && typeof dock.getSide === 'function' ? dock.getSide(CARD_ID) : 'left';
-        const Shell = dock && dock.CardShell;
         const t = props?.t ?? fallbackT ?? ((key) => key);
 
         // The version comes from the Host, not from this bundle: a client module cannot import its own package.json, and a
@@ -1028,24 +1031,44 @@ window.__ModuleLoader__.load({
         // belong on the outermost element: without the spread the dock cannot see this panel, and without its style it cannot
         // size it.
         const { children: _ignoredChildren, style: dockStyle, ...dockProps } = props ?? {};
-        const body = h(MemoryBody, Object.assign({}, props, { placement: side, chrome: Shell ? 'shell' : 'own', t }));
+        const body = h(MemoryBody, Object.assign({}, props, { placement: side, chrome: 'bare', t }));
+        const toggle = () => {
+          try {
+            dock.toggleSide(CARD_ID);
+          } catch {
+            /* the dock may be going away */
+          }
+        };
+        const label = side === 'right' ? t('card.moveLeft') : t('card.moveRight');
 
         return h(
           'div',
           Object.assign({}, dockProps, {
-            // Ours last: the dock's width/flex/order stay, the frame is ours. `is-right` picks the lighter, cooler shadow the
-            // appearance spec records for the band beside the conversation.
             className: side === 'right' ? 'loci-card-root is-right' : 'loci-card-root',
             style: Object.assign({}, dockStyle, { boxSizing: 'border-box', minWidth: 0 }),
           }),
-          Shell ? h('style', null, CSS) : null,
-          Shell
-            ? h(Shell, {
-                id: CARD_ID,
-                version: update.data?.version,
-                actions: h(VersionLabel, { t, update: update.data, onCheck: check, checking, stateOnly: true }),
-              })
-            : null,
+          h('style', null, CSS),
+          h(
+            'div',
+            { className: 'loci-card-head' },
+            // The card's own mark, and the side switch in the same control: one affordance, uniform across cards.
+            h(
+              'button',
+              {
+                type: 'button',
+                className: 'loci-card-side',
+                title: label,
+                'aria-label': label,
+                onClick: (event) => {
+                  event.stopPropagation();
+                  toggle();
+                },
+              },
+              h(LociMark, { size: 13 }),
+            ),
+            h('span', { className: 'loci-card-title' }, t('card.title')),
+            h(VersionLabel, { t, update: update.data, onCheck: check, checking }),
+          ),
           body,
         );
       }
@@ -1947,8 +1970,10 @@ window.__ModuleLoader__.load({
               title: t('card.title'),
               order: 10,
               side: 'left',
-              // Measured, not guessed. 260 is the floor until the width scan says otherwise; the card smallest real
-              // content is a short label plus a count.
+              // Measured, not guessed. panel-dock scanned this card at 240/260/280 against real data, and again with
+              // four-digit counts: 240 truncates the header's `updated YYYY-MM-DD HH:MM`, 260 holds it and holds
+              // `1234 live · 3 kinds · 12 opened` on one line. 260 also sits under the left stack's own 264, so the sidebar
+              // never clips the card. Above 280 the left stack cannot show the difference — the container cuts it first.
               minWidth: 260,
               component: (props) => h(DockedCard, Object.assign({}, props, { t })),
             });
