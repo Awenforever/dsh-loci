@@ -209,6 +209,28 @@ window.__ModuleLoader__.load({
     const API = '/api/loci';
     const ENTRY_ID = 'dsh-loci';
     const PANEL_ID = 'loci';
+
+    // panel-dock panel id. Stable on purpose: the dock stores the side the user picked against this id, so renaming it
+    // would send every existing card back to the left on upgrade.
+    const CARD_ID = 'loci-memory';
+
+    // Locale binding captured at activation, so a card the dock renders still has translations when the dock hands it
+    // props without `t`.
+    let fallbackT = null;
+
+    /**
+     * A timer that must not keep a process alive on its own.
+     *
+     * panel-dock is a client plugin that may load after this one, so the card polls for it. In a browser the poll is free;
+     * in a test that mounts this file and never disposes the effect, a pending timer is the difference between a passing
+     * suite and one that hangs until the runner kills it — which is exactly what happened when the poll was first added.
+     * `unref` exists only in Node, so this is a no-op in the browser.
+     */
+    function pollTimer(fn, ms) {
+      const id = setTimeout(fn, ms);
+      if (id !== null && typeof id === 'object' && typeof id.unref === 'function') id.unref();
+      return id;
+    }
     // The card and the panel mount separately, so a request to open a specific tab has
     // to travel through module scope. The panel consumes it once, then clears it.
     let requestedTab;
@@ -403,6 +425,10 @@ window.__ModuleLoader__.load({
 .loci-root { display: flex; flex-direction: column; height: 100%; min-height: 0; color: var(--dsw-alias-label-primary); font-size: 13px; line-height: 1.5; }
 .loci-card-root { display: flex; flex-direction: column; gap: 5px; flex: 0 0 100%; order: 1; grid-column: 1 / -1; width: 100%; min-width: 0; box-sizing: border-box; margin: 0 0 6px; padding: 10px 9px 8px; border: 1px solid var(--dsw-alias-border-l1); border-radius: 12px; background: var(--dsw-alias-bg-layer-1); box-shadow: 0 3px 12px rgba(0, 0, 0, .16); cursor: pointer; text-align: left; font: inherit; color: var(--dsw-alias-label-primary); font-size: 11px; line-height: 1.3; font-variant-numeric: tabular-nums; }
 .loci-card-root:hover { background: var(--dsw-alias-bg-layer-2); }
+.loci-card-root.is-docked { flex: 0 0 auto; order: 0; grid-column: auto; margin: 0;
+  background: var(--dsw-specific-sidebar-fill, var(--dsw-alias-bg-module-platform));
+  box-shadow: 0 3px 12px rgba(15, 23, 42, 0.06); }
+.loci-card-root.is-docked:hover { background: var(--dsw-specific-sidebar-fill, var(--dsw-alias-bg-module-platform)); }
 .loci-card-root.is-rail { flex: 0 0 auto; padding: 6px; align-items: center; justify-content: center; }
 .loci-card-head { display: flex; align-items: center; gap: 6px; min-width: 0; width: 100%; }
 .loci-card-title { font-size: 13px; font-weight: 700; letter-spacing: -.01em; white-space: nowrap; }
@@ -746,10 +772,15 @@ window.__ModuleLoader__.load({
     // ------------------------------------------------------------ sidebar card
 
 
-    function MemoryCard(props) {
+    function MemoryBody(props) {
       const t = props?.t ?? ((key) => key);
       const wide = props?.wide !== false;
       const open = props?.openPanel;
+      // Which surface this card is drawn on. The dock can move a card between the sidebar and the band beside the
+      // conversation, so the frame cannot assume it is always the left one.
+      const placement = props?.placement === 'right' ? 'right' : 'left';
+      // When the dock is hosting this card it owns the top bar (panel-dock's CardShell), so the body must not draw its own.
+      const shell = props?.chrome === 'shell';
       // A compact readout, not a note: the counts are the reason a person looks at this
       // strip at all. The earlier version showed one prose sentence and no numbers, which
       // read as bare text inside the sidebar rather than as a card — and the audit's own
@@ -811,16 +842,22 @@ window.__ModuleLoader__.load({
       return h(
         'div',
         {
-          className: 'loci-card-root',
-          role: 'button',
-          tabIndex: 0,
-          onClick: () => open?.(),
-          onKeyDown: (event) => {
-            if (event.key === 'Enter' || event.key === ' ') open?.();
-          },
+          className: shell ? `loci-card-root is-right` : 'loci-card-root',
+          ...(shell
+            ? {}
+            : {
+                role: 'button',
+                tabIndex: 0,
+                onClick: () => open?.(),
+                onKeyDown: (event) => {
+                  if (event.key === 'Enter' || event.key === ' ') open?.();
+                },
+              }),
         },
         h('style', null, CSS),
-        h(
+        shell
+          ? null
+          : h(
           'div',
           { className: 'loci-card-head' },
           h('span', { className: 'loci-card-mark', 'aria-hidden': true }, h(LociMark, { size: 13 })),
@@ -934,6 +971,69 @@ window.__ModuleLoader__.load({
           : null,
       );
     }
+    /**
+     * The host-slot fallback.
+     *
+     * Returns null once panel-dock is present, because the dock renders the same body through `DockedCard`. Leaving both
+     * registered is deliberate — the slot is what a host without the dock falls back to — but only one may draw, or the
+     * sidebar shows the card twice.
+     */
+    function MemoryCard(props) {
+      const docked = typeof window !== 'undefined' && Boolean(window.__dshPanelDock);
+      if (docked) return null;
+      return h(MemoryBody, Object.assign({}, props, { placement: 'left', chrome: 'own' }));
+    }
+
+    /**
+     * The dock-hosted card.
+     *
+     * The dock owns the geometry, which side the card is on, and the top bar; this only supplies the body. The side is read
+     * from the dock rather than assumed, because the user can move the card and the frame has to follow.
+     */
+      function DockedCard(props) {
+        const dock = typeof window !== 'undefined' ? window.__dshPanelDock : null;
+        // Read the side from the dock instead of assuming it: the user can move this card, and the frame has to follow.
+        const side = dock && typeof dock.getSide === 'function' ? dock.getSide(CARD_ID) : 'left';
+        const Shell = dock && dock.CardShell;
+        const t = props?.t ?? fallbackT ?? ((key) => key);
+
+        // The version comes from the Host, not from this bundle: a client module cannot import its own package.json, and a
+        // hardcoded number would be wrong the first time the plugin is updated without rebuilding the client.
+        const update = useJson('/update');
+        const [checking, setChecking] = useState(false);
+        const check = useCallback(async () => {
+          setChecking(true);
+          try {
+            await apiFetch('/update?refresh=1');
+            update.reload();
+          } catch {
+            /* the label already says the check is unavailable */
+          } finally {
+            setChecking(false);
+          }
+        }, [update]);
+
+        const body = h(MemoryBody, Object.assign({}, props, { placement: side, chrome: Shell ? 'shell' : 'own', t }));
+        if (!Shell) return body;
+
+        // CardShell renders the header row only and is a *sibling* of the body, never its parent — 0.5.1 warns when children
+        // are passed, because the alternative is a card that silently loses its content. Only id/version/actions go to the
+        // shell; the dock's own props (width, flex, order) belong to the card root, not to the header row.
+        return h(
+          'div',
+          {
+            className: 'loci-card-root is-right',
+            style: { padding: 0, border: 0, background: 'transparent', boxShadow: 'none' },
+          },
+          h(Shell, {
+            id: CARD_ID,
+            version: update.data?.version,
+            actions: h(VersionLabel, { t, update: update.data, onCheck: check, checking }),
+          }),
+          body,
+        );
+      }
+
     // ---------------------------------------------------------------- panel
 
     function FeedTab({ t, onOpen }) {
@@ -1806,8 +1906,54 @@ window.__ModuleLoader__.load({
       ctx.effect(() => ctx.locale.register(NS, { en: EN }), 'dsh-loci: locale dictionaries');
       const bind = ctx.locale.bind(NS);
       const t = tOf(bind);
+      fallbackT = t;
 
       // The sidebar mirror: a card beside Settings, always visible while the sidebar is.
+      // panel-dock owns sidebar cards once it is loaded. The slot below stays registered as the fallback for a host without
+      // the dock, and MemoryCard returns null when the dock is present, so exactly one of the two draws.
+      //
+      // The dock publishes a global rather than a Cordis service, because client bundles resolve bare module ids only, so
+      // this polls. 250ms is the interval its own consumers use.
+      ctx.effect(() => {
+        let dispose = null;
+        let disposed = false;
+        let timer = 0;
+        const register = () => {
+          const dock = typeof window === 'undefined' ? null : window.__dshPanelDock;
+          if (!dock || typeof dock.define !== 'function') {
+            timer = pollTimer(register, 250);
+            return;
+          }
+          if (disposed) return;
+          try {
+            dispose = dock.define({
+              id: CARD_ID,
+              title: t('card.title'),
+              order: 10,
+              side: 'left',
+              // Measured, not guessed. 260 is the floor until the width scan says otherwise; the card smallest real
+              // content is a short label plus a count.
+              minWidth: 260,
+              component: (props) => h(DockedCard, Object.assign({}, props, { t })),
+            });
+          } catch (error) {
+            console.error('dsh-loci: dock registration failed', error);
+          }
+        };
+        register();
+        return () => {
+          disposed = true;
+          if (timer) clearTimeout(timer);
+          if (dispose) {
+            try {
+              dispose();
+            } catch {
+              /* the dock may already be gone */
+            }
+          }
+        };
+      }, 'dsh-loci: sidebar card');
+
       ctx.slots.inject('sidebar.footer.action', () =>
         ctx.slots.register(
           {
