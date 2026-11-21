@@ -59,7 +59,7 @@ export function registerCommands(ctx, deps) {
                 `schema v${stats.schemaVersion} · index rev ${stats.indexRev} · ${stats.revisions} revisions · ${stats.dbBytes} bytes`,
                 `status: ${statuses || 'empty'}`,
                 `kind: ${kinds || 'empty'}`,
-                `pending: ${stats.pendingCandidates} · disputed: ${stats.disputed}`,
+                `withheld: ${stats.withheld} (instruction-shaped, kept out of recall)`,
                 `last injection: ${stats.lastInjection === null ? 'none yet' : `${stats.lastInjection.bytes} bytes (${stats.lastInjection.listed} listed, ${stats.lastInjection.hidden} hidden)`}`,
               ].join('\n'),
             };

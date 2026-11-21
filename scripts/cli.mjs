@@ -172,7 +172,7 @@ switch (command) {
       console.log(`rows        ${result.revisions} revisions · ${result.heads} entries · ${result.dbBytes} bytes`);
       console.log(`status      ${statuses}`);
       console.log(`kind        ${kinds}`);
-      console.log(`pending     ${result.pendingCandidates} candidates · ${result.disputed} disputed`);
+      console.log(`withheld    ${result.withheld} instruction-shaped (kept out of recall)`);
       console.log(
         `injection   ${result.lastInjection === null ? 'none yet' : `${result.lastInjection.bytes} bytes (${result.lastInjection.listed} listed, ${result.lastInjection.hidden} hidden)`}`,
       );

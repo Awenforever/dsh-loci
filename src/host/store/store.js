@@ -1979,8 +1979,7 @@ export class Store {
         byKind: {},
         byScope: {},
         hostVersion: this.hostVersion ?? readMeta(this.db, META_KEYS.hostVersion) ?? null,
-        pendingCandidates: 0,
-        disputed: 0,
+        withheld: 0,
         lastInjection: null,
         dbBytes: existsSync(this.paths.db) ? statSync(this.paths.db).size : 0,
         vector: { ...this.vector, ...this.embedding.health() },
@@ -2012,28 +2011,22 @@ export class Store {
       .all(...keys)) {
       byScope[row.scope] = Number(row.n);
     }
-    // "Pending" and "disputed" are questions for a person, so they count only the kinds a
-    // person can act on. Episodic summaries are candidates by design and Review hides them;
-    // counting them here made the sidebar announce work with nowhere to do it. The byStatus
-    // view below stays complete, because that is data rather than a to-do.
-    const kindMarks = REVIEWABLE_KINDS.map(() => '?').join(', ');
-    const pending = Number(
+    // Entries the quarantine gate keeps out of recall.
+    //
+    // This replaces `pendingCandidates` and `disputed`, which were two names for one number: both counted active entries of
+    // every class (REVIEWABLE_KINDS is all three), differing only in two incidental filters. There is no review queue and no
+    // disputed status, so a card reporting "3 candidates, 3 disputed" was reporting one figure twice under two problems'
+    // names. What a person can act on now is what the gate withheld: those entries are invisible to the model but visible in
+    // the panel, and only a human can un-withhold them.
+    const withheld = Number(
       this.db
         .prepare(
           `SELECT COUNT(*) AS n FROM memory m JOIN memory_head h ON h.ord = m.ord
-           WHERE h.status = 'active' AND m.deleted_at IS NULL AND m.class IN (${kindMarks})
-             AND (m.valid_to IS NULL OR m.valid_to > ?)${marks}`,
+             WHERE h.status = 'active' AND m.valid_to IS NULL
+               AND (COALESCE(m.flags, '[]') LIKE '%"instruction-like"%'
+                 OR COALESCE(m.flags, '[]') LIKE '%"index-echo"%')${marks}`,
         )
-        .get(...REVIEWABLE_KINDS, this.now(), ...keys)?.n ?? 0,
-    );
-    const disputed = Number(
-      this.db
-        .prepare(
-          `SELECT COUNT(*) AS n FROM memory m JOIN memory_head h ON h.ord = m.ord
-           WHERE h.status = 'active' AND m.class IN (${kindMarks})
-             AND (m.valid_to IS NULL OR m.valid_to > ?)${marks}`,
-        )
-        .get(...REVIEWABLE_KINDS, this.now(), ...keys)?.n ?? 0,
+        .get(...keys)?.n ?? 0,
     );
     const lastInjection = this.db
       .prepare('SELECT ts, session_id, scope_key, section_bytes, entries_listed, entries_hidden, source FROM request_stat ORDER BY id DESC LIMIT 1')
@@ -2050,8 +2043,7 @@ export class Store {
       // Which Harness point release this store has met. A range in engines.dsh is a
       // promise; this is the record of what actually opened the file.
       hostVersion: this.hostVersion ?? readMeta(this.db, META_KEYS.hostVersion) ?? null,
-      pendingCandidates: pending,
-      disputed,
+      withheld,
       lastInjection:
         lastInjection === undefined
           ? null

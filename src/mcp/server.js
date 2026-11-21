@@ -158,7 +158,7 @@ async function callTool(name, args) {
     case 'loci_stats': {
       const stats = store.stats({ scopeKeys: readScopeKeys(scopes) });
       return [
-        `entries: ${stats.heads} · revisions: ${stats.revisions} · pending: ${stats.pendingCandidates}`,
+        `entries: ${stats.heads} · revisions: ${stats.revisions} · withheld: ${stats.withheld}`,
         `store: ${stats.memoryRoot}`,
         `last injection: ${stats.lastInjection === null ? 'none' : `${stats.lastInjection.bytes} bytes`}`,
       ].join('\n');
