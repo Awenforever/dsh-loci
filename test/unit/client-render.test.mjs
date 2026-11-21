@@ -382,3 +382,70 @@ test('a docked card draws exactly one frame and one top bar', async () => {
     restore();
   }
 });
+
+/** Walk a rendered tree and collect every host element that satisfies a predicate. */
+function collect(node, predicate, found = []) {
+  if (node === null || node === undefined || typeof node !== 'object') return found;
+  if (Array.isArray(node)) {
+    for (const child of node) collect(child, predicate, found);
+    return found;
+  }
+  if (predicate(node)) found.push(node);
+  collect(node.children, predicate, found);
+  return found;
+}
+
+test('the side switch shows a dock glyph on hover, brand mark otherwise', async () => {
+  // Both sibling cards in this sidebar do this (ustc-quota's TokenWorksMark `showSwitch`, codex-advisor's DockMark), and the
+  // reason is affordance: a static brand mark reads as decoration, so nobody discovers that it moves the card. This asserts the
+  // morph exists and that the glyph points at the destination side.
+  let dockedComponent = null;
+  const dock = {
+    version: '0.6.0',
+    panels: () => [{ id: 'loci-memory', title: 'Memory', side: 'left' }],
+    getSide: () => 'left',
+    setSide: () => 'left',
+    toggleSide: () => 'right',
+    subscribe: () => () => {},
+    define: (definition) => {
+      dockedComponent = definition.component;
+      return () => {};
+    },
+  };
+  const { renderer, restore } = await mountClient({ dock });
+  try {
+    const props = { t: (key) => key, 'data-panel-dock-item': 'loci-memory', style: { width: '100%' } };
+
+    renderer.reset();
+    let tree = renderer.render(dockedComponent, props);
+    const idle = collect(tree, (node) => node.props?.['data-loci-mark'] === 'switch');
+    assert.equal(idle.length, 0, 'the switch glyph must not show while the card is idle');
+
+    // Hover the mark (the control carries the toggle attribute).
+    const [control] = collect(tree, (node) => node.props?.['data-loci-position-toggle'] !== undefined);
+    assert.ok(control, 'the side control must exist');
+    control.props.onMouseEnter();
+
+    renderer.reset();
+    tree = renderer.render(dockedComponent, props);
+    const hovered = collect(tree, (node) => node.props?.['data-loci-mark'] === 'switch');
+    assert.equal(hovered.length, 1, 'hovering the mark must reveal exactly one switch glyph');
+
+    // The band sits on the destination side: with the card on the left it must point right.
+    const bands = collect(tree, (node) => node.type === 'rect' && node.props?.fill === 'currentColor');
+    assert.equal(bands.length, 1, 'the glyph must have exactly one destination band');
+    assert.ok(bands[0].props.x > 12, `the band must sit on the right for a left-side card, got x=${bands[0].props.x}`);
+
+    // Leaving the mark puts the brand back.
+    control.props.onMouseLeave();
+    renderer.reset();
+    tree = renderer.render(dockedComponent, props);
+    assert.equal(
+      collect(tree, (node) => node.props?.['data-loci-mark'] === 'switch').length,
+      0,
+      'the brand mark must return when the pointer leaves',
+    );
+  } finally {
+    restore();
+  }
+});

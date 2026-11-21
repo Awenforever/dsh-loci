@@ -780,6 +780,46 @@ window.__ModuleLoader__.load({
     // ------------------------------------------------------------ sidebar card
 
 
+    /**
+     * The side-switch glyph, shown in place of the brand mark while the card is hovered.
+     *
+     * Same construction the two sibling cards use: a frame, a divider, and a band on the destination side. A static brand mark
+     * reads as decoration and nobody clicks it; this reads as "click and I move".
+     */
+    function SwitchMark({ target }) {
+      const toRight = target !== 'left';
+      const divider = toRight ? 15.4 : 8.6;
+      const bandX = toRight ? 17.1 : 3.9;
+      return h(
+        'svg',
+        {
+          width: 13,
+          height: 13,
+          viewBox: '0 0 24 24',
+          fill: 'none',
+          'aria-hidden': true,
+          'data-loci-mark': 'switch',
+          style: { display: 'block' },
+        },
+        h('rect', {
+          x: 2.6,
+          y: 4.4,
+          width: 18.8,
+          height: 15.2,
+          rx: 3,
+          stroke: 'currentColor',
+          strokeWidth: 1.5,
+        }),
+        h('path', {
+          d: `M${divider} 4.4V19.6`,
+          stroke: 'currentColor',
+          strokeWidth: 1.5,
+          strokeLinecap: 'round',
+        }),
+        h('rect', { x: bandX, y: 9.4, width: 2.9, height: 5.2, rx: 1.45, fill: 'currentColor' }),
+      );
+    }
+
     function MemoryBody(props) {
       const t = props?.t ?? ((key) => key);
       const wide = props?.wide !== false;
@@ -1032,6 +1072,13 @@ window.__ModuleLoader__.load({
         // size it.
         const { children: _ignoredChildren, style: dockStyle, ...dockProps } = props ?? {};
         const body = h(MemoryBody, Object.assign({}, props, { placement: side, chrome: 'bare', t }));
+        // Both sibling cards reveal the switch glyph when the mark or the card is hovered, because a static brand mark looks
+        // like decoration. Card hover is tracked on the wrapper; mark hover on the button.
+        const [markHovered, setMarkHovered] = useState(false);
+        const [cardHovered, setCardHovered] = useState(false);
+        const showSwitch = markHovered || cardHovered;
+        const dockTarget = side === 'right' ? 'left' : 'right';
+
         const toggle = () => {
           try {
             dock.toggleSide(CARD_ID);
@@ -1046,6 +1093,11 @@ window.__ModuleLoader__.load({
           Object.assign({}, dockProps, {
             className: side === 'right' ? 'loci-card-root is-right' : 'loci-card-root',
             style: Object.assign({}, dockStyle, { boxSizing: 'border-box', minWidth: 0 }),
+            onMouseEnter: () => setCardHovered(true),
+            onMouseLeave: () => {
+              setCardHovered(false);
+              setMarkHovered(false);
+            },
           }),
           h('style', null, CSS),
           h(
@@ -1059,12 +1111,17 @@ window.__ModuleLoader__.load({
                 className: 'loci-card-side',
                 title: label,
                 'aria-label': label,
+                'data-loci-position-toggle': '',
                 onClick: (event) => {
                   event.stopPropagation();
                   toggle();
                 },
+                onMouseEnter: () => setMarkHovered(true),
+                onMouseLeave: () => setMarkHovered(false),
+                onFocus: () => setMarkHovered(true),
+                onBlur: () => setMarkHovered(false),
               },
-              h(LociMark, { size: 13 }),
+              showSwitch ? h(SwitchMark, { target: dockTarget }) : h(LociMark, { size: 13 }),
             ),
             h('span', { className: 'loci-card-title' }, t('card.title')),
             h(VersionLabel, { t, update: update.data, onCheck: check, checking }),
