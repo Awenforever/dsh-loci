@@ -737,7 +737,7 @@ window.__ModuleLoader__.load({
     }
 
     /** The small version line shared by the card and the panel footer. */
-    function VersionLabel({ t, update, onCheck, checking }) {
+    function VersionLabel({ t, update, onCheck, checking, stateOnly = false }) {
       // A chip, not a sentence. The old label said "update check is off" inline, which
       // is why the card header read like body copy; the state now lives in the tooltip.
       const version = update?.version;
@@ -764,7 +764,11 @@ window.__ModuleLoader__.load({
             onCheck?.();
           },
         },
-        version ? `v${version}` : t('card.unpublished'),
+        stateOnly
+            ? t(hasUpdate ? 'card.updateTo' : 'card.upToDate')
+            : version
+              ? `v${version}`
+              : t('card.unpublished'),
         hasUpdate ? h('span', { className: 'loci-card-dot is-error', 'aria-hidden': true }) : null,
       );
     }
@@ -842,7 +846,9 @@ window.__ModuleLoader__.load({
       return h(
         'div',
         {
-          className: shell ? `loci-card-root is-right` : 'loci-card-root',
+          // Under the dock shell this element is an inner container: DockedCard owns the outer one, its frame and its props.
+          // Drawing a second frame here is what produced double borders and a doubled shadow.
+          className: shell ? 'loci-card-body' : 'loci-card-root',
           ...(shell
             ? {}
             : {
@@ -854,7 +860,7 @@ window.__ModuleLoader__.load({
                 },
               }),
         },
-        h('style', null, CSS),
+        shell ? null : h('style', null, CSS),
         shell
           ? null
           : h(
@@ -982,15 +988,10 @@ window.__ModuleLoader__.load({
       // The dock renders this card once it is loaded; this registration stays as the fallback for a host without it.
       // Whether the dock is present is the whole test, deliberately: if it loaded and then failed to draw, that is its bug to
       // fix, and a card that second-guesses it would double-render during the transition.
-      // HIDDEN (2026-11-21, at the user's request): the card was freezing the interface and intermittently showing a
-      // render-failure placeholder. Nothing below this line runs until it is re-enabled.
-      //
-      // Restore by deleting the next line. The dock branch was disabled for a different reason and is described in the
-      // commit that hid this; the panel is still registered with the dock so the crash, if any, stays reproducible in one
-      // place.
-      return null;
-      // eslint-disable-next-line no-unreachable
-      const docked = false;
+      // Exactly one surface may draw this card. When the dock is present it renders the panel registered below; drawing here as
+      // well would mount two instances, each polling four endpoints — which is what froze the interface on 2026-11-21.
+      const docked = typeof window !== 'undefined' && Boolean(window.__dshPanelDock);
+      if (docked) return null;
       return h(MemoryBody, Object.assign({}, props, { placement: 'left', chrome: 'own' }));
     }
 
@@ -1001,9 +1002,6 @@ window.__ModuleLoader__.load({
      * from the dock rather than assumed, because the user can move the card and the frame has to follow.
      */
       function DockedCard(props) {
-        // HIDDEN (2026-11-21, at the user's request) — see MemoryCard. Delete this line to re-enable.
-        return null;
-        // eslint-disable-next-line no-unreachable
         const dock = typeof window !== 'undefined' ? window.__dshPanelDock : null;
         // Read the side from the dock instead of assuming it: the user can move this card, and the frame has to follow.
         const side = dock && typeof dock.getSide === 'function' ? dock.getSide(CARD_ID) : 'left';
@@ -1026,23 +1024,28 @@ window.__ModuleLoader__.load({
           }
         }, [update]);
 
+        // The dock hands the card a style with width/flex/order and a data attribute it uses to find the card again. Both
+        // belong on the outermost element: without the spread the dock cannot see this panel, and without its style it cannot
+        // size it.
+        const { children: _ignoredChildren, style: dockStyle, ...dockProps } = props ?? {};
         const body = h(MemoryBody, Object.assign({}, props, { placement: side, chrome: Shell ? 'shell' : 'own', t }));
-        if (!Shell) return body;
 
-        // CardShell renders the header row only and is a *sibling* of the body, never its parent — 0.5.1 warns when children
-        // are passed, because the alternative is a card that silently loses its content. Only id/version/actions go to the
-        // shell; the dock's own props (width, flex, order) belong to the card root, not to the header row.
         return h(
           'div',
-          {
-            className: 'loci-card-root is-right',
-            style: { padding: 0, border: 0, background: 'transparent', boxShadow: 'none' },
-          },
-          h(Shell, {
-            id: CARD_ID,
-            version: update.data?.version,
-            actions: h(VersionLabel, { t, update: update.data, onCheck: check, checking }),
+          Object.assign({}, dockProps, {
+            // Ours last: the dock's width/flex/order stay, the frame is ours. `is-right` picks the lighter, cooler shadow the
+            // appearance spec records for the band beside the conversation.
+            className: side === 'right' ? 'loci-card-root is-right' : 'loci-card-root',
+            style: Object.assign({}, dockStyle, { boxSizing: 'border-box', minWidth: 0 }),
           }),
+          Shell ? h('style', null, CSS) : null,
+          Shell
+            ? h(Shell, {
+                id: CARD_ID,
+                version: update.data?.version,
+                actions: h(VersionLabel, { t, update: update.data, onCheck: check, checking, stateOnly: true }),
+              })
+            : null,
           body,
         );
       }
