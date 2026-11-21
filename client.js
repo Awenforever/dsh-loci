@@ -323,7 +323,7 @@ window.__ModuleLoader__.load({
       'card.pendingHint': '{n} item(s) waiting for you in Review.',
       'card.archiveHint': '{n} item(s) set aside or quarantined — open Archive to look.',
       'card.withheldHint': '{n} kept out of recall because the text reads like an instruction. Open the panel to review.',
-      'card.latest': 'Latest',
+      'card.latest': 'Last used',
       'card.muPos': '{n}μ',
       'card.touched': 'touched {n}μ',
       'card.touchedTip': 'μ elapsed since this entry was written or last recalled',
@@ -973,7 +973,8 @@ window.__ModuleLoader__.load({
       const withheld = Number(data?.withheld ?? 0);
       const usage = Array.isArray(data?.usage) ? data.usage : [];
       const opened = usage.reduce((total, row) => total + Number(row.reads ?? 0), 0);
-      // What the agent currently understands, newest first. Numbers answer "how much";
+      // What the agent most recently used — injected into a prompt or read in full — with the most recent first. Numbers
+      // answer "how much";
       // this answers "what".
       const top = knowledge.data?.items?.[0];
       const latest = typeof top?.title === 'string' && top.title.length > 0 ? top.title : null;

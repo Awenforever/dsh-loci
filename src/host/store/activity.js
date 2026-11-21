@@ -42,9 +42,14 @@ function writeKind(event) {
  * with what kind of understanding it is (a consensus, a lesson, a fact), plus the
  * freshness — which is what tells a reader "yes, it understood that just now".
  *
- * Order is by when the understanding became trustworthy (`verified_at`), falling
- * back to the last edit, so a row that was corrected today rises to the top even
- * though it was first written months ago.
+ * Order is by **when it was last used**, not by when it was written. Writing a memory puts it at the entrance of the axis, so
+ * ordering by `verified_at`/`updated_at` guaranteed that the card showed a memory at the far right end of its own picture —
+ * the strip could never move. Use is what makes a memory interesting, and it is already recorded: `memory_usage.mu_base` is
+ * rewritten both when an entry is injected into the prompt and when its full text is read (`store.js` calls
+ * `anchorAfterRecall` on both), so a larger `mu_base` means "more recently active".
+ *
+ * It is deliberately the μ clock and not a wall clock: §III of the architecture says ordering is judged by μ, and the calendar
+ * must never decide what is fresh.
  *
  * @param store - open store.
  * @param options - `limit`, `scopeKeys`.
@@ -59,13 +64,14 @@ export function buildKnowledge(store, options = {}) {
   const marks = scopeKeys.map(() => '?').join(', ');
   const rows = store.db
     .prepare(
-      `SELECT id, class, title, body, scope_label, status, pinned,
-              COALESCE(verified_at, updated_at) AS at
-       FROM memory
-       WHERE scope_key IN (${marks})
-         AND status = 'active'
-         AND valid_to IS NULL
-       ORDER BY pinned DESC, at DESC
+      `SELECT m.id, m.class, m.title, m.body, m.scope_label, m.status, m.pinned,
+              COALESCE(m.verified_at, m.updated_at) AS at
+       FROM memory m
+       LEFT JOIN memory_usage u ON u.id = m.id
+       WHERE m.scope_key IN (${marks})
+         AND m.status = 'active'
+         AND m.valid_to IS NULL
+       ORDER BY (u.mu_base IS NULL) ASC, u.mu_base DESC, m.pinned DESC, at DESC
        LIMIT ?`,
     )
     .all(...scopeKeys, limit);

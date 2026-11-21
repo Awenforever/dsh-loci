@@ -92,10 +92,16 @@ test('knowledge is scoped, and the newest understanding comes first', (t) => {
   assert.ok(titles.includes('全局偏好'));
   assert.equal(titles.includes('别的项目的事'), false, 'another workspace must not appear');
 
-  // A person marking an older entry to stay put raises it above something written a moment ago. This used to be
-  // "confirming" it, which set a trust grade; grades are gone, and pinning is the deliberate act that remains.
+  // Pinning used to raise an entry above one written a moment ago. The card now answers "what did it use last", which is a
+  // different question, so pinning no longer reorders it — but it must still be visible, and it still breaks ties.
   store.setPinned(older.entry.id, true, { actor: 'test' });
-  
+
+  const pinnedOnly = buildKnowledge(store, { scopeKeys: [scopes.workspace, 'global:'] });
+  const pinnedItem = pinnedOnly.items.find((item) => item.title === '本项目的约定');
+  assert.equal(pinnedItem.pinned, true, 'the pin is still carried on the item');
+
+  // Use is what reorders the list: reading the older entry makes it the most recently active one.
+  store.recordRead(older.entry.id);
   const after = buildKnowledge(store, { scopeKeys: [scopes.workspace, 'global:'] });
-  assert.equal(after.items[0].title, '本项目的约定', 'a fresh confirmation rises to the top');
+  assert.equal(after.items[0].title, '本项目的约定', 'the most recently used entry comes first');
 });
