@@ -140,7 +140,7 @@ window.__ModuleLoader__.load({
         // A quarter smaller than the first pass, at the user's request. The old note claimed 12px was the floor before
         // the spikes merge into a cross; the compact star is now 11px, so that floor is met by shape (spikes are
         // proportionally longer than they were) rather than by size.
-        const size = compact ? 11 : 15;
+        const size = compact ? 8 : 11;
         const since = entry.sinceRecall;
         const pulse = since !== null && since !== undefined && Number(since) <= PULSE_WINDOW;
         return h(
@@ -168,6 +168,58 @@ window.__ModuleLoader__.load({
         );
       };
 
+      const at2 = (entry) => at(entry.p);
+
+      // Entries whose positions fall within this much of the track are drawn as one cluster.
+      const CLUSTER_GAP = compact ? 8 : 2.2;
+      const clusters = [];
+      for (const entry of [...placed].sort((a, b) => at2(a) - at2(b))) {
+        const x = at2(entry);
+        const last = clusters[clusters.length - 1];
+        if (last !== undefined && x - last.start <= CLUSTER_GAP) {
+          last.entries.push(entry);
+          last.centre = (last.centre * (last.entries.length - 1) + x) / last.entries.length;
+          continue;
+        }
+        clusters.push({ start: x, centre: x, entries: [entry] });
+      }
+
+      // A cluster borrows the strongest member's look — a group of settled memories should not be drawn as if one of them
+      // just arrived — and carries the count that the overlap used to hide.
+      const clusterSymbol = (group) => {
+        const lead = group.entries.reduce(
+          (best, entry) => (vitalityOf(entry, R) > vitalityOf(best, R) ? entry : best),
+          group.entries[0],
+        );
+        const vitality = vitalityOf(lead, R);
+        const standing = group.entries.some((entry) => entry.pinned === true);
+        const size = compact ? 8 : 11;
+        const pulse = group.entries.some((entry) => {
+          const since = entry.sinceRecall;
+          return since !== null && since !== undefined && Number(since) <= PULSE_WINDOW;
+        });
+        return h(
+          'span',
+          {
+            key: 'cluster-' + lead.id,
+            className: 'loci-sym is-cluster' + (pulse ? ' loci-sym-pulse' : ''),
+            title: group.entries.length + ' ' + t('panel.clusterAt') + ' — ' + Math.round(lead.p) + ' μ',
+            style: {
+              left: group.centre + '%',
+              top: centre + jitter(lead.id) + 'px',
+              width: size + 'px',
+              height: size + 'px',
+              color: standing ? 'var(--dsw-alias-state-success-primary)' : 'var(--dsw-alias-brand-primary)',
+              '--vital': vitality.toFixed(3),
+            },
+          },
+          h('i', { className: 'loci-halo' }),
+          h('i', { className: 'loci-glow' }),
+          h('i', { className: 'loci-star' }),
+          h('span', { className: 'loci-cluster-count' }, String(group.entries.length)),
+        );
+      };
+
       const tick = (key, p, label) =>
         h('span', { key, className: 'loci-axis-tick', style: { left: at(p) + '%' } }, label);
 
@@ -176,7 +228,7 @@ window.__ModuleLoader__.load({
         'div',
         { className: compact ? 'loci-axis loci-axis-compact' : 'loci-axis', style: { height: height + 'px' } },
         h('div', { className: 'loci-axis-track', style: { top: centre + 'px' } }),
-        ...placed.map(star),
+        ...clusters.map((group) => (group.entries.length === 1 ? star(group.entries[0]) : clusterSymbol(group))),
         compact
           ? []
           : [
@@ -205,6 +257,15 @@ window.__ModuleLoader__.load({
      * **Nothing animates that is not data.** Breathing marks an entry the store still knows about; the pulse
      * marks a recall. Position changes only when the clock advances.
      */
+
+    // The store names regions; the panel already has a word for each one.
+    const REGION_LABEL = {
+      entrance: 'panel.regionEntrance',
+      digesting: 'panel.regionDigesting',
+      habitat: 'panel.regionHabitat',
+      compressing: 'panel.regionCompressing',
+      forgotten: 'panel.regionForgotten',
+    };
 
     const NS = 'loci';
     const API = '/api/loci';
@@ -261,6 +322,8 @@ window.__ModuleLoader__.load({
       'card.withheldHint': '{n} kept out of recall because the text reads like an instruction. Open the panel to review.',
       'card.latest': 'Latest',
       'card.muAgo': '{n}μ ago',
+      'card.touchedAgo': 'touched {n}μ ago',
+      'card.used': 'used {n}×',
       'card.muHint': 'Position on the μ axis: {p}μ',
       'card.standing': 'always',
       'card.topical': 'topic',
@@ -414,6 +477,7 @@ window.__ModuleLoader__.load({
       'panel.regionHabitat': 'habitat',
       'panel.regionCompressing': 'compressing',
       'panel.regionForgotten': 'forgotten',
+      'panel.clusterAt': 'memories here',
       'panel.axisForgotten': 'forgotten',
       'panel.axisHabitat': 'habitat',
       'panel.axisEntrance': 'entrance',
@@ -468,6 +532,10 @@ window.__ModuleLoader__.load({
 /* What kind of memory it is: does it apply to every task, or only when the topic comes up. */
 /* Right-aligned on the tag line: margin-left:auto pushes it to the end of that line, while the title below keeps the full
    width because it is flex: 1 1 100%. */
+.loci-card-live { display: flex; gap: 5px; align-items: center; margin-top: 2px; font-size: 9px;
+  color: var(--dsw-alias-label-tertiary); font-variant-numeric: tabular-nums; }
+.loci-card-live-sep { opacity: .6; }
+
 .loci-card-known-mu { flex: 0 0 auto; margin-left: auto; font-size: 9px; letter-spacing: .02em;
   color: var(--dsw-alias-label-tertiary); font-variant-numeric: tabular-nums; }
 
@@ -544,6 +612,10 @@ window.__ModuleLoader__.load({
   45%  { filter: brightness(2.1) drop-shadow(0 0 5px currentColor); }
   100% { filter: brightness(calc(0.55 + var(--vital) * 0.95)); }
 }
+
+.loci-cluster-count { position: absolute; left: calc(100% + 3px); top: 50%; transform: translateY(-50%);
+  font-size: 9px; line-height: 1; color: var(--dsw-alias-label-secondary); font-variant-numeric: tabular-nums;
+  white-space: nowrap; }
 
 .loci-axis-tick { position: absolute; bottom: 0; font-size: 10px; color: var(--dsw-alias-label-secondary);
   transform: translateX(-50%); pointer-events: none; white-space: nowrap; }
@@ -914,7 +986,7 @@ window.__ModuleLoader__.load({
             onClick: () => open?.(),
           },
           h('style', null, CSS),
-          h(LociMark, { size: 14 }),
+          h(LociMark, { size: 10 }),
         );
       }
 
@@ -924,6 +996,16 @@ window.__ModuleLoader__.load({
       // `p` is a position, not an age. A memory enters at the entrance and walks left, so the μ it has actually travelled is
       // its distance from the entrance — reporting `p` as "ago" would invert the reading and call a fresh memory an old one.
       const entranceDepth = Number(data?.mu?.parameters?.entranceDepth) || 0;
+      // Where this memory is on its way: the region is the model's own name for it, and it answers "how close is this to being
+      // compressed" without a second picture.
+      const latestRegion = latestEntry?.region ?? null;
+      // Whether it has ever been woken or opened. Presence and use are different facts, and only one of them is interesting.
+      const latestWoken =
+        latestEntry !== undefined && Number.isFinite(Number(latestEntry.sinceRecall))
+          ? Math.round(Number(latestEntry.sinceRecall))
+          : null;
+      const latestUsageRow = usage.find((row) => row.id === top?.id);
+      const latestUsed = latestUsageRow === undefined ? null : Number(latestUsageRow.reads ?? 0);
       const latestAgo = latestP === null || entranceDepth <= 0 ? null : Math.max(0, Math.round(entranceDepth - latestP));
 
       const dotClass = stats.error !== undefined ? 'is-error' : withheld > 0 ? 'is-warn' : '';
@@ -952,7 +1034,7 @@ window.__ModuleLoader__.load({
           : h(
           'div',
           { className: 'loci-card-head' },
-          h('span', { className: 'loci-card-mark', 'aria-hidden': true }, h(LociMark, { size: 10 })),
+          h('span', { className: 'loci-card-mark', 'aria-hidden': true }, h(LociMark, { size: 8 })),
           h('span', { className: 'loci-card-title' }, t('card.title')),
           h(VersionLabel, { t, update: fresh ?? update.data, onCheck: check, checking }),
         // Only when there is something to say: amber for pending or disputed, red for an error. The
@@ -996,6 +1078,9 @@ window.__ModuleLoader__.load({
                 ? h('span', { className: 'loci-card-chip is-standing' }, t('card.pinned'))
                 : null,
               top?.class ? h('span', { className: 'loci-card-chip is-quiet' }, top.class) : null,
+              latestRegion === null
+                ? null
+                : h('span', { className: 'loci-card-chip is-quiet' }, t(REGION_LABEL[latestRegion] ?? latestRegion)),
               // How far this memory has travelled, pushed to the far end of the same line. The raw position is in the
               // tooltip: the number on screen answers "how recent", which is the question the line is already asking.
               latestAgo === null
@@ -1009,6 +1094,17 @@ window.__ModuleLoader__.load({
                     t('card.muAgo').replace('{n}', String(latestAgo)),
                   ),
               h('span', { className: 'loci-card-known-text' }, latest),
+            )
+          : null,
+        // Presence versus use, in one line: `touched` is the age of the entry's anchor (creation or the last recall — the store
+        // does not distinguish them), `used` is how many times the full text was actually opened.
+        latestEntry !== undefined && (latestWoken !== null || latestUsed !== null)
+          ? h(
+              'div',
+              { className: 'loci-card-live' },
+              latestWoken === null ? null : h('span', null, t('card.touchedAgo').replace('{n}', String(latestWoken))),
+              latestWoken !== null && latestUsed !== null ? h('span', { className: 'loci-card-live-sep' }, '·') : null,
+              latestUsed === null ? null : h('span', null, t('card.used').replace('{n}', String(latestUsed))),
             )
           : null,
         // The miniature shows **one** entry — the latest, the same memory named above — not the whole store.
@@ -1174,7 +1270,7 @@ window.__ModuleLoader__.load({
                 onFocus: () => setMarkHovered(true),
                 onBlur: () => setMarkHovered(false),
               },
-              showSwitch ? h(SwitchMark, { target: dockTarget }) : h(LociMark, { size: 10 }),
+              showSwitch ? h(SwitchMark, { target: dockTarget }) : h(LociMark, { size: 8 }),
             ),
             h('span', { className: 'loci-card-title' }, t('card.title')),
             h(VersionLabel, { t, update: update.data, onCheck: check, checking }),

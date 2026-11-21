@@ -2,6 +2,12 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 
 /**
+ * Payload patterns a single test can prepend, so it can shape one endpoint without editing the shared table. Module scope on
+ * purpose: the test that uses it lives outside the renderer factory.
+ */
+const OVERRIDES = [];
+
+/**
  * Every component the client registers must survive a render.
  *
  * The bug this exists for: the sidebar card referenced a variable that had been deleted, so it threw on every render. The Host
@@ -58,7 +64,7 @@ const PAYLOADS = [
 
 function fakeFetch(url) {
   const path = String(url);
-  for (const [pattern, payload] of PAYLOADS) {
+  for (const [pattern, payload] of [...OVERRIDES, ...PAYLOADS]) {
     if (pattern.test(path)) {
       const body = JSON.stringify(payload());
       return Promise.resolve({
@@ -446,6 +452,101 @@ test('the side switch shows a dock glyph on hover, brand mark otherwise', async 
       'the brand mark must return when the pointer leaves',
     );
   } finally {
+    restore();
+  }
+});
+
+test('co-located memories are drawn as one clustered symbol on the panel axis, not a smear', async () => {
+  // The status tab drew 24 memories sitting at the entrance as 24 blurred stars on top of each other: a black blob that read as a
+  // rendering fault. Overlap is not density, so the axis now collapses a stack into one symbol plus its count. This walks to the
+  // stats tab and counts what actually renders.
+  const entries = Array.from({ length: 24 }, (_, index) => ({
+    id: `m_${index}`,
+    class: 'episode',
+    title: `memory ${index}`,
+    // All at one position, which is what a fresh store looks like: everything is created at the entrance.
+    p: 300,
+    pinned: index === 0,
+    injections: 0,
+    sinceRecall: index === 0 ? 3 : null,
+    region: 'entrance',
+    tracked: true,
+  }));
+
+  OVERRIDES.unshift([
+    /\/stats/,
+    () => ({
+      schemaVersion: 20,
+      indexRev: 3,
+      revisions: 5,
+      heads: 24,
+      byStatus: { active: 24 },
+      byKind: { episode: 24 },
+      byScope: { workspace: 24 },
+      hostVersion: '0.2.2-rc.5',
+      withheld: 0,
+      lastInjection: null,
+      dbBytes: 1024,
+      vector: { mode: 'off', healthy: true },
+      memoryRoot: 'C:/tmp/loci',
+      usage: [],
+      mu: {
+        now: 0,
+        entries,
+        regions: { entrance: 24, digesting: 0, habitat: 0, compressing: 0, forgotten: 0, unknown: 0 },
+        parameters: { entranceDepth: 400, recallBase: 30 },
+        untracked: 0,
+        retireAfter: 0,
+      },
+      muTrail: [],
+      audit: [],
+      injections: [],
+      pluginVersion: '8.0.0',
+      generatedAt: 1_700_000_000_000,
+    }),
+  ]);
+
+  const { renderer, registrations, restore } = await mountClient({ dock: null });
+  try {
+    const panel = registrations.find((entry) => entry.slot === 'main');
+    assert.ok(panel, 'the main-area panel must be registered');
+
+    const props = { t: (key) => key };
+    renderer.reset();
+    let tree = renderer.render(panel.component, props);
+    await renderer.runEffects();
+    renderer.reset();
+    tree = renderer.render(panel.component, props);
+
+    // Walk to the stats tab: the axis lives there. The tab strip is the only place with that label.
+    const tab = collect(tree, (node) => {
+      const kids = Array.isArray(node.children) ? node.children : [node.children];
+      return kids.some((child) => child === 'panel.stats') && typeof node.props?.onClick === 'function';
+    })[0];
+    assert.ok(tab, 'the stats tab control must be reachable, or this test is not testing the axis');
+
+    tab.props.onClick();
+    // The stats tab fetches on mount, so its first pass is the loading branch. Settle the effects before looking for symbols.
+    renderer.reset();
+    tree = renderer.render(panel.component, props);
+    await renderer.runEffects();
+    renderer.reset();
+    tree = renderer.render(panel.component, props);
+
+    const symbols = collect(
+      tree,
+      (node) => typeof node.props?.className === 'string' && /(^|\s)loci-sym(\s|$)/.test(node.props.className),
+    );
+    assert.equal(symbols.length, 1, 'twenty-four co-located memories must collapse to one symbol');
+
+    const counts = collect(
+      tree,
+      (node) => typeof node.props?.className === 'string' && node.props.className.includes('loci-cluster-count'),
+    );
+    assert.equal(counts.length, 1, 'the cluster must carry one count');
+    assert.equal(String(counts[0].children), '24', 'the count must be the number of memories in the stack');
+  } finally {
+    OVERRIDES.length = 0;
     restore();
   }
 });
