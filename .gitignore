@@ -15,3 +15,6 @@ coverage/
 
 # Collected pilot batches contain real memory text; never commit them.
 pilot/
+
+# Scratch scripts and commit-message files never belong in the repo.
+.tmp-*
