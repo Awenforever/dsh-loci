@@ -837,7 +837,7 @@ window.__ModuleLoader__.load({
       }
 
       const dotClass = stats.error !== undefined ? 'is-error' : withheld > 0 ? 'is-warn' : '';
-      const stamp = data === undefined ? '' : stampOf(injection?.ts ?? data.generatedAt ?? Date.now());
+      const stamp = data === undefined ? '' : stampOf(data.generatedAt ?? Date.now());
 
       return h(
         'div',
@@ -979,8 +979,16 @@ window.__ModuleLoader__.load({
      * sidebar shows the card twice.
      */
     function MemoryCard(props) {
-      const docked = typeof window !== 'undefined' && Boolean(window.__dshPanelDock);
-      if (docked) return null;
+      // The dock renders this card once it is loaded; this registration stays as the fallback for a host without it.
+      // Whether the dock is present is the whole test, deliberately: if it loaded and then failed to draw, that is its bug to
+      // fix, and a card that second-guesses it would double-render during the transition.
+      // Until panel-dock draws its registered panels, the card lives in the host slot: the dock reports our panel in its
+      // registry (`panels()` lists loci-memory) and renders nothing, so trusting it means the card does not exist.
+      //
+      // Flip this to the dock branch when the dock renders again:
+      //   const docked = typeof window !== 'undefined' && Boolean(window.__dshPanelDock);
+      //   if (docked) return null;
+      const docked = false;
       return h(MemoryBody, Object.assign({}, props, { placement: 'left', chrome: 'own' }));
     }
 
