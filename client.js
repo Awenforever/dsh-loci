@@ -644,8 +644,23 @@ window.__ModuleLoader__.load({
       }, [path, nonce, enabled]);
       useEffect(() => {
         if (intervalMs === undefined || enabled !== true) return undefined;
-        const timer = setInterval(reload, intervalMs);
-        return () => clearInterval(timer);
+        // No point polling a window nobody is looking at. It is not only about the fetch: a state update behind a hidden window
+        // still schedules a render, and a render of this card is layout plus a blurred axis, which is the expensive half.
+        const tick = () => {
+          if (typeof document !== 'undefined' && document.hidden) return;
+          reload();
+        };
+        const timer = setInterval(tick, intervalMs);
+        // Coming back from hidden: refresh once instead of waiting up to a full interval for stale numbers.
+        const onVisible = () => {
+          if (typeof document === 'undefined' || document.hidden) return;
+          reload();
+        };
+        if (typeof document !== 'undefined') document.addEventListener('visibilitychange', onVisible);
+        return () => {
+          clearInterval(timer);
+          if (typeof document !== 'undefined') document.removeEventListener('visibilitychange', onVisible);
+        };
       }, [intervalMs, reload, enabled]);
       return { ...state, reload };
     }
