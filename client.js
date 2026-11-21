@@ -137,9 +137,10 @@ window.__ModuleLoader__.load({
         // `undefined`, so `Number(undefined) || 3` quietly returned 3 for every entry: a visual channel that claimed to
         // encode a judgement and encoded none. Kept at its old 3-value width so nothing moves on screen, but stated as
         // the constant it always was — a channel with no data in it should not look like one with data.
-        // Big enough that the four points read as points and not as a plus sign: a star needs roughly 12px
-        // before its spikes are distinguishable from a cross.
-        const size = compact ? 14 : 20;
+        // A quarter smaller than the first pass, at the user's request. The old note claimed 12px was the floor before
+        // the spikes merge into a cross; the compact star is now 11px, so that floor is met by shape (spikes are
+        // proportionally longer than they were) rather than by size.
+        const size = compact ? 11 : 15;
         const since = entry.sinceRecall;
         const pulse = since !== null && since !== undefined && Number(since) <= PULSE_WINDOW;
         return h(
@@ -259,6 +260,8 @@ window.__ModuleLoader__.load({
       'card.archiveHint': '{n} item(s) set aside or quarantined — open Archive to look.',
       'card.withheldHint': '{n} kept out of recall because the text reads like an instruction. Open the panel to review.',
       'card.latest': 'Latest',
+      'card.muAgo': '{n}μ ago',
+      'card.muHint': 'Position on the μ axis: {p}μ',
       'card.standing': 'always',
       'card.topical': 'topic',
       'card.updated': 'updated',
@@ -463,6 +466,11 @@ window.__ModuleLoader__.load({
    showing it. The card grows instead. */
 .loci-card-known-text { min-width: 0; flex: 1 1 100%; font-size: 11.5px; line-height: 1.5; font-family: "Segoe UI", "Microsoft YaHei UI", "Microsoft YaHei", "PingFang SC", "Noto Sans CJK SC", sans-serif; color: var(--dsw-alias-label-primary); white-space: normal; word-break: break-word; }
 /* What kind of memory it is: does it apply to every task, or only when the topic comes up. */
+/* Right-aligned on the tag line: margin-left:auto pushes it to the end of that line, while the title below keeps the full
+   width because it is flex: 1 1 100%. */
+.loci-card-known-mu { flex: 0 0 auto; margin-left: auto; font-size: 9px; letter-spacing: .02em;
+  color: var(--dsw-alias-label-tertiary); font-variant-numeric: tabular-nums; }
+
 .loci-card-chip { flex: 0 0 auto; font-size: 8.5px; line-height: 1.4; padding: 0 4px; border-radius: 3px;
   border: 1px solid var(--dsw-alias-border-l1); color: var(--dsw-alias-label-secondary); text-transform: lowercase; }
 .loci-card-chip.is-standing { border-color: var(--dsw-alias-state-success-primary); color: var(--dsw-alias-state-success-primary); }
@@ -489,8 +497,19 @@ window.__ModuleLoader__.load({
 .loci-axis { position: relative; margin: 4px 0 0; }
 /* The track is the baseline of the picture and is deliberately substantial: it is the axis, not a decoration. */
 .loci-axis-track { position: absolute; left: 0; right: 0; height: 3px; border-radius: 2px;
-  background: linear-gradient(90deg, var(--dsw-alias-state-error-primary) 0%, var(--dsw-alias-state-warn-primary) 24%,
-  var(--dsw-alias-state-success-primary) 52%, var(--dsw-alias-brand-primary) 100%); opacity: .3; }
+  /* A hue ramp, not the semantic palette. The old gradient ended on the brand token, which in this theme is near-black, so
+     the freshest end of the axis was the darkest thing on the card and read as "fades out here" — the opposite of what the
+     right end means. Lightness stays level across the ramp, so no end reads as faded, and the stops are evenly spaced so the
+     track reads as one spectrum instead of three moods. */
+  background: linear-gradient(90deg,
+    hsl(352 72% 58%) 0%,
+    hsl(22 78% 56%) 16%,
+    hsl(45 80% 52%) 33%,
+    hsl(150 52% 46%) 50%,
+    hsl(190 68% 48%) 67%,
+    hsl(222 70% 58%) 84%,
+    hsl(280 62% 62%) 100%);
+  opacity: .45; }
 
 .loci-sym { position: absolute; transform: translate(-50%, -50%);
   transition: left .7s cubic-bezier(.22,.61,.36,1), opacity .7s ease, width .5s ease, height .5s ease; }
@@ -895,9 +914,17 @@ window.__ModuleLoader__.load({
             onClick: () => open?.(),
           },
           h('style', null, CSS),
-          h(LociMark, { size: 18 }),
+          h(LociMark, { size: 14 }),
         );
       }
+
+      // Resolved once, so the header line and the miniature below cannot describe different entries.
+      const latestEntry = (data?.mu?.entries ?? []).find((entry) => entry.id === top?.id);
+      const latestP = latestEntry !== undefined && Number.isFinite(Number(latestEntry.p)) ? Number(latestEntry.p) : null;
+      // `p` is a position, not an age. A memory enters at the entrance and walks left, so the μ it has actually travelled is
+      // its distance from the entrance — reporting `p` as "ago" would invert the reading and call a fresh memory an old one.
+      const entranceDepth = Number(data?.mu?.parameters?.entranceDepth) || 0;
+      const latestAgo = latestP === null || entranceDepth <= 0 ? null : Math.max(0, Math.round(entranceDepth - latestP));
 
       const dotClass = stats.error !== undefined ? 'is-error' : withheld > 0 ? 'is-warn' : '';
       const stamp = data === undefined ? '' : stampOf(data.generatedAt ?? Date.now());
@@ -925,7 +952,7 @@ window.__ModuleLoader__.load({
           : h(
           'div',
           { className: 'loci-card-head' },
-          h('span', { className: 'loci-card-mark', 'aria-hidden': true }, h(LociMark, { size: 13 })),
+          h('span', { className: 'loci-card-mark', 'aria-hidden': true }, h(LociMark, { size: 10 })),
           h('span', { className: 'loci-card-title' }, t('card.title')),
           h(VersionLabel, { t, update: fresh ?? update.data, onCheck: check, checking }),
         // Only when there is something to say: amber for pending or disputed, red for an error. The
@@ -969,6 +996,18 @@ window.__ModuleLoader__.load({
                 ? h('span', { className: 'loci-card-chip is-standing' }, t('card.pinned'))
                 : null,
               top?.class ? h('span', { className: 'loci-card-chip is-quiet' }, top.class) : null,
+              // How far this memory has travelled, pushed to the far end of the same line. The raw position is in the
+              // tooltip: the number on screen answers "how recent", which is the question the line is already asking.
+              latestAgo === null
+                ? null
+                : h(
+                    'span',
+                    {
+                      className: 'loci-card-known-mu',
+                      title: t('card.muHint').replace('{p}', String(Math.round(latestP))),
+                    },
+                    t('card.muAgo').replace('{n}', String(latestAgo)),
+                  ),
               h('span', { className: 'loci-card-known-text' }, latest),
             )
           : null,
@@ -977,7 +1016,6 @@ window.__ModuleLoader__.load({
         // single symbol on a track says where that one memory sits, which is the only question this strip can
         // answer. It uses the same lifecycle symbols as the full axis so it reads as the same picture.
         (() => {
-          const latestEntry = (data?.mu?.entries ?? []).find((entry) => entry.id === top?.id);
           if (latestEntry === undefined) return null;
           return memoryAxis({
             entries: [latestEntry],
@@ -1136,7 +1174,7 @@ window.__ModuleLoader__.load({
                 onFocus: () => setMarkHovered(true),
                 onBlur: () => setMarkHovered(false),
               },
-              showSwitch ? h(SwitchMark, { target: dockTarget }) : h(LociMark, { size: 13 }),
+              showSwitch ? h(SwitchMark, { target: dockTarget }) : h(LociMark, { size: 10 }),
             ),
             h('span', { className: 'loci-card-title' }, t('card.title')),
             h(VersionLabel, { t, update: update.data, onCheck: check, checking }),

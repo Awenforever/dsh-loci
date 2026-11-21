@@ -36,7 +36,10 @@ test('every other document points at the authority', () => {
 });
 
 test('every other document states its status', () => {
-  const statuses = ['已被取代', '已过期', '仅部分内容仍然生效'];
+  // Three kinds of document live in `docs/`. Two of them describe the design and must say whether they still do (superseded,
+  // expired, partially valid). The third records measurements: it makes no design claim at all, so none of those statuses is
+  // truthful for it, and forcing one would teach the next author to write a false banner. `测量记录` is that third kind.
+  const statuses = ['已被取代', '已过期', '仅部分内容仍然生效', '测量记录'];
   const missing = [];
   for (const name of docs) {
     if (EXEMPT.has(name)) continue;
