@@ -82,7 +82,7 @@ test('the client half registers the sidebar mirror, the panel, and the settings 
   // language at all, and the UI was showing Chinese purely because the browser locale
   // resolved to zh.
   assert.deepEqual(Object.keys(localeCalls[0].dict), ['en'], 'only the English dictionary is registered');
-  for (const key of ['card.title', 'panel.feed', 'settings.budget', 'action.write', 'action.verify', 'action.contest']) {
+  for (const key of ['card.title', 'panel.feed', 'settings.budget', 'action.added', 'action.revised', 'action.pinned']) {
     assert.ok(localeCalls[0].dict.en[key], `en dictionary is missing ${key}`);
   }
 

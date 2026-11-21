@@ -359,22 +359,18 @@ window.__ModuleLoader__.load({
       'since.yesterday': 'yesterday',
       'since.days': '{n}d ago',
 
-      // Keys are the store's own audit actions, verbatim: `store.js` appends write, touch, contest, strengthen, verify,
-      // archive, unarchive, merge, graduate, import, delete, inject, recall, maintenance.
-      'action.write': 'written',
-      'action.touch': 'touched',
-      'action.contest': 'disputed',
-      'action.strengthen': 'strengthened',
-      'action.verify': 'verified',
-      'action.archive': 'archived',
-      'action.unarchive': 'unarchived',
-      'action.merge': 'merged',
-      'action.graduate': 'graduated',
-      'action.import': 'imported',
-      'action.delete': 'deleted',
-      'action.inject': 'injected',
-      'action.recall': 'recalled',
-      'action.maintenance': 'maintenance',
+      // The values buildActivity() sends after normalising the audit log — not the raw audit verbs, which the client
+      // never sees. Every value the feed can carry has a label here, and a test checks that list against `activity.js`.
+      'action.added': 'added',
+      'action.revised': 'revised',
+      'action.pinned': 'pinned',
+      'action.unpinned': 'unpinned',
+      'action.active': 'active',
+      'action.deleted': 'deleted',
+      'action.purged': 'purged',
+      'action.restored': 'restored',
+      'action.imported': 'imported',
+      'action.maintained': 'maintenance',
 
       'settings.title': 'Loci',
       'settings.intro': 'Long-term memory for this agent. Fields marked live apply immediately.',
@@ -413,9 +409,9 @@ window.__ModuleLoader__.load({
       'panel.refresh': 'Refresh',
       'panel.loading': 'Loading…',
       'panel.empty': 'Nothing here yet.',
-      'legend.write': 'recorded, and available to recall',
-      'legend.verify': 'confirmed by a person; pinning keeps it near the working set',
-      'legend.contest': 'a doubt was recorded; nothing is deleted, and a person decides',
+      'legend.added': 'recorded with an observation, and available to recall',
+      'legend.revised': 'an edit replaced the text; the earlier revision is kept, not overwritten',
+      'legend.pinned': 'held steady by a person, so it outranks what merely matches',
       'panel.openHint': 'Open this entry',
       'panel.feedHint': 'What was remembered, revised, archived or removed. Newest first.',
       'panel.searchHint': 'Search titles and bodies across this project\'s memory.',
@@ -670,10 +666,10 @@ window.__ModuleLoader__.load({
 .loci-legend-item { display: inline-flex; align-items: center; gap: 5px; }
 .loci-legend-key { font-weight: 500; color: var(--dsw-alias-label-primary); }
 .loci-tag { font-size: 10px; border: 1px solid var(--dsw-alias-border-l1); border-radius: 4px; padding: 0 5px; color: var(--dsw-alias-label-secondary); }
-/* Classes are the audit action names, so the colours land on the tags the feed can actually render. */
-.loci-tag.is-write, .loci-tag.is-verify { color: var(--dsw-alias-state-success-primary); border-color: var(--dsw-alias-state-success-primary); }
-.loci-tag.is-strengthen, .loci-tag.is-touch, .loci-tag.is-recall, .loci-tag.is-inject { color: var(--dsw-alias-brand-primary); border-color: var(--dsw-alias-brand-primary); }
-.loci-tag.is-contest, .loci-tag.is-delete { color: var(--dsw-alias-state-error-primary); border-color: var(--dsw-alias-state-error-primary); }
+/* Classes are the feed's action values, so every tag that can render has a colour. */
+.loci-tag.is-added, .loci-tag.is-pinned, .loci-tag.is-active { color: var(--dsw-alias-state-success-primary); border-color: var(--dsw-alias-state-success-primary); }
+.loci-tag.is-revised, .loci-tag.is-unpinned, .loci-tag.is-restored { color: var(--dsw-alias-brand-primary); border-color: var(--dsw-alias-brand-primary); }
+.loci-tag.is-deleted, .loci-tag.is-purged { color: var(--dsw-alias-state-error-primary); border-color: var(--dsw-alias-state-error-primary); }
 .loci-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); gap: 10px; }
 .loci-cell { border: 1px solid var(--dsw-alias-border-l1); background: var(--dsw-alias-bg-layer-1); border-radius: 8px; padding: 10px 12px; }
 .loci-cell b { display: block; font-size: 18px; font-weight: 600; margin-top: 2px; font-variant-numeric: tabular-nums; }
@@ -1306,29 +1302,30 @@ window.__ModuleLoader__.load({
         rows.push(row);
         if (item.id !== null) byId.set(item.id, row);
       }
-      // What the tags mean, in the place a person asks the question. These three are the ones a person actually has to
-      // distinguish: something was written, something was confirmed by a person, something was doubted. `disputed` is not
-      // "withheld" — withholding is the injection gate's own count, shown on the card, and it has nothing to do with a doubt.
+      // What the tags mean, in the place a person asks the question. All three are values the feed can actually send.
+      // `disputed` used to be documented here and can never appear: a doubt is a `contest` audit event, and `contest` is not in
+      // the feed's event set. The old note also defined it as "withheld from recall", which is the injection gate's own count —
+      // a different mechanism that has nothing to do with a doubt.
       const legend = h(
         'div',
         { className: 'loci-legend' },
         h(
           'span',
           { className: 'loci-legend-item' },
-          h('span', { className: 'loci-tag is-write' }, t('action.write')),
-          h('span', null, t('legend.write')),
+          h('span', { className: 'loci-tag is-added' }, t('action.added')),
+          h('span', null, t('legend.added')),
         ),
         h(
           'span',
           { className: 'loci-legend-item' },
-          h('span', { className: 'loci-tag is-verify' }, t('action.verify')),
-          h('span', null, t('legend.verify')),
+          h('span', { className: 'loci-tag is-revised' }, t('action.revised')),
+          h('span', null, t('legend.revised')),
         ),
         h(
           'span',
           { className: 'loci-legend-item' },
-          h('span', { className: 'loci-tag is-contest' }, t('action.contest')),
-          h('span', null, t('legend.contest')),
+          h('span', { className: 'loci-tag is-pinned' }, t('action.pinned')),
+          h('span', null, t('legend.pinned')),
         ),
       );
 
@@ -1360,7 +1357,7 @@ window.__ModuleLoader__.load({
             h(
               'div',
               { className: 'loci-main' },
-              h('div', { className: 'loci-name' }, item.title ?? (item.action === 'maintenance' ? t('action.maintenance') : '—')),
+              h('div', { className: 'loci-name' }, item.title ?? (item.action === 'maintained' ? t('action.maintained') : '—')),
               h(
                 'div',
                 { className: 'loci-meta' },
