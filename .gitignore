@@ -12,3 +12,6 @@ coverage/
 # Screenshot evidence from the acceptance runs. Kept on disk, not in history: a PNG is proof for the
 # session that produced it, not a source artifact.
 .shots/
+
+# Collected pilot batches contain real memory text; never commit them.
+pilot/
