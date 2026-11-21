@@ -989,7 +989,7 @@ window.__ModuleLoader__.load({
             onClick: () => open?.(),
           },
           h('style', null, CSS),
-          h(LociMark, { size: 12 }),
+          h(LociMark, { size: 13 }),
         );
       }
 
@@ -1034,7 +1034,7 @@ window.__ModuleLoader__.load({
           : h(
           'div',
           { className: 'loci-card-head' },
-          h('span', { className: 'loci-card-mark', 'aria-hidden': true }, h(LociMark, { size: 10 })),
+          h('span', { className: 'loci-card-mark', 'aria-hidden': true }, h(LociMark, { size: 13 })),
           h('span', { className: 'loci-card-title' }, t('card.title')),
           h(VersionLabel, { t, update: fresh ?? update.data, onCheck: check, checking }),
         // Only when there is something to say: amber for pending or disputed, red for an error. The
@@ -1274,7 +1274,7 @@ window.__ModuleLoader__.load({
                 onFocus: () => setMarkHovered(true),
                 onBlur: () => setMarkHovered(false),
               },
-              showSwitch ? h(SwitchMark, { target: dockTarget }) : h(LociMark, { size: 10 }),
+              showSwitch ? h(SwitchMark, { target: dockTarget }) : h(LociMark, { size: 13 }),
             ),
             h('span', { className: 'loci-card-title' }, t('card.title')),
             h(VersionLabel, { t, update: update.data, onCheck: check, checking }),
