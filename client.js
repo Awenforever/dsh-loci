@@ -359,17 +359,22 @@ window.__ModuleLoader__.load({
       'since.yesterday': 'yesterday',
       'since.days': '{n}d ago',
 
-      'action.added': 'added',
-      'action.revised': 'revised',
-      'action.verified': 'verified',
-      'action.disputed': 'disputed',
-      'action.pinned': 'pinned',
-      'action.unpinned': 'unpinned',
-      'action.deleted': 'deleted',
-      'action.purged': 'purged',
-      'action.restored': 'restored',
-      'action.imported': 'imported',
-      'action.maintained': 'maintenance',
+      // Keys are the store's own audit actions, verbatim: `store.js` appends write, touch, contest, strengthen, verify,
+      // archive, unarchive, merge, graduate, import, delete, inject, recall, maintenance.
+      'action.write': 'written',
+      'action.touch': 'touched',
+      'action.contest': 'disputed',
+      'action.strengthen': 'strengthened',
+      'action.verify': 'verified',
+      'action.archive': 'archived',
+      'action.unarchive': 'unarchived',
+      'action.merge': 'merged',
+      'action.graduate': 'graduated',
+      'action.import': 'imported',
+      'action.delete': 'deleted',
+      'action.inject': 'injected',
+      'action.recall': 'recalled',
+      'action.maintenance': 'maintenance',
 
       'settings.title': 'Loci',
       'settings.intro': 'Long-term memory for this agent. Fields marked live apply immediately.',
@@ -408,9 +413,9 @@ window.__ModuleLoader__.load({
       'panel.refresh': 'Refresh',
       'panel.loading': 'Loading…',
       'panel.empty': 'Nothing here yet.',
-      'legend.added': 'recorded with an observation, and available to recall',
-      'legend.verified': 'held steady by a person: pinned, so it outranks what merely matches',
-      'legend.disputed': 'withheld from recall: the text reads like an instruction',
+      'legend.write': 'recorded, and available to recall',
+      'legend.verify': 'confirmed by a person; pinning keeps it near the working set',
+      'legend.contest': 'a doubt was recorded; nothing is deleted, and a person decides',
       'panel.openHint': 'Open this entry',
       'panel.feedHint': 'What was remembered, revised, archived or removed. Newest first.',
       'panel.searchHint': 'Search titles and bodies across this project\'s memory.',
@@ -652,10 +657,9 @@ window.__ModuleLoader__.load({
 .loci-snippet { font-size: 13px; color: var(--dsw-alias-label-secondary); margin-top: 4px; overflow: hidden; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; }
 .loci-actions { display: flex; gap: 6px; flex: 0 0 auto; align-items: center; }
 .loci-pill { font-size: 10px; font-weight: 500; line-height: 16px; border-radius: 999px; padding: 0 8px; border: 1px solid var(--dsw-alias-border-l3); color: var(--dsw-alias-label-secondary); white-space: nowrap; }
-.loci-pill.is-verified { color: var(--dsw-alias-state-success-primary); border-color: var(--dsw-alias-state-success-primary); }
-.loci-pill.is-candidate { color: var(--dsw-alias-state-warn-primary); border-color: var(--dsw-alias-state-warn-primary); }
-.loci-pill.is-disputed { color: var(--dsw-alias-state-error-primary); border-color: var(--dsw-alias-state-error-primary); }
-.loci-pill.is-deleted { color: var(--dsw-alias-state-idle-primary); }
+/* memory_head.status holds exactly two values; styling anything else was styling a value that cannot occur. */
+.loci-pill.is-active { color: var(--dsw-alias-state-success-primary); border-color: var(--dsw-alias-state-success-primary); }
+.loci-pill.is-superseded { color: var(--dsw-alias-label-secondary); border-color: var(--dsw-alias-border-l1); }
 .loci-legend { display: flex; flex-wrap: wrap; gap: 6px 14px; margin: 0 0 10px; padding: 8px 10px; border: 1px solid var(--dsw-alias-border-l1); border-radius: 8px; background: var(--dsw-alias-bg-layer-2); font-size: 12px; color: var(--dsw-alias-label-secondary); }
 .loci-scope { display: inline-flex; align-items: center; flex: 0 0 auto; }
 .loci-select { font: inherit; font-size: 12px; line-height: 18px; padding: 3px 8px; border-radius: 8px; border: 1px solid var(--dsw-alias-border-l3); background: transparent; color: var(--dsw-alias-label-secondary); cursor: pointer; max-width: 220px; }
@@ -664,10 +668,10 @@ window.__ModuleLoader__.load({
 .loci-legend-item { display: inline-flex; align-items: center; gap: 5px; }
 .loci-legend-key { font-weight: 500; color: var(--dsw-alias-label-primary); }
 .loci-tag { font-size: 10px; border: 1px solid var(--dsw-alias-border-l1); border-radius: 4px; padding: 0 5px; color: var(--dsw-alias-label-secondary); }
-.loci-tag.is-added { color: var(--dsw-alias-state-success-primary); border-color: var(--dsw-alias-state-success-primary); }
-.loci-tag.is-revised { color: var(--dsw-alias-brand-primary); border-color: var(--dsw-alias-brand-primary); }
-.loci-tag.is-verified { color: var(--dsw-alias-state-success-primary); border-color: var(--dsw-alias-state-success-primary); }
-.loci-tag.is-deleted, .loci-tag.is-purged { color: var(--dsw-alias-state-error-primary); border-color: var(--dsw-alias-state-error-primary); }
+/* Classes are the audit action names, so the colours land on the tags the feed can actually render. */
+.loci-tag.is-write, .loci-tag.is-verify { color: var(--dsw-alias-state-success-primary); border-color: var(--dsw-alias-state-success-primary); }
+.loci-tag.is-strengthen, .loci-tag.is-touch, .loci-tag.is-recall, .loci-tag.is-inject { color: var(--dsw-alias-brand-primary); border-color: var(--dsw-alias-brand-primary); }
+.loci-tag.is-contest, .loci-tag.is-delete { color: var(--dsw-alias-state-error-primary); border-color: var(--dsw-alias-state-error-primary); }
 .loci-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); gap: 10px; }
 .loci-cell { border: 1px solid var(--dsw-alias-border-l1); background: var(--dsw-alias-bg-layer-1); border-radius: 8px; padding: 10px 12px; }
 .loci-cell b { display: block; font-size: 18px; font-weight: 600; margin-top: 2px; font-variant-numeric: tabular-nums; }
@@ -1300,29 +1304,29 @@ window.__ModuleLoader__.load({
         rows.push(row);
         if (item.id !== null) byId.set(item.id, row);
       }
-      // What the tags mean, in the place a person asks the question. "Recorded" and "verified"
-      // are not synonyms: the first means a row exists, the second means a person let it into
-      // the prompt.
+      // What the tags mean, in the place a person asks the question. These three are the ones a person actually has to
+      // distinguish: something was written, something was confirmed by a person, something was doubted. `disputed` is not
+      // "withheld" — withholding is the injection gate's own count, shown on the card, and it has nothing to do with a doubt.
       const legend = h(
         'div',
         { className: 'loci-legend' },
         h(
           'span',
           { className: 'loci-legend-item' },
-          h('span', { className: 'loci-tag is-added' }, t('action.added')),
-          h('span', null, t('legend.added')),
+          h('span', { className: 'loci-tag is-write' }, t('action.write')),
+          h('span', null, t('legend.write')),
         ),
         h(
           'span',
           { className: 'loci-legend-item' },
-          h('span', { className: 'loci-tag is-verified' }, t('action.verified')),
-          h('span', null, t('legend.verified')),
+          h('span', { className: 'loci-tag is-verify' }, t('action.verify')),
+          h('span', null, t('legend.verify')),
         ),
         h(
           'span',
           { className: 'loci-legend-item' },
-          h('span', { className: 'loci-tag is-deleted' }, t('action.disputed')),
-          h('span', null, t('legend.disputed')),
+          h('span', { className: 'loci-tag is-contest' }, t('action.contest')),
+          h('span', null, t('legend.contest')),
         ),
       );
 
@@ -1354,7 +1358,7 @@ window.__ModuleLoader__.load({
             h(
               'div',
               { className: 'loci-main' },
-              h('div', { className: 'loci-name' }, item.title ?? (item.action === 'maintained' ? t('action.maintained') : '—')),
+              h('div', { className: 'loci-name' }, item.title ?? (item.action === 'maintenance' ? t('action.maintenance') : '—')),
               h(
                 'div',
                 { className: 'loci-meta' },
