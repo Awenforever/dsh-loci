@@ -1,0 +1,315 @@
+import assert from 'node:assert/strict';
+import { test } from 'node:test';
+
+/**
+ * Every component the client registers must survive a render.
+ *
+ * The bug this exists for: the sidebar card referenced a variable that had been deleted, so it threw on every render. The Host
+ * has no error boundary around the sidebar footer slot, so that one component took ustc-quota's and codex-advisor's cards down
+ * with it — three plugins vanished from the interface and nothing reported an error. `node --check` cannot see it (it is a
+ * ReferenceError, not a syntax error) and the existing client test could not either: its `createElement` returned null and
+ * **never invoked a component**.
+ *
+ * So this file renders them for real. React is not a dependency of this plugin — the shell supplies it through the module
+ * table — so the renderer here is a small stand-in: `createElement` invokes function components, state persists across passes,
+ * and effects run once per pass. That is enough for the failure class: a component whose body throws.
+ */
+
+/** A fetch replacement: every endpoint answers with a plausible payload, so the loaded branch renders too. */
+const PAYLOADS = [
+  [/\/stats/, () => ({
+    schemaVersion: 20,
+    indexRev: 3,
+    revisions: 5,
+    heads: 3,
+    byStatus: { active: 3, superseded: 1 },
+    byKind: { boundary: 1, episode: 2 },
+    byScope: { workspace: 3 },
+    hostVersion: '0.2.2-rc.5',
+    withheld: 1,
+    lastInjection: null,
+    dbBytes: 1024,
+    vector: { mode: 'off', healthy: true },
+    memoryRoot: 'C:/tmp/loci',
+    usage: [{ id: 'm_1', status: 'active', injections: 0, reads: 2, title: 'a memory' }],
+    mu: {
+      now: 12.5,
+      entries: [{ id: 'm_1', class: 'episode', title: 'a memory', drift: 2, band: 'fresh' }],
+      regions: { entrance: 0, digesting: 1, habitat: 2, compressing: 0, forgotten: 0 },
+      parameters: { entranceDepth: 400, recallBase: 30 },
+      retireAfter: 0,
+    },
+    muTrail: [],
+    audit: [],
+    injections: [],
+    pluginVersion: '8.0.0',
+    generatedAt: 1_700_000_000_000,
+  })],
+  [/\/knowledge/, () => ({ items: [{ id: 'm_1', title: 'a memory', class: 'episode', pinned: false }] })],
+  [/\/config/, () => ({ config: { sectionMaxBytes: 3584, recallMode: 'off' } })],
+  [/\/update/, () => ({ version: '8.0.0', status: 'ok', updateAvailable: false })],
+  [/\/list/, () => ({ items: [{ id: 'm_2', title: 'listed memory', kind: 'episode', class: 'episode', archivedAt: null }] })],
+  [/\/activity/, () => ({ items: [{ id: 'm_1', action: 'recorded', ts: 1_700_000_000_000 }] })],
+  [/\/audit/, () => ({ items: [] })],
+  [/\/preview/, () => ({ entries: [], bytes: 0, budget: 3584 })],
+  [/\/version/, () => ({ version: '8.0.0' })],
+  [/\/api\/loci/, () => ({})],
+];
+
+function fakeFetch(url) {
+  const path = String(url);
+  for (const [pattern, payload] of PAYLOADS) {
+    if (pattern.test(path)) {
+      const body = JSON.stringify(payload());
+      return Promise.resolve({
+        ok: true,
+        status: 200,
+        text: () => Promise.resolve(body),
+        json: () => Promise.resolve(JSON.parse(body)),
+      });
+    }
+  }
+  return Promise.resolve({ ok: true, status: 200, text: () => Promise.resolve('{}') });
+}
+
+/**
+ * The smallest renderer that can run these components.
+ *
+ * State is stored per component function and persists across passes, so a second render after effects have run reaches the
+ * loaded branch rather than the loading one.
+ */
+function createRenderer() {
+  const stateByComponent = new WeakMap();
+  const effects = [];
+  let currentState = null;
+  let cursor = 0;
+  let currentComponent = null;
+
+  const enter = (fn) => {
+    currentComponent = fn;
+    if (!stateByComponent.has(fn)) stateByComponent.set(fn, []);
+    currentState = stateByComponent.get(fn);
+    cursor = 0;
+  };
+
+  const react = {
+    createElement(type, props, ...children) {
+      if (typeof type === 'function') {
+        enter(type);
+        const merged = { ...(props ?? {}) };
+        if (children.length === 1) merged.children = children[0];
+        else if (children.length > 1) merged.children = children;
+        return type(merged);
+      }
+      return null;
+    },
+    useState(initial) {
+      const index = cursor;
+      cursor += 1;
+      // Capture the array, not the module-level pointer.
+      //
+      // A setter runs later, from a promise callback, long after another component has taken over `currentState`. Closing over
+      // the variable wrote every async result into whichever component rendered last, so the card never left its loading
+      // branch and the loaded branch — the one that threw — was never reached.
+      const slots = currentState;
+      if (!(index in slots)) {
+        slots[index] = typeof initial === 'function' ? initial() : initial;
+      }
+      return [
+        slots[index],
+        (next) => {
+          slots[index] = typeof next === 'function' ? next(slots[index]) : next;
+        },
+      ];
+    },
+    useEffect(fn) {
+      effects.push({ component: currentComponent, fn });
+    },
+    useMemo(fn) {
+      return fn();
+    },
+    useCallback(fn) {
+      return fn;
+    },
+    useRef(value) {
+      const index = cursor;
+      cursor += 1;
+      if (!(index in currentState)) currentState[index] = { current: value };
+      return currentState[index];
+    },
+  };
+
+  const reset = () => {
+    effects.length = 0;
+  };
+
+  const runEffects = async () => {
+    for (const { fn } of effects) {
+      try {
+        const cleanup = fn();
+        if (typeof cleanup === 'function') cleanup();
+      } catch (error) {
+        throw error;
+      }
+    }
+    // Let the fetch promises settle so setState lands before the next pass.
+    await new Promise((resolve) => setTimeout(resolve, 0));
+  };
+
+  return { react, reset, runEffects };
+}
+
+/**
+ * The bundle is imported exactly once.
+ *
+ * ES module imports are cached, so a second `import('../../client.js')` does not re-run the module and the module-loader
+ * global never fires again — the first version of this test failed with "factory is not a function" on the second mount for
+ * that reason. One import, one captured factory; each mount calls the factory again, which is what produces a fresh plugin.
+ */
+let capturedFactory = null;
+async function loadFactoryOnce() {
+  if (capturedFactory !== null) return capturedFactory;
+  const previousWindow = globalThis.window;
+  const previousFetch = globalThis.fetch;
+  globalThis.window = {
+    __ModuleLoader__: {
+      load: ({ factory: registered }) => {
+        capturedFactory = registered;
+      },
+    },
+  };
+  globalThis.fetch = (url) => fakeFetch(url);
+  try {
+    await import('../../client.js');
+  } finally {
+    globalThis.window = previousWindow;
+    globalThis.fetch = previousFetch;
+  }
+  assert.equal(typeof capturedFactory, 'function', 'client.js must register a factory');
+  return capturedFactory;
+}
+
+/** Mount the bundle the way the Host does, with a renderer that actually invokes components. */
+async function mountClient(options = {}) {
+  const renderer = createRenderer();
+  const factory = await loadFactoryOnce();
+  const previousWindow = globalThis.window;
+  const previousFetch = globalThis.fetch;
+
+  globalThis.window = {
+    ...(options.dock === undefined ? {} : { __dshPanelDock: options.dock }),
+  };
+  globalThis.fetch = (url) => fakeFetch(url);
+
+  const plugin = factory((specifier) => {
+    assert.equal(specifier, 'react', 'the shell module table only supplies react');
+    return renderer.react;
+  });
+
+  const registrations = [];
+  const ctx = {
+    effect: (fn) => {
+      const disposer = fn();
+      return typeof disposer === 'function' ? disposer : () => {};
+    },
+    locale: {
+      register: () => () => {},
+      bind: () => (key) => key,
+    },
+    slots: {
+      inject: (slot, register) => {
+        registrations.push({ slot });
+        register();
+        return () => {};
+      },
+      register: (opts, Component) => {
+        registrations.at(-1).options = opts;
+        registrations.at(-1).component = Component;
+        return () => {};
+      },
+    },
+    layout: { selectPanel: () => {} },
+    get: () => undefined,
+  };
+  plugin.apply(ctx);
+
+  const restore = () => {
+    globalThis.window = previousWindow;
+    globalThis.fetch = previousFetch;
+  };
+
+  return { renderer, registrations, restore };
+}
+
+/** Render one component twice: once as it mounts, once after its effects have produced data. */
+async function renderTwice(renderer, Component, props) {
+  renderer.reset();
+  Component({ t: (key) => key, wide: true, ...props });
+  await renderer.runEffects();
+  renderer.reset();
+  Component({ t: (key) => key, wide: true, ...props });
+  await renderer.runEffects();
+}
+
+test('every registered component renders without throwing', async () => {
+  const { renderer, registrations, restore } = await mountClient();
+  try {
+    assert.ok(registrations.length >= 5, `expected at least the five known registrations, got ${registrations.length}`);
+    for (const entry of registrations) {
+      const name = entry.options?.id ?? entry.slot;
+      await assert.doesNotReject(
+        () => renderTwice(renderer, entry.component, { openPanel: () => {} }),
+        `the component registered for ${entry.slot} (${name}) threw while rendering`,
+      );
+    }
+  } finally {
+    restore();
+  }
+});
+
+test('the sidebar card renders as a card in the host slot', async () => {
+  const { renderer, registrations, restore } = await mountClient();
+  try {
+    const card = registrations.find((entry) => entry.slot === 'sidebar.footer.action');
+    assert.ok(card, 'the sidebar card must be registered');
+
+    // `wide: false` is the narrow rail variant: a bare icon, and a different branch in the same component.
+    for (const wide of [true, false]) {
+      renderer.reset();
+      await assert.doesNotReject(
+        async () => {
+          card.component({ t: (key) => key, wide, openPanel: () => {} });
+        },
+        `the card threw with wide=${wide}`,
+      );
+      await renderer.runEffects();
+    }
+  } finally {
+    restore();
+  }
+});
+
+test('the card still renders when a dock answers', async () => {
+  // With a dock present the card is expected to hand over. A stub that reports our panel keeps DockedCard on the path that
+  // reads the side and asks the dock for its shell, which is the code a real dock would exercise.
+  const dock = {
+    version: '0.5.1',
+    panels: () => [{ id: 'loci-memory', title: 'Memory', side: 'left' }],
+    getSide: () => 'right',
+    setSide: () => 'right',
+    toggleSide: () => 'right',
+    subscribe: () => () => {},
+    define: () => () => {},
+    CardShell: (props) => ({ shell: props.id }),
+  };
+  const { renderer, registrations, restore } = await mountClient({ dock });
+  try {
+    const card = registrations.find((entry) => entry.slot === 'sidebar.footer.action');
+    await assert.doesNotReject(
+      () => renderTwice(renderer, card.component, { openPanel: () => {} }),
+      'the host-slot fallback threw while a dock was present',
+    );
+  } finally {
+    restore();
+  }
+});
