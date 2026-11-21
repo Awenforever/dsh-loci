@@ -282,7 +282,7 @@ export function createTools(deps) {
         // needed only after deciding to reconcile, so it should cost tokens per recall, not per turn.
         reconcile:
           total === 0
-            ? undefined
+            ? null
             : 'after using an entry, record what you concluded with loci_revise: keep (still true), modify (world ' +
               'changed it), compress (too long), contest (doubt, no evidence yet), prune (dead). If the claim itself ' +
               'flipped, add change=claim so the old aliases and evidence are not inherited.',
@@ -598,9 +598,9 @@ export function createTools(deps) {
     name: 'loci_graduate',
     description:
       'Propose that something earned a place in AGENTS.md. Use it when an entry has been hit across several different ' +
-      'conversations — not because it feels important. This only ever proposes: the text is stored as a candidate and ' +
-      'a person approves it. The plugin never edits AGENTS.md itself, because a wrong rule in a file that loads every ' +
-      'turn would be wrong everywhere at once.',
+        'conversations — not because it feels important. This only ever proposes: the proposal is recorded in ' +
+        'the audit log and a person decides. The plugin never edits AGENTS.md itself, because a wrong rule in a file ' +
+        'that loads every turn would be wrong everywhere at once.',
     parameters: {
       type: 'object',
       properties: {
@@ -667,38 +667,6 @@ export function createTools(deps) {
     },
   };
 
-  const stats = {
-    name: 'loci_stats',
-    description:
-      'Report the memory store: counts by kind and status, pending candidates, the injected-section size of the latest request, ' +
-      'retrieval channel health, and the database location. Use it when the user asks what is remembered, or when recall looks wrong.',
-    parameters: {
-      type: 'object',
-      properties: {
-        scope: { type: 'string', enum: SCOPES, description: 'Limit counts to one scope (default: every scope in this session’s read set).' },
-      },
-      required: [],
-      additionalProperties: false,
-    },
-    output: {
-      schema: OUTPUT_SCHEMA,
-      render: (_args, value) => [{ type: 'text', text: renderStats(value) }],
-    },
-    timeoutMs: 10_000,
-    isConcurrencySafe: () => true,
-    execute: async (args, exec) => {
-      const context = execContext(exec);
-      const scopeKind = oneOf(args, 'scope', SCOPES, undefined);
-      const scopeKeys = scopeKind === undefined
-        ? readScopeKeys(context.scopes, { includeGlobal: config('includeGlobal') })
-        : [context.scopes[scopeKind]];
-      const result = store.stats({ scopeKeys });
-      return {
-        ...result,
-        audit: store.auditTail(5).map((event) => ({ ts: event.ts, event: event.event, ...(event.id === undefined ? {} : { id: event.id }) })),
-      };
-    },
-  };
 
   // The one measurement the product claim rests on: does memory make an answer better, and what does it
   // cost. It lives here rather than in a script because the model route is only reachable from inside the
@@ -953,13 +921,15 @@ function renderWrite(value) {
   }
   if (value.deduplicated === true) lines.push('an identical entry already existed; returned it unchanged');
   if (value.updated === true) lines.push(`new revision; revision ${entry.revision - 1} is closed but still readable`);
-  if (entry.status === 'active') {
+  // There is no approval step: an entry with evidence is live the moment it is written. What can still be true is that the
+  // library withheld it, which is a flag rather than a status — and saying so is the difference between "it did not stick"
+  // and "it stuck and is being kept away from you".
+  const withheldFlags = (entry.flags ?? []).filter((f) => f === 'instruction-like' || f === 'index-echo');
+  if (withheldFlags.length > 0) {
     lines.push(
-      'status: candidate — not injected and not used for answers until a person approves it in Memory → Review. ' +
-        'Tell the user this entry is not active yet; do not try to approve it yourself.',
+      `status: withheld (${withheldFlags.join(', ')}) — recall will not return this until it is reviewed in Memory → Archive`,
     );
   }
-  if (entry.status === 'active') lines.push('status: disputed — quarantined because the text reads like an instruction');
   if (entry.flags?.includes('secret-redacted')) lines.push('a credential-like string was redacted before storage');
   for (const warning of value.warnings ?? []) lines.push(`warning: ${warning}`);
   for (const hit of value.possibleDuplicates ?? []) {
@@ -1104,31 +1074,6 @@ function renderAnswerEval(value) {
   }
   if ((value.controls.invented ?? 0) > 0) {
     lines.push('note: the model answered a question with no stored fact — check the control answers above before trusting the score');
-  }
-  return lines.join('\n');
-}
-
-function renderForget(value) {
-  if (value.mode === 'restore') return `restored ${value.id} as a candidate; verify it again before relying on it`;
-  return `soft-deleted ${value.id}; revisions stay readable and the deletion is in the audit log`;
-}
-
-function renderStats(value) {
-  const statuses = Object.entries(value.byStatus ?? {}).map(([key, count]) => `${key}=${count}`).join(' ') || 'none';
-  const kinds = Object.entries(value.byKind ?? {}).map(([key, count]) => `${key}=${count}`).join(' ') || 'none';
-  const scopes = Object.entries(value.byScope ?? {}).map(([key, count]) => `${key}=${count}`).join(' ') || 'none';
-  const lines = [
-    `store: ${value.memoryRoot}`,
-    `schema v${value.schemaVersion} · index rev ${value.indexRev} · ${value.revisions} revisions · ${value.dbBytes} bytes`,
-    `status: ${statuses}`,
-    `class: ${kinds}`,
-    `scope: ${scopes}`,
-    `pending candidates: ${value.pendingCandidates} · disputed: ${value.disputed}`,
-    `last injection: ${value.lastInjection === null ? 'none yet' : `${value.lastInjection.bytes} bytes, ${value.lastInjection.listed} listed, ${value.lastInjection.hidden} hidden`}`,
-    `retrieval: lexical+entity ${value.vector?.mode === 'http' && value.vector.healthy ? '+ vector (healthy)' : `+ vector ${value.vector?.mode ?? 'off'}${value.vector?.lastError ? ` (${value.vector.lastError})` : ''}`}`,
-  ];
-  if (Array.isArray(value.audit) && value.audit.length > 0) {
-    lines.push(`audit tail: ${value.audit.map((event) => event.event).join(', ')}`);
   }
   return lines.join('\n');
 }
