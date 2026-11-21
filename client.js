@@ -222,21 +222,18 @@ window.__ModuleLoader__.load({
       'card.empty': 'Nothing saved yet',
       'card.metrics': 'Memory at a glance',
       'card.emptyHint': 'Ask the agent to remember something, then confirm it here.',
-      'card.verified': 'verified',
-      'card.pending': 'pending',
-      'card.disputed': 'disputed',
-      'card.injected': 'injected',
+      'card.active': 'live',
+      'card.classes': 'kinds',
+      'card.withheld': 'withheld',
       'card.opened': 'opened',
-      'card.verifiedTip': 'Saved facts that can enter the prompt now',
-      'card.pendingTip': 'Saved facts of a kind that needs your approval first',
-      'card.disputedTip': 'Marked wrong: kept in history, never injected',
-      'card.injectedTip': 'Times a saved fact was included in a prompt',
-      'card.openedTip': 'Times one was then looked up in full',
-      'card.budget': 'section',
-      'card.budgetTip': 'Bytes the memory section took in the last prompt, against its budget',
+      'card.activeTip': 'Memories this conversation can read right now',
+      'card.classesTip': 'How many of the three kinds are in use: procedure, boundary, episode',
+      'card.withheldTip': 'Kept out of recall because the text reads like an instruction to a model',
+      'card.openedTip': 'Times a memory was opened in full after being listed',
       'card.archive': 'Archive',
       'card.pendingHint': '{n} item(s) waiting for you in Review.',
       'card.archiveHint': '{n} item(s) set aside or quarantined — open Archive to look.',
+      'card.withheldHint': '{n} kept out of recall because the text reads like an instruction. Open the panel to review.',
       'card.latest': 'Latest',
       'card.standing': 'always',
       'card.topical': 'topic',
@@ -748,29 +745,6 @@ window.__ModuleLoader__.load({
 
     // ------------------------------------------------------------ sidebar card
 
-    /**
-     * The prompt-budget gauge.
-     *
-     * Shared by the `Latest` line and the "nothing saved yet" line so there is exactly one definition of what
-     * the bar looks like and when it appears. It returns null when no prompt has been assembled since the store
-     * was reset: an empty gauge labelled `0 / 3584 B` reads as a measurement when it is really an absence.
-     */
-    function budgetBar({ injection, budget, indexBytes, t }) {
-      if (injection === null || !(budget > 0)) return null;
-      const percent = Math.max(indexBytes > 0 ? 2 : 0, Math.min(100, Math.round((indexBytes / budget) * 100)));
-      return h(
-        'div',
-        { className: 'loci-card-barline', title: t('card.budgetTip') },
-        h(
-          'div',
-          { className: 'loci-card-bar', role: 'presentation' },
-          h('div', {
-            className: `loci-card-bar-fill${indexBytes / budget > 0.85 ? ' is-warn' : ''}`,
-            style: { width: `${percent}%` },
-          }),
-        ),
-      );
-    }
 
     function MemoryCard(props) {
       const t = props?.t ?? ((key) => key);
@@ -801,14 +775,15 @@ window.__ModuleLoader__.load({
 
       const data = stats.data;
       const byStatus = data?.byStatus ?? {};
-      const verified = Number(byStatus.verified ?? 0);
-      const pending = Number(data?.pendingCandidates ?? byStatus.candidate ?? 0);
-      const disputed = Number(data?.disputed ?? byStatus.disputed ?? 0);
-      const injection = data?.lastInjection ?? null;
-      const indexBytes = Number(injection?.bytes ?? 0);
-      const budget = Number(config.data?.config?.sectionMaxBytes ?? 0);
+      // Live means: readable by this conversation right now. It replaces three counters that all measured this, under three
+      // names, one of which (verified) no longer exists as a status value at all.
+      const active = Number(byStatus.active ?? data?.heads ?? 0);
+      const byKind = data?.byKind ?? {};
+      const classes = Object.keys(byKind).length;
+      // The gate's own count. This is the one number here that a person may need to act on, because a withheld entry is
+      // invisible to the model but visible in the panel.
+      const withheld = Number(data?.withheld ?? 0);
       const usage = Array.isArray(data?.usage) ? data.usage : [];
-      const injected = usage.reduce((total, row) => total + Number(row.injections ?? 0), 0);
       const opened = usage.reduce((total, row) => total + Number(row.reads ?? 0), 0);
       // What the agent currently understands, newest first. Numbers answer "how much";
       // this answers "what".
@@ -830,7 +805,7 @@ window.__ModuleLoader__.load({
         );
       }
 
-      const dotClass = stats.error !== undefined ? 'is-error' : pending > 0 || disputed > 0 ? 'is-warn' : '';
+      const dotClass = stats.error !== undefined ? 'is-error' : withheld > 0 ? 'is-warn' : '';
       const stamp = data === undefined ? '' : stampOf(injection?.ts ?? data.generatedAt ?? Date.now());
 
       return h(
@@ -861,17 +836,14 @@ window.__ModuleLoader__.load({
           ? h('div', { className: 'loci-card-empty' }, stats.error)
           : data === undefined
             ? h('div', { className: 'loci-card-empty' }, t('panel.loading'))
-            : verified === 0 && pending === 0 && disputed === 0
+            : active === 0
               ? h(
                   'div',
                   null,
-                  // No latest memory, so the gauge keeps the "nothing saved yet" line company rather than
-                  // floating on a row of its own.
                   h(
                     'div',
                     { className: 'loci-card-empty-row' },
                     h('span', { className: 'loci-card-empty' }, t('card.empty')),
-                    budgetBar({ injection, budget, indexBytes, t }),
                   ),
                   h('div', { className: 'loci-card-hint' }, t('card.emptyHint')),
                 )
@@ -895,8 +867,6 @@ window.__ModuleLoader__.load({
                 ? h('span', { className: 'loci-card-chip is-standing' }, t('card.pinned'))
                 : null,
               top?.class ? h('span', { className: 'loci-card-chip is-quiet' }, top.class) : null,
-              // The gauge takes whatever room is left and sits hard right.
-              budgetBar({ injection, budget, indexBytes, t }),
               h('span', { className: 'loci-card-known-text' }, latest),
             )
           : null,
@@ -922,53 +892,44 @@ window.__ModuleLoader__.load({
         // permanent zero trains the eye to skip the line. The old `dead` count is gone — it was
         // derived (injected but never opened), and while nothing is ever opened it is simply the
         // number of injected entries, i.e. the same fact twice.
-        data !== undefined && (verified > 0 || pending > 0 || disputed > 0 || injected > 0)
+        // All the counts in one line, because they answer one question between them: what is in this store, and is any of it
+        // being used. `withheld` appears only when it is non-zero — it is an alarm, not a statistic, and a permanent zero
+        // trains the eye to skip the line.
+        data !== undefined && (active > 0 || withheld > 0)
           ? (() => {
-              // One line, built from a list rather than written out, so the separators cannot get out
-              // of step with which counts are present.
               const items = [
-                { value: verified, label: t('card.verified'), tip: t('card.verifiedTip'), tone: '' },
-                { value: pending, label: t('card.pending'), tip: t('card.pendingTip'), tone: pending > 0 ? 'is-warn' : '' },
-                ...(disputed > 0
-                  ? [{ value: disputed, label: t('card.disputed'), tip: t('card.disputedTip'), tone: 'is-error' }]
+                { value: active, label: t('card.active'), tip: t('card.activeTip'), tone: '' },
+                { value: classes, label: t('card.classes'), tip: t('card.classesTip'), tone: '' },
+                ...(withheld > 0
+                  ? [{ value: withheld, label: t('card.withheld'), tip: t('card.withheldTip'), tone: 'is-warn' }]
                   : []),
-                ...(injected > 0
-                  ? [
-                      { value: injected, label: t('card.injected'), tip: t('card.injectedTip'), tone: '' },
-                      { value: opened, label: t('card.opened'), tip: t('card.openedTip'), tone: '' },
-                    ]
-                  : []),
+                ...(opened > 0 ? [{ value: opened, label: t('card.opened'), tip: t('card.openedTip'), tone: '' }] : []),
               ];
               return h(
                 'div',
                 { className: 'loci-card-stats' },
                 ...items.flatMap((item, index) => [
                   index > 0 ? h('span', { className: 'loci-card-sep', 'aria-hidden': true }, '·') : null,
-                  h(
-                    'span',
-                    { className: item.tone, title: item.tip },
-                    h('b', null, String(item.value)),
-                    ` ${item.label}`,
-                  ),
+                  h('span', { className: item.tone, title: item.tip }, h('b', null, String(item.value)), ` ${item.label}`),
                 ]),
                 h('span', { className: 'loci-card-foot-grow' }),
               );
             })()
           : null,
-        pending > 0
+        withheld > 0
           ? h(
               'button',
               {
                 type: 'button',
                 className: 'loci-card-hint loci-card-hint-action',
-                title: t('card.archiveHint').replace('{n}', String(pending)),
+                title: t('card.withheldHint').replace('{n}', String(withheld)),
                 onClick: (event) => {
                   event.stopPropagation();
-                  requestedTab = 'archive';
+                  requestedTab = 'stats';
                   open?.();
                 },
               },
-              `${t('card.archive')} ${pending} →`,
+              `${t('card.withheld')} ${withheld} →`,
             )
           : null,
       );
@@ -1130,12 +1091,6 @@ window.__ModuleLoader__.load({
             ? h(
                 'div',
                 { className: 'loci-actions' },
-                entry.status !== 'verified'
-                  ? h('button', { type: 'button', className: 'loci-btn is-primary', title: t('panel.verifyHint'), onClick: () => act('/verify', { id, status: 'verified' }) }, t('panel.verify'))
-                  : null,
-                entry.status !== 'disputed'
-                  ? h('button', { type: 'button', className: 'loci-btn', title: t('panel.disputeHint'), onClick: () => act('/verify', { id, status: 'disputed' }) }, t('panel.dispute'))
-                  : null,
                 h(
                   'button',
                   { type: 'button', className: 'loci-btn', title: t('panel.pinHint'), onClick: () => act('/verify', { id, status: entry.pinned ? 'unpin' : 'pin' }) },
@@ -1342,7 +1297,6 @@ window.__ModuleLoader__.load({
       // What a person shelves, and what the store quarantined on its own. Neither is a queue waiting for a verdict:
       // one is a decision already made and reversible, the other is a small list of text that reads like an order.
       const archived = useJson('/archived');
-      const disputed = useJson('/list?status=disputed&limit=50&kinds=rule,semantic,procedural');
       const [busy, setBusy] = useState(undefined);
       const [failed, setFailed] = useState(undefined);
       const act = async (path, body, id) => {
@@ -1351,7 +1305,6 @@ window.__ModuleLoader__.load({
         try {
           await apiFetch(path, { method: 'POST', body: JSON.stringify(body) });
           archived.reload();
-          disputed.reload();
           onChanged?.();
         } catch (failure) {
           // A swallowed click is worse than a visible error: the user cannot tell "it worked" from "nothing happened".
@@ -1410,27 +1363,13 @@ window.__ModuleLoader__.load({
           t('panel.unarchive'),
         ),
       ];
-      const disputedActions = (item) => [
-        h(
-          'button',
-          {
-            key: 'v',
-            type: 'button',
-            className: 'loci-btn',
-            disabled: busy !== undefined,
-            onClick: () => act('/verify', { id: item.id, status: 'verified' }, item.id),
-          },
-          t('panel.clearDispute'),
-        ),
-      ];
       return h(
         'div',
         null,
-        h(ErrorLine, { error: archived.error ?? disputed.error, t }),
+        h(ErrorLine, { error: archived.error, t }),
         failed !== undefined ? h('div', { className: 'loci-error' }, `${t('panel.actionFailed')} ${failed}`) : null,
         h('div', { className: 'loci-muted' }, t('panel.archiveHint')),
         block(t('panel.archived'), archived, t('panel.noArchived'), archivedActions),
-        block(t('panel.disputed'), disputed, t('panel.noDisputed'), disputedActions),
       );
     }
     function StatsTab({ t }) {
@@ -1452,8 +1391,7 @@ window.__ModuleLoader__.load({
                 { className: 'loci-grid' },
                 cell('entries', data.heads ?? 0),
                 cell('revisions', data.revisions ?? 0),
-                cell(t('panel.candidates'), data.pendingCandidates ?? 0),
-                cell('disputed', data.disputed ?? 0),
+                cell('withheld', data.withheld ?? 0),
                 cell('db', fmtBytes(data.dbBytes)),
                 cell('index rev', data.indexRev ?? 0),
               ),
@@ -1468,8 +1406,8 @@ window.__ModuleLoader__.load({
                 h('dt', null, 'retirement'),
                 h('dd', null, (data.mu?.retireAfter ?? 0) > 0 ? `after ${data.mu.retireAfter} μ` : 'off (threshold not calibrated)'),
                 h('dt', null, 'vector'), h('dd', null, `${vs.mode ?? 'off'}${vs.healthy ? ' · healthy' : ''}${vs.lastError ? ` · ${vs.lastError}` : ''}`),
-                h('dt', null, 'last injection'),
-                h('dd', null, data.lastInjection ? `${data.lastInjection.bytes} B · ${data.lastInjection.listed} listed · ${data.lastInjection.hidden} hidden` : '—'),
+                h('dt', null, 'withheld'),
+                h('dd', null, data.withheld > 0 ? `${data.withheld} · kept out of recall` : 'none'),
               ),
               // Where the entries sit, in the store's only clock.
               //
