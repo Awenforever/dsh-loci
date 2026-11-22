@@ -153,7 +153,9 @@ switch (command) {
         (store) => runDoctor({ store, paths, config: effectiveConfig({ home }), engines: MANIFEST.engines }),
         { readOnly: true },
       );
-    if (json) console.log(JSON.stringify(result, null, 2));
+    if (result === undefined) {
+      // The usage error above already explained itself; do not print an empty answer on top of it.
+    } else if (json) console.log(JSON.stringify(result, null, 2));
     else console.log(formatDoctor(result));
     process.exitCode = result.status === 'fail' ? 1 : 0;
     break;
@@ -296,10 +298,22 @@ switch (command) {
     }
     const result = await withStore(async (store) => {
       const { scopeKeys, scopes } = sessionsScope();
+      // `verified` and `candidate` were statuses before migration 17 collapsed them into `active`; a filter naming values
+      // that no longer exist matches nothing, so `search` from the CLI returned an empty list for any non-empty store.
+      const asOfRaw = flag('as-of');
+      const asOf = asOfRaw === undefined || asOfRaw === true ? undefined : Date.parse(/^\d{4}-\d{2}-\d{2}$/.test(String(asOfRaw)) ? String(asOfRaw) + 'T00:00:00Z' : String(asOfRaw));
+      if (asOfRaw !== undefined && asOfRaw !== true && !Number.isFinite(asOf)) {
+        // This is inside the withStore callback, not the switch: `break` here is a syntax error, and returning undefined tells
+        // the caller below to print nothing.
+        console.error('--as-of must be an ISO 8601 date or timestamp');
+        process.exitCode = 2;
+        return undefined;
+      }
       return search(store, {
         query,
         scopeKeys,
-        statuses: ['verified', 'candidate'],
+        asOf,
+        statuses: ['active'],
         limit: 20,
         detail: 'snippet',
         channel: store.embedding,

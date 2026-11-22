@@ -178,8 +178,14 @@ function filterSql(base, alias = 'm') {
     parts.push(`${alias}.scope_key IN (${base.scopeKeys.map(() => '?').join(', ')})`);
     params.push(...base.scopeKeys);
   }
-  parts.push(`${alias}.status IN (${base.statuses.map(() => '?').join(', ')})`);
-  params.push(...base.statuses);
+  // The status column is anachronistic for a past query: it records the entry's lifecycle *now*, and a revision that has since
+  // been superseded keeps `status = 'superseded'` forever. Asking "what was current then" is answered by the temporal predicate
+  // below, so this filter is skipped when `asOf` is set — otherwise time travel silently returns only the newest revision, which
+  // looks authoritative and answers a question about the past with the present.
+  if (base.asOf === undefined) {
+    parts.push(`${alias}.status IN (${base.statuses.map(() => '?').join(', ')})`);
+    params.push(...base.statuses);
+  }
   // Archived entries are deliberately out of the way, so recall does not return them. They are not hidden — `loci_get`
   // reads one by id and the panel lists them — because "I know this exists and I am not using it" is a state a person
   // chose, not a fact to erase.

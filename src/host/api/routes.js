@@ -273,12 +273,23 @@ export function registerApiRoutes(ctx, deps) {
     // parameter is the kind of bug that only shows up as "the list is full of noise".
     const kindParam = url.searchParams.get('kinds') ?? url.searchParams.get('kind');
     const kinds = kindParam === null || kindParam === 'all' ? undefined : kindParam.split(',').map((entry) => entry.trim()).filter(Boolean);
+    // A bare date is midnight UTC; a full timestamp is taken as given. Refused rather than ignored when unparseable, because
+    // answering "now" to a question about the past is the worst available failure.
+    const asOfText = url.searchParams.get('asOf');
+    const asOf = (() => {
+      if (asOfText === null || asOfText.length === 0) return undefined;
+      const ms = Date.parse(/^\d{4}-\d{2}-\d{2}$/.test(asOfText) ? asOfText + 'T00:00:00Z' : asOfText);
+      if (!Number.isFinite(ms)) return null;
+      return ms;
+    })();
+    if (asOf === null) return json({ error: 'asOf must be an ISO 8601 date or timestamp' }, 400);
     if (query.trim().length > 0) {
       const result = await search(store, {
         query,
         scopeKeys,
         statuses,
         kinds,
+        asOf,
         limit: Number(url.searchParams.get('limit') ?? 20),
         cursor: url.searchParams.get('cursor') ?? undefined,
         detail: 'snippet',

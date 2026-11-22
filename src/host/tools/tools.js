@@ -195,6 +195,13 @@ export function createTools(deps) {
         limit: { type: 'integer', description: 'Per group, 1..20 (default 5).' },
         detail: { type: 'string', enum: ['snippet', 'full'], description: 'Body detail. Snippet by default; full when you are about to follow the steps.' },
           includeQuarantined: { type: 'boolean', description: 'Also return entries withheld as instruction-shaped.' },
+        asOf: {
+          type: 'string',
+          description:
+            'Read the store as it was believed at this instant: an ISO 8601 timestamp, e.g. 2026-11-20 or ' +
+            '2026-11-20T08:00:00Z. Omit for now. This is a wall-clock question ("what did we think then"), which is the one ' +
+            'thing the memory clock cannot answer.',
+        },
       },
       required: [],
       additionalProperties: false,
@@ -213,10 +220,21 @@ export function createTools(deps) {
       const limit = int(args, 'limit', { min: 1, max: 20, fallback: 5 });
       const detail = oneOf(args, 'detail', ['snippet', 'full'], 'snippet');
       const scopeKeys = readScopeKeys(context.scopes, { scope: scopeKind, includeGlobal: config('includeGlobal') });
+      // A bare date is read as midnight UTC; a full timestamp is taken as given. An unparseable value is refused rather than
+      // ignored — silently answering "now" to a question about the past is the worst possible failure here.
+      const asOf = (() => {
+        const raw = str(args, 'asOf', { fallback: undefined, maxChars: 40 });
+        if (raw === undefined) return undefined;
+        const text = /^\d{4}-\d{2}-\d{2}$/.test(raw) ? raw + 'T00:00:00Z' : raw;
+        const ms = Date.parse(text);
+        if (!Number.isFinite(ms)) throw new Error(`asOf must be an ISO 8601 date or timestamp, got "${raw}"`);
+        return ms;
+      })();
 
       const found = await search(store, {
         query,
         scopeKeys,
+        asOf,
         // The provenance bounds. Naming a place in the tree is a stronger, more honest statement than a scope: "these
         // sessions, not that one" is something the reader actually knows, while a scope is something the machine
         // guessed from a directory.
@@ -271,6 +289,8 @@ export function createTools(deps) {
       return {
         query,
         now,
+        // The instant the answer describes, or null for "now". Echoed so the reader can see which world it is reading.
+        asOf: asOf ?? null,
         total,
         returned,
         // No cursor: recall answers one question and does not paginate. Saying so explicitly is better than omitting the field,
@@ -834,12 +854,14 @@ function renderRecall(value) {
   // Three numbers, not one: how many matched, how many are shown, and whether that is everything. A single count that always
   // equals the visible rows cannot tell "there is nothing" from "the window filled".
   const returned = Number(value.returned ?? value.total);
+  // An answer about the past must say so; otherwise it reads as the present.
+  const asOfNote = Number.isFinite(value.asOf) ? ` as of ${new Date(value.asOf).toISOString()}` : '';
   const truncated = value.hasMore === true || value.partial === true;
   const head = value.total === 0
     ? `nothing remembered for "${value.query}" (clock ${value.now.toFixed(1)})`
     : truncated
-      ? `clock ${value.now.toFixed(1)} · ${value.total} matched, ${returned} shown`
-      : `clock ${value.now.toFixed(1)} · ${value.total} entr${value.total === 1 ? 'y' : 'ies'}`;
+      ? `clock ${value.now.toFixed(1)}${asOfNote} · ${value.total} matched, ${returned} shown`
+      : `clock ${value.now.toFixed(1)}${asOfNote} · ${value.total} entr${value.total === 1 ? 'y' : 'ies'}`;
   const lines = [head];
 
   const sections = [

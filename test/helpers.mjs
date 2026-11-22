@@ -29,6 +29,8 @@ export function openTestStore(t, config = {}, options = {}) {
     paths,
     config: effective,
     live: options.live ?? ((key) => effective[key]),
+    // Time travel needs a clock that can be moved: `asOf` compares against wall-clock stamps written at call time.
+    now: options.now,
     quoteVerifier: options.quoteVerifier,
     pluginVersion: '1.0.0',
   });
