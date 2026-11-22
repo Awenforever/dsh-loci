@@ -138,3 +138,33 @@ test('a node carries its leaves, and an untitled node is named by its newest mem
   const fetched = p.store.get(older.entry.id).entry;
   assert.ok(fetched !== undefined, 'the leaves point at real entries');
 });
+
+test('a memory hangs off the session it was observed in, not off its write scope', async (t) => {
+  // The bug this pins: the tree was built from `scope_key`, so thirteen memories written into the workspace scope all landed on the
+  // workspace node and every session hung there empty. The memory's own provenance path is what says which session saw it.
+  const p = openTestStore(t);
+  const fields = workspaceFields(p.scopes);
+  const workspaceId = p.scopes.workspace;
+  const sessionA = `session:${'a'.repeat(8)}-1111`;
+  const sessionB = `session:${'b'.repeat(8)}-2222`;
+  const base = `user:local/device:d1/agent:a1/${workspaceId}`;
+
+  p.store.write({ ...episode(fields, '会话 A 里记下的'), path: `${base}/${sessionA}`, nodeId: sessionA });
+  p.store.write({ ...episode(fields, '会话 B 里记下的'), path: `${base}/${sessionB}`, nodeId: sessionB });
+
+  const { nodes } = p.store.provenanceTree();
+  const byId = new Map(nodes.map((node) => [node.id, node]));
+  const workspace = byId.get(workspaceId);
+  const a = byId.get(sessionA);
+  const b = byId.get(sessionB);
+
+  assert.ok(workspace, 'the workspace is in the tree');
+  assert.ok(a && b, 'both sessions are in the tree, created from the paths');
+  assert.equal(a.memories.length, 1, 'session A holds its own memory');
+  assert.equal(a.memories[0].title, '会话 A 里记下的');
+  assert.equal(b.memories.length, 1, 'session B holds its own memory');
+  assert.equal(workspace.total, 2, 'the workspace counts what its descendants hold');
+  assert.equal(workspace.byClass.episode, 2, 'the class breakdown rolls up too');
+  assert.equal(workspace.memories.length, 0, 'the workspace itself was not the observation');
+  assert.ok(a.label.length > 0, 'an untitled session takes its name from its newest memory');
+});

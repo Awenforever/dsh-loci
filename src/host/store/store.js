@@ -2266,17 +2266,20 @@ export class Store {
    * @returns `{now, entries, bands, untracked, edges, retireAfter}`.
    */
   /**
-   * The provenance tree with what hangs off each node.
+   * The provenance tree, with the memories that belong to each node.
    *
-   * The tree answers "where did this come from" — user → device → agent → workspace → session — and the counts answer "how much
-   * memory lives there". A node with memories but no children is a leaf; a node with children but no memories is a path segment.
-   * Both are worth showing, because "nothing here yet" is a fact about a workspace, not an absence of one.
+   * Built from **each memory's own provenance path**, not from its write scope. That distinction is the whole point of the picture: a
+   * memory written into the workspace scope was still *observed* in one session, and grouping by scope put all thirteen of them on
+   * the workspace node while every session hung there empty — a tree whose leaves are all in the wrong place.
    *
-   * @returns `{nodes, roots}` where each node carries `{id, kind, label, parentId, total, byClass}`.
+   * A memory belongs to the deepest node of its path; ancestors carry everything their descendants hold, so a workspace answers
+   * "what is under me" and a session answers "what happened here".
+   *
+   * @returns `{nodes, roots}` where each node carries `{id, kind, label, parentId, total, byClass, memories}`.
    */
   provenanceTree() {
     const nodes = this.db
-      .prepare('SELECT id, kind, parent_id, label FROM node ORDER BY kind, label')
+      .prepare('SELECT id, kind, parent_id, label FROM node')
       .all()
       .map((row) => ({
         id: row.id,
@@ -2285,62 +2288,92 @@ export class Store {
         parentId: row.parent_id ?? null,
         total: 0,
         byClass: {},
+        memories: [],
+        own: [],
       }));
-
-    // Counted per live revision, so a memory that was rewritten three times counts once — at its current scope.
-    const counts = this.db
-      .prepare(
-        `SELECT m.scope_key AS scopeKey, m.class AS class, COUNT(*) AS n
-           FROM memory m
-           JOIN memory_head h ON h.ord = m.ord
-          WHERE h.status = 'active' AND m.valid_to IS NULL
-          GROUP BY m.scope_key, m.class`,
-      )
-      .all();
 
     const byId = new Map(nodes.map((node) => [node.id, node]));
-    for (const row of counts) {
-      let node = byId.get(row.scopeKey);
-      if (node === undefined) {
-        // No provenance row for this scope: show it as an unattached root rather than dropping its memories from the count.
-        node = { id: row.scopeKey, kind: 'unattached', label: row.scopeKey, parentId: null, total: 0, byClass: {}, synthetic: true };
-        nodes.push(node);
-        byId.set(node.id, node);
-      }
-      node.total += Number(row.n);
-      node.byClass[row.class] = (node.byClass[row.class] ?? 0) + Number(row.n);
-    }
+    const kindOf = (id) => {
+      const cut = String(id).indexOf(':');
+      return cut > 0 ? String(id).slice(0, cut) : 'other';
+    };
+    // A path can name a node the table has never seen (an import, or a session the panel never recorded). Those are still part of the
+    // picture, so they are created from the path itself rather than dropped.
+    const ensure = (id, parentId) => {
+      if (byId.has(id)) return byId.get(id);
+      const node = { id, kind: kindOf(id), label: '', parentId: parentId ?? null, total: 0, byClass: {}, memories: [], own: [], synthetic: true };
+      nodes.push(node);
+      byId.set(id, node);
+      return node;
+    };
 
-    // The leaves under each node, newest position first, capped: a node with 500 memories must not turn the answer into megabytes.
     const view = this.muPositions();
-    const byScope = new Map();
+    const paths = new Map(
+      this.db
+        .prepare('SELECT id, path FROM memory WHERE valid_to IS NULL')
+        .all()
+        .map((row) => [row.id, typeof row.path === 'string' && row.path.length > 0 ? row.path : null]),
+    );
+
     for (const entry of view.entries) {
-      if (typeof entry.scopeKey !== 'string') continue;
-      if (!byScope.has(entry.scopeKey)) byScope.set(entry.scopeKey, []);
-      byScope.get(entry.scopeKey).push(entry);
-    }
-    for (const node of nodes) {
-      const leaves = (byScope.get(node.id) ?? []).sort((a, b) => Number(b.p) - Number(a.p)).slice(0, 50);
-      node.memories = leaves.map((entry) => ({
-        id: entry.id,
-        title: entry.title,
-        class: entry.class,
-        p: entry.p,
-        region: entry.region,
-        age: entry.age,
-        sinceActive: entry.sinceActive,
-        injections: entry.injections,
-        reads: entry.reads,
-        bytes: entry.bytes,
-        pinned: entry.pinned,
-      }));
-      // A node with no label gets one from its newest memory: "session 3f9a" says nothing, and the id belongs in the hover card.
-      if ((node.label === undefined || node.label.length === 0) && node.memories.length > 0) {
-        node.label = node.memories[0].title;
+      const raw = paths.get(entry.id) ?? null;
+      const chain = raw === null ? [entry.scopeKey].filter((id) => typeof id === 'string') : raw.split('/').filter(Boolean);
+      if (chain.length === 0) continue;
+      let parentId = null;
+      for (const id of chain) {
+        ensure(id, parentId);
+        parentId = id;
       }
+      const home = byId.get(chain[chain.length - 1]);
+      if (home === undefined) continue;
+      home.own.push(entry);
     }
 
-    const roots = nodes.filter((node) => node.parentId === null).map((node) => node.id);
+    // Aggregate upward: a node holds its own memories plus everything its descendants hold.
+    const rollup = (node, seen) => {
+      if (seen.has(node.id)) return 0;
+      seen.add(node.id);
+      const children = nodes.filter((candidate) => candidate.parentId === node.id);
+      let total = node.own.length;
+      const byClass = {};
+      for (const entry of node.own) byClass[entry.class ?? 'episode'] = (byClass[entry.class ?? 'episode'] ?? 0) + 1;
+      for (const child of children) {
+        total += rollup(child, seen);
+        for (const [kind, count] of Object.entries(child.byClass)) byClass[kind] = (byClass[kind] ?? 0) + count;
+      }
+      node.total = total;
+      node.byClass = byClass;
+      node.memories = node.own
+        .slice()
+        .sort((a, b) => Number(b.p) - Number(a.p))
+        .slice(0, 50)
+        .map((entry) => ({
+          id: entry.id,
+          title: entry.title,
+          class: entry.class,
+          p: entry.p,
+          region: entry.region,
+          age: entry.age,
+          sinceActive: entry.sinceActive,
+          injections: entry.injections,
+          reads: entry.reads,
+          bytes: entry.bytes,
+          pinned: entry.pinned,
+        }));
+      return total;
+    };
+
+    for (const node of nodes) {
+      if (node.parentId === null || !byId.has(node.parentId)) rollup(node, new Set());
+    }
+
+    // A node with no label takes one from its newest memory: a session id says nothing, and the id belongs in the hover card.
+    for (const node of nodes) {
+      if (node.label.length === 0 && node.memories.length > 0) node.label = node.memories[0].title;
+      delete node.own;
+    }
+
+    const roots = nodes.filter((node) => node.parentId === null || !byId.has(node.parentId)).map((node) => node.id);
     return { nodes, roots };
   }
 

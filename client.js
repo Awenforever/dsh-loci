@@ -21,7 +21,7 @@ window.__ModuleLoader__.load({
   factory(require) {
     const React = require('react');
     const h = React.createElement;
-    const { useCallback, useEffect, useMemo, useState } = React;
+    const { useCallback, useEffect, useMemo, useRef, useState } = React;
 
     /**
      * The memory axis as a picture.
@@ -695,8 +695,8 @@ window.__ModuleLoader__.load({
 
 /* Provenance tree: one row per node, counts right-aligned so the column can be scanned. */
 .loci-map { position: relative; height: 420px; margin-top: 4px; border: 1px solid var(--dsw-alias-border-l1);
-  border-radius: 10px; background: var(--dsw-alias-bg-base); overflow: hidden; cursor: grab; touch-action: none;
-  color: var(--dsw-alias-label-secondary); }
+  border-radius: 10px; background: var(--dsw-alias-bg-base); overflow: hidden; cursor: crosshair; touch-action: none;
+  overscroll-behavior: contain; color: var(--dsw-alias-label-secondary); }
 .loci-map.is-dragging { cursor: grabbing; }
 .loci-map-svg { display: block; width: 100%; height: 100%; user-select: none; }
 .loci-map-label { font-size: 10px; fill: var(--dsw-alias-label-secondary); paint-order: stroke;
@@ -707,17 +707,23 @@ window.__ModuleLoader__.load({
 .loci-map-leaf.is-episode { fill: var(--dsw-alias-label-secondary); }
 .loci-map-leaf.is-boundary { fill: var(--dsw-alias-state-warn-primary); }
 .loci-map-leaf.is-procedure { fill: var(--dsw-alias-state-success-primary); }
-.loci-map-controls { position: absolute; right: 8px; top: 8px; display: flex; gap: 4px; }
+.loci-minimap { position: absolute; right: 8px; bottom: 8px; width: 132px; height: 92px; cursor: pointer;
+  color: var(--dsw-alias-label-secondary); background: var(--dsw-alias-bg-layer-1);
+  border: 1px solid var(--dsw-alias-border-l1); border-radius: 6px; opacity: .92; }
+.loci-minimap:hover { opacity: 1; }
+.loci-minimap-view { fill: var(--dsw-alias-brand-primary); fill-opacity: .12; stroke: var(--dsw-alias-brand-primary); stroke-width: 1; }
+.loci-map-controls { position: absolute; right: 8px; top: 8px; display: flex; gap: 4px; z-index: 2; }
 .loci-map-btn { font: inherit; font-size: 11px; line-height: 16px; padding: 2px 7px; border-radius: 7px;
   border: 1px solid var(--dsw-alias-border-l1); background: var(--dsw-alias-bg-layer-1);
   color: var(--dsw-alias-label-secondary); cursor: pointer; }
 .loci-map-btn:hover { color: var(--dsw-alias-label-primary); border-color: var(--dsw-alias-border-l2); }
-.loci-map-tip { position: absolute; max-width: 210px; padding: 6px 8px; border-radius: 8px; pointer-events: none;
-  background: var(--dsw-alias-bg-overlay); border: 1px solid var(--dsw-alias-border-l1);
-  box-shadow: 0 4px 14px rgba(0,0,0,.12); }
-.loci-map-tip-title { font-size: 12px; line-height: 16px; color: var(--dsw-alias-label-primary); }
-.loci-map-tip-meta { font-size: 10px; line-height: 14px; color: var(--dsw-alias-label-secondary); margin-top: 2px; }
-.loci-map-tip-id { font-size: 9px; line-height: 12px; color: var(--dsw-alias-state-idle-primary); margin-top: 2px; word-break: break-all; }
+.loci-map-tip { position: absolute; max-width: 232px; padding: 8px 10px; border-radius: 8px; pointer-events: none;
+  background: var(--dsw-alias-bg-layer-2); border: 1px solid var(--dsw-alias-border-l2);
+  box-shadow: 0 6px 20px rgba(0,0,0,.22); z-index: 2; }
+.loci-map-tip-title { font-size: 12px; line-height: 17px; color: var(--dsw-alias-label-primary); font-weight: 500; }
+.loci-map-tip-meta { font-size: 11px; line-height: 15px; color: var(--dsw-alias-label-secondary); margin-top: 3px; }
+.loci-map-tip-id { font-size: 10px; line-height: 13px; color: var(--dsw-alias-label-secondary); margin-top: 3px;
+  word-break: break-all; font-family: ui-monospace, SFMono-Regular, Menlo, monospace; }
 .loci-map-list { border-top: 1px solid var(--dsw-alias-border-l1); max-height: 184px; overflow-y: auto; padding: 4px 0; }
 .loci-map-list-head { font-size: 11px; line-height: 16px; color: var(--dsw-alias-label-primary); padding: 2px 2px 4px; }
 .loci-map-row { display: flex; gap: 8px; align-items: baseline; width: 100%; border: 0; background: transparent;
@@ -2026,33 +2032,56 @@ window.__ModuleLoader__.load({
     const MAP_CLICK_SLOP = 5;
 
     /**
-     * The memory space as a pannable, zoomable whiteboard seen through a fixed window.
+     * The memory space as a pannable, zoomable board seen through a fixed window.
      *
-     * The window is the panel slot; the board is unbounded, so the tree is never squeezed to fit and never cropped by a resize —
-     * the reader moves the board instead. Detail appears as the board grows (see {@link mapDetail}), hovering names what is under the
-     * pointer, and a click selects a node and lists the memories hanging off it.
+     * Six things make it a board rather than a picture, and each one was a complaint first:
+     *
+     * - the wheel zooms the board and **does not scroll the panel** behind it (a native non-passive listener, because React's
+     *   synthetic wheel handler cannot prevent the page scroll);
+     * - the cursor is a crosshair, so the point being aimed at is the centre of the cursor rather than a fingertip;
+     * - `+ / − / ⌖` are icons, because a board has no room for words;
+     * - a **minimap** keeps the reader oriented once the board is bigger than the window;
+     * - detail appears as the board grows, and a node's memories are its *own* observations — the deepest node of the path holds
+     *   them, which is why sessions now have branches;
+     * - the hover card is opaque and readable, because a tooltip you cannot read is noise over the thing you were looking at.
      */
     function MemoryMap({ tree, t, onOpen }) {
       const layout = useMemo(() => treeLayout(tree), [tree]);
       const width = 960;
       const height = 420;
       const fit = layout === null ? null : mapFit(layout, width, height);
-      // Framed at mount, not in an effect: an effect would render one empty frame first, and re-framing on every refresh would throw
-      // the reader back to the start while they are reading.
       const [camera, setCamera] = useState(() => fit);
       const [hover, setHover] = useState(null);
       const [selected, setSelected] = useState(null);
       const [dragging, setDragging] = useState(null);
+      const hostRef = useRef(null);
+
+      // A non-passive wheel listener: without `passive: false` Chromium ignores preventDefault and the stats page scrolls under the
+      // pointer while the board is being zoomed. The synthetic handler below stays for the render tests, which have no DOM.
+      useEffect(() => {
+        const host = hostRef.current;
+        if (host === null || host === undefined || typeof host.addEventListener !== 'function') return undefined;
+        const onNativeWheel = (event) => {
+          event.preventDefault();
+          // Stop here: the root-delegated React handler would otherwise apply the same gesture a second time.
+          event.stopPropagation();
+          const rect = host.getBoundingClientRect();
+          const px = ((event.clientX - rect.left) * width) / Math.max(1, rect.width);
+          const py = ((event.clientY - rect.top) * height) / Math.max(1, rect.height);
+          const factor = Math.exp(-event.deltaY * 0.0015);
+          setCamera((current) => mapZoom(current ?? fit, factor, px, py));
+        };
+        host.addEventListener('wheel', onNativeWheel, { passive: false });
+        return () => host.removeEventListener('wheel', onNativeWheel);
+      }, [fit]);
 
       if (layout === null || camera === null) return null;
 
       const detail = mapDetail(camera.scale);
-      const roots = new Set(layout.points.filter((point) => point.depth === 0).map((point) => point.id));
       const selectedPoint = selected === null ? undefined : layout.points.find((point) => point.id === selected);
       const selectedNode = selectedPoint?.node;
       const memoryOf = (point) => (Array.isArray(point.node.memories) ? point.node.memories : []);
 
-      /** Pointer position in board coordinates, from a DOM event. */
       const toBoard = (event) => {
         const rect = event?.currentTarget?.getBoundingClientRect?.() ?? { left: 0, top: 0, width, height };
         const px = ((event?.clientX ?? 0) - rect.left) * (width / Math.max(1, rect.width));
@@ -2084,7 +2113,6 @@ window.__ModuleLoader__.load({
 
       const onPointerUp = () => setDragging(null);
 
-      /** Leaves of one node, laid out in a small fan just beyond it. */
       const leavesOf = (point) => {
         const memories = memoryOf(point);
         const count = memories.length;
@@ -2092,11 +2120,7 @@ window.__ModuleLoader__.load({
         return memories.map((memory, index) => {
           const angle = point.angle + (count === 1 ? 0 : (index / (count - 1) - 0.5) * spread);
           const distance = point.radius + 22 + (index % 3) * 11;
-          return {
-            memory,
-            x: point.x + Math.cos(angle) * distance,
-            y: point.y + Math.sin(angle) * distance,
-          };
+          return { memory, x: point.x + Math.cos(angle) * distance, y: point.y + Math.sin(angle) * distance };
         });
       };
 
@@ -2104,20 +2128,40 @@ window.__ModuleLoader__.load({
         const raw = typeof point.node.label === 'string' && point.node.label.length > 0 ? point.node.label : String(point.node.id);
         const text = raw.replace(/:$/, '');
         if (point.node.kind === 'agent' && text.length > 18) return `…${(text.split(/\s+/).pop() ?? text).slice(-16)}`;
-        return text.length > 22 ? `${text.slice(0, 21)}…` : text;
+        return text.length > 26 ? `${text.slice(0, 25)}…` : text;
       };
 
       const totalOf = (point) => Number(point.node.total ?? 0);
       const showLabel = (point) => {
         if (detail === 0) return point.depth <= 2;
-        if (detail === 1) return point.depth <= 3;
+        if (detail === 1) return point.depth <= 4;
         return true;
+      };
+
+      // The minimap needs the board's extent in world units, and the window's footprint expressed in those same units.
+      const extent = {
+        minX: Math.min(...layout.points.map((point) => point.x - point.radius - 30)),
+        maxX: Math.max(...layout.points.map((point) => point.x + point.radius + 30)),
+        minY: Math.min(...layout.points.map((point) => point.y - point.radius - 30)),
+        maxY: Math.max(...layout.points.map((point) => point.y + point.radius + 60)),
+      };
+      const miniW = 132;
+      const miniH = 92;
+      const miniScale = Math.min(miniW / Math.max(1, extent.maxX - extent.minX), miniH / Math.max(1, extent.maxY - extent.minY));
+      const miniX = (x) => (x - extent.minX) * miniScale;
+      const miniY = (y) => (y - extent.minY) * miniScale;
+      const viewportWorld = {
+        x: (0 - camera.x) / camera.scale,
+        y: (0 - camera.y) / camera.scale,
+        w: width / camera.scale,
+        h: height / camera.scale,
       };
 
       return h(
         'div',
         {
           className: `loci-map${dragging === null ? '' : ' is-dragging'}`,
+          ref: hostRef,
           onWheel,
           onPointerDown,
           onPointerMove,
@@ -2133,16 +2177,8 @@ window.__ModuleLoader__.load({
           h(
             'g',
             { transform: `translate(${camera.x} ${camera.y}) scale(${camera.scale})` },
-            // Level rings: the depth of a node is readable without counting branches.
             ...Array.from({ length: Math.max(1, Math.round(layout.maxRadius / 74)) }, (_, index) =>
-              h('circle', {
-                key: `ring-${index}`,
-                r: (index + 1) * 74,
-                fill: 'none',
-                stroke: 'currentColor',
-                strokeWidth: 0.6,
-                opacity: 0.1,
-              }),
+              h('circle', { key: `ring-${index}`, r: (index + 1) * 74, fill: 'none', stroke: 'currentColor', strokeWidth: 0.6, opacity: 0.1 }),
             ),
             ...layout.edges.map((edge, index) => {
               const mx = Math.cos(edge.to.angle) * ((edge.from.depth + 0.55) * 74);
@@ -2160,7 +2196,6 @@ window.__ModuleLoader__.load({
                 className: 'loci-map-edge',
               });
             }),
-            // Memory leaves: only when the zoom can carry them, only for the selected node first, otherwise for all nodes with room.
             ...layout.points.flatMap((point) => {
               if (detail < 2) return [];
               if (memoryOf(point).length === 0) return [];
@@ -2220,19 +2255,81 @@ window.__ModuleLoader__.load({
             }),
           ),
         ),
-        // The window's own frame: zoom and fit, because a whiteboard without a way home is a maze.
+        // Minimap: the board is unbounded, so the reader needs a way to see where they are without hunting for the edge.
+        h(
+          'svg',
+          {
+            className: 'loci-minimap',
+            viewBox: `0 0 ${miniW} ${miniH}`,
+            'aria-hidden': true,
+            onPointerDown: (event) => {
+              const rect = event?.currentTarget?.getBoundingClientRect?.() ?? { left: 0, top: 0, width: miniW, height: miniH };
+              const mx = ((event?.clientX ?? 0) - rect.left) * (miniW / Math.max(1, rect.width));
+              const my = ((event?.clientY ?? 0) - rect.top) * (miniH / Math.max(1, rect.height));
+              // Centre the board on the point that was clicked.
+              const worldX = mx / miniScale + extent.minX;
+              const worldY = my / miniScale + extent.minY;
+              setCamera({ ...camera, x: width / 2 - worldX * camera.scale, y: height / 2 - worldY * camera.scale });
+            },
+          },
+          ...layout.edges.map((edge, index) =>
+            h('line', {
+              key: `mini-edge-${index}`,
+              x1: miniX(edge.from.x).toFixed(1),
+              y1: miniY(edge.from.y).toFixed(1),
+              x2: miniX(edge.to.x).toFixed(1),
+              y2: miniY(edge.to.y).toFixed(1),
+              stroke: 'currentColor',
+              strokeWidth: 0.4,
+              opacity: 0.35,
+            }),
+          ),
+          ...layout.points.map((point) =>
+            h('circle', {
+              key: `mini-node-${point.id}`,
+              cx: miniX(point.x).toFixed(1),
+              cy: miniY(point.y).toFixed(1),
+              r: Math.max(1.2, point.radius * 0.5),
+              fill: 'currentColor',
+              opacity: 0.5,
+            }),
+          ),
+          h('rect', {
+            className: 'loci-minimap-view',
+            x: miniX(viewportWorld.x).toFixed(1),
+            y: miniY(viewportWorld.y).toFixed(1),
+            width: Math.max(4, viewportWorld.w * miniScale).toFixed(1),
+            height: Math.max(4, viewportWorld.h * miniScale).toFixed(1),
+          }),
+        ),
         h(
           'div',
           { className: 'loci-map-controls' },
-          h('button', { type: 'button', className: 'loci-map-btn', title: t('panel.zoomIn'), onClick: () => setCamera((c) => mapZoom(c ?? camera, 1.35, width / 2, height / 2)) }, '+'),
-          h('button', { type: 'button', className: 'loci-map-btn', title: t('panel.zoomOut'), onClick: () => setCamera((c) => mapZoom(c ?? camera, 1 / 1.35, width / 2, height / 2)) }, '−'),
-          h('button', { type: 'button', className: 'loci-map-btn', title: t('panel.fit'), onClick: () => setCamera(fit) }, t('panel.fit')),
+          h('button', { type: 'button', className: 'loci-map-btn', title: t('panel.zoomIn'), 'aria-label': t('panel.zoomIn'), onClick: () => setCamera((c) => mapZoom(c ?? camera, 1.35, width / 2, height / 2)) }, '＋'),
+          h('button', { type: 'button', className: 'loci-map-btn', title: t('panel.zoomOut'), 'aria-label': t('panel.zoomOut'), onClick: () => setCamera((c) => mapZoom(c ?? camera, 1 / 1.35, width / 2, height / 2)) }, '−'),
+          // An icon, not the word "Fit": a board's controls should read at a glance.
+          h(
+            'button',
+            { type: 'button', className: 'loci-map-btn', title: t('panel.fit'), 'aria-label': t('panel.fit'), onClick: () => setCamera(fit) },
+            h(
+              'svg',
+              { width: 12, height: 12, viewBox: '0 0 12 12', fill: 'none', 'aria-hidden': true },
+              h('path', { d: 'M1 4V1h3M11 4V1H8M1 8v3h3M11 8v3H8', stroke: 'currentColor', strokeWidth: 1.3, strokeLinecap: 'round' }),
+              h('circle', { cx: 6, cy: 6, r: 1.6, fill: 'currentColor' }),
+            ),
+          ),
         ),
         hover === null
           ? null
           : h(
               'div',
-              { className: 'loci-map-tip', style: { left: `${Math.min(hover.px + 12, width - 210)}px`, top: `${Math.max(6, hover.py - 10)}px` } },
+              {
+                className: 'loci-map-tip',
+                style: {
+                  left: `${Math.max(4, Math.min(hover.px + 14, width - 236))}px`,
+                  top: `${Math.max(4, Math.min(hover.py + 12, height - 92))}px`,
+                },
+              },
               hover.kind === 'memory'
                 ? [
                     h('div', { key: 'title', className: 'loci-map-tip-title' }, hover.memory.title),
@@ -2247,12 +2344,10 @@ window.__ModuleLoader__.load({
                     h('div', { key: 'title', className: 'loci-map-tip-title' }, labelOf(hover.point)),
                     h('div', { key: 'meta', className: 'loci-map-tip-meta' }, t('panel.nodeMeta')
                       .replace('{kind}', hover.point.node.kind ?? '')
-                      .replace('{count}', String(Number(hover.point.node.total ?? 0)))),
+                      .replace('{count}', String(totalOf(hover.point)))),
                     h('div', { key: 'id', className: 'loci-map-tip-id' }, String(hover.point.node.id)),
                   ],
             ),
-        // What the selected node holds. This is the click that makes the map useful: a branch becomes a list of memories, and each
-        // row opens the entry in full.
         selectedNode === undefined || memoryOf(selectedPoint).length === 0
           ? null
           : h(
@@ -2262,12 +2357,7 @@ window.__ModuleLoader__.load({
               ...memoryOf(selectedPoint).map((memory) =>
                 h(
                   'button',
-                  {
-                    key: memory.id,
-                    type: 'button',
-                    className: 'loci-map-row',
-                    onClick: () => onOpen?.(memory.id),
-                  },
+                  { key: memory.id, type: 'button', className: 'loci-map-row', onClick: () => onOpen?.(memory.id) },
                   h('span', { className: `loci-map-chip is-${memory.class}` }, memory.class),
                   h('span', { className: 'loci-map-row-title' }, memory.title),
                   h('span', { className: 'loci-map-row-meta' }, `${memory.age === null ? '—' : memory.age.toFixed(1)}μ`),

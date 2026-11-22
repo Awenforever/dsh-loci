@@ -619,6 +619,11 @@ test('the stats tab draws the memory space, and the window pans and zooms', asyn
     const svg = byClass(tree, 'loci-map-svg');
     assert.equal(svg.length, 1, 'the board is drawn as svg');
 
+    const minimap = byClass(tree, 'loci-minimap');
+    assert.equal(minimap.length, 1, 'the board carries a minimap, because it has no edges to find');
+    const viewRect = byClass(tree, 'loci-minimap-view');
+    assert.equal(viewRect.length, 1, 'the minimap shows where the window is looking');
+
     const drawn = byClass(tree, 'loci-tree-node');
     assert.equal(drawn.length, 3, 'every node is drawn');
 
