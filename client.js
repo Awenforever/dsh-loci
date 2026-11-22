@@ -736,15 +736,15 @@ window.__ModuleLoader__.load({
 .loci-tree-svg .loci-tree-label { font-size: 10px; fill: var(--dsw-alias-label-secondary);
   /* A stroked halo behind the glyphs, so a label crossing a branch stays readable in either theme. */
   paint-order: stroke; stroke: var(--dsw-alias-bg-base); stroke-width: 3px; stroke-linejoin: round; }
-.loci-tree-svg .loci-tree-node.is-user { stroke: var(--dsw-alias-label-primary); stroke-width: 1; }
+.loci-map-svg .loci-tree-node.is-user { stroke: var(--dsw-alias-label-primary); stroke-width: 1; }
 /* Node colour is the level, because that is what the tree is: user → device → agent → workspace → session. */
-.loci-tree-svg .loci-tree-node { fill: var(--dsw-alias-state-idle-primary); }
-.loci-tree-svg .loci-tree-node.is-user { fill: var(--dsw-alias-brand-primary); }
-.loci-tree-svg .loci-tree-node.is-device { fill: var(--dsw-alias-label-primary); }
-.loci-tree-svg .loci-tree-node.is-agent { fill: var(--dsw-alias-state-success-primary); }
-.loci-tree-svg .loci-tree-node.is-workspace { fill: var(--dsw-alias-brand-primary); opacity: .8; }
-.loci-tree-svg .loci-tree-node.is-session { fill: var(--dsw-alias-state-idle-primary); }
-.loci-tree-svg .loci-tree-node.is-unattached { fill: var(--dsw-alias-state-warn-primary); }
+.loci-map-svg .loci-tree-node { fill: var(--dsw-alias-state-idle-primary); }
+.loci-map-svg .loci-tree-node.is-user { fill: var(--dsw-alias-brand-primary); }
+.loci-map-svg .loci-tree-node.is-device { fill: var(--dsw-alias-label-primary); }
+.loci-map-svg .loci-tree-node.is-agent { fill: var(--dsw-alias-state-success-primary); }
+.loci-map-svg .loci-tree-node.is-workspace { fill: var(--dsw-alias-brand-primary); opacity: .8; }
+.loci-map-svg .loci-tree-node.is-session { fill: var(--dsw-alias-state-idle-primary); }
+.loci-map-svg .loci-tree-node.is-unattached { fill: var(--dsw-alias-state-warn-primary); }
 
 /* Space shape: one bar per region. */
 .loci-shape { display: flex; flex-direction: column; gap: 4px; margin-top: 2px; }
@@ -2274,7 +2274,6 @@ window.__ModuleLoader__.load({
                 ),
               ),
             ),
-        h('div', { className: 'loci-map-hint' }, t('panel.mapHint')),
       );
     }
 
@@ -2410,6 +2409,7 @@ window.__ModuleLoader__.load({
                             t,
                             onOpen,
                           }),
+                          h('div', { className: 'loci-map-hint' }, t('panel.mapHint')),
                           h('div', { className: 'loci-section' }, t('panel.shape')),
                           h('div', { className: 'loci-meta' }, t('panel.shapeHint')),
                           h('div', { className: 'loci-shape' }, ...spaceRows(space.data.shape, t)),
