@@ -651,6 +651,12 @@ test('the stats tab draws the memory space, and the window pans and zooms', asyn
     const scaleOf = (transform) => Number(String(transform).match(/scale\(([\d.]+)\)/)?.[1] ?? 0);
     assert.ok(scaleOf(after) > scaleOf(before), 'scrolling up zooms in');
 
+    // Once the zoom is deep enough, each memory under a node is a leaf with a twig joining it to the node.
+    const leaves = byClass(tree, 'loci-map-leaf');
+    const twigs = byClass(tree, 'loci-map-twig');
+    assert.ok(leaves.length >= 2, `the workspace's memories are drawn as leaves (saw ${leaves.length})`);
+    assert.equal(twigs.length, leaves.length, 'every leaf has exactly one twig');
+
     // Drag to pan: pointer down, move, up.
     const mapNow = byClass(tree, 'loci-map')[0];
     mapNow.props.onPointerDown({
@@ -840,8 +846,70 @@ test('the hover card stays inside the window instead of being clipped', async ()
     const left = Number(String(tip.props.style.left).replace('px', ''));
     const top = Number(String(tip.props.style.top).replace('px', ''));
     assert.ok(left >= 6 && left <= box.width - 236 - 6, `left ${left} must be clamped inside the window`);
-    assert.ok(top >= 6 && top <= box.height - 104 - 6, `top ${top} must be clamped inside the window`);
+    assert.ok(top >= 6 && top <= box.height - 75 - 6, `top ${top} must be clamped inside the window`);
     assert.ok(top < 405, 'with no room below, the card flips above the pointer');
+  } finally {
+    OVERRIDES.length = 0;
+    restore();
+  }
+});
+
+test('the list view and the agent label both keep what identifies a node', async () => {
+  // Two things a reader needs and the board was dropping: an agent's version (head-truncation gave every agent the same label), and
+  // a view that works without pointing — the list.
+  const nodes = [
+    { id: 'user:local', kind: 'user', label: 'local', parentId: null, total: 0, byClass: {}, memories: [] },
+    { id: 'agent:a1', kind: 'agent', label: 'DeepSeek Harness 0.2.2-rc.5', parentId: 'user:local', total: 5, byClass: { episode: 5 }, memories: [] },
+    { id: 'agent:a2', kind: 'agent', label: 'DeepSeek Harness unknown', parentId: 'user:local', total: 1, byClass: { episode: 1 }, memories: [] },
+  ];
+
+  OVERRIDES.unshift([
+    /\/space/,
+    () => ({
+      tree: { nodes, roots: ['user:local'] },
+      shape: { now: 9, total: 6, regions: { entrance: 6, digesting: 0, habitat: 0, compressing: 0, forgotten: 0, unknown: 0 }, untracked: 0, ages: null },
+      generatedAt: 1_700_000_000_000,
+    }),
+  ]);
+
+  const { renderer, registrations, restore } = await mountClient({ dock: null });
+  try {
+    const panel = registrations.find((entry) => entry.slot === 'main');
+    const props = { t: (key) => key };
+    const settle = async () => {
+      renderer.reset();
+      let view = renderer.render(panel.component, props);
+      await renderer.runEffects();
+      renderer.reset();
+      view = renderer.render(panel.component, props);
+      return view;
+    };
+
+    let tree = await settle();
+    const tab = collect(tree, (node) => {
+      const kids = Array.isArray(node.children) ? node.children : [node.children];
+      return kids.some((child) => child === 'panel.stats') && typeof node.props?.onClick === 'function';
+    })[0];
+    tab.props.onClick();
+    tree = await settle();
+
+    const texts = collect(tree, (node) => node.type === 'text').map((node) => String(node.children));
+    assert.ok(texts.some((text) => text.includes('dsh@0.2.2-rc.5')), `the agent keeps its version (saw ${texts.join(' | ')})`);
+    assert.ok(texts.some((text) => text.includes('dsh@unknown')), 'the other agent keeps its own distinguisher');
+
+    // Switch to the list: rows appear, in tree order, with counts.
+    const listButton = collect(tree, (node) => {
+      const kids = Array.isArray(node.children) ? node.children : [node.children];
+      return kids.some((child) => child === 'panel.viewList') && typeof node.props?.onClick === 'function';
+    })[0];
+    assert.ok(listButton, 'the list toggle is reachable');
+    listButton.props.onClick();
+    tree = await settle();
+
+    const rows = collect(tree, (node) => typeof node.props?.className === 'string' && node.props.className.split(/\s+/).includes('loci-tree-row'));
+    assert.equal(rows.length, 3, 'every node appears in the list');
+    const totals = collect(tree, (node) => typeof node.props?.className === 'string' && node.props.className === 'loci-tree-total').map((node) => String(node.children));
+    assert.deepEqual(totals, ['0', '5', '1'], 'the list carries the counts');
   } finally {
     OVERRIDES.length = 0;
     restore();

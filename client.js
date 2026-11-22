@@ -512,6 +512,8 @@ window.__ModuleLoader__.load({
       'panel.revision': 'rev {n}',
       'panel.properties': 'Properties',
       'panel.tree': 'Memory space',
+      'panel.viewTree': 'tree',
+      'panel.viewList': 'list',
       'panel.zoomIn': 'Zoom in',
       'panel.zoomOut': 'Zoom out',
       'panel.fit': 'Fit',
@@ -694,6 +696,21 @@ window.__ModuleLoader__.load({
 .loci-input { width: 100%; box-sizing: border-box; border: 1px solid var(--dsw-alias-border-l2); background: var(--dsw-alias-bg-base); color: var(--dsw-alias-label-primary); border-radius: 8px; padding: 8px 12px; font: inherit; font-size: 13px; }
 
 /* Provenance tree: one row per node, counts right-aligned so the column can be scanned. */
+.loci-section-row { display: flex; align-items: center; gap: 10px; }
+.loci-view-toggle { display: inline-flex; gap: 2px; padding: 2px; border-radius: 7px;
+  border: 1px solid var(--dsw-alias-border-l1); }
+.loci-view-btn { font: inherit; font-size: 10px; line-height: 14px; padding: 1px 8px; border-radius: 5px;
+  border: 0; background: transparent; color: var(--dsw-alias-label-secondary); cursor: pointer; }
+.loci-view-btn.is-on { background: var(--dsw-alias-bg-layer-2); color: var(--dsw-alias-label-primary); }
+.loci-tree { display: flex; flex-direction: column; gap: 1px; margin-top: 2px; }
+.loci-tree-row { display: flex; align-items: baseline; gap: 8px; font-size: 12px; line-height: 20px;
+  border-radius: 5px; padding-right: 4px; }
+.loci-tree-row:hover { background: var(--dsw-alias-bg-layer-2); }
+.loci-tree-kind { flex: 0 0 62px; font-size: 9px; letter-spacing: .04em; text-transform: uppercase;
+  color: var(--dsw-alias-label-secondary); }
+.loci-tree-name { flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.loci-tree-total { flex: 0 0 auto; min-width: 24px; text-align: right; font-variant-numeric: tabular-nums;
+  color: var(--dsw-alias-label-primary); }
 .loci-map { position: relative; height: 420px; margin-top: 4px; border: 1px solid var(--dsw-alias-border-l1);
   border-radius: 10px; background: var(--dsw-alias-bg-base); overflow: hidden; cursor: crosshair; touch-action: none;
   overscroll-behavior: contain; color: var(--dsw-alias-label-secondary); }
@@ -703,6 +720,7 @@ window.__ModuleLoader__.load({
   stroke: var(--dsw-alias-bg-base); stroke-width: 3px; stroke-linejoin: round; pointer-events: none; }
 .loci-map-node { cursor: pointer; }
 .loci-map-node .loci-tree-node.is-active { stroke: var(--dsw-alias-label-primary); stroke-width: 1.5; }
+.loci-map-twig { pointer-events: none; }
 .loci-map-leaf { cursor: pointer; stroke: var(--dsw-alias-bg-base); stroke-width: 1; }
 .loci-map-leaf.is-episode { fill: var(--dsw-alias-label-secondary); }
 .loci-map-leaf.is-boundary { fill: var(--dsw-alias-state-warn-primary); }
@@ -717,10 +735,11 @@ window.__ModuleLoader__.load({
   border: 1px solid var(--dsw-alias-border-l1); background: var(--dsw-alias-bg-layer-1);
   color: var(--dsw-alias-label-secondary); cursor: pointer; }
 .loci-map-btn:hover { color: var(--dsw-alias-label-primary); border-color: var(--dsw-alias-border-l2); }
-.loci-map-tip { position: absolute; max-width: 232px; padding: 8px 10px; border-radius: 8px; pointer-events: none;
+.loci-map-tip { position: absolute; max-width: 268px; padding: 8px 10px; border-radius: 8px; pointer-events: none;
   background: var(--dsw-alias-bg-layer-2); border: 1px solid var(--dsw-alias-border-l2);
   box-shadow: 0 6px 20px rgba(0,0,0,.22); z-index: 2; }
-.loci-map-tip-title { font-size: 12px; line-height: 17px; color: var(--dsw-alias-label-primary); font-weight: 500; }
+.loci-map-tip-title { font-size: 12px; line-height: 17px; color: var(--dsw-alias-label-primary); font-weight: 500;
+  overflow-wrap: anywhere; display: -webkit-box; -webkit-line-clamp: 3; -webkit-box-orient: vertical; overflow: hidden; }
 .loci-map-tip-meta { font-size: 11px; line-height: 15px; color: var(--dsw-alias-label-secondary); margin-top: 3px; }
 .loci-map-tip-id { font-size: 10px; line-height: 13px; color: var(--dsw-alias-label-secondary); margin-top: 3px;
   word-break: break-all; font-family: ui-monospace, SFMono-Regular, Menlo, monospace; }
@@ -2045,6 +2064,42 @@ window.__ModuleLoader__.load({
      *   them, which is why sessions now have branches;
      * - the hover card is opaque and readable, because a tooltip you cannot read is noise over the thing you were looking at.
      */
+    /**
+     * The same tree as indented rows: kind, name, count. No interaction, because the board is where interaction lives.
+     */
+    function treeRows(tree) {
+      const nodes = Array.isArray(tree?.nodes) ? tree.nodes : [];
+      if (nodes.length === 0) return [];
+      const byId = new Map(nodes.map((node) => [node.id, node]));
+      const children = new Map();
+      for (const node of nodes) {
+        const parent = node.parentId !== null && byId.has(node.parentId) ? node.parentId : '';
+        if (!children.has(parent)) children.set(parent, []);
+        children.get(parent).push(node);
+      }
+      const rows = [];
+      const visit = (parent, depth, seen) => {
+        for (const node of children.get(parent) ?? []) {
+          if (seen.has(node.id)) continue;
+          seen.add(node.id);
+          const name = (node.label && node.label.length > 0 ? node.label : String(node.id)).replace(/:$/, '');
+          rows.push(
+            h(
+              'div',
+              { key: node.id, className: 'loci-tree-row', style: { paddingLeft: `${depth * 14}px` }, title: String(node.id) },
+              h('span', { className: 'loci-tree-kind' }, node.kind),
+              h('span', { className: 'loci-tree-name' }, name.length > 40 ? `${name.slice(0, 39)}…` : name),
+              h('span', { className: 'loci-grow' }),
+              h('span', { className: 'loci-tree-total' }, String(Number(node.total ?? 0))),
+            ),
+          );
+          visit(node.id, depth + 1, seen);
+        }
+      };
+      visit('', 0, new Set());
+      return rows;
+    }
+
     function MemoryMap({ tree, t, onOpen }) {
       const layout = useMemo(() => treeLayout(tree), [tree]);
       const width = 960;
@@ -2128,11 +2183,17 @@ window.__ModuleLoader__.load({
         });
       };
 
-      const labelOf = (point) => {
+      // The full name, for the hover card: a card that repeats the canvas ellipsis tells the reader nothing new.
+      const fullLabelOf = (point) => {
         const raw = typeof point.node.label === 'string' && point.node.label.length > 0 ? point.node.label : String(point.node.id);
-        const text = raw.replace(/:$/, '');
-        if (point.node.kind === 'agent' && text.length > 18) return `…${(text.split(/\s+/).pop() ?? text).slice(-16)}`;
-        return text.length > 26 ? `${text.slice(0, 25)}…` : text;
+        return raw.replace(/:$/, '');
+      };
+      // The canvas label, shortened only as far as the canvas requires. An agent is "dsh@0.2.2-rc.5" rather than "DeepSeek
+      // Harness …": the product name is the same on every agent node, and the version is the part that differs.
+      const labelOf = (point) => {
+        const text = fullLabelOf(point);
+        const compact = point.node.kind === 'agent' ? text.replace(/^DeepSeek Harness\s*/i, 'dsh@') : text;
+        return compact.length > 28 ? `${compact.slice(0, 27)}…` : compact;
       };
 
       const totalOf = (point) => Number(point.node.total ?? 0);
@@ -2204,7 +2265,27 @@ window.__ModuleLoader__.load({
               if (detail < 2) return [];
               if (memoryOf(point).length === 0) return [];
               if (selected !== null && selected !== point.id && totalOf(point) === 0) return [];
-              return leavesOf(point).map((leaf, index) =>
+              return leavesOf(point).flatMap((leaf, index) => [
+                // The twig: a short curve from the node to each leaf. Without it the leaves read as noise near the node rather
+                // than as the memories that hang off it.
+                h('path', {
+                  key: `twig-${point.id}-${index}`,
+                  className: 'loci-map-twig',
+                  d: (() => {
+                    const mx = (point.x + leaf.x) / 2;
+                    const my = (point.y + leaf.y) / 2;
+                    // Bow the twig away from the straight line, so several leaves coming off one node stay distinguishable.
+                    const bow = 0.16 * Math.hypot(leaf.x - point.x, leaf.y - point.y);
+                    const nx = -(leaf.y - point.y);
+                    const ny = leaf.x - point.x;
+                    const len = Math.max(1, Math.hypot(nx, ny));
+                    return `M ${point.x.toFixed(1)} ${point.y.toFixed(1)} Q ${(mx + (nx / len) * bow).toFixed(1)} ${(my + (ny / len) * bow).toFixed(1)} ${leaf.x.toFixed(1)} ${leaf.y.toFixed(1)}`;
+                  })(),
+                  fill: 'none',
+                  stroke: 'currentColor',
+                  strokeWidth: 0.7,
+                  opacity: 0.45,
+                }),
                 h('circle', {
                   key: `leaf-${point.id}-${index}`,
                   cx: leaf.x.toFixed(1),
@@ -2221,7 +2302,7 @@ window.__ModuleLoader__.load({
                     onOpen?.(leaf.memory.id);
                   },
                 }),
-              );
+              ]);
             }),
             ...layout.points.map((point) => {
               const active = selected === point.id || hover?.id === point.id;
@@ -2332,8 +2413,11 @@ window.__ModuleLoader__.load({
                 style: (() => {
                   // Sized conservatively, then clamped so the card is always fully inside the window: a tooltip clipped by the box it
                   // describes is worse than no tooltip, because it looks like missing data.
-                  const tipW = 236;
-                  const tipH = 104;
+                  const tipW = 268;
+                  // Height follows the title: a long title wraps to at most three lines, and the card must stay inside the window.
+                  const titleLength = String(hover.kind === 'memory' ? hover.memory.title : fullLabelOf(hover.point)).length;
+                  const titleLines = Math.min(3, Math.max(1, Math.ceil(titleLength / 26)));
+                  const tipH = 58 + titleLines * 17;
                   const boxW = hover.boxW ?? width;
                   const boxH = hover.boxH ?? height;
                   const x = hover.cx ?? hover.px;
@@ -2357,7 +2441,7 @@ window.__ModuleLoader__.load({
                     h('div', { key: 'id', className: 'loci-map-tip-id' }, hover.memory.id),
                   ]
                 : [
-                    h('div', { key: 'title', className: 'loci-map-tip-title' }, labelOf(hover.point)),
+                    h('div', { key: 'title', className: 'loci-map-tip-title' }, fullLabelOf(hover.point)),
                     h('div', { key: 'meta', className: 'loci-map-tip-meta' }, t('panel.nodeMeta')
                       .replace('{kind}', hover.point.node.kind ?? '')
                       .replace('{count}', String(totalOf(hover.point)))),
@@ -2430,6 +2514,7 @@ window.__ModuleLoader__.load({
     }
 
     function StatsTab({ t, onOpen }) {
+      const [spaceView, setSpaceView] = useState('tree');
       const { data, error, loading, reload } = useJson('/stats', { intervalMs: 15_000 });
       // The two pictures are read together and refreshed with the stats, so one interval covers both.
       const space = useJson('/space', { intervalMs: 15_000 });
@@ -2508,14 +2593,38 @@ window.__ModuleLoader__.load({
                       : h(
                           'div',
                           null,
-                          h('div', { className: 'loci-section' }, t('panel.tree')),
+                          h(
+                            'div',
+                            { className: 'loci-section loci-section-row' },
+                            t('panel.tree'),
+                            h(
+                              'span',
+                              { className: 'loci-view-toggle' },
+                              h(
+                                'button',
+                                {
+                                  type: 'button',
+                                  className: `loci-view-btn${spaceView === 'tree' ? ' is-on' : ''}`,
+                                  onClick: () => setSpaceView('tree'),
+                                },
+                                t('panel.viewTree'),
+                              ),
+                              h(
+                                'button',
+                                {
+                                  type: 'button',
+                                  className: `loci-view-btn${spaceView === 'list' ? ' is-on' : ''}`,
+                                  onClick: () => setSpaceView('list'),
+                                },
+                                t('panel.viewList'),
+                              ),
+                            ),
+                          ),
                           h('div', { className: 'loci-meta' }, t('panel.treeHint')),
-                          h(MemoryMap, {
-                            tree: space.data.tree,
-                            t,
-                            onOpen,
-                          }),
-                          h('div', { className: 'loci-map-hint' }, t('panel.mapHint')),
+                          spaceView === 'tree'
+                            ? h(MemoryMap, { tree: space.data.tree, t, onOpen })
+                            : h('div', { className: 'loci-tree' }, ...treeRows(space.data.tree)),
+                          spaceView === 'tree' ? h('div', { className: 'loci-map-hint' }, t('panel.mapHint')) : null,
                           h('div', { className: 'loci-section' }, t('panel.shape')),
                           h('div', { className: 'loci-meta' }, t('panel.shapeHint')),
                           h('div', { className: 'loci-shape' }, ...spaceRows(space.data.shape, t)),
