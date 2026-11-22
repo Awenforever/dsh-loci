@@ -777,3 +777,73 @@ test('the drawn board stays inside its window after the camera transform', async
     restore();
   }
 });
+
+test('the hover card stays inside the window instead of being clipped', async () => {
+  // The card used to be positioned in board units (960×420) while CSS `left/top` are pixels, so it drifted away from the cursor and,
+  // near the bottom edge, was cut in half by the window's overflow. Both halves of that bug are visible in the same assertion: the
+  // card must be inside the box, and it must not hang below the pointer when there is no room.
+  const nodes = [
+    { id: 'user:local', kind: 'user', label: 'local', parentId: null, total: 0, byClass: {}, memories: [] },
+    {
+      id: 'workspace:w1',
+      kind: 'workspace',
+      label: 'default-workspace',
+      parentId: 'user:local',
+      total: 2,
+      byClass: { episode: 2 },
+      memories: [
+        { id: 'm_1', title: '一条记忆', class: 'episode', p: 399, region: 'entrance', age: 1, sinceActive: null, injections: 0, reads: 0, bytes: 20, pinned: false },
+      ],
+    },
+  ];
+
+  OVERRIDES.unshift([
+    /\/space/,
+    () => ({
+      tree: { nodes, roots: ['user:local'] },
+      shape: { now: 10, total: 2, regions: { entrance: 2, digesting: 0, habitat: 0, compressing: 0, forgotten: 0, unknown: 0 }, untracked: 0, ages: null },
+      generatedAt: 1_700_000_000_000,
+    }),
+  ]);
+
+  const { renderer, registrations, restore } = await mountClient({ dock: null });
+  try {
+    const panel = registrations.find((entry) => entry.slot === 'main');
+    const props = { t: (key) => key };
+    const settle = async () => {
+      renderer.reset();
+      let view = renderer.render(panel.component, props);
+      await renderer.runEffects();
+      renderer.reset();
+      view = renderer.render(panel.component, props);
+      return view;
+    };
+
+    let tree = await settle();
+    const tab = collect(tree, (node) => {
+      const kids = Array.isArray(node.children) ? node.children : [node.children];
+      return kids.some((child) => child === 'panel.stats') && typeof node.props?.onClick === 'function';
+    })[0];
+    tab.props.onClick();
+    tree = await settle();
+
+    const box = { left: 0, top: 0, width: 1000, height: 420 };
+    const circle = collect(tree, (node) => node.type === 'circle' && String(node.props?.className ?? '').includes('is-workspace'))[0];
+    assert.ok(circle, 'the workspace node is drawn');
+
+    // Hover near the bottom edge: there is no room below, so the card has to go above the pointer.
+    circle.props.onMouseEnter({ clientX: 800, clientY: 405, currentTarget: { getBoundingClientRect: () => box } });
+    tree = await settle();
+
+    const tip = collect(tree, (node) => String(node.props?.className ?? '').split(/\s+/).includes('loci-map-tip'))[0];
+    assert.ok(tip, 'hovering a node shows a card');
+    const left = Number(String(tip.props.style.left).replace('px', ''));
+    const top = Number(String(tip.props.style.top).replace('px', ''));
+    assert.ok(left >= 6 && left <= box.width - 236 - 6, `left ${left} must be clamped inside the window`);
+    assert.ok(top >= 6 && top <= box.height - 104 - 6, `top ${top} must be clamped inside the window`);
+    assert.ok(top < 405, 'with no room below, the card flips above the pointer');
+  } finally {
+    OVERRIDES.length = 0;
+    restore();
+  }
+});

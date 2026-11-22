@@ -2084,9 +2084,13 @@ window.__ModuleLoader__.load({
 
       const toBoard = (event) => {
         const rect = event?.currentTarget?.getBoundingClientRect?.() ?? { left: 0, top: 0, width, height };
+        // Board units, for hit-testing against the drawing…
         const px = ((event?.clientX ?? 0) - rect.left) * (width / Math.max(1, rect.width));
         const py = ((event?.clientY ?? 0) - rect.top) * (height / Math.max(1, rect.height));
-        return { px, py };
+        // …and CSS pixels, for placing an HTML overlay inside the same box.
+        const cx = (event?.clientX ?? 0) - rect.left;
+        const cy = (event?.clientY ?? 0) - rect.top;
+        return { px, py, cx, cy, boxW: rect.width ?? width, boxH: rect.height ?? height };
       };
 
       const onWheel = (event) => {
@@ -2209,7 +2213,7 @@ window.__ModuleLoader__.load({
                   className: `loci-map-leaf is-${leaf.memory.class ?? 'episode'}`,
                   onMouseEnter: (event) => {
                     const { px, py } = toBoard(event);
-                    setHover({ kind: 'memory', memory: leaf.memory, px, py });
+                    setHover({ kind: 'memory', memory: leaf.memory, ...toBoard(event) });
                   },
                   onMouseLeave: () => setHover(null),
                   onClick: (event) => {
@@ -2231,7 +2235,7 @@ window.__ModuleLoader__.load({
                   className: `loci-tree-node is-${point.node.kind ?? 'other'}${active ? ' is-active' : ''}`,
                   onMouseEnter: (event) => {
                     const { px, py } = toBoard(event);
-                    setHover({ kind: 'node', point, px, py, id: point.id });
+                    setHover({ kind: 'node', point, ...toBoard(event), id: point.id });
                   },
                   onMouseLeave: () => setHover(null),
                   onClick: (event) => {
@@ -2325,10 +2329,22 @@ window.__ModuleLoader__.load({
               'div',
               {
                 className: 'loci-map-tip',
-                style: {
-                  left: `${Math.max(4, Math.min(hover.px + 14, width - 236))}px`,
-                  top: `${Math.max(4, Math.min(hover.py + 12, height - 92))}px`,
-                },
+                style: (() => {
+                  // Sized conservatively, then clamped so the card is always fully inside the window: a tooltip clipped by the box it
+                  // describes is worse than no tooltip, because it looks like missing data.
+                  const tipW = 236;
+                  const tipH = 104;
+                  const boxW = hover.boxW ?? width;
+                  const boxH = hover.boxH ?? height;
+                  const x = hover.cx ?? hover.px;
+                  const y = hover.cy ?? hover.py;
+                  const flip = y + 14 + tipH > boxH - 6;
+                  const top = flip ? y - tipH - 10 : y + 14;
+                  return {
+                    left: `${Math.max(6, Math.min(x + 14, boxW - tipW - 6))}px`,
+                    top: `${Math.max(6, Math.min(top, boxH - tipH - 6))}px`,
+                  };
+                })(),
               },
               hover.kind === 'memory'
                 ? [
