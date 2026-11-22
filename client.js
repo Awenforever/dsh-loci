@@ -688,16 +688,17 @@ window.__ModuleLoader__.load({
 .loci-input { width: 100%; box-sizing: border-box; border: 1px solid var(--dsw-alias-border-l3); background: var(--dsw-alias-bg-base); color: var(--dsw-alias-label-primary); border-radius: 8px; padding: 8px 12px; font: inherit; font-size: 13px; }
 
 /* Provenance tree: one row per node, counts right-aligned so the column can be scanned. */
-.loci-tree { display: flex; flex-direction: column; gap: 1px; }
-.loci-tree-row { display: flex; align-items: baseline; gap: 6px; font-size: 12px; line-height: 20px;
-  border-radius: 4px; padding-right: 4px; }
-.loci-tree-row:hover { background: var(--dsw-alias-interactive-bg-hover); }
-.loci-tree-kind { flex: 0 0 auto; font-size: 9px; letter-spacing: .04em; text-transform: uppercase;
-  color: var(--dsw-alias-label-tertiary); min-width: 58px; }
-.loci-tree-label { flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.loci-tree-count { flex: 0 0 auto; font-size: 9px; color: var(--dsw-alias-label-secondary); }
-.loci-tree-total { flex: 0 0 auto; min-width: 22px; text-align: right; font-variant-numeric: tabular-nums;
-  font-weight: 600; color: var(--dsw-alias-label-primary); }
+.loci-tree { display: block; margin-top: 2px; color: var(--dsw-alias-label-secondary); }
+.loci-tree-svg { display: block; width: 100%; height: auto; max-height: 460px; overflow: visible; }
+.loci-tree-svg .loci-tree-label { font-size: 9px; fill: var(--dsw-alias-label-secondary); }
+/* Node colour is the level, because that is what the tree is: user → device → agent → workspace → session. */
+.loci-tree-svg .loci-tree-node { fill: var(--dsw-alias-label-tertiary); }
+.loci-tree-svg .loci-tree-node.is-user { fill: var(--dsw-alias-brand-primary); }
+.loci-tree-svg .loci-tree-node.is-device { fill: var(--dsw-alias-label-primary); }
+.loci-tree-svg .loci-tree-node.is-agent { fill: var(--dsw-alias-state-success-primary); }
+.loci-tree-svg .loci-tree-node.is-workspace { fill: var(--dsw-alias-brand-primary); opacity: .8; }
+.loci-tree-svg .loci-tree-node.is-session { fill: var(--dsw-alias-label-tertiary); }
+.loci-tree-svg .loci-tree-node.is-unattached { fill: var(--dsw-alias-state-warn-primary); }
 
 /* Space shape: one bar per region. */
 .loci-shape { display: flex; flex-direction: column; gap: 4px; margin-top: 2px; }
@@ -1839,47 +1840,190 @@ window.__ModuleLoader__.load({
       );
     }
     /**
-     * The provenance tree as indented rows.
+     * Lay a provenance tree out as a crown: the root (the user) at the base, branches fanning upward.
      *
-     * Depth comes from walking `parentId` once, and a node whose parent is missing is treated as a root rather than dropped: a
-     * picture that silently hides part of the store is worse than one that shows an orphan at the top level.
+     * This is a picture, not a list — the previous version was indented rows, which is a list with extra spaces. Angles are
+     * allocated by leaf count so a branch with ten sessions gets ten times the arc of a branch with one, and the root sits at the
+     * focus of the semicircle: the trunk is the user, and every other level grows out of it.
+     *
+     * Returns positions in SVG user units; the caller decides the canvas size.
      */
-    function treeRows(tree, t) {
-      if (tree === undefined || !Array.isArray(tree.nodes) || tree.nodes.length === 0) return [];
+    function treeLayout(tree) {
+      const nodes = Array.isArray(tree?.nodes) ? tree.nodes : [];
+      if (nodes.length === 0) return null;
+      const byId = new Map(nodes.map((node) => [node.id, node]));
       const children = new Map();
-      const ids = new Set(tree.nodes.map((node) => node.id));
-      for (const node of tree.nodes) {
-        const parent = node.parentId !== null && ids.has(node.parentId) ? node.parentId : '';
+      for (const node of nodes) {
+        // A node whose parent is missing is a root here, not a dropped branch.
+        const parent = node.parentId !== null && byId.has(node.parentId) ? node.parentId : null;
         if (!children.has(parent)) children.set(parent, []);
         children.get(parent).push(node);
       }
-      const rows = [];
-      const visit = (parent, depth, seen) => {
-        for (const node of children.get(parent) ?? []) {
-          if (seen.has(node.id)) continue;
-          seen.add(node.id);
-          rows.push({ node, depth });
-          visit(node.id, depth + 1, seen);
+      const roots = children.get(null) ?? [];
+      if (roots.length === 0) return null;
+
+      const RING = 88;
+      const leaves = new Map();
+      const countLeaves = (id, seen) => {
+        if (leaves.has(id)) return leaves.get(id);
+        if (seen.has(id)) return 1;
+        seen.add(id);
+        const kids = children.get(id) ?? [];
+        const total = kids.length === 0 ? 1 : kids.reduce((sum, kid) => sum + countLeaves(kid.id, seen), 0);
+        leaves.set(id, total);
+        return total;
+      };
+
+      const points = [];
+      const edges = [];
+      // The semicircle above the root: from -179° to -1°, in screen coordinates (y grows down, so sine is negative upward).
+      const sweep = Math.PI * 0.98;
+      const start = -Math.PI / 2 - sweep / 2;
+      const place = (node, depth, from, to, parent) => {
+        const angle = (from + to) / 2;
+        const radius = depth * RING;
+        const point = {
+          id: node.id,
+          node,
+          depth,
+          angle,
+          x: Math.cos(angle) * radius,
+          y: Math.sin(angle) * radius,
+          radius: depth === 0 ? 7 : 3.2 + Math.min(5.5, Math.log2(1 + Number(node.total ?? 0)) * 2.1),
+        };
+        points.push(point);
+        if (parent !== undefined) edges.push({ from: parent, to: point, weight: Number(node.total ?? 0) });
+        const kids = children.get(node.id) ?? [];
+        if (kids.length === 0) return;
+        const total = kids.reduce((sum, kid) => sum + countLeaves(kid.id, new Set()), 0);
+        let cursor = from;
+        for (const kid of kids) {
+          const span = ((to - from) * countLeaves(kid.id, new Set())) / Math.max(1, total);
+          place(kid, depth + 1, cursor, cursor + span, point);
+          cursor += span;
         }
       };
-      visit('', 0, new Set());
-      return rows.map(({ node, depth }) =>
-        h(
-          'div',
-          {
-            key: node.id,
-            className: 'loci-tree-row',
-            style: { paddingLeft: depth * 14 + 'px' },
-            title: node.id,
-          },
-          h('span', { className: 'loci-tree-kind' }, node.kind),
-          h('span', { className: 'loci-tree-label' }, node.label || node.id),
-          h('span', { className: 'loci-grow' }),
-          Object.entries(node.byClass ?? {})
-            .sort((a, b) => b[1] - a[1])
-            .map(([kind, count]) => h('span', { key: kind, className: 'loci-tree-count' }, `${count} ${kind}`)),
-          h('span', { className: 'loci-tree-total' }, String(node.total)),
+
+      // Each root gets its own slice of the fan; a synthetic "unattached" root sits beside the real one rather than on top of it.
+      const totalLeaves = roots.reduce((sum, root) => sum + countLeaves(root.id, new Set()), 0);
+      let cursor = start;
+      for (const root of roots) {
+        const span = (sweep * countLeaves(root.id, new Set())) / Math.max(1, totalLeaves);
+        place(root, 0, cursor, cursor + span, undefined);
+        cursor += span;
+      }
+
+      const maxRadius = points.reduce((max, point) => Math.max(max, point.depth), 0) * RING;
+      const maxAbsX = points.reduce((max, point) => Math.max(max, Math.abs(point.x) + point.radius + 46), 0);
+      return { points, edges, maxRadius, halfWidth: Math.max(maxAbsX, 120) };
+    }
+
+    /**
+     * Draw the tree.
+     *
+     * The SVG is sized in user units and scaled to the panel width, with the labels at 10 units so they stay legible at the width
+     * this panel actually gets. Edges are quadratic curves that leave the parent along the radius, which reads as a branch rather
+     * than a ruler line.
+     */
+    function memoryTree(tree) {
+      const layout = treeLayout(tree);
+      if (layout === null) return null;
+      const padX = 8;
+      const padBottom = 26;
+      const width = Math.round(layout.halfWidth * 2 + padX * 2);
+      // The root is the trunk base: put it near the bottom, with the arms above it.
+      const cx = width / 2;
+      const cy = layout.maxRadius + padBottom;
+      const height = Math.round(cy + 34);
+      const label = (node) => {
+        const text = typeof node.label === 'string' && node.label.length > 0 ? node.label : String(node.id).split(':').slice(1).join(':');
+        return text.length > 16 ? `${text.slice(0, 15)}…` : text;
+      };
+
+      return h(
+        'svg',
+        {
+          className: 'loci-tree-svg',
+          viewBox: `0 0 ${width} ${height}`,
+          role: 'img',
+          'aria-label': 'provenance tree',
+          preserveAspectRatio: 'xMidYMid meet',
+        },
+        // The rings are the levels, drawn faintly so the eye can see which depth a node sits at.
+        ...Array.from({ length: Math.max(1, Math.round(layout.maxRadius / 88)) }, (_, index) =>
+          h('circle', {
+            key: `ring-${index}`,
+            cx,
+            cy,
+            r: (index + 1) * 88,
+            fill: 'none',
+            stroke: 'currentColor',
+            strokeWidth: 0.5,
+            opacity: 0.09,
+          }),
         ),
+        ...layout.edges.map((edge, index) => {
+          const x1 = cx + edge.from.x;
+          const y1 = cy + edge.from.y;
+          const x2 = cx + edge.to.x;
+          const y2 = cy + edge.to.y;
+          // Leave the parent along the branch's own radius: a quarter of the way out, then curve into the child.
+          const mx = cx + Math.cos(edge.to.angle) * ((edge.from.depth + 0.55) * 88);
+          const my = cy + Math.sin(edge.to.angle) * ((edge.from.depth + 0.55) * 88);
+          return h('path', {
+            key: `edge-${index}`,
+            d: `M ${x1.toFixed(1)} ${y1.toFixed(1)} Q ${mx.toFixed(1)} ${my.toFixed(1)} ${x2.toFixed(1)} ${y2.toFixed(1)}`,
+            fill: 'none',
+            stroke: 'currentColor',
+            strokeWidth: Math.min(2.6, 0.7 + Math.log2(1 + edge.weight) * 0.5),
+            strokeLinecap: 'round',
+            opacity: edge.weight > 0 ? 0.45 : 0.2,
+          });
+        }),
+        // The trunk: a short thick line under the root, so the base reads as a stem rather than another dot.
+        layout.points
+          .filter((point) => point.depth === 0)
+          .map((point, index) =>
+            h('line', {
+              key: `trunk-${index}`,
+              x1: cx + point.x,
+              y1: cy + point.y,
+              x2: cx + point.x,
+              y2: cy + point.y + 18,
+              stroke: 'currentColor',
+              strokeWidth: 2.4,
+              strokeLinecap: 'round',
+              opacity: 0.35,
+            }),
+          ),
+        ...layout.points.map((point) =>
+          h('circle', {
+            key: `node-${point.id}`,
+            cx: cx + point.x,
+            cy: cy + point.y,
+            r: point.radius,
+            className: `loci-tree-node is-${point.node.kind ?? 'other'}`,
+          }),
+        ),
+        ...layout.points.map((point) => {
+          const text = label(point.node);
+          const total = Number(point.node.total ?? 0);
+          // Label above the node, pushed away from the centre so it does not sit on the branch it belongs to.
+          const outward = point.depth === 0 ? 1 : Math.sin(point.angle) < 0 ? -1 : 1;
+          const dy = outward < 0 ? -(point.radius + 5) : point.radius + 11;
+          return h(
+            'text',
+            {
+              key: `label-${point.id}`,
+              x: (cx + point.x).toFixed(1),
+              y: (cy + point.y + dy).toFixed(1),
+              textAnchor: 'middle',
+              className: 'loci-tree-label',
+              'aria-hidden': true,
+            },
+            total > 0 ? `${text} · ${total}` : text,
+          );
+        }),
       );
     }
 
@@ -2010,7 +2154,7 @@ window.__ModuleLoader__.load({
                           null,
                           h('div', { className: 'loci-section' }, t('panel.tree')),
                           h('div', { className: 'loci-meta' }, t('panel.treeHint')),
-                          h('div', { className: 'loci-tree' }, ...treeRows(space.data.tree, t)),
+                          h('div', { className: 'loci-tree' }, memoryTree(space.data.tree)),
                           h('div', { className: 'loci-section' }, t('panel.shape')),
                           h('div', { className: 'loci-meta' }, t('panel.shapeHint')),
                           h('div', { className: 'loci-shape' }, ...spaceRows(space.data.shape, t)),

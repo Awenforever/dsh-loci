@@ -611,15 +611,129 @@ test('the stats tab draws the provenance tree and the shape of the space', async
     const byClass = (name) =>
       collect(tree, (node) => typeof node.props?.className === 'string' && node.props.className.split(/\s+/).includes(name));
 
-    const rows = byClass('loci-tree-row');
-    assert.equal(rows.length, 4, 'every node in the answer gets a row, including the unattached one');
-    const totals = byClass('loci-tree-total').map((node) => String(node.children));
-    assert.deepEqual(totals, ['0', '3', '1', '2'], 'the totals line up with the nodes, in tree order');
+    const svg = byClass('loci-tree-svg');
+    assert.equal(svg.length, 1, 'the tree is drawn, not indented into a list');
+
+    const nodes = byClass('loci-tree-node');
+    assert.equal(nodes.length, 4, 'every node in the answer gets a drawn node, including the unattached one');
+    const kinds = nodes.map((node) => node.props.className.replace('loci-tree-node ', '')).sort();
+    // Sorted, so the assertion is about the set of levels that got drawn rather than the order the layout happens to emit them.
+    assert.deepEqual(kinds, ['is-session', 'is-unattached', 'is-user', 'is-workspace'], 'each node is coloured by its level');
+
+    // Four nodes with two roots means two parent→child edges, and a tree with no edges is not a tree.
+    const edges = collect(svg[0], (node) => node.type === 'path');
+    assert.equal(edges.length, 2, 'one branch per non-root node');
+
+    // The label carries the memory count when the node has any, so the tree says where the memory lives. Names longer than the
+    // label budget are ellipsised, which is why this matches the prefix rather than the whole workspace name.
+    const texts = collect(svg[0], (node) => node.type === 'text').map((node) => String(node.children));
+    assert.ok(
+      texts.some((text) => text.startsWith('default-workspa') && text.endsWith('· 3')),
+      `a workspace with three entries says so (saw ${texts.join(' | ')})`,
+    );
+    assert.ok(texts.some((text) => text.includes('local')), 'the user root is labelled');
 
     const bars = byClass('loci-shape-row');
     assert.equal(bars.length, 5, 'one bar per region');
     const counts = byClass('loci-shape-count').map((node) => String(node.children));
     assert.deepEqual(counts, ['4', '1', '1', '0', '0'], 'the counts are the region counts, in axis order');
+  } finally {
+    OVERRIDES.length = 0;
+    restore();
+  }
+});
+
+test('the drawn tree stays inside its canvas and does not overlap', async () => {
+  // The real store has fifteen nodes at five levels, with ten sessions on the last one. A layout that puts two nodes on top of each
+  // other, or a label outside the viewBox, looks broken in exactly the way a test of "an svg exists" cannot catch — so this uses the
+  // real shape and checks the geometry the layout produces.
+  const sessions = Array.from({ length: 10 }, (_, index) => ({
+    id: `session:s${index}`,
+    kind: 'session',
+    label: '',
+    parentId: 'workspace:w1',
+    total: index === 0 ? 2 : 0,
+    byClass: index === 0 ? { episode: 2 } : {},
+  }));
+  const nodes = [
+    { id: 'user:local', kind: 'user', label: 'local', parentId: null, total: 0, byClass: {} },
+    { id: 'device:d1', kind: 'device', label: 'DESKTOP-KFSCV8C', parentId: 'user:local', total: 0, byClass: {} },
+    { id: 'agent:a1', kind: 'agent', label: 'DeepSeek Harness 0.2.2-rc.5', parentId: 'device:d1', total: 0, byClass: {} },
+    { id: 'agent:a2', kind: 'agent', label: 'DeepSeek Harness unknown', parentId: 'device:d1', total: 0, byClass: {} },
+    { id: 'workspace:w1', kind: 'workspace', label: 'default-workspace', parentId: 'agent:a1', total: 9, byClass: { episode: 6, boundary: 3 } },
+    { id: 'workspace:w2', kind: 'workspace', label: 'skill-extractor', parentId: 'agent:a1', total: 0, byClass: {} },
+    { id: 'workspace:w3', kind: 'workspace', label: 'other', parentId: 'agent:a2', total: 1, byClass: { procedure: 1 } },
+    ...sessions,
+  ];
+
+  OVERRIDES.unshift([
+    /\/space/,
+    () => ({
+      tree: { nodes, roots: ['user:local'] },
+      shape: { now: 17, total: 12, regions: { entrance: 12, digesting: 0, habitat: 0, compressing: 0, forgotten: 0, unknown: 0 }, untracked: 0, ages: null },
+      generatedAt: 1_700_000_000_000,
+    }),
+  ]);
+
+  const { renderer, registrations, restore } = await mountClient({ dock: null });
+  try {
+    const panel = registrations.find((entry) => entry.slot === 'main');
+    const props = { t: (key) => key };
+    renderer.reset();
+    renderer.render(panel.component, props);
+    await renderer.runEffects();
+    renderer.reset();
+    let tree = renderer.render(panel.component, props);
+
+    const tab = collect(tree, (node) => {
+      const kids = Array.isArray(node.children) ? node.children : [node.children];
+      return kids.some((child) => child === 'panel.stats') && typeof node.props?.onClick === 'function';
+    })[0];
+    assert.ok(tab, 'the stats tab control must be reachable');
+    tab.props.onClick();
+    renderer.reset();
+    tree = renderer.render(panel.component, props);
+    await renderer.runEffects();
+    renderer.reset();
+    tree = renderer.render(panel.component, props);
+
+    const svg = collect(tree, (node) => node.type === 'svg' && String(node.props?.className ?? '').includes('loci-tree-svg'))[0];
+    assert.ok(svg, 'the tree svg must render');
+    const [minX, minY, width, height] = String(svg.props.viewBox).split(/\s+/).map(Number);
+    assert.equal(minX, 0);
+    assert.equal(minY, 0);
+
+    const dots = collect(svg, (node) => String(node.props?.className ?? '').startsWith('loci-tree-node'));
+    assert.equal(dots.length, nodes.length, 'every node is drawn');
+
+    // Inside the canvas.
+    for (const dot of dots) {
+      const x = Number(dot.props.cx);
+      const y = Number(dot.props.cy);
+      const r = Number(dot.props.r);
+      assert.ok(x - r >= 0 && x + r <= width, `node at x=${x} r=${r} must fit in width ${width}`);
+      assert.ok(y - r >= 0 && y + r <= height, `node at y=${y} r=${r} must fit in height ${height}`);
+    }
+
+    // No two drawn nodes may sit on top of each other: a tree whose nodes overlap is a smear, which is the bug this catches.
+    for (let i = 0; i < dots.length; i += 1) {
+      for (let j = i + 1; j < dots.length; j += 1) {
+        const dx = Number(dots[i].props.cx) - Number(dots[j].props.cx);
+        const dy = Number(dots[i].props.cy) - Number(dots[j].props.cy);
+        const apart = Math.hypot(dx, dy);
+        const needed = Number(dots[i].props.r) + Number(dots[j].props.r);
+        assert.ok(apart >= needed, `nodes ${dots[i].props.key} and ${dots[j].props.key} overlap: ${apart.toFixed(1)} < ${needed.toFixed(1)}`);
+      }
+    }
+
+    const labels = collect(svg, (node) => node.type === 'text');
+    assert.equal(labels.length, nodes.length, 'one label per node');
+    for (const label of labels) {
+      const x = Number(label.props.x);
+      const y = Number(label.props.y);
+      assert.ok(x >= 0 && x <= width, `label must sit inside the canvas horizontally (x=${x}, width=${width})`);
+      assert.ok(y >= 0 && y <= height, `label must sit inside the canvas vertically (y=${y}, height=${height})`);
+    }
   } finally {
     OVERRIDES.length = 0;
     restore();
