@@ -116,6 +116,11 @@ function execContext(exec) {
     cwd,
     scopes: resolveScopes({ sessionId, cwd }),
     header: session?.header,
+    // The tool call that produced this write, plus the root of a nested run when the host reports one. `ToolExecutionInput`
+    // declares `callId` and an optional `rootCallId`; when the host has not filled them (a call outside a model step) the
+    // evidence simply carries no anchor, rather than a fabricated one.
+    callId: typeof exec?.callId === 'string' && exec.callId.length > 0 ? exec.callId : undefined,
+    rootCallId: typeof exec?.rootCallId === 'string' && exec.rootCallId.length > 0 ? exec.rootCallId : undefined,
     // The agent that is running, when the host has told us. It arrives asynchronously as
     // `agent-preset/selected`, so a write can genuinely happen before it is known — and a guessed agent would poison
     // the path that readers are supposed to trust without descending.
@@ -484,7 +489,8 @@ export function createTools(deps) {
           type: 'string',
           description:
             'episode and boundary: the observation this rests on — a tool call id, a command and its output, a file ' +
-            'and line. Without it the record is refused, because a result you cannot point at is a guess.',
+            'and line. Without it the record is refused, because a result you cannot point at is a guess. The call id of ' +
+            'this very invocation is attached automatically, so citing the call you are in is enough.',
         },
         // procedure
         goal: { type: 'string', description: 'procedure: what the steps achieve.' },
@@ -601,7 +607,15 @@ export function createTools(deps) {
         // rather than leaving the store to infer it from the presence of an evidence field — is what keeps the old
         // conservative fallback intact for callers that merely happen to carry a citation.
         status,
-        evidence: { quote: evidence },
+        // The quote is what a person reads; the call id is what a machine can follow. Both belong to the evidence, because
+        // "I saw this" is only checkable if you can say where you saw it.
+        evidence: {
+          quote: evidence,
+          ...(context.callId === undefined ? {} : { callId: context.callId }),
+          ...(context.rootCallId === undefined || context.rootCallId === context.callId
+            ? {}
+            : { rootCallId: context.rootCallId }),
+        },
         sourceSession: context.sessionId,
         // The session is the directory: record which conversation produced this, and what it was called.
         sourceSessionTitle: str(args, 'sessionTitle', { fallback: undefined, maxChars: 200 }) ?? null,

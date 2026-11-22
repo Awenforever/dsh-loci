@@ -57,9 +57,12 @@ export function configReader(overrides = {}) {
 }
 
 /** A fake tool-execution context for one session. */
-export function fakeExec(sessionId, cwd) {
+export function fakeExec(sessionId, cwd, options = {}) {
   return {
     agent: { session: { id: sessionId, header: { cwd, version: 4, isSeeded: false, createdAt: Date.now() } } },
+    // What the host fills on every real invocation: the call identity the transcript also carries (`ToolExecutionInput.callId`).
+    ...(options.callId === undefined ? {} : { callId: options.callId }),
+    ...(options.rootCallId === undefined ? {} : { rootCallId: options.rootCallId }),
     signal: { aborted: false },
   };
 }
