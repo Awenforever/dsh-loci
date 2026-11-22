@@ -104,3 +104,37 @@ test('the space route serves both pictures in one answer', async (t) => {
   assert.equal(response.body.shape.total, 1);
   assert.ok(Number.isFinite(response.body.generatedAt), 'the answer says when it was taken');
 });
+
+test('a node carries its leaves, and an untitled node is named by its newest memory', async (t) => {
+  // The map's leaves are what a click expands to, and a session node has no title of its own — the store never records one. Naming it
+  // by its newest memory is the difference between "session 3f9a4b…" and something a person can read.
+  const p = openTestStore(t);
+  const fields = workspaceFields(p.scopes);
+
+  const older = p.store.write(episode(fields, '先写的一条'));
+  p.store.write(episode(fields, '后写的一条'));
+
+  const { nodes } = p.store.provenanceTree();
+  const node = nodes.find((entry) => entry.id === fields.scopeKey);
+
+  assert.ok(node, 'the workspace appears in the tree');
+  assert.equal(node.memories.length, 2, 'both memories hang off the node');
+  const titles = node.memories.map((memory) => memory.title);
+  assert.ok(titles.includes('先写的一条') && titles.includes('后写的一条'));
+  for (const memory of node.memories) {
+    assert.equal(memory.class, 'episode', 'a leaf says what kind of memory it is');
+    assert.ok(Number.isFinite(memory.p), 'a leaf says where it sits');
+    assert.ok(Number.isFinite(memory.bytes) && memory.bytes > 0, 'a leaf says how big it is');
+    assert.equal(typeof memory.reads, 'number');
+    assert.equal(typeof memory.region, 'string');
+  }
+  // Newest position first, so the display name is the most recent thing under the node.
+  assert.ok(node.memories[0].p >= node.memories[node.memories.length - 1].p, 'leaves are ordered by position');
+
+  // The node had no label of its own, so it took one from its newest memory.
+  assert.equal(typeof node.label, 'string');
+  assert.ok(node.label.length > 0, 'an untitled node gets a readable name');
+
+  const fetched = p.store.get(older.entry.id).entry;
+  assert.ok(fetched !== undefined, 'the leaves point at real entries');
+});

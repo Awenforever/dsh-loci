@@ -511,7 +511,13 @@ window.__ModuleLoader__.load({
       'panel.ageHint': 'Age in memory units: how much of the memory space has passed since this entry was written',
       'panel.revision': 'rev {n}',
       'panel.properties': 'Properties',
-      'panel.tree': 'Provenance tree',
+      'panel.tree': 'Memory space',
+      'panel.zoomIn': 'Zoom in',
+      'panel.zoomOut': 'Zoom out',
+      'panel.fit': 'Fit',
+      'panel.mapHint': 'Drag to move the board · scroll to zoom · hover for details · click a node to list what it holds, a dot to open the entry',
+      'panel.nodeMeta': '{kind} · {count} memories',
+      'panel.leafMeta': '{class} · {region} · {age} μ old · used {used}×',
       'panel.treeHint': 'Where each memory came from: user → device → agent → workspace → session, with how many live entries hang off each node.',
       'panel.shape': 'Shape of the memory space',
       'panel.shapeHint': 'How the entries are spread across the five regions, and how old they are in memory units.',
@@ -688,6 +694,43 @@ window.__ModuleLoader__.load({
 .loci-input { width: 100%; box-sizing: border-box; border: 1px solid var(--dsw-alias-border-l2); background: var(--dsw-alias-bg-base); color: var(--dsw-alias-label-primary); border-radius: 8px; padding: 8px 12px; font: inherit; font-size: 13px; }
 
 /* Provenance tree: one row per node, counts right-aligned so the column can be scanned. */
+.loci-map { position: relative; height: 420px; margin-top: 4px; border: 1px solid var(--dsw-alias-border-l1);
+  border-radius: 10px; background: var(--dsw-alias-bg-base); overflow: hidden; cursor: grab; touch-action: none;
+  color: var(--dsw-alias-label-secondary); }
+.loci-map.is-dragging { cursor: grabbing; }
+.loci-map-svg { display: block; width: 100%; height: 100%; user-select: none; }
+.loci-map-label { font-size: 10px; fill: var(--dsw-alias-label-secondary); paint-order: stroke;
+  stroke: var(--dsw-alias-bg-base); stroke-width: 3px; stroke-linejoin: round; pointer-events: none; }
+.loci-map-node { cursor: pointer; }
+.loci-map-node .loci-tree-node.is-active { stroke: var(--dsw-alias-label-primary); stroke-width: 1.5; }
+.loci-map-leaf { cursor: pointer; stroke: var(--dsw-alias-bg-base); stroke-width: 1; }
+.loci-map-leaf.is-episode { fill: var(--dsw-alias-label-secondary); }
+.loci-map-leaf.is-boundary { fill: var(--dsw-alias-state-warn-primary); }
+.loci-map-leaf.is-procedure { fill: var(--dsw-alias-state-success-primary); }
+.loci-map-controls { position: absolute; right: 8px; top: 8px; display: flex; gap: 4px; }
+.loci-map-btn { font: inherit; font-size: 11px; line-height: 16px; padding: 2px 7px; border-radius: 7px;
+  border: 1px solid var(--dsw-alias-border-l1); background: var(--dsw-alias-bg-layer-1);
+  color: var(--dsw-alias-label-secondary); cursor: pointer; }
+.loci-map-btn:hover { color: var(--dsw-alias-label-primary); border-color: var(--dsw-alias-border-l2); }
+.loci-map-tip { position: absolute; max-width: 210px; padding: 6px 8px; border-radius: 8px; pointer-events: none;
+  background: var(--dsw-alias-bg-overlay); border: 1px solid var(--dsw-alias-border-l1);
+  box-shadow: 0 4px 14px rgba(0,0,0,.12); }
+.loci-map-tip-title { font-size: 12px; line-height: 16px; color: var(--dsw-alias-label-primary); }
+.loci-map-tip-meta { font-size: 10px; line-height: 14px; color: var(--dsw-alias-label-secondary); margin-top: 2px; }
+.loci-map-tip-id { font-size: 9px; line-height: 12px; color: var(--dsw-alias-state-idle-primary); margin-top: 2px; word-break: break-all; }
+.loci-map-list { border-top: 1px solid var(--dsw-alias-border-l1); max-height: 184px; overflow-y: auto; padding: 4px 0; }
+.loci-map-list-head { font-size: 11px; line-height: 16px; color: var(--dsw-alias-label-primary); padding: 2px 2px 4px; }
+.loci-map-row { display: flex; gap: 8px; align-items: baseline; width: 100%; border: 0; background: transparent;
+  font: inherit; font-size: 12px; line-height: 20px; color: inherit; text-align: left; cursor: pointer;
+  padding: 2px 4px; border-radius: 6px; }
+.loci-map-row:hover { background: var(--dsw-alias-bg-layer-2); }
+.loci-map-chip { flex: 0 0 auto; font-size: 9px; text-transform: uppercase; letter-spacing: .03em;
+  color: var(--dsw-alias-label-secondary); }
+.loci-map-chip.is-boundary { color: var(--dsw-alias-state-warn-primary); }
+.loci-map-chip.is-procedure { color: var(--dsw-alias-state-success-primary); }
+.loci-map-row-title { flex: 1 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.loci-map-row-meta { flex: 0 0 auto; font-size: 10px; color: var(--dsw-alias-label-secondary); font-variant-numeric: tabular-nums; }
+.loci-map-hint { font-size: 10px; line-height: 14px; color: var(--dsw-alias-state-idle-primary); padding: 4px 2px 0; }
 .loci-tree { display: block; margin-top: 2px; color: var(--dsw-alias-label-secondary); }
 .loci-tree-svg { display: block; width: 100%; height: auto; max-height: 460px; overflow: visible; }
 .loci-tree-svg .loci-tree-label { font-size: 10px; fill: var(--dsw-alias-label-secondary);
@@ -1947,127 +1990,291 @@ window.__ModuleLoader__.load({
       return { points, edges, maxRadius, halfWidth: Math.max(maxAbsX, 120) };
     }
 
+    /** Zoom bounds for the observation window. Below the floor the labels are unreadable; above the ceiling there is nothing new. */
+    const MAP_SCALE_MIN = 0.35;
+    const MAP_SCALE_MAX = 3;
+
     /**
-     * Draw the tree.
+     * How much detail the current zoom can carry.
      *
-     * The SVG is sized in user units and scaled to the panel width, with the labels at 10 units so they stay legible at the width
-     * this panel actually gets. Edges are quadratic curves that leave the parent along the radius, which reads as a branch rather
-     * than a ruler line.
+     * Semantic zoom, not a bigger picture: at low zoom the picture answers "what shape is this store" (levels and counts only); at
+     * high zoom it answers "what is in this branch" (sessions named, individual memories drawn). This is the pattern the mature
+     * tree/graph tools use — zoom changes the information, not the font size.
      */
-    function memoryTree(tree) {
-      const layout = treeLayout(tree);
-      if (layout === null) return null;
-      const padX = 8;
-      const padBottom = 26;
-      const width = Math.round(layout.halfWidth * 2 + padX * 2);
-      // The root is the trunk base: put it near the bottom, with the arms above it.
-      const cx = width / 2;
-      const cy = layout.maxRadius + padBottom;
-      const height = Math.round(cy + 34);
-      // Sessions carry no label, and a full UUID is noise: the tail is what distinguishes one from another.
-      const shortName = (node) => {
-        const raw = String(node.id).split(':').slice(1).join(':');
-        const tail = raw.length > 12 ? raw.slice(-6) : raw;
-        return node.kind === 'session' ? `…${tail}` : tail;
+    function mapDetail(scale) {
+      if (scale < 0.6) return 0;
+      if (scale < 1.2) return 1;
+      return 2;
+    }
+
+    /** Zoom about a point, so the thing under the cursor stays under the cursor. */
+    function mapZoom(camera, factor, atX, atY) {
+      const scale = Math.min(MAP_SCALE_MAX, Math.max(MAP_SCALE_MIN, camera.scale * factor));
+      const ratio = scale / camera.scale;
+      return { scale, x: atX - (atX - camera.x) * ratio, y: atY - (atY - camera.y) * ratio };
+    }
+
+    /** The camera that frames the whole tree inside the window. */
+    function mapFit(layout, width, height) {
+      const spanX = Math.max(1, layout.halfWidth * 2 + 120);
+      const spanY = Math.max(1, layout.maxRadius + 120);
+      const scale = Math.min(MAP_SCALE_MAX, Math.min(width / spanX, height / spanY));
+      return { scale, x: width / 2, y: height - 46 };
+    }
+
+    /** A drag that moved less than this is a click, not a pan. */
+    const MAP_CLICK_SLOP = 5;
+
+    /**
+     * The memory space as a pannable, zoomable whiteboard seen through a fixed window.
+     *
+     * The window is the panel slot; the board is unbounded, so the tree is never squeezed to fit and never cropped by a resize —
+     * the reader moves the board instead. Detail appears as the board grows (see {@link mapDetail}), hovering names what is under the
+     * pointer, and a click selects a node and lists the memories hanging off it.
+     */
+    function MemoryMap({ tree, t, onOpen }) {
+      const layout = useMemo(() => treeLayout(tree), [tree]);
+      const width = 960;
+      const height = 420;
+      const fit = layout === null ? null : mapFit(layout, width, height);
+      // Framed at mount, not in an effect: an effect would render one empty frame first, and re-framing on every refresh would throw
+      // the reader back to the start while they are reading.
+      const [camera, setCamera] = useState(() => fit);
+      const [hover, setHover] = useState(null);
+      const [selected, setSelected] = useState(null);
+      const [dragging, setDragging] = useState(null);
+
+      if (layout === null || camera === null) return null;
+
+      const detail = mapDetail(camera.scale);
+      const roots = new Set(layout.points.filter((point) => point.depth === 0).map((point) => point.id));
+      const selectedPoint = selected === null ? undefined : layout.points.find((point) => point.id === selected);
+      const selectedNode = selectedPoint?.node;
+      const memoryOf = (point) => (Array.isArray(point.node.memories) ? point.node.memories : []);
+
+      /** Pointer position in board coordinates, from a DOM event. */
+      const toBoard = (event) => {
+        const rect = event?.currentTarget?.getBoundingClientRect?.() ?? { left: 0, top: 0, width, height };
+        const px = ((event?.clientX ?? 0) - rect.left) * (width / Math.max(1, rect.width));
+        const py = ((event?.clientY ?? 0) - rect.top) * (height / Math.max(1, rect.height));
+        return { px, py };
       };
-      const label = (node) => {
-        const raw = typeof node.label === 'string' && node.label.length > 0 ? node.label : shortName(node);
-        // A scope id such as `global:` carries an empty key: the colon is structure, not part of the name.
+
+      const onWheel = (event) => {
+        event?.preventDefault?.();
+        const { px, py } = toBoard(event);
+        const factor = Math.exp(-(event?.deltaY ?? 0) * 0.0015);
+        setCamera((current) => mapZoom(current ?? camera, factor, px, py));
+      };
+
+      const onPointerDown = (event) => {
+        if (event?.button !== undefined && event.button !== 0) return;
+        const { px, py } = toBoard(event);
+        setDragging({ startX: px, startY: py, camX: camera.x, camY: camera.y, moved: 0 });
+      };
+
+      const onPointerMove = (event) => {
+        if (dragging === null) return;
+        const { px, py } = toBoard(event);
+        const dx = px - dragging.startX;
+        const dy = py - dragging.startY;
+        if (Math.abs(dx) + Math.abs(dy) > MAP_CLICK_SLOP) dragging.moved = 1;
+        setCamera({ ...camera, x: dragging.camX + dx, y: dragging.camY + dy });
+      };
+
+      const onPointerUp = () => setDragging(null);
+
+      /** Leaves of one node, laid out in a small fan just beyond it. */
+      const leavesOf = (point) => {
+        const memories = memoryOf(point);
+        const count = memories.length;
+        const spread = Math.min(0.62, 0.11 * Math.max(1, count));
+        return memories.map((memory, index) => {
+          const angle = point.angle + (count === 1 ? 0 : (index / (count - 1) - 0.5) * spread);
+          const distance = point.radius + 22 + (index % 3) * 11;
+          return {
+            memory,
+            x: point.x + Math.cos(angle) * distance,
+            y: point.y + Math.sin(angle) * distance,
+          };
+        });
+      };
+
+      const labelOf = (point) => {
+        const raw = typeof point.node.label === 'string' && point.node.label.length > 0 ? point.node.label : String(point.node.id);
         const text = raw.replace(/:$/, '');
-        if (text.length <= 18) return text;
-        // For an agent the head is the product name and the tail is the version — and the version is what tells two agents apart.
-        if (node.kind === 'agent') {
-          const tail = text.split(/\s+/).pop() ?? text;
-          return `…${tail.slice(-16)}`;
-        }
-        return `${text.slice(0, 17)}…`;
+        if (point.node.kind === 'agent' && text.length > 18) return `…${(text.split(/\s+/).pop() ?? text).slice(-16)}`;
+        return text.length > 22 ? `${text.slice(0, 21)}…` : text;
+      };
+
+      const totalOf = (point) => Number(point.node.total ?? 0);
+      const showLabel = (point) => {
+        if (detail === 0) return point.depth <= 2;
+        if (detail === 1) return point.depth <= 3;
+        return true;
       };
 
       return h(
-        'svg',
+        'div',
         {
-          className: 'loci-tree-svg',
-          viewBox: `0 0 ${width} ${height}`,
-          role: 'img',
-          'aria-label': 'provenance tree',
-          preserveAspectRatio: 'xMidYMid meet',
+          className: `loci-map${dragging === null ? '' : ' is-dragging'}`,
+          onWheel,
+          onPointerDown,
+          onPointerMove,
+          onPointerUp,
+          onPointerLeave: () => {
+            setDragging(null);
+            setHover(null);
+          },
         },
-        // The rings are the levels, drawn faintly so the eye can see which depth a node sits at.
-        ...Array.from({ length: Math.max(1, Math.round(layout.maxRadius / 88)) }, (_, index) =>
-          h('circle', {
-            key: `ring-${index}`,
-            cx,
-            cy,
-            r: (index + 1) * 88,
-            fill: 'none',
-            stroke: 'currentColor',
-            strokeWidth: 0.5,
-            opacity: 0.09,
-          }),
-        ),
-        ...layout.edges.map((edge, index) => {
-          const x1 = cx + edge.from.x;
-          const y1 = cy + edge.from.y;
-          const x2 = cx + edge.to.x;
-          const y2 = cy + edge.to.y;
-          // Leave the parent along the branch's own radius: a quarter of the way out, then curve into the child.
-          const mx = cx + Math.cos(edge.to.angle) * ((edge.from.depth + 0.55) * 88);
-          const my = cy + Math.sin(edge.to.angle) * ((edge.from.depth + 0.55) * 88);
-          return h('path', {
-            key: `edge-${index}`,
-            d: `M ${x1.toFixed(1)} ${y1.toFixed(1)} Q ${mx.toFixed(1)} ${my.toFixed(1)} ${x2.toFixed(1)} ${y2.toFixed(1)}`,
-            fill: 'none',
-            stroke: 'currentColor',
-            strokeWidth: Math.min(3.2, 1 + Math.log2(1 + edge.weight) * 0.6),
-            strokeLinecap: 'round',
-            strokeDasharray: edge.orphan === true ? '3 3' : undefined,
-            opacity: edge.weight > 0 ? 0.6 : 0.3,
-          });
-        }),
-        // The trunk: a short thick line under the root, so the base reads as a stem rather than another dot.
-        layout.points
-          .filter((point) => point.depth === 0)
-          .map((point, index) =>
-            h('line', {
-              key: `trunk-${index}`,
-              x1: cx + point.x,
-              y1: cy + point.y,
-              x2: cx + point.x,
-              y2: cy + point.y + 26,
-              stroke: 'currentColor',
-              strokeWidth: 3.2,
-              strokeLinecap: 'round',
-              opacity: 0.35,
+        h(
+          'svg',
+          { className: 'loci-map-svg', viewBox: `0 0 ${width} ${height}`, role: 'img', 'aria-label': 'memory space' },
+          h(
+            'g',
+            { transform: `translate(${camera.x} ${camera.y}) scale(${camera.scale})` },
+            // Level rings: the depth of a node is readable without counting branches.
+            ...Array.from({ length: Math.max(1, Math.round(layout.maxRadius / 74)) }, (_, index) =>
+              h('circle', {
+                key: `ring-${index}`,
+                r: (index + 1) * 74,
+                fill: 'none',
+                stroke: 'currentColor',
+                strokeWidth: 0.6,
+                opacity: 0.1,
+              }),
+            ),
+            ...layout.edges.map((edge, index) => {
+              const mx = Math.cos(edge.to.angle) * ((edge.from.depth + 0.55) * 74);
+              const my = Math.sin(edge.to.angle) * ((edge.from.depth + 0.55) * 74);
+              const onPath = selected !== null && (edge.to.id === selected || edge.from.id === selected);
+              return h('path', {
+                key: `edge-${index}`,
+                d: `M ${edge.from.x.toFixed(1)} ${edge.from.y.toFixed(1)} Q ${mx.toFixed(1)} ${my.toFixed(1)} ${edge.to.x.toFixed(1)} ${edge.to.y.toFixed(1)}`,
+                fill: 'none',
+                stroke: onPath ? 'var(--dsw-alias-brand-primary)' : 'currentColor',
+                strokeWidth: Math.min(3.2, 1 + Math.log2(1 + edge.weight) * 0.6),
+                strokeDasharray: edge.orphan === true ? '3 3' : undefined,
+                strokeLinecap: 'round',
+                opacity: onPath ? 0.95 : edge.weight > 0 ? 0.55 : 0.28,
+                className: 'loci-map-edge',
+              });
+            }),
+            // Memory leaves: only when the zoom can carry them, only for the selected node first, otherwise for all nodes with room.
+            ...layout.points.flatMap((point) => {
+              if (detail < 2) return [];
+              if (memoryOf(point).length === 0) return [];
+              if (selected !== null && selected !== point.id && totalOf(point) === 0) return [];
+              return leavesOf(point).map((leaf, index) =>
+                h('circle', {
+                  key: `leaf-${point.id}-${index}`,
+                  cx: leaf.x.toFixed(1),
+                  cy: leaf.y.toFixed(1),
+                  r: 3.4,
+                  className: `loci-map-leaf is-${leaf.memory.class ?? 'episode'}`,
+                  onMouseEnter: (event) => {
+                    const { px, py } = toBoard(event);
+                    setHover({ kind: 'memory', memory: leaf.memory, px, py });
+                  },
+                  onMouseLeave: () => setHover(null),
+                  onClick: (event) => {
+                    event?.stopPropagation?.();
+                    onOpen?.(leaf.memory.id);
+                  },
+                }),
+              );
+            }),
+            ...layout.points.map((point) => {
+              const active = selected === point.id || hover?.id === point.id;
+              return h(
+                'g',
+                { key: `node-${point.id}`, className: 'loci-map-node' },
+                h('circle', {
+                  cx: point.x.toFixed(1),
+                  cy: point.y.toFixed(1),
+                  r: (point.radius + (active ? 2.6 : 0)).toFixed(1),
+                  className: `loci-tree-node is-${point.node.kind ?? 'other'}${active ? ' is-active' : ''}`,
+                  onMouseEnter: (event) => {
+                    const { px, py } = toBoard(event);
+                    setHover({ kind: 'node', point, px, py, id: point.id });
+                  },
+                  onMouseLeave: () => setHover(null),
+                  onClick: (event) => {
+                    event?.stopPropagation?.();
+                    setSelected(selected === point.id ? null : point.id);
+                  },
+                }),
+                showLabel(point)
+                  ? h(
+                      'text',
+                      {
+                        x: point.x.toFixed(1),
+                        y: (point.y + (point.depth === 0 ? 20 : point.radius + 12)).toFixed(1),
+                        textAnchor: 'middle',
+                        className: 'loci-map-label',
+                      },
+                      totalOf(point) > 0 ? `${labelOf(point)} · ${totalOf(point)}` : labelOf(point),
+                    )
+                  : null,
+              );
             }),
           ),
-        ...layout.points.map((point) =>
-          h('circle', {
-            key: `node-${point.id}`,
-            cx: cx + point.x,
-            cy: cy + point.y,
-            r: point.radius,
-            className: `loci-tree-node is-${point.node.kind ?? 'other'}`,
-          }),
         ),
-        ...layout.points.map((point) => {
-          const text = label(point.node);
-          const total = Number(point.node.total ?? 0);
-          // Label above the node, pushed away from the centre so it does not sit on the branch it belongs to.
-          const outward = point.depth === 0 ? 1 : Math.sin(point.angle) < 0 ? -1 : 1;
-          const dy = outward < 0 ? -(point.radius + 5) : point.radius + 11;
-          return h(
-            'text',
-            {
-              key: `label-${point.id}`,
-              x: (cx + point.x).toFixed(1),
-              y: (cy + point.y + dy).toFixed(1),
-              textAnchor: 'middle',
-              className: 'loci-tree-label',
-              'aria-hidden': true,
-            },
-            total > 0 ? `${text} · ${total}` : text,
-          );
-        }),
+        // The window's own frame: zoom and fit, because a whiteboard without a way home is a maze.
+        h(
+          'div',
+          { className: 'loci-map-controls' },
+          h('button', { type: 'button', className: 'loci-map-btn', title: t('panel.zoomIn'), onClick: () => setCamera((c) => mapZoom(c ?? camera, 1.35, width / 2, height / 2)) }, '+'),
+          h('button', { type: 'button', className: 'loci-map-btn', title: t('panel.zoomOut'), onClick: () => setCamera((c) => mapZoom(c ?? camera, 1 / 1.35, width / 2, height / 2)) }, '−'),
+          h('button', { type: 'button', className: 'loci-map-btn', title: t('panel.fit'), onClick: () => setCamera(fit) }, t('panel.fit')),
+        ),
+        hover === null
+          ? null
+          : h(
+              'div',
+              { className: 'loci-map-tip', style: { left: `${Math.min(hover.px + 12, width - 210)}px`, top: `${Math.max(6, hover.py - 10)}px` } },
+              hover.kind === 'memory'
+                ? [
+                    h('div', { key: 'title', className: 'loci-map-tip-title' }, hover.memory.title),
+                    h('div', { key: 'meta', className: 'loci-map-tip-meta' }, t('panel.leafMeta')
+                      .replace('{class}', hover.memory.class)
+                      .replace('{region}', hover.memory.region)
+                      .replace('{age}', hover.memory.age === null ? '—' : hover.memory.age.toFixed(1))
+                      .replace('{used}', String(Number(hover.memory.injections ?? 0) + Number(hover.memory.reads ?? 0)))),
+                    h('div', { key: 'id', className: 'loci-map-tip-id' }, hover.memory.id),
+                  ]
+                : [
+                    h('div', { key: 'title', className: 'loci-map-tip-title' }, labelOf(hover.point)),
+                    h('div', { key: 'meta', className: 'loci-map-tip-meta' }, t('panel.nodeMeta')
+                      .replace('{kind}', hover.point.node.kind ?? '')
+                      .replace('{count}', String(Number(hover.point.node.total ?? 0)))),
+                    h('div', { key: 'id', className: 'loci-map-tip-id' }, String(hover.point.node.id)),
+                  ],
+            ),
+        // What the selected node holds. This is the click that makes the map useful: a branch becomes a list of memories, and each
+        // row opens the entry in full.
+        selectedNode === undefined || memoryOf(selectedPoint).length === 0
+          ? null
+          : h(
+              'div',
+              { className: 'loci-map-list' },
+              h('div', { className: 'loci-map-list-head' }, `${labelOf(selectedPoint)} · ${memoryOf(selectedPoint).length}`),
+              ...memoryOf(selectedPoint).map((memory) =>
+                h(
+                  'button',
+                  {
+                    key: memory.id,
+                    type: 'button',
+                    className: 'loci-map-row',
+                    onClick: () => onOpen?.(memory.id),
+                  },
+                  h('span', { className: `loci-map-chip is-${memory.class}` }, memory.class),
+                  h('span', { className: 'loci-map-row-title' }, memory.title),
+                  h('span', { className: 'loci-map-row-meta' }, `${memory.age === null ? '—' : memory.age.toFixed(1)}μ`),
+                ),
+              ),
+            ),
+        h('div', { className: 'loci-map-hint' }, t('panel.mapHint')),
       );
     }
 
@@ -2117,7 +2324,7 @@ window.__ModuleLoader__.load({
       return rows;
     }
 
-    function StatsTab({ t }) {
+    function StatsTab({ t, onOpen }) {
       const { data, error, loading, reload } = useJson('/stats', { intervalMs: 15_000 });
       // The two pictures are read together and refreshed with the stats, so one interval covers both.
       const space = useJson('/space', { intervalMs: 15_000 });
@@ -2198,7 +2405,11 @@ window.__ModuleLoader__.load({
                           null,
                           h('div', { className: 'loci-section' }, t('panel.tree')),
                           h('div', { className: 'loci-meta' }, t('panel.treeHint')),
-                          h('div', { className: 'loci-tree' }, memoryTree(space.data.tree)),
+                          h(MemoryMap, {
+                            tree: space.data.tree,
+                            t,
+                            onOpen,
+                          }),
                           h('div', { className: 'loci-section' }, t('panel.shape')),
                           h('div', { className: 'loci-meta' }, t('panel.shapeHint')),
                           h('div', { className: 'loci-shape' }, ...spaceRows(space.data.shape, t)),
@@ -2322,7 +2533,7 @@ window.__ModuleLoader__.load({
                   ? h(SearchTab, { t, onOpen: setSelected })
                   : tab === 'archive'
                     ? h(ArchiveTab, { t, onOpen: setSelected, onChanged: changed })
-                    : h(StatsTab, { t }),
+                    : h(StatsTab, { t, onOpen: setSelected }),
         ),
       );
     }

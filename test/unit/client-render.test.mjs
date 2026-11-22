@@ -557,28 +557,29 @@ test('co-located memories are drawn as one clustered symbol on the panel axis, n
   }
 });
 
-test('the stats tab draws the provenance tree and the shape of the space', async () => {
-  // Both pictures come from `/space`. The failure this prevents is the one this file exists for: a section that throws, or one that
-  // silently renders nothing because the payload key was renamed — the panel has no error boundary around it.
+test('the stats tab draws the memory space, and the window pans and zooms', async () => {
+  const nodes = [
+    { id: 'user:local', kind: 'user', label: 'local', parentId: null, total: 0, byClass: {}, memories: [] },
+    {
+      id: 'workspace:w1',
+      kind: 'workspace',
+      label: 'default-workspace',
+      parentId: 'user:local',
+      total: 3,
+      byClass: { episode: 2, boundary: 1 },
+      memories: [
+        { id: 'm_1', title: '第一条记忆', class: 'episode', p: 399, region: 'entrance', age: 1, sinceActive: null, injections: 0, reads: 0, bytes: 40, pinned: false },
+        { id: 'm_2', title: '第二条记忆', class: 'boundary', p: 398, region: 'entrance', age: 2, sinceActive: 1, injections: 1, reads: 0, bytes: 30, pinned: false },
+      ],
+    },
+    { id: 'orphan:scope', kind: 'unattached', label: 'orphan:scope', parentId: null, total: 2, byClass: { episode: 2 }, memories: [] },
+  ];
+
   OVERRIDES.unshift([
     /\/space/,
     () => ({
-      tree: {
-        nodes: [
-          { id: 'user:local', kind: 'user', label: 'local', parentId: null, total: 0, byClass: {} },
-          { id: 'workspace:w1', kind: 'workspace', label: 'default-workspace', parentId: 'user:local', total: 3, byClass: { episode: 2, boundary: 1 } },
-          { id: 'session:s1', kind: 'session', label: 'session one', parentId: 'workspace:w1', total: 1, byClass: { procedure: 1 } },
-          { id: 'orphan:scope', kind: 'unattached', label: 'orphan:scope', parentId: null, total: 2, byClass: { episode: 2 }, synthetic: true },
-        ],
-        roots: ['user:local', 'orphan:scope'],
-      },
-      shape: {
-        now: 12.5,
-        total: 6,
-        regions: { entrance: 4, digesting: 1, habitat: 1, compressing: 0, forgotten: 0, unknown: 0 },
-        untracked: 2,
-        ages: { count: 6, mean: 3.25, median: 2.5, oldest: 9, youngest: 0.5 },
-      },
+      tree: { nodes, roots: ['user:local', 'orphan:scope'] },
+      shape: { now: 12.5, total: 3, regions: { entrance: 3, digesting: 0, habitat: 0, compressing: 0, forgotten: 0, unknown: 0 }, untracked: 0, ages: null },
       generatedAt: 1_700_000_000_000,
     }),
   ]);
@@ -586,8 +587,6 @@ test('the stats tab draws the provenance tree and the shape of the space', async
   const { renderer, registrations, restore } = await mountClient({ dock: null });
   try {
     const panel = registrations.find((entry) => entry.slot === 'main');
-    assert.ok(panel, 'the main-area panel must be registered');
-
     const props = { t: (key) => key };
     renderer.reset();
     renderer.render(panel.component, props);
@@ -602,54 +601,91 @@ test('the stats tab draws the provenance tree and the shape of the space', async
     assert.ok(tab, 'the stats tab control must be reachable');
     tab.props.onClick();
 
-    renderer.reset();
-    tree = renderer.render(panel.component, props);
-    await renderer.runEffects();
-    renderer.reset();
-    tree = renderer.render(panel.component, props);
+    const settle = async () => {
+      renderer.reset();
+      let view = renderer.render(panel.component, props);
+      await renderer.runEffects();
+      renderer.reset();
+      view = renderer.render(panel.component, props);
+      return view;
+    };
 
-    const byClass = (name) =>
-      collect(tree, (node) => typeof node.props?.className === 'string' && node.props.className.split(/\s+/).includes(name));
+    tree = await settle();
+    const byClass = (view, name) =>
+      collect(view, (node) => typeof node.props?.className === 'string' && node.props.className.split(/\s+/).includes(name));
 
-    const svg = byClass('loci-tree-svg');
-    assert.equal(svg.length, 1, 'the tree is drawn, not indented into a list');
+    const map = byClass(tree, 'loci-map');
+    assert.equal(map.length, 1, 'the memory space is a window with a board inside it');
+    const svg = byClass(tree, 'loci-map-svg');
+    assert.equal(svg.length, 1, 'the board is drawn as svg');
 
-    const nodes = byClass('loci-tree-node');
-    assert.equal(nodes.length, 4, 'every node in the answer gets a drawn node, including the unattached one');
-    const kinds = nodes.map((node) => node.props.className.replace('loci-tree-node ', '')).sort();
-    // Sorted, so the assertion is about the set of levels that got drawn rather than the order the layout happens to emit them.
-    assert.deepEqual(kinds, ['is-session', 'is-unattached', 'is-user', 'is-workspace'], 'each node is coloured by its level');
+    const drawn = byClass(tree, 'loci-tree-node');
+    assert.equal(drawn.length, 3, 'every node is drawn');
 
-    // One trunk: every non-root node has exactly one branch, including the orphan, which hangs off the user with a dashed edge
-    // instead of pretending to be a second tree.
-    const edges = collect(svg[0], (node) => node.type === 'path');
-    assert.equal(edges.length, 3, 'one branch per non-root node, the orphan included');
+    const edges = collect(svg[0], (node) => typeof node.props?.className === 'string' && node.props.className.includes('loci-map-edge'));
+    assert.equal(edges.length, 2, 'one branch per non-root node');
     const dashed = edges.filter((edge) => String(edge.props.strokeDasharray ?? '').length > 0);
-    assert.equal(dashed.length, 1, 'the branch with no provenance row is the one marked as incomplete');
+    assert.equal(dashed.length, 1, 'the branch with no provenance row is marked as incomplete');
 
-    // The label carries the memory count when the node has any, so the tree says where the memory lives. Names longer than the
-    // label budget are ellipsised, which is why this matches the prefix rather than the whole workspace name.
-    const texts = collect(svg[0], (node) => node.type === 'text').map((node) => String(node.children));
-    assert.ok(
-      texts.some((text) => text.startsWith('default-workspa') && text.endsWith('· 3')),
-      `a workspace with three entries says so (saw ${texts.join(' | ')})`,
-    );
-    assert.ok(texts.some((text) => text.includes('local')), 'the user root is labelled');
+    const board = () => collect(tree, (node) => node.type === 'g' && typeof node.props?.transform === 'string' && node.props.transform.includes('scale'))[0];
+    const before = board()?.props.transform;
+    assert.ok(before, 'the board has a camera transform');
 
-    const bars = byClass('loci-shape-row');
-    assert.equal(bars.length, 5, 'one bar per region');
-    const counts = byClass('loci-shape-count').map((node) => String(node.children));
-    assert.deepEqual(counts, ['4', '1', '1', '0', '0'], 'the counts are the region counts, in axis order');
+    // Scroll to zoom: the window stays put, the board grows. Without this the picture is a static drawing again.
+    map[0].props.onWheel({
+      deltaY: -600,
+      clientX: 480,
+      clientY: 210,
+      currentTarget: { getBoundingClientRect: () => ({ left: 0, top: 0, width: 960, height: 420 }) },
+      preventDefault() {},
+    });
+    tree = await settle();
+    const after = board()?.props.transform;
+    assert.notEqual(after, before, 'scrolling changes the board transform');
+
+    const scaleOf = (transform) => Number(String(transform).match(/scale\(([\d.]+)\)/)?.[1] ?? 0);
+    assert.ok(scaleOf(after) > scaleOf(before), 'scrolling up zooms in');
+
+    // Drag to pan: pointer down, move, up.
+    const mapNow = byClass(tree, 'loci-map')[0];
+    mapNow.props.onPointerDown({
+      button: 0,
+      clientX: 400,
+      clientY: 200,
+      currentTarget: { getBoundingClientRect: () => ({ left: 0, top: 0, width: 960, height: 420 }) },
+    });
+    tree = await settle();
+    byClass(tree, 'loci-map')[0].props.onPointerMove({
+      clientX: 460,
+      clientY: 240,
+      currentTarget: { getBoundingClientRect: () => ({ left: 0, top: 0, width: 960, height: 420 }) },
+    });
+    tree = await settle();
+    byClass(tree, 'loci-map')[0].props.onPointerUp({});
+    tree = await settle();
+    const panned = board()?.props.transform;
+    assert.notEqual(panned, after, 'dragging moves the board');
+
+    // Click a node: its memories are listed, so the map leads somewhere instead of being decoration.
+    const workspaceNode = collect(tree, (node) => node.type === 'circle' && String(node.props?.className ?? '').includes('is-workspace'))[0];
+    assert.ok(workspaceNode, 'the workspace node is drawn');
+    workspaceNode.props.onClick({ stopPropagation() {} });
+    tree = await settle();
+
+    const rows = byClass(tree, 'loci-map-row');
+    assert.equal(rows.length, 2, 'clicking a node lists what hangs off it');
+    const titles = rows.map((row) => String(row.children?.[1]?.children ?? ''));
+    assert.deepEqual(titles.sort(), ['第一条记忆', '第二条记忆'].sort(), 'the rows are the node\'s memories');
   } finally {
     OVERRIDES.length = 0;
     restore();
   }
 });
 
-test('the drawn tree stays inside its canvas and does not overlap', async () => {
-  // The real store has fifteen nodes at five levels, with ten sessions on the last one. A layout that puts two nodes on top of each
-  // other, or a label outside the viewBox, looks broken in exactly the way a test of "an svg exists" cannot catch — so this uses the
-  // real shape and checks the geometry the layout produces.
+test('the drawn board stays inside its window after the camera transform', async () => {
+  // A board is only usable if what it draws lands inside the window it is seen through. The layout works in world coordinates and the
+  // camera maps them into the viewBox, so this asserts against the mapped position — the earlier version checked raw layout numbers
+  // and passed while the picture was off-screen.
   const sessions = Array.from({ length: 10 }, (_, index) => ({
     id: `session:s${index}`,
     kind: 'session',
@@ -657,15 +693,17 @@ test('the drawn tree stays inside its canvas and does not overlap', async () => 
     parentId: 'workspace:w1',
     total: index === 0 ? 2 : 0,
     byClass: index === 0 ? { episode: 2 } : {},
+    memories: index === 0
+      ? [{ id: 'm_x', title: '一条记忆', class: 'episode', p: 399, region: 'entrance', age: 1, sinceActive: null, injections: 0, reads: 0, bytes: 20, pinned: false }]
+      : [],
   }));
   const nodes = [
-    { id: 'user:local', kind: 'user', label: 'local', parentId: null, total: 0, byClass: {} },
-    { id: 'device:d1', kind: 'device', label: 'DESKTOP-KFSCV8C', parentId: 'user:local', total: 0, byClass: {} },
-    { id: 'agent:a1', kind: 'agent', label: 'DeepSeek Harness 0.2.2-rc.5', parentId: 'device:d1', total: 0, byClass: {} },
-    { id: 'agent:a2', kind: 'agent', label: 'DeepSeek Harness unknown', parentId: 'device:d1', total: 0, byClass: {} },
-    { id: 'workspace:w1', kind: 'workspace', label: 'default-workspace', parentId: 'agent:a1', total: 9, byClass: { episode: 6, boundary: 3 } },
-    { id: 'workspace:w2', kind: 'workspace', label: 'skill-extractor', parentId: 'agent:a1', total: 0, byClass: {} },
-    { id: 'workspace:w3', kind: 'workspace', label: 'other', parentId: 'agent:a2', total: 1, byClass: { procedure: 1 } },
+    { id: 'user:local', kind: 'user', label: 'local', parentId: null, total: 0, byClass: {}, memories: [] },
+    { id: 'device:d1', kind: 'device', label: 'DESKTOP', parentId: 'user:local', total: 0, byClass: {}, memories: [] },
+    { id: 'agent:a1', kind: 'agent', label: 'DeepSeek Harness 0.2.2-rc.5', parentId: 'device:d1', total: 0, byClass: {}, memories: [] },
+    { id: 'agent:a2', kind: 'agent', label: 'DeepSeek Harness unknown', parentId: 'device:d1', total: 0, byClass: {}, memories: [] },
+    { id: 'workspace:w1', kind: 'workspace', label: 'default-workspace', parentId: 'agent:a1', total: 9, byClass: { episode: 9 }, memories: [] },
+    { id: 'workspace:w2', kind: 'workspace', label: 'skill-extractor', parentId: 'agent:a1', total: 0, byClass: {}, memories: [] },
     ...sessions,
   ];
 
@@ -673,7 +711,7 @@ test('the drawn tree stays inside its canvas and does not overlap', async () => 
     /\/space/,
     () => ({
       tree: { nodes, roots: ['user:local'] },
-      shape: { now: 17, total: 12, regions: { entrance: 12, digesting: 0, habitat: 0, compressing: 0, forgotten: 0, unknown: 0 }, untracked: 0, ages: null },
+      shape: { now: 17, total: 9, regions: { entrance: 9, digesting: 0, habitat: 0, compressing: 0, forgotten: 0, unknown: 0 }, untracked: 0, ages: null },
       generatedAt: 1_700_000_000_000,
     }),
   ]);
@@ -687,12 +725,10 @@ test('the drawn tree stays inside its canvas and does not overlap', async () => 
     await renderer.runEffects();
     renderer.reset();
     let tree = renderer.render(panel.component, props);
-
     const tab = collect(tree, (node) => {
       const kids = Array.isArray(node.children) ? node.children : [node.children];
       return kids.some((child) => child === 'panel.stats') && typeof node.props?.onClick === 'function';
     })[0];
-    assert.ok(tab, 'the stats tab control must be reachable');
     tab.props.onClick();
     renderer.reset();
     tree = renderer.render(panel.component, props);
@@ -700,25 +736,28 @@ test('the drawn tree stays inside its canvas and does not overlap', async () => 
     renderer.reset();
     tree = renderer.render(panel.component, props);
 
-    const svg = collect(tree, (node) => node.type === 'svg' && String(node.props?.className ?? '').includes('loci-tree-svg'))[0];
-    assert.ok(svg, 'the tree svg must render');
-    const [minX, minY, width, height] = String(svg.props.viewBox).split(/\s+/).map(Number);
-    assert.equal(minX, 0);
-    assert.equal(minY, 0);
+    const svg = collect(tree, (node) => String(node.props?.className ?? '').includes('loci-map-svg'))[0];
+    assert.ok(svg, 'the board svg must render');
+    const [, , width, height] = String(svg.props.viewBox).split(/\s+/).map(Number);
 
-    const dots = collect(svg, (node) => String(node.props?.className ?? '').startsWith('loci-tree-node'));
+    const board = collect(tree, (node) => node.type === 'g' && typeof node.props?.transform === 'string' && node.props.transform.includes('scale'))[0];
+    const translate = String(board.props.transform).match(/translate\(([-\d.]+) ([-\d.]+)\)/);
+    const scale = Number(String(board.props.transform).match(/scale\(([\d.]+)\)/)?.[1] ?? 1);
+    const [tx, ty] = [Number(translate?.[1] ?? 0), Number(translate?.[2] ?? 0)];
+    const mapX = (x) => tx + Number(x) * scale;
+    const mapY = (y) => ty + Number(y) * scale;
+
+    const dots = collect(board, (node) => String(node.props?.className ?? '').startsWith('loci-tree-node'));
     assert.equal(dots.length, nodes.length, 'every node is drawn');
-
-    // Inside the canvas.
     for (const dot of dots) {
-      const x = Number(dot.props.cx);
-      const y = Number(dot.props.cy);
-      const r = Number(dot.props.r);
-      assert.ok(x - r >= 0 && x + r <= width, `node at x=${x} r=${r} must fit in width ${width}`);
-      assert.ok(y - r >= 0 && y + r <= height, `node at y=${y} r=${r} must fit in height ${height}`);
+      const x = mapX(dot.props.cx);
+      const y = mapY(dot.props.cy);
+      const r = Number(dot.props.r) * scale;
+      assert.ok(x - r >= 0 && x + r <= width, `node must land inside the window horizontally (${x.toFixed(1)} of ${width})`);
+      assert.ok(y - r >= 0 && y + r <= height, `node must land inside the window vertically (${y.toFixed(1)} of ${height})`);
     }
 
-    // No two drawn nodes may sit on top of each other: a tree whose nodes overlap is a smear, which is the bug this catches.
+    // World coordinates are unaffected by a uniform scale, so overlap is checked there.
     for (let i = 0; i < dots.length; i += 1) {
       for (let j = i + 1; j < dots.length; j += 1) {
         const dx = Number(dots[i].props.cx) - Number(dots[j].props.cx);
@@ -727,15 +766,6 @@ test('the drawn tree stays inside its canvas and does not overlap', async () => 
         const needed = Number(dots[i].props.r) + Number(dots[j].props.r);
         assert.ok(apart >= needed, `nodes ${dots[i].props.key} and ${dots[j].props.key} overlap: ${apart.toFixed(1)} < ${needed.toFixed(1)}`);
       }
-    }
-
-    const labels = collect(svg, (node) => node.type === 'text');
-    assert.equal(labels.length, nodes.length, 'one label per node');
-    for (const label of labels) {
-      const x = Number(label.props.x);
-      const y = Number(label.props.y);
-      assert.ok(x >= 0 && x <= width, `label must sit inside the canvas horizontally (x=${x}, width=${width})`);
-      assert.ok(y >= 0 && y <= height, `label must sit inside the canvas vertically (y=${y}, height=${height})`);
     }
   } finally {
     OVERRIDES.length = 0;

@@ -2311,6 +2311,35 @@ export class Store {
       node.byClass[row.class] = (node.byClass[row.class] ?? 0) + Number(row.n);
     }
 
+    // The leaves under each node, newest position first, capped: a node with 500 memories must not turn the answer into megabytes.
+    const view = this.muPositions();
+    const byScope = new Map();
+    for (const entry of view.entries) {
+      if (typeof entry.scopeKey !== 'string') continue;
+      if (!byScope.has(entry.scopeKey)) byScope.set(entry.scopeKey, []);
+      byScope.get(entry.scopeKey).push(entry);
+    }
+    for (const node of nodes) {
+      const leaves = (byScope.get(node.id) ?? []).sort((a, b) => Number(b.p) - Number(a.p)).slice(0, 50);
+      node.memories = leaves.map((entry) => ({
+        id: entry.id,
+        title: entry.title,
+        class: entry.class,
+        p: entry.p,
+        region: entry.region,
+        age: entry.age,
+        sinceActive: entry.sinceActive,
+        injections: entry.injections,
+        reads: entry.reads,
+        bytes: entry.bytes,
+        pinned: entry.pinned,
+      }));
+      // A node with no label gets one from its newest memory: "session 3f9a" says nothing, and the id belongs in the hover card.
+      if ((node.label === undefined || node.label.length === 0) && node.memories.length > 0) {
+        node.label = node.memories[0].title;
+      }
+    }
+
     const roots = nodes.filter((node) => node.parentId === null).map((node) => node.id);
     return { nodes, roots };
   }
@@ -2366,8 +2395,9 @@ export class Store {
     const marks = Array.isArray(keys) && keys.length > 0 ? ` AND m.scope_key IN (${keys.map(() => '?').join(', ')})` : '';
     const rows = this.db
       .prepare(
-        `SELECT m.id, m.title, m.pinned, u.p_base, u.mu_base, u.mu_active,
-                COALESCE(u.inject_count, 0) AS injections, m.mu_born
+        `SELECT m.id, m.title, m.class, m.scope_key AS scopeKey, m.pinned, u.p_base, u.mu_base, u.mu_active,
+                COALESCE(u.inject_count, 0) AS injections, COALESCE(u.read_count, 0) AS reads,
+                LENGTH(COALESCE(m.body, '')) AS bytes, m.mu_born
            FROM memory m
            JOIN memory_head h ON h.ord = m.ord
            LEFT JOIN memory_usage u ON u.id = m.id
@@ -2384,6 +2414,11 @@ export class Store {
       return {
         id: row.id,
         title: row.title,
+        // The three dimensions that let a dot say something: what kind of thing it is, how big it is, and whether anyone used it.
+        class: row.class ?? 'episode',
+        scopeKey: row.scopeKey ?? null,
+        reads: Number(row.reads ?? 0),
+        bytes: Number(row.bytes ?? 0),
         p,
         // The fields a picture needs to say something a list cannot. `applies` decides the shape (a standing
         // rule is a different kind of thing from a topical note), and `sinceRecall` decides whether the dot
