@@ -94,7 +94,8 @@
     "doctor": "node --disable-warning=ExperimentalWarning scripts/cli.mjs doctor",
     "check:swallowed": "node scripts/check-swallowed.mjs",
     "check:manifest": "node scripts/check-manifest.mjs",
-    "axis:acceptance": "node --disable-warning=ExperimentalWarning scripts/lab/axis-acceptance.mjs"
+    "axis:acceptance": "node --disable-warning=ExperimentalWarning scripts/lab/axis-acceptance.mjs",
+    "budget:report": "node --disable-warning=ExperimentalWarning scripts/lab/budget-report.mjs"
   },
   "publishConfig": {
     "access": "public"

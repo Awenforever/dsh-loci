@@ -2439,7 +2439,7 @@ export class Store {
       .prepare(
         `SELECT m.id, m.title, m.class, m.scope_key AS scopeKey, m.pinned, u.p_base, u.mu_base, u.mu_active,
                 COALESCE(u.inject_count, 0) AS injections, COALESCE(u.read_count, 0) AS reads,
-                LENGTH(COALESCE(m.body, '')) AS bytes, m.mu_born
+                LENGTH(CAST(COALESCE(m.body, '') AS BLOB)) AS bytes, m.mu_born
            FROM memory m
            JOIN memory_head h ON h.ord = m.ord
            LEFT JOIN memory_usage u ON u.id = m.id
