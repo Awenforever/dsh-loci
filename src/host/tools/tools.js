@@ -15,6 +15,7 @@ import { MemoryNotFoundError, MemoryRejectedError, RevisionConflictError } from 
 import { formatDate } from '../inject/index-section.js';
 import { runAnswerEval } from './answer-eval.js';
 import { writeFeedback } from './write-feedback.js';
+import { budgetFor, utf8Bytes } from '../budget.js';
 
 const KINDS = ['working', 'episodic', 'semantic', 'procedural', 'rule'];
 const SCOPES = ['session', 'workspace', 'project', 'global'];
@@ -165,6 +166,20 @@ function renderEntryLine(hit) {
 export function createTools(deps) {
   const { store, config, log, capture } = deps;
 
+  /** The byte budget's parameters, read once per call so the three exits cannot disagree about them. */
+  const budgetParameters = () => ({
+    entranceDepth: config('axisEntranceDepth'),
+    anchorBytes: config('budgetAnchorBytes'),
+    floorBytes: config('budgetFloorBytes'),
+    floorByClass: {
+      boundary: config('budgetFloorBoundary'),
+      episode: config('budgetFloorEpisode'),
+      procedure: config('budgetFloorProcedure'),
+    },
+    hardRatio: config('budgetHardRatio'),
+    decay: config('budgetDecay'),
+  });
+
   /**
    * The single read entry point.
    *
@@ -283,7 +298,16 @@ export function createTools(deps) {
         });
         groups[kind].push(withReading);
       }
+      // Size and allowance per entry, from the same view the axis uses: `p` is not on the stored row, and a budget without a position
+      // would give every memory the entrance's allowance.
+      const positions = new Map(store.muPositions().entries.map((entry) => [entry.id, entry]));
+      const params = budgetParameters();
       for (const kind of Object.keys(groups)) {
+        groups[kind] = groups[kind].map((entry) => {
+          const position = positions.get(entry.id);
+          const bytes = utf8Bytes(entry.body);
+          return { ...entry, p: position?.p ?? null, ...budgetFor({ bytes, p: position?.p, class: entry.class }, params) };
+        });
         groups[kind].sort((a, b) => a.drift - b.drift);
         groups[kind] = groups[kind].slice(0, limit);
       }
@@ -442,6 +466,15 @@ export function createTools(deps) {
         return { action, entry: withClock(entry, store.muNow()), changed: true };
       }
 
+      // compress / prune / generalize / modify all end in a rewritten body. The size before the rewrite is captured so the answer can
+      // say what it accomplished — "compressed" without a number is a claim, not a measurement.
+      const priorBytes = (() => {
+        try {
+          return utf8Bytes(store.get(id).entry?.body);
+        } catch {
+          return null;
+        }
+      })();
       // compress / prune / generalize / modify all end in a rewritten body.
       const content = requiredText(args, 'content', { maxChars: 8000 });
       if (content === undefined) throw new Error(`${action} requires content`);
@@ -451,7 +484,18 @@ export function createTools(deps) {
         revisionReason: reason ?? action,
         aliases: strList(args, 'aliases', { maxItems: 16, maxChars: 120 }),
       });
-      return { action, entry: withClock(updated.entry, store.muNow()), changed: true };
+      const entry = withClock(updated.entry, store.muNow());
+      const position = store.muPositions().entries.find((row) => row.id === id);
+      return {
+        action,
+        entry,
+        changed: true,
+        size: {
+          before: priorBytes,
+          after: utf8Bytes(entry.body),
+          ...budgetFor({ bytes: utf8Bytes(entry.body), p: position?.p, class: entry.class }, budgetParameters()),
+        },
+      };
     },
   };
 
@@ -595,6 +639,11 @@ export function createTools(deps) {
         };
       }
 
+      // A new entry sits at the entrance, so its allowance is the anchor. This is the one moment when a long memory is not a fault.
+      const budget = budgetFor(
+        { bytes: utf8Bytes(body), p: Number(config('axisEntranceDepth') ?? 400), class: cls },
+        budgetParameters(),
+      );
       const result = store.write({
         class: cls,
         scope: scopeKind,
@@ -625,7 +674,7 @@ export function createTools(deps) {
         ...writeProvenance(context, str(args, 'sessionTitle', { fallback: undefined, maxChars: 200 }), deps),
         ...fields,
       });
-      return result;
+      return { ...result, budget };
     },
   };
 
@@ -898,7 +947,13 @@ function renderRecall(value) {
       // that lets a model make sense of "as we discussed just now" or "last week", because a relative unit cannot
       // answer a question phrased against a calendar. It is an observation and nothing reads it to decide anything.
       const observed = formatDate(entry.recordedAt ?? entry.createdAt, true);
-      lines.push(`  ${entry.id} · ${entry.status} ${clock} · saved ${observed}`);
+      // Size against the allowance the axis gives this entry. A memory that is over its line says so where it is read, because that
+      // is the moment when compressing it is still cheap.
+      const overMark = entry.over === 'hard' ? ' · OVER (hard)' : entry.over === 'suggested' ? ' · over' : '';
+      const size = Number.isFinite(entry.bytes) && Number.isFinite(entry.suggested)
+        ? ` · ${entry.bytes}B ≤${entry.suggested}B${overMark}`
+        : '';
+      lines.push(`  ${entry.id} · ${entry.status} ${clock} · saved ${observed}${size}`);
       lines.push(`    ${entry.title}`);
       if (key === 'procedure' && entry.goal) lines.push(`    goal: ${entry.goal}`);
       if (key === 'boundary' && entry.strength !== 'hard') lines.push(`    strength: ${entry.strength}`);
@@ -949,6 +1004,12 @@ function renderRevise(value) {
   if (value.changed === false) {
     lines.push('nothing changed; the entry was looked at and the clock reading for it was reset');
   }
+  const size = value.size;
+  if (size !== undefined && size !== null && Number.isFinite(size.after)) {
+    const before = Number.isFinite(size.before) ? `${size.before}B → ` : '';
+    const verdict = size.over === 'hard' ? 'still over the hard line' : size.over === 'suggested' ? 'still over the suggested size' : 'within the allowance';
+    lines.push(`size: ${before}${size.after}B · allowed ${size.suggested}B (hard ${size.hard}B) · ${verdict}`);
+  }
   if (value.contest !== undefined && value.contest !== null) {
     lines.push(`doubt recorded: ${value.contest.kind ?? 'unspecified'} — a person decides, the entry is unchanged`);
   }
@@ -977,6 +1038,11 @@ function renderWrite(value) {
     lines.push(
       `merged ${value.merged.join(', ')} into ${entry.id}; the sources are superseded and no longer injected, and their history stays readable`,
     );
+  }
+  const budget = value.budget;
+  if (budget !== undefined && budget !== null && Number.isFinite(budget.bytes)) {
+    const mark = budget.over === 'hard' ? ' — OVER the hard line; compress before relying on it' : budget.over === 'suggested' ? ' — over the suggested size' : '';
+    lines.push(`${budget.bytes}B of ${budget.suggested}B allowed at the entrance (hard ${budget.hard}B)${mark}`);
   }
   if (value.deduplicated === true) lines.push('an identical entry already existed; returned it unchanged');
   if (value.updated === true) lines.push(`new revision; revision ${entry.revision - 1} is closed but still readable`);

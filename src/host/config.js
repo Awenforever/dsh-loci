@@ -59,10 +59,14 @@ export const DEFAULTS = Object.freeze({
    * roughly 140 characters: short, but still able to hold the meaning, because compression is meant to shorten a memory, not to
    * hollow it out.
    */
-  budgetAnchorBytes: 1500,
-  budgetFloorBytes: 420,
+  budgetAnchorBytes: 1400,
+  budgetFloorBytes: 650,
+  /** Floors per class: a boundary is a sentence, a procedure carries steps and a verify command. */
+  budgetFloorBoundary: 400,
+  budgetFloorEpisode: 650,
+  budgetFloorProcedure: 750,
   budgetHardRatio: 4 / 3,
-  budgetDecay: 380,
+  budgetDecay: 260,
   /** Most index lines rendered, independent of the byte budget. */
   indexMaxEntries: 200,
   /** Longest single index line (title is clipped to fit). */
@@ -288,6 +292,9 @@ function buildSchema() {
     maintenanceIntervalHours: z.number().step(0.5).min(0.5).max(168).default(DEFAULTS.maintenanceIntervalHours).volatile(),
     budgetAnchorBytes: z.number().step(1).min(200).max(20000).default(DEFAULTS.budgetAnchorBytes),
     budgetFloorBytes: z.number().step(1).min(100).max(20000).default(DEFAULTS.budgetFloorBytes),
+    budgetFloorBoundary: z.number().step(1).min(100).max(20000).default(DEFAULTS.budgetFloorBoundary),
+    budgetFloorEpisode: z.number().step(1).min(100).max(20000).default(DEFAULTS.budgetFloorEpisode),
+    budgetFloorProcedure: z.number().step(1).min(100).max(20000).default(DEFAULTS.budgetFloorProcedure),
     budgetHardRatio: z.number().min(1).max(3).default(DEFAULTS.budgetHardRatio),
     budgetDecay: z.number().step(1).min(20).max(5000).default(DEFAULTS.budgetDecay),
     auditMaxBytes: z.number().step(1024).min(65536).max(268435456).default(DEFAULTS.auditMaxBytes),
