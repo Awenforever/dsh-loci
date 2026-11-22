@@ -343,6 +343,51 @@ Stats 页最初画的是一棵静态树：不能移动、不能缩放、不能�
 **已知未完成**：小地图之外没有缩放到选中的动画、没有键盘操作、叶子密集处未做避让。
 
 
+## 3.4 会话标题：快照、来源与补齐（2026-11-23）
+
+记忆的空间层级里，`session` 是唯一**没有名字**的一层：`memory.source_session` 一直有值，`source_session_title` 在 2026-11-23 之前
+**29 条活跃记忆全部为 NULL**。树里没有名字可用，旧实现就用"该会话最新一条记忆的标题"顶替，于是"哪个对话"这个提问被回答成了"什么主题"——
+这是错的层级。
+
+三条规则现在成立：
+
+1. **写入时读宿主，不向模型要。** 宿主有 `sessionTitle` 服务（`get(session)` 同步返回快照）。工具上下文本来就持有 `exec.agent.session`，
+   写入路径直接取它的 `title` 存成快照；模型显式传 `sessionTitle` 时以显式值为准（调用方可能比折叠结果更清楚）。宿主没有该服务不算错误，
+   只是没有快照。
+2. **补齐读会话日志，不依赖服务注入。** 实测 `ctx.inject(['sessionTitle'])` 的回调**从未触发**（用一条审计探针确认 0 事件），所以历史数据
+   不能指望该服务。会话标题是会话日志里的 `session/title` 事件，取**最后一个**（改名是追加）；
+   **日志是多帧 zstd**，`zstdDecompressSync` 只解第一帧（37 MB 日志因此只得到一行 header），必须按帧魔数 `28 b5 2f fd` 切开逐帧解压
+   （实测：16,232 帧 / 65,598 事件）。
+3. **补齐只填空值，且没有定时器。** 触发点是 `loci_record` 成功落库之后（以及写入解析标题时，按会话 10 分钟节流）：一次最多处理 2 个
+   会话，`UPDATE ... WHERE source_session_title IS NULL`，绝不覆盖已存值——改名不能改写某条记忆当时看到的事实。每次真正有事可做时写一条
+   `maintenance`（`task=title-backfill`, `asked`, `filled`, `trigger=write`）审计，这是后台任务唯一的可见痕迹。
+
+**为什么不每次写入都解压日志**：单会话日志可达 40 MB，`loci_record` 不该为一次标题付这个成本；节流 + 后台补齐让写入保持快路径。
+
+**树的命名规则**（`provenanceTree`）：session 节点用快照标题；没有标题就留空，面板显示 `session · <id 前 8 位>`。session 节点**永远不用**
+它持有的某条记忆命名。非 session 节点保留旧兜底。
+
+**证据**（2026-11-23 实测）：补齐首轮把 24/32 条记忆、8/12 个会话填上标题（`Skiller`、`NAS 的订阅后端现在正常吗？`、`win11-test 连不上，
+怎么继续？`、`DSH-Codex-Advisor`、`DSH-Loci`、`第三轮审计。只读，不修改源`）。测试：`session-title.test.mjs`（宿主/显式/无服务）、
+`session-title-log.test.mjs`、`session-title-frames.test.mjs`、`title-backfill.test.mjs`、`title-poke.test.mjs`。
+
+## 3.5 面板各页的阅读形状（2026-11-23）
+
+一页一个回答，而不是一份原始转储：
+
+| 页 | 回答 | 形状 |
+|---|---|---|
+| Feed | 最近发生了什么 | 按天分组（sticky 表头）、时间轨、类/μ/字节三数、悬停整行 |
+| Search | 哪个记忆匹配 | 未输入时给示例；命中词高亮；按 class 分组计数 |
+| Archive | 我搁置了什么 | 与 Feed 同构的行；恢复前问一次"Restore it?" |
+| Detail | 这条记忆是什么 | 摘要条（id@rev / 状态 / 类 / 作用域 / 预算条 / 会话名 / 有效期）+ 两列属性 + 正文文档块 |
+| Index | 会注入什么 | 双视图：渲染后的 section（gauge 对 `sectionMaxBytes`）或它点名的条目 |
+| Stats | 空间的形状 | 白板（按来源路径的树冠）+ 分布 + μ 历史柱图 + 注入审计（每行带分母条，数字写成 `N listed · M withheld`） |
+
+深色模式不是逐页"看起来还行"，而是由测试守住的规则（`theme-tokens.test.mjs`）：颜色必须来自主题 token；字面量只允许两处——
+**深度**（`box-shadow`，且每个字面阴影必须有 `body[data-ds-dark-theme]` 对应项）与**带标记的数据光谱**
+（`theme-check:data-spectrum`，色相本身就是信息，如轴上的 hue ramp）。
+
 ## 4. 谱系树
 
 ### 4.1 表
