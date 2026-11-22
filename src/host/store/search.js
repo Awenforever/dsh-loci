@@ -224,7 +224,8 @@ function filterSql(base, alias = 'm') {
 
 /** One row hydrated for scoring. */
 const ROW_COLUMNS =
-  'm.ord, m.id, m.revision, m.scope, m.scope_key, m.scope_label, m.title, m.body, m.tags, m.aliases, m.path, m.status, m.valid_from, m.valid_to, m.recorded_at, m.updated_at, m.pinned';
+  // `class` is here because the hit carries it: a result the panel cannot classify falls into "Other" and its class chip says nothing.
+  'm.ord, m.id, m.revision, m.scope, m.scope_key, m.scope_label, m.class, m.title, m.body, m.tags, m.aliases, m.path, m.status, m.valid_from, m.valid_to, m.recorded_at, m.updated_at, m.pinned';
 
 /**
  * Full-text candidates, in index order, bounded.

@@ -2320,7 +2320,9 @@ mark.loci-hit { background: var(--dsw-alias-state-warn-primary); color: var(--ds
           const groups = [];
           for (const key of order) {
             const members = hits.filter((hit) => hit.class === key);
-            if (members.length > 0) groups.push({ key, label: t(`class.${key}`), members });
+            // The class names are already the stored vocabulary (boundary / procedure / episode) and are printed raw everywhere else in
+            // the panel; translating them here alone produced "class.boundary" on screen.
+            if (members.length > 0) groups.push({ key, label: key, members });
           }
           const rest = hits.filter((hit) => !order.includes(hit.class));
           if (rest.length > 0) groups.push({ key: 'other', label: t('panel.searchOther'), members: rest });
