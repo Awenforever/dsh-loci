@@ -388,6 +388,31 @@ Stats 页最初画的是一棵静态树：不能移动、不能缩放、不能�
 **深度**（`box-shadow`，且每个字面阴影必须有 `body[data-ds-dark-theme]` 对应项）与**带标记的数据光谱**
 （`theme-check:data-spectrum`，色相本身就是信息，如轴上的 hue ramp）。
 
+### 3.6 观察窗里的轴：一张有名字的图（2026-11-23）
+
+面板 Stats 的位置轴原来是五个绝对定位的 div、一条轨道、三个刻度。**深色真机截图暴露了它**：只剩五块色带，没有区域名，没有刻度，
+星星挤在右端成一团；容器一矮，先被裁掉的就是标签。
+
+现在是 SVG：`viewBox 0 0 1000 104`，五个区域在**带内**写名字（`compressing / habitat / digesting / entrance`，`forgotten` 左端被夹在
+视野内），一条基线，**每个簇一个标记**（半径随数量增长，tooltip 说明有几条），位置与紧凑轴同一套映射。高度显式给出，父容器再也压不扁它。
+
+测试同步：原来的断言找面板轴上的 `.loci-sym`，现在断言 24 条同位置记忆只出 **1 个** `loci-axis-star`，且该标记的 tooltip 带数量。
+
+### 3.7 验收证据（2026-11-23）
+
+一次性的镜像实例（`DSH_HOME` 复制、`--profile web` 安装本包）配合 `dsh-shot.mjs --dark/--light`，**不是**用户的桌面窗口：
+
+| 文件 | 证明什么 | 脚本自证 |
+|---|---|---|
+| `.shots/dark-20261123.png` | 侧栏卡片：深色下进度条、金色游标、`0μ` 右对齐、三数 | `theme.dark=true bodyBg=rgb(21,21,23)` |
+| `.shots/dark-panel-20261123.png` | Feed 页：按天分组、时间轨、类/μ/字节三数、悬停整行 | 同上 |
+| `.shots/light-panel-20261123.png` | 同一页的浅色对照（同数据、同布局） | `dark=false bodyBg=rgb(255,255,255)` |
+| `.shots/dark-stats4-20261123.png` | Stats：卡片、Store、**有名字的轴**、标记 | `theme.dark=true` |
+
+**边界**：用户的桌面窗口在本机 `win-shot.ps1` 下连续返回 147 字节空白帧（`lit=0%`），所以"用户此刻看到的界面"尚无截图；Search /
+Archive / Detail / Index 正文的深色像素核对也没有逐页留图——它们由 `theme-tokens.test.mjs` 的结构规则保证（颜色只来自 token、阴影有暗色
+对应、跟随 `body[data-ds-dark-theme]`），Index 正文另由渲染测试钉住。这三项在下一步补图。
+
 ## 4. 谱系树
 
 ### 4.1 表
