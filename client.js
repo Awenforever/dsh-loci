@@ -189,6 +189,26 @@ window.__ModuleLoader__.load({
 
       // A cluster borrows the strongest member's look — a group of settled memories should not be drawn as if one of them
       // just arrived — and carries the count that the overlap used to hide.
+      // One marker per cluster for the SVG axis, radius growing with the count: twenty-four circles in the same pixel is a smudge, not a
+      // picture, and the cluster symbol is the rule the compact axis already follows.
+      const clusterPoints = clusters.map((group) => {
+        const lead = group.entries.reduce(
+          (best, entry) => (vitalityOf(entry, R) > vitalityOf(best, R) ? entry : best),
+          group.entries[0],
+        );
+        return {
+          id: lead.id,
+          x: (group.centre / 100) * 1000,
+          jitter: jitter(lead.id),
+          radius: Math.min(7, 2.4 + Math.log2(group.entries.length) * 1.1),
+          pinned: group.entries.some((entry) => entry.pinned === true),
+          title:
+            group.entries.length === 1
+              ? `${lead.title ?? lead.id} — ${Math.round(Number(lead.p))} μ${lead.pinned === true ? ' · always' : ' · topical'}`
+              : `${group.entries.length} ${t('panel.clusterAt')} — ${Math.round(Number(lead.p))} μ`,
+        };
+      });
+
       const clusterSymbol = (group) => {
         const lead = group.entries.reduce(
           (best, entry) => (vitalityOf(entry, R) > vitalityOf(best, R) ? entry : best),
@@ -249,19 +269,83 @@ window.__ModuleLoader__.load({
         h('span', { key, className: 'loci-axis-tick', style: { left: at(p) + '%' } }, label);
 
       const height = compact ? 34 : band + 46;
+      if (compact) {
+        return h(
+          'div',
+          { className: 'loci-axis loci-axis-compact', style: { height: height + 'px' } },
+          ...bands,
+          h('div', { className: 'loci-axis-track', style: { top: centre + 'px' } }),
+          ...clusters.map((group) => (group.entries.length === 1 ? star(group.entries[0]) : clusterSymbol(group))),
+        );
+      }
+
+      // The full axis, as a picture with a scale: five regions named in place, their boundaries marked, and every memory a light whose
+      // height carries only its own stable jitter. Star size and colour keep their old meaning; the numbers are now on the drawing.
+      const svgWidth = 1000;
+      const svgHeight = 104;
+      const regionTop = 6;
+      const regionHeight = 56;
+      const centreY = regionTop + regionHeight / 2;
+      const labelY = regionTop + 13;
+      const xAt = (p) => (at(p) / 100) * svgWidth;
+      const regions = [
+        { key: 'forgotten', from: left, to: -0.6 * R, label: t('panel.axisForgotten') },
+        { key: 'compressing', from: -0.6 * R, to: -0.05 * R, label: t('panel.axisCompressing') },
+        { key: 'habitat', from: -0.05 * R, to: 0.05 * R, label: t('panel.axisHabitat') },
+        { key: 'digesting', from: 0.05 * R, to: 0.6 * R, label: t('panel.axisDigesting') },
+        { key: 'entrance', from: 0.6 * R, to: R, label: t('panel.axisEntrance') },
+      ]
+        // A region narrower than a label would overlap its neighbours; drop the name rather than draw mush.
+        .filter((region) => xAt(region.to) - xAt(region.from) >= 26);
+
       return h(
-        'div',
-        { className: compact ? 'loci-axis loci-axis-compact' : 'loci-axis', style: { height: height + 'px' } },
-        ...bands,
-        h('div', { className: 'loci-axis-track', style: { top: centre + 'px' } }),
-        ...clusters.map((group) => (group.entries.length === 1 ? star(group.entries[0]) : clusterSymbol(group))),
-        compact
-          ? []
-          : [
-              tick('far', -0.6 * R, t('panel.axisForgotten')),
-              tick('mid', 0, t('panel.axisHabitat')),
-              tick('near', 0.6 * R, t('panel.axisEntrance')),
-            ],
+        'svg',
+        {
+          className: 'loci-axis-svg',
+          viewBox: `0 0 ${svgWidth} ${svgHeight}`,
+          // Explicit height: the intrinsic ratio is right, but a parent flex column shrank the drawing to a strip without it.
+          style: { height: `${svgHeight}px` },
+          role: 'img',
+          'aria-label': t('panel.axis'),
+        },
+        ...regions.map((region) =>
+          h('rect', {
+            key: `rg-${region.key}`,
+            x: xAt(region.from).toFixed(1),
+            y: regionTop,
+            width: Math.max(0, xAt(region.to) - xAt(region.from)).toFixed(1),
+            height: regionHeight,
+            className: `loci-axis-region is-${region.key}`,
+          }),
+        ),
+        ...regions.map((region) =>
+          h(
+            'text',
+            {
+              key: `rl-${region.key}`,
+              x: Math.min(966, Math.max(34, (xAt(region.from) + xAt(region.to)) / 2)).toFixed(1),
+              // Inside the band, not under it: a name that is the first thing to be clipped when space is short is not a name.
+              y: regionTop + 13,
+              className: 'loci-axis-name',
+              textAnchor: 'middle',
+            },
+            region.label,
+          ),
+        ),
+        h('line', { x1: 0, y1: centreY, x2: svgWidth, y2: centreY, className: 'loci-axis-line' }),
+        ...clusterPoints.map((point) =>
+          h(
+            'g',
+            { key: `st-${point.id}`, className: 'loci-axis-marker' },
+            h('title', null, point.title),
+            h('circle', {
+              cx: point.x.toFixed(1),
+              cy: (centreY + point.jitter).toFixed(1),
+              r: point.radius.toFixed(1),
+              className: `loci-axis-star${point.pinned ? ' is-standing' : ''}`,
+            }),
+          ),
+        ),
       );
     }
 
@@ -558,6 +642,8 @@ window.__ModuleLoader__.load({
       'panel.muClockHint': 'The one clock the store keeps. It advances by work done — writes, supersessions, turns, activity — never by wall time, and it belongs to the store as a whole rather than to any single memory. A memory carries a position on this clock, not a reading of its own.',
       'panel.clusterAt': 'memories here',
       'panel.axisForgotten': 'forgotten',
+      'panel.axisCompressing': 'compressing',
+      'panel.axisDigesting': 'digesting',
       'panel.axisHabitat': 'habitat',
       'panel.axisEntrance': 'entrance',
       'panel.distance': 'Distance from the working set',
@@ -665,6 +751,16 @@ body[data-ds-dark-theme] .loci-map-tip { box-shadow: 0 6px 20px rgba(0, 0, 0, 0.
  * radius), which is why the thing reads as a flare rather than as a shape nobody has seen before.
  */
 .loci-axis { position: relative; margin: 4px 0 0; }
+.loci-axis-svg { display: block; width: 100%; overflow: visible; }
+.loci-axis-region.is-forgotten { fill: var(--dsw-alias-state-error-primary); opacity: .1; }
+.loci-axis-region.is-compressing { fill: var(--dsw-alias-state-warn-primary); opacity: .1; }
+.loci-axis-region.is-habitat { fill: var(--dsw-alias-brand-primary); opacity: .12; }
+.loci-axis-region.is-digesting { fill: var(--dsw-alias-label-secondary); opacity: .1; }
+.loci-axis-region.is-entrance { fill: var(--dsw-alias-state-success-primary); opacity: .12; }
+.loci-axis-name { font-size: 9px; letter-spacing: .04em; fill: var(--dsw-alias-label-secondary); }
+.loci-axis-line { stroke: var(--dsw-alias-border-l2); stroke-width: 1; }
+.loci-axis-star { fill: var(--dsw-alias-brand-primary); opacity: .85; }
+.loci-axis-star.is-standing { fill: var(--dsw-alias-state-success-primary); opacity: .95; }
 /* The track is the baseline of the picture and is deliberately substantial: it is the axis, not a decoration. */
 /* Region tints. Very low opacity on purpose: they are a coordinate system, not a decoration, and the rainbow track plus the
    stars must stay the thing you look at. */

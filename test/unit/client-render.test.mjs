@@ -539,18 +539,24 @@ test('co-located memories are drawn as one clustered symbol on the panel axis, n
     renderer.reset();
     tree = renderer.render(panel.component, props);
 
-    const symbols = collect(
+    const markers = collect(
       tree,
-      (node) => typeof node.props?.className === 'string' && /(^|\s)loci-sym(\s|$)/.test(node.props.className),
+      (node) => typeof node.props?.className === 'string' && node.props.className.includes('loci-axis-star'),
     );
-    assert.equal(symbols.length, 1, 'twenty-four co-located memories must collapse to one symbol');
+    assert.equal(markers.length, 1, 'twenty-four co-located memories must collapse to one marker');
 
-    const counts = collect(
+    // The count is the marker's own tooltip, because an SVG has no room for a text badge at every cluster.
+    const titles = collect(
       tree,
-      (node) => typeof node.props?.className === 'string' && node.props.className.includes('loci-cluster-count'),
+      (node) => node.type === 'title' || (Array.isArray(node.children) && node.children.some((child) => typeof child === 'string' && child.includes('24 '))),
     );
-    assert.equal(counts.length, 1, 'the cluster must carry one count');
-    assert.equal(String(counts[0].children), '24', 'the count must be the number of memories in the stack');
+    assert.ok(
+      titles.some((node) => {
+        const kids = Array.isArray(node.children) ? node.children : [node.children];
+        return kids.some((child) => typeof child === 'string' && /^24 /.test(child));
+      }),
+      'the marker must say how many memories it stands for',
+    );
   } finally {
     OVERRIDES.length = 0;
     restore();
