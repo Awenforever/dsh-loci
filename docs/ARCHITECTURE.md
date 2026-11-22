@@ -413,6 +413,31 @@ Stats 页最初画的是一棵静态树：不能移动、不能缩放、不能�
 Archive / Detail / Index 正文的深色像素核对也没有逐页留图——它们由 `theme-tokens.test.mjs` 的结构规则保证（颜色只来自 token、阴影有暗色
 对应、跟随 `body[data-ds-dark-theme]`），Index 正文另由渲染测试钉住。这三项在下一步补图。
 
+### 3.8 深色逐页证据（2026-11-23，第二轮补全）
+
+同一套一次性镜像实例（`DSH_HOME` 复制、`web` profile 安装本包、`dsh-shot.mjs --dark`），每页一张，**主题由脚本自身证明**
+（`theme.dark=true  bodyBg=rgb(21, 21, 23)  prefersDark=true`）：
+
+| 页 | 文件 | 截图里能看到什么 |
+|---|---|---|
+| 卡片 | `dark-20261123.png` | 进度条、金色游标、`0μ` 右对齐、`24 live · 3 kinds · 1 opened` |
+| Feed | `dark-panel-20261123.png` / `light-panel-20261123.png` | 按天分组（YESTERDAY）、时间轨、类/μ/三数、悬停整行；浅色同页对照 |
+| Index | `dark-index4-20261123.png` | gauge `3329 B / 3584 B`、`MODE OFF`、`listed: 18 hidden: 14  nothing is injected while the mode is off`、文档块正文 |
+| Search | `dark-search-final-20261123.png` | `boundary · 3 / procedure · 7 / episode · 6`、命中词高亮、类 chip、`active` 状态 |
+| Archive | `dark-archive-20261123.png` | `Set aside (0)` 与空态说明 |
+| Detail | `dark-detail5-20261123.png` | 摘要条（含会话名 `第五轮审计。只读，不修改源码`）、日期化属性、底部 Body |
+| Stats | `dark-stats-final-20261123.png` | 五张统计卡、Store、**带名字的轴**（compressing/habitat/digesting/entrance）、区域计数、Memory space 入口 |
+
+**截图暴露并已修的四个真缺陷**（每个都先看到、再改、再复验）：
+
+1. 面板轴是一块无字色带 → 重写为 SVG（§3.6）；
+2. 详情页正文块的类名 `.loci-body` 撞上面板滚动容器 → 整页被套边框、正文不可见 → 改名 `loci-entry-body`；
+3. 详情属性把 `evidence`/`budget` 当 JSON 打印、时间戳是毫秒数、记录数组是一行 JSON → 跳过重复段、按 key 格式化时间、数组读成标签；
+4. 搜索页每行显示 `kind.undefined`、全部归入 "Other"、组名显示 `class.boundary` → SQL 的 `ROW_COLUMNS` 没选 `m.class`、行渲染无守卫、组名不该翻译。
+
+**边界（仍然如实）**：用户的桌面窗口在同一时段持续返回 147 字节空白帧（`lit=0%`），因此"用户此刻看到的界面"没有截图；`forgotten`
+区域在当前数据下宽度为 0（32 条全在 entrance），所以轴上没有它的名字——计数行里有 `forgotten 0`，这是几何事实，不是漏画。
+
 ## 4. 谱系树
 
 ### 4.1 表
