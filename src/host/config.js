@@ -51,6 +51,18 @@ export const DEFAULTS = Object.freeze({
   sectionMaxBytes: 3584,
   /** Byte ceiling for the rules block inside that budget. */
   rulesMaxBytes: 1024,
+  /**
+   * The byte budget for a single memory, as a function of its axis position. See `budget.js`.
+   *
+   * These are **uncalibrated** — the same status as `axisEntranceDepth` — and they are configuration precisely so that calibration is a
+   * settings change rather than a code change. 1500 B is roughly 500 CJK characters: one idea, stated fully. The floor of 420 B is
+   * roughly 140 characters: short, but still able to hold the meaning, because compression is meant to shorten a memory, not to
+   * hollow it out.
+   */
+  budgetAnchorBytes: 1500,
+  budgetFloorBytes: 420,
+  budgetHardRatio: 4 / 3,
+  budgetDecay: 380,
   /** Most index lines rendered, independent of the byte budget. */
   indexMaxEntries: 200,
   /** Longest single index line (title is clipped to fit). */
@@ -274,6 +286,10 @@ function buildSchema() {
     autoVerifyConversationMemory: z.boolean().default(DEFAULTS.autoVerifyConversationMemory).volatile(),
     maintenanceMode: z.union(ENUMS.maintenanceMode).default(DEFAULTS.maintenanceMode).volatile(),
     maintenanceIntervalHours: z.number().step(0.5).min(0.5).max(168).default(DEFAULTS.maintenanceIntervalHours).volatile(),
+    budgetAnchorBytes: z.number().step(1).min(200).max(20000).default(DEFAULTS.budgetAnchorBytes),
+    budgetFloorBytes: z.number().step(1).min(100).max(20000).default(DEFAULTS.budgetFloorBytes),
+    budgetHardRatio: z.number().min(1).max(3).default(DEFAULTS.budgetHardRatio),
+    budgetDecay: z.number().step(1).min(20).max(5000).default(DEFAULTS.budgetDecay),
     auditMaxBytes: z.number().step(1024).min(65536).max(268435456).default(DEFAULTS.auditMaxBytes),
     auditKeep: z.number().step(1).min(1).max(20).default(DEFAULTS.auditKeep),
     dedupeSimilarity: z.number().min(0.5).max(1).default(DEFAULTS.dedupeSimilarity).volatile(),
