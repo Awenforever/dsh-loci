@@ -537,6 +537,8 @@ window.__ModuleLoader__.load({
       'panel.indexOffBody': 'The prompt section is empty because recallMode is "off": that switch means no memory content reaches the prompt, and the blank page is the switch working.',
       'panel.clockHistory': 'Memory clock, recent work',
       'panel.trailCaption': 'μ {from} → {to} · +{add} written · +{use} used',
+      'panel.injCounts': '{listed} listed · {hidden} withheld',
+      'panel.injCountsTip': 'How many entries the section showed, and how many the instruction-like gate withheld',
       'panel.injectionsHint': 'Every time the prompt section was assembled (mode: {mode}). Bytes are the section, not memory content; 0 listed with a hidden count means the gate withheld every candidate.',
       'panel.shapeHint': 'How the entries are spread across the five regions, and how old they are in memory units.',
       'panel.ages': 'mean {mean} μ · median {median} μ · oldest {oldest} μ',
@@ -2379,6 +2381,12 @@ window.__ModuleLoader__.load({
       // Harness …": the product name is the same on every agent node, and the version is the part that differs.
       const labelOf = (point) => {
         const text = fullLabelOf(point);
+        if (point.node.kind === 'session') {
+          // A session is named by its title when one was recorded; otherwise by its id, shortened — never by a memory it holds.
+          const bare = text.replace(/^session:/, '');
+          const compact = /^[0-9a-f-]{8,}$/i.test(bare) ? bare.slice(0, 8) : bare;
+          return `session · ${compact}`;
+        }
         const compact = point.node.kind === 'agent' ? text.replace(/^DeepSeek Harness\s*/i, 'dsh@') : text;
         return compact.length > 28 ? `${compact.slice(0, 27)}…` : compact;
       };
@@ -2901,7 +2909,16 @@ window.__ModuleLoader__.load({
                     }),
                   ),
                   h('span', { className: 'loci-injection-bytes' }, `${row.sectionBytes} B`),
-                  h('span', { className: 'loci-injection-counts' }, `${row.listed}↑ ${row.hidden}·`),
+                  h(
+                    'span',
+                    {
+                      className: 'loci-injection-counts',
+                      title: t('panel.injCountsTip'),
+                    },
+                    t('panel.injCounts')
+                      .replace('{listed}', String(row.listed))
+                      .replace('{hidden}', String(row.hidden)),
+                  ),
                 ),
               ),
               h('div', { className: 'loci-meta', style: { marginTop: '14px' } }, `${t('panel.version')} v${data.pluginVersion ?? '—'}`),

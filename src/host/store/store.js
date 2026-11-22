@@ -2373,6 +2373,8 @@ export class Store {
           reads: entry.reads,
           bytes: entry.bytes,
           pinned: entry.pinned,
+          // The session title travels with the leaf so a session node can be named from data rather than from a guess.
+          sourceSessionTitle: entry.sourceSessionTitle ?? null,
         }));
       return total;
     };
@@ -2389,11 +2391,20 @@ export class Store {
       if (node.parentId === null || !byId.has(node.parentId)) rollup(node, new Set());
     }
 
-    // A node with no label takes one from its newest memory: a session id says nothing, and the id belongs in the hover card.
+    // A node with no label of its own takes one from its newest memory — **except a session**, which must be named by the session.
+    //
+    // A session level that shows one of its memories is answering the wrong question: the reader asked "which conversation", and got a
+    // topic instead. The title comes from the snapshot every memory written by that session carries (`source_session_title`); when
+    // none was recorded the label stays empty and the panel shows the id, which is at least session-level information.
     for (const node of nodes) {
+      if (node.kind === 'session') {
+        const titled = node.memories.find((memory) => typeof memory.sourceSessionTitle === 'string' && memory.sourceSessionTitle.length > 0);
+        node.label = titled?.sourceSessionTitle ?? '';
+        continue;
+      }
       if (node.label.length === 0 && node.memories.length > 0) node.label = node.memories[0].title;
-      delete node.own;
     }
+    for (const node of nodes) delete node.own;
 
     const roots = nodes.filter((node) => node.parentId === null || !byId.has(node.parentId)).map((node) => node.id);
     return { nodes, roots };
@@ -2450,7 +2461,7 @@ export class Store {
     const marks = Array.isArray(keys) && keys.length > 0 ? ` AND m.scope_key IN (${keys.map(() => '?').join(', ')})` : '';
     const rows = this.db
       .prepare(
-        `SELECT m.id, m.title, m.class, m.scope_key AS scopeKey, m.pinned, u.p_base, u.mu_base, u.mu_active,
+        `SELECT m.id, m.title, m.class, m.scope_key AS scopeKey, m.source_session_title, m.pinned, u.p_base, u.mu_base, u.mu_active,
                 COALESCE(u.inject_count, 0) AS injections, COALESCE(u.read_count, 0) AS reads,
                 LENGTH(CAST(COALESCE(m.body, '') AS BLOB)) AS bytes, m.mu_born
            FROM memory m
@@ -2469,6 +2480,7 @@ export class Store {
       return {
         id: row.id,
         title: row.title,
+        sourceSessionTitle: row.source_session_title ?? null,
         // The three dimensions that let a dot say something: what kind of thing it is, how big it is, and whether anyone used it.
         class: row.class ?? 'episode',
         scopeKey: row.scopeKey ?? null,

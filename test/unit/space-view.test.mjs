@@ -151,6 +151,13 @@ test('a memory hangs off the session it was observed in, not off its write scope
 
   p.store.write({ ...episode(fields, '会话 A 里记下的'), path: `${base}/${sessionA}`, nodeId: sessionA });
   p.store.write({ ...episode(fields, '会话 B 里记下的'), path: `${base}/${sessionB}`, nodeId: sessionB });
+  // A second memory in session A, this time carrying the session's title snapshot.
+  p.store.write({
+    ...episode(fields, '会话 A 里记下的第二条'),
+    path: `${base}/${sessionA}`,
+    nodeId: sessionA,
+    sourceSessionTitle: '排查代理端口',
+  });
 
   const { nodes } = p.store.provenanceTree();
   const byId = new Map(nodes.map((node) => [node.id, node]));
@@ -160,11 +167,14 @@ test('a memory hangs off the session it was observed in, not off its write scope
 
   assert.ok(workspace, 'the workspace is in the tree');
   assert.ok(a && b, 'both sessions are in the tree, created from the paths');
-  assert.equal(a.memories.length, 1, 'session A holds its own memory');
-  assert.equal(a.memories[0].title, '会话 A 里记下的');
+  assert.equal(a.memories.length, 2, 'session A holds both of its memories');
+  const aTitles = a.memories.map((memory) => memory.title).sort();
+  assert.deepEqual(aTitles, ['会话 A 里记下的', '会话 A 里记下的第二条'].sort(), 'session A holds both titles');
   assert.equal(b.memories.length, 1, 'session B holds its own memory');
-  assert.equal(workspace.total, 2, 'the workspace counts what its descendants hold');
-  assert.equal(workspace.byClass.episode, 2, 'the class breakdown rolls up too');
+  assert.equal(workspace.total, 3, 'the workspace counts all three memories its sessions hold');
+  assert.equal(workspace.byClass.episode, 3, 'the class breakdown rolls up too');
   assert.equal(workspace.memories.length, 0, 'the workspace itself was not the observation');
-  assert.ok(a.label.length > 0, 'an untitled session takes its name from its newest memory');
+  assert.equal(a.label, '排查代理端口', 'a session is named by the title its memories carry');
+  assert.doesNotMatch(a.label, /记下的/, 'never by one of its own memories');
+  assert.equal(b.label, '', 'an untitled session stays unnamed, so the panel shows the id rather than a topic');
 });

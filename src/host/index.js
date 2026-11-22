@@ -311,6 +311,15 @@ export function apply(ctx, rawConfig = {}) {
           store,
           config: read,
           log,
+          // The Host owns session titles; the store only ever records a snapshot. Reading it here makes the title a fact about the
+          // session rather than something the model has to remember to pass.
+          sessionTitle: (session) => {
+            try {
+              return ctx.get('sessionTitle')?.get(session)?.title ?? undefined;
+            } catch {
+              return undefined;
+            }
+          },
           modelComplete: () => modelRoute.complete,
           // The harness version travels into every memory's provenance. It is the harness, not the agent preset: a
           // memory that only reproduces on one version is a fact worth carrying, while a preset is one person's setting.

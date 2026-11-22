@@ -114,6 +114,8 @@ function execContext(exec) {
   const cwd = session?.header?.cwd;
   return {
     sessionId,
+        // The Host title reads take the session object, not the id.
+        session,
     cwd,
     scopes: resolveScopes({ sessionId, cwd }),
     header: session?.header,
@@ -164,7 +166,23 @@ function renderEntryLine(hit) {
  * @returns the five definitions.
  */
 export function createTools(deps) {
-  const { store, config, log, capture } = deps;
+  const { store, config, log, capture, sessionTitle } = deps;
+
+  /**
+   * The title of the session that recorded this memory, read from the Host.
+   *
+   * The model may also pass one, but it does not have to: the session id is known to the tool and the title is a property of that
+   * session, so asking the model for it would be asking it to copy data the Host already owns — and forgetting was the norm (0 of 29
+   * memories carried a title). An explicit argument still wins, because a caller may know better than the fold.
+   */
+  const titleOfSession = (context, explicit) => {
+    if (typeof explicit === 'string' && explicit.trim().length > 0) return explicit.trim();
+    try {
+      return sessionTitle?.(context?.session) ?? undefined;
+    } catch {
+      return undefined;
+    }
+  };
 
   /** The byte budget's parameters, read once per call so the three exits cannot disagree about them. */
   const budgetParameters = () => ({
@@ -667,11 +685,11 @@ export function createTools(deps) {
         },
         sourceSession: context.sessionId,
         // The session is the directory: record which conversation produced this, and what it was called.
-        sourceSessionTitle: str(args, 'sessionTitle', { fallback: undefined, maxChars: 200 }) ?? null,
+        sourceSessionTitle: titleOfSession(context, str(args, 'sessionTitle', { fallback: undefined, maxChars: 200 })) ?? null,
         hitSessions: [{ id: context.sessionId, workspace: context.scopes?.workspace, mu: store.muNow() }],
         // v14: the memory's place in the provenance tree. This is what lets a later reader decide whether the memory
         // applies to their situation from the path alone — without opening it.
-        ...writeProvenance(context, str(args, 'sessionTitle', { fallback: undefined, maxChars: 200 }), deps),
+        ...writeProvenance(context, titleOfSession(context, str(args, 'sessionTitle', { fallback: undefined, maxChars: 200 })), deps),
         ...fields,
       });
       return { ...result, budget };
