@@ -536,9 +536,9 @@ window.__ModuleLoader__.load({
 .loci-card-root { display: flex; flex-direction: column; gap: 5px; flex: 0 0 100%; order: 1; grid-column: 1 / -1; width: 100%; min-width: 0; box-sizing: border-box; margin: 0 0 6px; padding: 10px 9px 8px; border: 1px solid var(--dsw-alias-border-l1); border-radius: 12px; background: var(--dsw-alias-bg-layer-1); box-shadow: 0 3px 12px rgba(0, 0, 0, .16); cursor: pointer; text-align: left; font: inherit; color: var(--dsw-alias-label-primary); font-size: 11px; line-height: 1.3; font-variant-numeric: tabular-nums; }
 .loci-card-root:hover { background: var(--dsw-alias-bg-layer-2); }
 .loci-card-root.is-docked { flex: 0 0 auto; order: 0; grid-column: auto; margin: 0;
-  background: var(--dsw-specific-sidebar-fill, var(--dsw-alias-bg-module-platform));
+  background: var(--dsw-specific-sidebar-fill, var(--dsw-alias-bg-layer-1));
   box-shadow: 0 3px 12px rgba(15, 23, 42, 0.06); }
-.loci-card-root.is-docked:hover { background: var(--dsw-specific-sidebar-fill, var(--dsw-alias-bg-module-platform)); }
+.loci-card-root.is-docked:hover { background: var(--dsw-specific-sidebar-fill, var(--dsw-alias-bg-layer-1)); }
 .loci-card-root.is-rail { flex: 0 0 auto; padding: 6px; align-items: center; justify-content: center; }
 .loci-card-head { display: flex; align-items: center; gap: 6px; min-width: 0; width: 100%; }
 .loci-card-side { display: inline-flex; align-items: center; justify-content: center; width: 18px; height: 18px; padding: 0; border: 0; border-radius: 4px; background: transparent; color: inherit; cursor: pointer; flex: 0 0 auto; }
@@ -574,7 +574,7 @@ window.__ModuleLoader__.load({
 /* Right-aligned on the tag line: margin-left:auto pushes it to the end of that line, while the title below keeps the full
    width because it is flex: 1 1 100%. */
 .loci-card-known-mu { flex: 0 0 auto; margin-left: auto; font-size: 9px; letter-spacing: .02em;
-  color: var(--dsw-alias-label-tertiary); font-variant-numeric: tabular-nums; }
+  color: var(--dsw-alias-state-idle-primary); font-variant-numeric: tabular-nums; }
 
 .loci-card-chip { flex: 0 0 auto; font-size: 8.5px; line-height: 1.4; padding: 0 4px; border-radius: 3px;
   border: 1px solid var(--dsw-alias-border-l1); color: var(--dsw-alias-label-secondary); text-transform: lowercase; }
@@ -678,26 +678,29 @@ window.__ModuleLoader__.load({
 .loci-tab.is-active { background: var(--dsw-alias-bg-layer-2); color: var(--dsw-alias-label-primary); font-weight: 600; }
 .loci-grow { flex: 1 1 auto; }
 .loci-body { flex: 1 1 auto; min-height: 0; overflow: auto; padding: 4px max(24px, calc((100% - 960px) / 2)) 32px; }
-.loci-btn { border: 1px solid var(--dsw-alias-border-l3); background: transparent; color: var(--dsw-alias-label-primary); border-radius: 8px; padding: 5px 12px; font: inherit; font-size: 13px; line-height: 20px; cursor: pointer; }
-.loci-btn:hover { border-color: var(--dsw-alias-border-l4); background: var(--dsw-alias-interactive-bg-hover, var(--dsw-alias-bg-layer-2)); }
+.loci-btn { border: 1px solid var(--dsw-alias-border-l2); background: transparent; color: var(--dsw-alias-label-primary); border-radius: 8px; padding: 5px 12px; font: inherit; font-size: 13px; line-height: 20px; cursor: pointer; }
+.loci-btn:hover { border-color: var(--dsw-alias-border-l2); background: var(--dsw-alias-bg-layer-2, var(--dsw-alias-bg-layer-2)); }
 .loci-btn:disabled { opacity: .5; cursor: default; }
 .loci-btn.is-primary { border-color: var(--dsw-alias-brand-primary); color: var(--dsw-alias-brand-primary); }
 .loci-btn.is-danger { color: var(--dsw-alias-state-error-primary); }
 .loci-btn.is-quiet { border-color: transparent; background: transparent; color: var(--dsw-alias-label-secondary); padding: 2px 8px; font-size: 12px; }
 .loci-btn.is-quiet:hover { color: var(--dsw-alias-label-primary); background: var(--dsw-alias-bg-layer-2); }
-.loci-input { width: 100%; box-sizing: border-box; border: 1px solid var(--dsw-alias-border-l3); background: var(--dsw-alias-bg-base); color: var(--dsw-alias-label-primary); border-radius: 8px; padding: 8px 12px; font: inherit; font-size: 13px; }
+.loci-input { width: 100%; box-sizing: border-box; border: 1px solid var(--dsw-alias-border-l2); background: var(--dsw-alias-bg-base); color: var(--dsw-alias-label-primary); border-radius: 8px; padding: 8px 12px; font: inherit; font-size: 13px; }
 
 /* Provenance tree: one row per node, counts right-aligned so the column can be scanned. */
 .loci-tree { display: block; margin-top: 2px; color: var(--dsw-alias-label-secondary); }
 .loci-tree-svg { display: block; width: 100%; height: auto; max-height: 460px; overflow: visible; }
-.loci-tree-svg .loci-tree-label { font-size: 9px; fill: var(--dsw-alias-label-secondary); }
+.loci-tree-svg .loci-tree-label { font-size: 10px; fill: var(--dsw-alias-label-secondary);
+  /* A stroked halo behind the glyphs, so a label crossing a branch stays readable in either theme. */
+  paint-order: stroke; stroke: var(--dsw-alias-bg-base); stroke-width: 3px; stroke-linejoin: round; }
+.loci-tree-svg .loci-tree-node.is-user { stroke: var(--dsw-alias-label-primary); stroke-width: 1; }
 /* Node colour is the level, because that is what the tree is: user → device → agent → workspace → session. */
-.loci-tree-svg .loci-tree-node { fill: var(--dsw-alias-label-tertiary); }
+.loci-tree-svg .loci-tree-node { fill: var(--dsw-alias-state-idle-primary); }
 .loci-tree-svg .loci-tree-node.is-user { fill: var(--dsw-alias-brand-primary); }
 .loci-tree-svg .loci-tree-node.is-device { fill: var(--dsw-alias-label-primary); }
 .loci-tree-svg .loci-tree-node.is-agent { fill: var(--dsw-alias-state-success-primary); }
 .loci-tree-svg .loci-tree-node.is-workspace { fill: var(--dsw-alias-brand-primary); opacity: .8; }
-.loci-tree-svg .loci-tree-node.is-session { fill: var(--dsw-alias-label-tertiary); }
+.loci-tree-svg .loci-tree-node.is-session { fill: var(--dsw-alias-state-idle-primary); }
 .loci-tree-svg .loci-tree-node.is-unattached { fill: var(--dsw-alias-state-warn-primary); }
 
 /* Space shape: one bar per region. */
@@ -715,16 +718,16 @@ window.__ModuleLoader__.load({
   color: var(--dsw-alias-label-primary); }
 
 .loci-row { display: flex; gap: 12px; align-items: flex-start; width: 100%; box-sizing: border-box; margin: 0 -10px; padding: 12px 10px; border: 0; border-radius: var(--dsw-radius-xl, 12px); background: transparent; color: inherit; font: inherit; text-align: left; cursor: pointer; }
-.loci-chevron { color: var(--dsw-alias-label-tertiary, var(--dsw-alias-label-secondary)); font-size: 13px; line-height: 20px; transition: transform .12s ease; }
+.loci-chevron { color: var(--dsw-alias-state-idle-primary, var(--dsw-alias-label-secondary)); font-size: 13px; line-height: 20px; transition: transform .12s ease; }
 .loci-row:hover .loci-chevron { transform: translateX(2px); color: var(--dsw-alias-label-primary); }
-.loci-row:hover { background: var(--dsw-alias-interactive-bg-hover, var(--dsw-alias-bg-layer-2)); }
+.loci-row:hover { background: var(--dsw-alias-bg-layer-2, var(--dsw-alias-bg-layer-2)); }
 .loci-id { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 11px; color: var(--dsw-alias-label-secondary); flex: 0 0 auto; }
 .loci-main { min-width: 0; flex: 1 1 auto; }
 .loci-name { font-size: 14px; font-weight: 500; line-height: 20px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .loci-meta { font-size: 12px; color: var(--dsw-alias-label-secondary); display: flex; gap: 8px; flex-wrap: wrap; align-items: center; margin-top: 3px; }
 .loci-snippet { font-size: 13px; color: var(--dsw-alias-label-secondary); margin-top: 4px; overflow: hidden; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; }
 .loci-actions { display: flex; gap: 6px; flex: 0 0 auto; align-items: center; }
-.loci-pill { font-size: 10px; font-weight: 500; line-height: 16px; border-radius: 999px; padding: 0 8px; border: 1px solid var(--dsw-alias-border-l3); color: var(--dsw-alias-label-secondary); white-space: nowrap; }
+.loci-pill { font-size: 10px; font-weight: 500; line-height: 16px; border-radius: 999px; padding: 0 8px; border: 1px solid var(--dsw-alias-border-l2); color: var(--dsw-alias-label-secondary); white-space: nowrap; }
 /* memory_head.status holds exactly two values; styling anything else was styling a value that cannot occur. */
 .loci-pill.is-active { color: var(--dsw-alias-state-success-primary); border-color: var(--dsw-alias-state-success-primary); }
 .loci-pill.is-superseded { color: var(--dsw-alias-label-secondary); border-color: var(--dsw-alias-border-l1); }
@@ -1859,10 +1862,17 @@ window.__ModuleLoader__.load({
         if (!children.has(parent)) children.set(parent, []);
         children.get(parent).push(node);
       }
-      const roots = children.get(null) ?? [];
-      if (roots.length === 0) return null;
+      const allRoots = children.get(null) ?? [];
+      if (allRoots.length === 0) return null;
+      // The real root is the user. Anything else that claims to be a root is an orphan whose provenance row is missing, and it is
+      // drawn hanging off the user with a dashed edge — one trunk, with the incomplete branch marked as incomplete.
+      const realRoots = allRoots.filter((node) => node.kind === 'user');
+      const roots = realRoots.length > 0 ? realRoots : allRoots.slice(0, 1);
+      const orphans = allRoots.filter((node) => !roots.includes(node));
 
-      const RING = 88;
+      // Level spacing. Smaller rings and a narrower fan make the crown taller than it is wide, which reads as a tree; at the old
+      // spacing every node sat at almost the same height and the picture looked like a scatter plot.
+      const RING = 74;
       const leaves = new Map();
       const countLeaves = (id, seen) => {
         if (leaves.has(id)) return leaves.get(id);
@@ -1877,7 +1887,7 @@ window.__ModuleLoader__.load({
       const points = [];
       const edges = [];
       // The semicircle above the root: from -179° to -1°, in screen coordinates (y grows down, so sine is negative upward).
-      const sweep = Math.PI * 0.98;
+      const sweep = Math.PI * 0.82;
       const start = -Math.PI / 2 - sweep / 2;
       const place = (node, depth, from, to, parent) => {
         const angle = (from + to) / 2;
@@ -1913,6 +1923,25 @@ window.__ModuleLoader__.load({
         cursor += span;
       }
 
+      // Orphans hang off the real root, slightly apart, so their counts are visible without pretending the row exists.
+      for (const orphan of orphans) {
+        const anchor = points.find((point) => point.depth === 0) ?? points[0];
+        const angle = anchor === undefined ? 0 : anchor.angle + Math.PI * 0.32;
+        const radius = RING * 0.55;
+        const point = {
+          id: orphan.id,
+          node: orphan,
+          depth: 1,
+          angle,
+          x: Math.cos(angle) * radius,
+          y: Math.sin(angle) * radius,
+          radius: 3.2 + Math.min(5.5, Math.log2(1 + Number(orphan.total ?? 0)) * 2.1),
+          orphan: true,
+        };
+        points.push(point);
+        if (anchor !== undefined) edges.push({ from: anchor, to: point, weight: Number(orphan.total ?? 0), orphan: true });
+      }
+
       const maxRadius = points.reduce((max, point) => Math.max(max, point.depth), 0) * RING;
       const maxAbsX = points.reduce((max, point) => Math.max(max, Math.abs(point.x) + point.radius + 46), 0);
       return { points, edges, maxRadius, halfWidth: Math.max(maxAbsX, 120) };
@@ -1935,9 +1964,17 @@ window.__ModuleLoader__.load({
       const cx = width / 2;
       const cy = layout.maxRadius + padBottom;
       const height = Math.round(cy + 34);
+      // Sessions carry no label, and a full UUID is noise: the tail is what distinguishes one from another.
+      const shortName = (node) => {
+        const raw = String(node.id).split(':').slice(1).join(':');
+        const tail = raw.length > 12 ? raw.slice(-6) : raw;
+        return node.kind === 'session' ? `…${tail}` : tail;
+      };
       const label = (node) => {
-        const text = typeof node.label === 'string' && node.label.length > 0 ? node.label : String(node.id).split(':').slice(1).join(':');
-        return text.length > 16 ? `${text.slice(0, 15)}…` : text;
+        const raw = typeof node.label === 'string' && node.label.length > 0 ? node.label : shortName(node);
+        // A scope id such as `global:` carries an empty key: the colon is structure, not part of the name.
+        const text = raw.replace(/:$/, '');
+        return text.length > 18 ? `${text.slice(0, 17)}…` : text;
       };
 
       return h(
@@ -1975,9 +2012,10 @@ window.__ModuleLoader__.load({
             d: `M ${x1.toFixed(1)} ${y1.toFixed(1)} Q ${mx.toFixed(1)} ${my.toFixed(1)} ${x2.toFixed(1)} ${y2.toFixed(1)}`,
             fill: 'none',
             stroke: 'currentColor',
-            strokeWidth: Math.min(2.6, 0.7 + Math.log2(1 + edge.weight) * 0.5),
+            strokeWidth: Math.min(3.2, 1 + Math.log2(1 + edge.weight) * 0.6),
             strokeLinecap: 'round',
-            opacity: edge.weight > 0 ? 0.45 : 0.2,
+            strokeDasharray: edge.orphan === true ? '3 3' : undefined,
+            opacity: edge.weight > 0 ? 0.6 : 0.3,
           });
         }),
         // The trunk: a short thick line under the root, so the base reads as a stem rather than another dot.
@@ -1989,9 +2027,9 @@ window.__ModuleLoader__.load({
               x1: cx + point.x,
               y1: cy + point.y,
               x2: cx + point.x,
-              y2: cy + point.y + 18,
+              y2: cy + point.y + 26,
               stroke: 'currentColor',
-              strokeWidth: 2.4,
+              strokeWidth: 3.2,
               strokeLinecap: 'round',
               opacity: 0.35,
             }),

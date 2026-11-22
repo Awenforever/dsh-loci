@@ -620,9 +620,12 @@ test('the stats tab draws the provenance tree and the shape of the space', async
     // Sorted, so the assertion is about the set of levels that got drawn rather than the order the layout happens to emit them.
     assert.deepEqual(kinds, ['is-session', 'is-unattached', 'is-user', 'is-workspace'], 'each node is coloured by its level');
 
-    // Four nodes with two roots means two parent→child edges, and a tree with no edges is not a tree.
+    // One trunk: every non-root node has exactly one branch, including the orphan, which hangs off the user with a dashed edge
+    // instead of pretending to be a second tree.
     const edges = collect(svg[0], (node) => node.type === 'path');
-    assert.equal(edges.length, 2, 'one branch per non-root node');
+    assert.equal(edges.length, 3, 'one branch per non-root node, the orphan included');
+    const dashed = edges.filter((edge) => String(edge.props.strokeDasharray ?? '').length > 0);
+    assert.equal(dashed.length, 1, 'the branch with no provenance row is the one marked as incomplete');
 
     // The label carries the memory count when the node has any, so the tree says where the memory lives. Names longer than the
     // label budget are ellipsised, which is why this matches the prefix rather than the whole workspace name.
