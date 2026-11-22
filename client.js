@@ -1974,7 +1974,13 @@ window.__ModuleLoader__.load({
         const raw = typeof node.label === 'string' && node.label.length > 0 ? node.label : shortName(node);
         // A scope id such as `global:` carries an empty key: the colon is structure, not part of the name.
         const text = raw.replace(/:$/, '');
-        return text.length > 18 ? `${text.slice(0, 17)}…` : text;
+        if (text.length <= 18) return text;
+        // For an agent the head is the product name and the tail is the version — and the version is what tells two agents apart.
+        if (node.kind === 'agent') {
+          const tail = text.split(/\s+/).pop() ?? text;
+          return `…${tail.slice(-16)}`;
+        }
+        return `${text.slice(0, 17)}…`;
       };
 
       return h(
