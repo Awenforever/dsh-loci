@@ -438,7 +438,14 @@ window.__ModuleLoader__.load({
       'legend.revised': 'an edit replaced the text; the earlier revision is kept, not overwritten',
       'legend.pinned': 'held steady by a person, so it outranks what merely matches',
       'panel.openHint': 'Open this entry',
+      'panel.today': 'Today',
+      'panel.yesterday': 'Yesterday',
       'panel.feedHint': 'What was remembered, revised, archived or removed. Newest first.',
+      'panel.searchEmpty': 'Search the memory store: every word must match, and the store ranks whole entries rather than single fields.',
+      'panel.searchExamples': '拖延|hook 不触发|fuzz 假阳性|窗口 只读',
+      'panel.searchResults': '{n} results shown · {total} match',
+      'panel.searchNone': 'Nothing matched. Try fewer words, or a word that appears in the body rather than the title.',
+      'panel.searchOther': 'Other',
       'panel.searchHint': 'Search titles and bodies across this project\'s memory.',
       // These described a product that filled a prompt every turn: "approved, so it is injected", "this many bytes of
       // system prompt". Nothing injects now — recall is a tool the model calls — so the wording has to say what the
@@ -461,7 +468,6 @@ window.__ModuleLoader__.load({
       'panel.listed': 'listed',
       'panel.hidden': 'hidden',
       'panel.searchPlaceholder': 'Search titles and bodies…',
-      'panel.searchEmpty': 'No match.',
       'panel.more': 'Load more',
       'panel.total': 'total',
       'panel.verify': 'Verify',
@@ -483,6 +489,8 @@ window.__ModuleLoader__.load({
       'panel.candidates': 'Candidates',
       'panel.disputed': 'Disputed',
       'panel.noCandidates': 'Nothing waiting for review.',
+      'panel.confirmRestore': 'Restore it?',
+      'panel.cancel': 'Cancel',
       'panel.archiveHint': 'Things you set aside, and entries the store quarantined because their text reads like an instruction. Restoring one puts it back in recall; nothing here is waiting for a verdict.',
       'panel.archived': 'Set aside',
       'panel.noArchived': 'Nothing set aside.',
@@ -517,6 +525,7 @@ window.__ModuleLoader__.load({
       'panel.age': '{n}μ',
       'panel.ageHint': 'Age in memory units: how much of the memory space has passed since this entry was written',
       'panel.revision': 'rev {n}',
+      'panel.body': 'Body',
       'panel.properties': 'Properties',
       'panel.tree': 'Memory space',
       'panel.viewTree': 'tree',
@@ -533,6 +542,9 @@ window.__ModuleLoader__.load({
       'panel.sizeHint': 'Bytes against the allowance the axis gives this memory; compress when it is over',
       'panel.treeHint': 'Where each memory came from: user → device → agent → workspace → session, with how many live entries hang off each node.',
       'panel.shape': 'Shape of the memory space',
+      'panel.indexText': 'Section',
+      'panel.indexEntries': 'Entries',
+      'panel.indexNoEntries': 'No entries are stored yet, so the section would name none.',
       'panel.indexOff': 'nothing is injected while the mode is off',
       'panel.indexOffBody': 'The prompt section is empty because recallMode is "off": that switch means no memory content reaches the prompt, and the blank page is the switch working.',
       'panel.clockHistory': 'Memory clock, recent work',
@@ -757,9 +769,18 @@ window.__ModuleLoader__.load({
   overscroll-behavior: contain; color: var(--dsw-alias-label-secondary); }
 .loci-map.is-dragging { cursor: grabbing; }
 .loci-map-svg { display: block; width: 100%; height: 100%; user-select: none; }
-.loci-map-label { font-size: 10px; fill: var(--dsw-alias-label-secondary); paint-order: stroke;
+.loci-map-label { font-size: 10px; fill: var(--dsw-alias-label-secondary); paint-order: stroke; stroke-width: 2.4px;
   stroke: var(--dsw-alias-bg-base); stroke-width: 3px; stroke-linejoin: round; pointer-events: none; }
-.loci-map-node { cursor: pointer; }
+.loci-map-node { cursor: pointer; transition: opacity .18s ease; }
+/* Hover and selection are the board's only motion, and both are quiet: the crown is already busy, so a change has to read as "this one"
+   rather than as an event. The selected node gets a ring that eases in; leaves lift under the pointer. */
+.loci-map-node:hover .loci-tree-node { stroke: var(--dsw-alias-label-primary); stroke-width: 1.4; }
+.loci-map-node .loci-tree-node { transition: stroke .16s ease, stroke-width .16s ease; }
+.loci-map-node.is-selected .loci-tree-node { stroke: var(--dsw-alias-brand-primary); stroke-width: 2; }
+.loci-map-node.is-selected .loci-map-halo { opacity: 1; }
+.loci-map-halo { opacity: 0; fill: var(--dsw-alias-brand-primary); transition: opacity .2s ease; pointer-events: none; }
+.loci-map-leaf { transition: r .16s ease, opacity .16s ease, stroke .16s ease; }
+.loci-map-leaf:hover { stroke: var(--dsw-alias-label-primary); }
 .loci-map-node .loci-tree-node.is-active { stroke: var(--dsw-alias-label-primary); stroke-width: 1.5; }
 .loci-map-twig { pointer-events: none; }
 .loci-map-leaf { cursor: pointer; stroke: var(--dsw-alias-bg-base); stroke-width: 1; }
@@ -831,6 +852,10 @@ window.__ModuleLoader__.load({
 .loci-gauge-head { display: flex; align-items: baseline; gap: 6px; }
 .loci-gauge-value { font-size: 14px; font-weight: 600; color: var(--dsw-alias-label-primary); font-variant-numeric: tabular-nums; }
 .loci-gauge-limit { font-size: 10px; color: var(--dsw-alias-label-secondary); font-variant-numeric: tabular-nums; }
+.loci-view-switch { display: inline-flex; border: 1px solid var(--dsw-alias-border-l1); border-radius: 6px; overflow: hidden; }
+.loci-view-btn { font-size: 9.5px; padding: 1px 7px; border: 0; cursor: pointer; background: transparent;
+  color: var(--dsw-alias-label-secondary); }
+.loci-view-btn.is-on { background: var(--dsw-alias-bg-layer-2); color: var(--dsw-alias-label-primary); }
 .loci-gauge-chip { font-size: 9px; letter-spacing: .04em; text-transform: uppercase;
   color: var(--dsw-alias-label-secondary); border: 1px solid var(--dsw-alias-border-l1);
   border-radius: 4px; padding: 0 4px; }
@@ -874,6 +899,27 @@ window.__ModuleLoader__.load({
 /* memory_head.status holds exactly two values; styling anything else was styling a value that cannot occur. */
 .loci-pill.is-active { color: var(--dsw-alias-state-success-primary); border-color: var(--dsw-alias-state-success-primary); }
 .loci-pill.is-superseded { color: var(--dsw-alias-label-secondary); border-color: var(--dsw-alias-border-l1); }
+/* Day headers: sticky, quiet, and the only element on the page that is not a row. */
+mark.loci-hit { background: var(--dsw-alias-state-warn-primary); color: var(--dsw-alias-label-primary);
+  border-radius: 2px; padding: 0 1px; }
+.loci-suggest { display: flex; flex-wrap: wrap; gap: 5px; margin-top: 7px; }
+.loci-suggest-chip { font-size: 10px; padding: 2px 8px; border-radius: 999px; cursor: pointer;
+  border: 1px solid var(--dsw-alias-border-l1); background: var(--dsw-alias-bg-layer-2);
+  color: var(--dsw-alias-label-secondary); }
+.loci-suggest-chip:hover { color: var(--dsw-alias-label-primary); border-color: var(--dsw-alias-border-l2); }
+.loci-search-summary { margin-bottom: 4px; }
+.loci-search-group { margin-top: 6px; }
+.loci-day-group { margin-bottom: 2px; }
+.loci-day { position: sticky; top: 0; z-index: 1; padding: 3px 0 2px;
+  font-size: 9.5px; letter-spacing: .06em; text-transform: uppercase;
+  color: var(--dsw-alias-label-secondary); background: var(--dsw-alias-bg-base); }
+.loci-feed-row { align-items: flex-start; }
+.loci-archive-when { flex: 0 0 58px; font-size: 9.5px; line-height: 1.9; color: var(--dsw-alias-label-secondary);
+  font-variant-numeric: tabular-nums; }
+.loci-archive-row:hover { background: var(--dsw-alias-bg-layer-2); border-radius: 6px; }
+.loci-feed-time { flex: 0 0 38px; font-size: 9.5px; line-height: 1.9; color: var(--dsw-alias-label-secondary);
+  font-variant-numeric: tabular-nums; }
+.loci-feed-row:hover { background: var(--dsw-alias-bg-layer-2); border-radius: 6px; }
 .loci-legend { display: flex; flex-direction: column; align-items: flex-start; flex-wrap: nowrap; gap: 6px; margin: 0 0 10px; padding: 8px 10px; border: 1px solid var(--dsw-alias-border-l1); border-radius: 8px; background: var(--dsw-alias-bg-layer-2); font-size: 12px; color: var(--dsw-alias-label-secondary); }
 .loci-legend-item { display: inline-flex; align-items: center; gap: 5px; }
 .loci-legend-key { font-weight: 500; color: var(--dsw-alias-label-primary); }
@@ -897,6 +943,26 @@ window.__ModuleLoader__.load({
 .loci-kv dt { color: var(--dsw-alias-label-secondary); }
 .loci-kv dd { margin: 0; }
 .loci-detail-head { display: flex; align-items: center; gap: 10px; margin-bottom: 8px; }
+/* The summary strip: chips on one line, a slim budget bar among them, and nothing that reads like prose. */
+.loci-detail-summary { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; margin-bottom: 8px;
+  font-size: 10.5px; }
+.loci-detail-chip { padding: 1px 6px; border-radius: 999px; border: 1px solid var(--dsw-alias-border-l1);
+  color: var(--dsw-alias-label-secondary); background: var(--dsw-alias-bg-layer-1); }
+.loci-detail-chip.is-quiet { border-color: transparent; background: transparent; }
+.loci-detail-budget { display: inline-flex; align-items: center; gap: 6px; font-variant-numeric: tabular-nums;
+  color: var(--dsw-alias-label-secondary); }
+.loci-detail-budget-bar { position: relative; display: inline-block; width: 46px; height: 3px; border-radius: 2px;
+  background: var(--dsw-alias-border-l1); }
+.loci-detail-budget-fill { position: absolute; left: 0; top: 0; bottom: 0; border-radius: 2px;
+  background: var(--dsw-alias-state-success-primary); }
+.loci-detail-budget-mark { position: absolute; top: -3px; bottom: -3px; width: 1px; margin-left: -0.5px;
+  background: var(--dsw-alias-state-warn-primary); }
+/* The entry's own text reads as a document, not as a dump. */
+.loci-body { margin: 0 0 4px; padding: 10px 12px; border-radius: 8px; border: 1px solid var(--dsw-alias-border-l1);
+  background: var(--dsw-alias-bg-layer-1); font-size: 12px; line-height: 1.7; white-space: pre-wrap;
+  word-break: break-word; max-height: 46vh; overflow: auto; }
+.loci-kv { font-size: 11.5px; row-gap: 5px; }
+.loci-kv dd { word-break: break-word; }
 .loci-evidence { border-left: 2px solid var(--dsw-alias-brand-primary); padding-left: 10px; color: var(--dsw-alias-label-secondary); font-size: 12px; white-space: pre-wrap; }
 `;
 
@@ -1029,6 +1095,48 @@ window.__ModuleLoader__.load({
      * reader believe the memory is alive. A bare timestamp makes them do the
      * arithmetic instead.
      */
+        /**
+     * The calendar day a timestamp belongs to, in the reader's own time zone.
+     *
+     * The feed was a flat list, so "what happened today" and "what happened last week" looked the same and the only way to tell was the
+     * relative time on every row. A day header answers it once per group, which is how a log is read.
+     */
+        /**
+     * The query's terms, marked inside a string.
+     *
+     * A search result that does not show *where* it matched makes the reader hunt for the reason it is on screen. The split is
+     * case-insensitive and literal — the store's own matching is not regex, so highlighting must not be either.
+     */
+    function highlightTerms(text, terms) {
+      const value = String(text ?? '');
+      const usable = (terms ?? []).filter((term) => term.length > 0);
+      if (usable.length === 0) return value;
+      const escaped = usable.map((term) => term.replace(/[.*+?^${}()|[\]\\]/g, '\\function dayKeyOf(ts) {'));
+      const pattern = new RegExp(`(${escaped.join('|')})`, 'ig');
+      const parts = value.split(pattern);
+      return parts.map((part, index) =>
+        index % 2 === 1 ? h('mark', { key: `hit-${index}`, className: 'loci-hit' }, part) : part,
+      );
+    }
+
+    function dayKeyOf(ts) {
+      const date = new Date(ts);
+      return `${date.getFullYear()}-${date.getMonth()}-${date.getDate()}`;
+    }
+
+    /** "Today" / "Yesterday" / a date, because the first two are the ones a reader actually uses. */
+    function dayLabelOf(ts, t) {
+      const same = (offset) => {
+        const probe = new Date();
+        probe.setDate(probe.getDate() - offset);
+        return dayKeyOf(probe.getTime()) === dayKeyOf(ts);
+      };
+      if (same(0)) return t('panel.today');
+      if (same(1)) return t('panel.yesterday');
+      const date = new Date(ts);
+      return `${date.getMonth() + 1}/${date.getDate()}`;
+    }
+
     function fmtSince(ms, t, now = Date.now()) {
       if (!Number.isFinite(ms)) return '';
       const delta = Math.max(0, now - ms);
@@ -1600,89 +1708,98 @@ window.__ModuleLoader__.load({
         h(ErrorLine, { error, t }),
         loading && data === undefined ? h('div', { className: 'loci-muted' }, t('panel.loading')) : null,
         data !== undefined && rows.length === 0 ? h('div', { className: 'loci-muted' }, t('panel.empty')) : null,
-        rows.map((item, index) => {
-          const open = item.id === null ? undefined : () => onOpen(item.id);
-          return h(
-            open === undefined ? 'div' : 'button',
-            {
-              key: `${item.ts}-${item.id ?? 'x'}-${index}`,
-              className: 'loci-row',
-              type: open === undefined ? undefined : 'button',
-              onClick: open,
-              title: open === undefined ? undefined : t('panel.openHint'),
-            },
+        (() => {
+          // Group first, then render: a day header is not a row, so it must not be one item in a map that assumes rows.
+          const groups = [];
+          for (const row of rows) {
+            const key = dayKeyOf(row.ts);
+            let group = groups[groups.length - 1];
+            if (group === undefined || group.key !== key) {
+              group = { key, label: dayLabelOf(row.ts, t), rows: [] };
+              groups.push(group);
+            }
+            group.rows.push(row);
+          }
+          return groups.map((group) =>
             h(
               'div',
-              { className: 'loci-main' },
-              h('div', { className: 'loci-name' }, item.title ?? (item.action === 'maintained' ? t('action.maintained') : '—')),
-              h(
-                'div',
-                { className: 'loci-meta' },
-                item.chain.map((action, step) =>
+              { key: group.key, className: 'loci-day-group' },
+              h('div', { className: 'loci-day' }, group.label),
+              ...group.rows.map((item) => {
+                const open = item.id === null ? undefined : () => onOpen(item.id);
+                return h(
+                  open === undefined ? 'div' : 'button',
+                  {
+                    key: `${item.ts}-${item.id ?? 'x'}`,
+                    className: 'loci-row loci-feed-row',
+                    type: open === undefined ? undefined : 'button',
+                    onClick: open,
+                    title: open === undefined ? undefined : t('panel.openHint'),
+                  },
+                  // The time is a rail, not prose: the same column in every row is what makes a log scannable.
+                  h('span', { className: 'loci-feed-time' }, new Date(item.ts).toLocaleTimeString().slice(0, 5)),
                   h(
-                    'span',
-                    { key: `${action}-${step}`, className: 'loci-tag is-' + action },
-                    t(ACTION_KEY(action)),
-                  ),
-                ),
-                h('span', null, fmtSince(item.ts, t)),
-                item.class ? h('span', { className: 'loci-row-class' }, item.class) : null,
-                item.scope ? h('span', null, item.scope) : null,
-                // Where it sits on the μ axis, then what the row cost and how many times it was rewritten — the three numbers a
-                // reader needs to judge the entry rather than the event.
-                item.age === null || item.age === undefined
-                  ? null
-                  : h('span', { className: 'loci-row-mu', title: t('panel.ageHint') }, t('panel.age').replace('{n}', String(Math.round(item.age)))),
-                // "1211 B" alone is half a fact: the reader needs to know whether that is a problem. The allowance travels with the
-                // size, and the pair is the thing the budget exists to communicate.
-                item.bytes === null || item.bytes === undefined
-                  ? null
-                  : h(
-                      'span',
-                      {
-                        className: `loci-row-budget${item.budget?.over === 'hard' ? ' is-over-hard' : item.budget?.over === 'suggested' ? ' is-over-soft' : ''}`,
-                        title: t('panel.bytesOfTip')
-                          .replace('{suggested}', String(item.budget?.suggested ?? '—'))
-                          .replace('{hard}', String(item.budget?.hard ?? '—')),
-                      },
-                      h(
-                        'span',
-                        { className: 'loci-row-budget-bar' },
-                        h('span', {
-                          className: 'loci-row-budget-fill',
-                          style: { width: `${item.budget === null || item.budget === undefined ? 0 : Math.min(100, (item.bytes / item.budget.hard) * 100).toFixed(1)}%` },
-                        }),
-                        h('span', {
-                          className: 'loci-row-budget-mark',
-                          style: { left: `${item.budget === null || item.budget === undefined ? 0 : Math.min(100, (item.budget.suggested / item.budget.hard) * 100).toFixed(1)}%` },
-                        }),
+                    'div',
+                    { className: 'loci-main' },
+                    h('div', { className: 'loci-name' }, item.title ?? (item.action === 'maintained' ? t('action.maintained') : t('action.removed'))),
+                    h(
+                      'div',
+                      { className: 'loci-meta' },
+                      item.chain.map((action, step) =>
+                        h('span', { key: `${action}-${step}`, className: `loci-tag is-${action}` }, t(ACTION_KEY(action))),
                       ),
-                      item.budget === null || item.budget === undefined
-                        ? fmtBytes(item.bytes)
-                        : t('panel.bytesTriple')
-                            .replace('{bytes}', String(item.bytes))
-                            .replace('{suggested}', String(item.budget.suggested))
-                            .replace('{hard}', String(item.budget.hard)),
+                      item.class ? h('span', { className: 'loci-row-class' }, item.class) : null,
+                      item.scope ? h('span', null, item.scope) : null,
+                      item.age === null || item.age === undefined
+                        ? null
+                        : h('span', { className: 'loci-row-mu', title: t('panel.ageHint') }, t('panel.age').replace('{n}', String(Math.round(item.age)))),
+                      item.bytes === null || item.bytes === undefined
+                        ? null
+                        : h(
+                            'span',
+                            {
+                              className: `loci-row-budget${item.budget?.over === 'hard' ? ' is-over-hard' : item.budget?.over === 'suggested' ? ' is-over-soft' : ''}`,
+                              title: t('panel.bytesOfTip')
+                                .replace('{suggested}', String(item.budget?.suggested ?? '—'))
+                                .replace('{hard}', String(item.budget?.hard ?? '—')),
+                            },
+                            h(
+                              'span',
+                              { className: 'loci-row-budget-bar' },
+                              h('span', {
+                                className: 'loci-row-budget-fill',
+                                style: { width: `${item.budget === null || item.budget === undefined ? 0 : Math.min(100, (item.bytes / item.budget.hard) * 100).toFixed(1)}%` },
+                              }),
+                              h('span', {
+                                className: 'loci-row-budget-mark',
+                                style: { left: `${item.budget === null || item.budget === undefined ? 0 : Math.min(100, (item.budget.suggested / item.budget.hard) * 100).toFixed(1)}%` },
+                              }),
+                            ),
+                            item.budget === null || item.budget === undefined
+                              ? fmtBytes(item.bytes)
+                              : t('panel.bytesTriple')
+                                  .replace('{bytes}', String(item.bytes))
+                                  .replace('{suggested}', String(item.budget.suggested))
+                                  .replace('{hard}', String(item.budget.hard)),
+                          ),
+                      item.revision === null || item.revision === undefined
+                        ? null
+                        : h('span', null, t('panel.revision').replace('{n}', String(item.revision))),
+                      item.detail
+                        ? h('span', null, `${item.detail.closedCandidates} closed${item.detail.reindexed ? ' · reindexed' : ''}`)
+                        : null,
                     ),
-                item.revision === null || item.revision === undefined
-                  ? null
-                  : h('span', null, t('panel.revision').replace('{n}', String(item.revision))),
-                item.detail
-                  ? h(
-                      'span',
-                      null,
-                      `${item.detail.closedCandidates} closed${item.detail.reindexed ? ' · reindexed' : ''}`,
-                    )
-                  : null,
-              ),
+                  ),
+                  open === undefined ? null : h('div', { className: 'loci-actions' }, h('span', { className: 'loci-chevron' }, '›')),
+                );
+              }),
             ),
-            open === undefined ? null : h('div', { className: 'loci-actions' }, h('span', { className: 'loci-chevron' }, '→')),
           );
-        }),
+        })(),
       );
     }
 
-    function Row({ item, t, onOpen }) {
+    function Row({ item, t, onOpen, terms }) {
       return h(
         'div',
         { className: 'loci-row' },
@@ -1690,17 +1807,18 @@ window.__ModuleLoader__.load({
         h(
           'div',
           { className: 'loci-main' },
-          h('div', { className: 'loci-name' }, item.title),
+          h('div', { className: 'loci-name' }, highlightTerms(item.title, terms)),
           h(
             'div',
             { className: 'loci-meta' },
-            h('span', null, t(`kind.${item.kind}`)),
+            h('span', { className: 'loci-row-class' }, t(`kind.${item.kind}`)),
+            item.class ? h('span', { className: 'loci-row-class' }, item.class) : null,
             h('span', null, item.scope),
             h('span', null, fmtDate(item.validFrom)),
             item.pinned ? h('span', null, '★') : null,
             item.total !== undefined ? h('span', null, `${t('panel.total')}: ${item.total}`) : null,
           ),
-          item.snippet ? h('div', { className: 'loci-snippet' }, item.snippet) : null,
+          item.snippet ? h('div', { className: 'loci-snippet' }, highlightTerms(item.snippet, terms)) : null,
         ),
         h(
           'div',
@@ -1766,35 +1884,44 @@ window.__ModuleLoader__.load({
               'div',
               null,
               h('div', { className: 'loci-name', style: { fontSize: '16px', fontWeight: 600, lineHeight: '24px', whiteSpace: 'normal' } }, entry.title),
+              // A summary strip, not a paragraph: the facts a reader checks before reading the entry — is it live, how big is it,
+              // where did it come from — are chips on one line, and the body follows.
               h(
                 'div',
-                { className: 'loci-meta' },
+                { className: 'loci-detail-summary' },
                 h('span', { className: 'loci-id' }, `${entry.id}@${entry.revision}`),
                 h(StatusPill, { status: entry.status, t }),
-                h('span', null, entry.class),
-                h('span', null, `${entry.scope}:${entry.scopeLabel}`),
-                // The budget is a nested object in the payload; the Properties list would print it as JSON, which is honest and
-                // unreadable. The one line that matters is the verdict.
+                h('span', { className: 'loci-detail-chip' }, entry.class),
+                h('span', { className: 'loci-detail-chip' }, `${entry.scope}:${entry.scopeLabel}`),
                 entry.budget === undefined || entry.budget === null
                   ? null
                   : h(
                       'span',
-                      { title: t('panel.sizeHint') },
-                      `${entry.budget.bytes ?? '—'}B ≤ ${entry.budget.suggested}B${entry.budget.over === 'hard' ? ` · ${t('panel.overHard')}` : entry.budget.over === 'suggested' ? ` · ${t('panel.overSoft')}` : ''}`,
+                      { className: 'loci-detail-budget', title: t('panel.sizeHint') },
+                      h(
+                        'span',
+                        { className: 'loci-detail-budget-bar' },
+                        h('span', {
+                          className: 'loci-detail-budget-fill',
+                          style: { width: `${Math.min(100, ((entry.budget.bytes ?? 0) / Math.max(1, entry.budget.hard)) * 100).toFixed(1)}%` },
+                        }),
+                        h('span', {
+                          className: 'loci-detail-budget-mark',
+                          style: { left: `${Math.min(100, ((entry.budget.suggested ?? 0) / Math.max(1, entry.budget.hard)) * 100).toFixed(1)}%` },
+                        }),
+                      ),
+                      h('span', null, `${entry.budget.bytes ?? '—'} / ${entry.budget.suggested} / ${entry.budget.hard} B`),
                     ),
-                // The session is the one level with no stored name: `source_session_title` is NULL for every row written so far, so
-                // the id is all there is. Saying "no title recorded" is better than showing an id and letting the reader assume the
-                // name was lost somewhere else.
                 entry.sourceSession === null || entry.sourceSession === undefined
                   ? null
                   : h(
                       'span',
-                      { title: t('panel.sessionHint') },
+                      { className: 'loci-detail-chip', title: t('panel.sessionHint') },
                       entry.sourceSessionTitle === null || entry.sourceSessionTitle === undefined
                         ? t('panel.sessionUntitled').replace('{id}', String(entry.sourceSession).slice(0, 12))
-                        : `${entry.sourceSessionTitle}`,
+                        : entry.sourceSessionTitle,
                     ),
-                h('span', null, `${fmtDate(entry.validFrom)} → ${entry.validTo === null ? 'now' : fmtDate(entry.validTo)}`),
+                h('span', { className: 'loci-detail-chip is-quiet' }, `${fmtDate(entry.validFrom)} → ${entry.validTo === null ? 'now' : fmtDate(entry.validTo)}`),
               ),
               // Every scalar the API returned. `body` gets its own section, `edges` its own, and the title is already the
               // heading — everything else is listed, including fields this file has never heard of.
@@ -1825,8 +1952,8 @@ window.__ModuleLoader__.load({
                   ),
                 );
               })(),
-              h('div', { className: 'loci-section' }, 'Body'),
-              h('pre', { className: 'loci-pre' }, entry.body),
+              h('div', { className: 'loci-section' }, t('panel.body')),
+              h('pre', { className: 'loci-body' }, entry.body),
               // A lesson's shape, and the relations that record a partial correction.
               // Both are read-only here: they come from the write that created the entry.
               ['pattern', 'fix', 'prevents', 'when'].some((key) => typeof entry[key === 'when' ? 'whenCondition' : key] === 'string')
@@ -1913,8 +2040,12 @@ window.__ModuleLoader__.load({
      * denominator (bytes mean nothing without the ceiling they are measured against) and a reason for an empty body (mode `off`
      * renders nothing, which is a design decision, not a failure).
      */
-    function IndexTab({ t }) {
+    function IndexTab({ t, onOpen }) {
       const { data, error, loading, reload } = useJson('/preview');
+      // The rendered section is what the model would see; the entries are what a person can recognise. Both are the same question from
+      // two sides, so the page carries a switch rather than a second page.
+      const [view, setView] = useState('text');
+      const listed = useJson('/list?limit=60&status=any');
       const ceiling = data?.surface?.sectionMaxBytes ?? null;
       const mode = data?.surface?.recallMode ?? null;
       const used = Number(data?.bytes ?? 0);
@@ -1933,6 +2064,28 @@ window.__ModuleLoader__.load({
             ceiling === null ? null : h('span', { className: 'loci-gauge-limit' }, `/ ${ceiling} B`),
             h('span', { className: 'loci-grow' }),
             mode === null ? null : h('span', { className: 'loci-gauge-chip' }, `mode ${mode}`),
+            h(
+              'span',
+              { className: 'loci-view-switch' },
+              h(
+                'button',
+                {
+                  type: 'button',
+                  className: `loci-view-btn${view === 'text' ? ' is-on' : ''}`,
+                  onClick: () => setView('text'),
+                },
+                t('panel.indexText'),
+              ),
+              h(
+                'button',
+                {
+                  type: 'button',
+                  className: `loci-view-btn${view === 'entries' ? ' is-on' : ''}`,
+                  onClick: () => setView('entries'),
+                },
+                t('panel.indexEntries'),
+              ),
+            ),
             h('button', { type: 'button', className: 'loci-btn', onClick: reload }, t('panel.refresh')),
           ),
           h(
@@ -1950,11 +2103,21 @@ window.__ModuleLoader__.load({
         ),
         h(ErrorLine, { error, t }),
         loading && data === undefined ? h('div', { className: 'loci-muted' }, t('panel.loading')) : null,
-        data
-          ? data.text.length === 0
-            ? h('div', { className: 'loci-empty-note' }, mode === 'off' ? t('panel.indexOffBody') : t('panel.empty'))
-            : h('pre', { className: 'loci-index-pre' }, data.text)
-          : null,
+        view === 'entries'
+          ? h(
+              'div',
+              null,
+              h(ErrorLine, { error: listed.error, t }),
+              listed.loading && listed.data === undefined ? h('div', { className: 'loci-muted' }, t('panel.loading')) : null,
+              (listed.data?.hits ?? []).length === 0
+                ? h('div', { className: 'loci-empty-note' }, t('panel.indexNoEntries'))
+                : (listed.data?.hits ?? []).map((hit) => h(Row, { key: hit.id, t, item: hit, onOpen })),
+            )
+          : data
+            ? data.text.length === 0
+              ? h('div', { className: 'loci-empty-note' }, mode === 'off' ? t('panel.indexOffBody') : t('panel.empty'))
+              : h('pre', { className: 'loci-index-pre' }, data.text)
+            : null,
       );
     }
 
@@ -1985,6 +2148,7 @@ window.__ModuleLoader__.load({
       }, [query]);
       const hits = pages.flatMap((page) => page.hits ?? []);
       const last = pages.at(-1);
+      const terms = query.toLowerCase().split(/\s+/).filter((term) => term.length > 1);
       return h(
         'div',
         null,
@@ -2006,8 +2170,46 @@ window.__ModuleLoader__.load({
           }),
         ),
         h(ErrorLine, { error, t }),
-        last ? h('div', { className: 'loci-meta' }, `${t('panel.total')}: ${last.total}`) : null,
-        hits.length === 0 && last !== undefined && !loading ? h('div', { className: 'loci-muted' }, t('panel.searchEmpty')) : null,
+        // Before the first query there is nothing to show, so the page shows what it can answer instead of a blank box.
+        query.length === 0
+          ? h(
+              'div',
+              { className: 'loci-empty-note' },
+              h('div', null, t('panel.searchEmpty')),
+              h(
+                'div',
+                { className: 'loci-suggest' },
+                ...(t('panel.searchExamples') ?? '').split('|').filter((example) => example.trim().length > 0).map((example, index) =>
+                  h(
+                    'button',
+                    { key: `example-${index}`, type: 'button', className: 'loci-suggest-chip', onClick: () => setDraft(example.trim()) },
+                    example.trim(),
+                  ),
+                ),
+              ),
+            )
+          : null,
+        last ? h('div', { className: 'loci-meta loci-search-summary' }, t('panel.searchResults').replace('{n}', String(hits.length)).replace('{total}', String(last.total))) : null,
+        hits.length === 0 && last !== undefined && !loading ? h('div', { className: 'loci-muted' }, t('panel.searchNone')) : null,
+        ...(() => {
+          // Grouped by class: a boundary and an episode answer different questions, and a mixed list makes the reader sort them.
+          const order = ['boundary', 'procedure', 'episode'];
+          const groups = [];
+          for (const key of order) {
+            const members = hits.filter((hit) => hit.class === key);
+            if (members.length > 0) groups.push({ key, label: t(`class.${key}`), members });
+          }
+          const rest = hits.filter((hit) => !order.includes(hit.class));
+          if (rest.length > 0) groups.push({ key: 'other', label: t('panel.searchOther'), members: rest });
+          return groups.map((group) =>
+            h(
+              'div',
+              { key: group.key, className: 'loci-search-group' },
+              h('div', { className: 'loci-section' }, `${group.label} · ${group.members.length}`),
+              ...group.members.map((hit) => h(Row, { key: hit.id, t, item: hit, onOpen, terms })),
+            ),
+          );
+        })(),
         hits.map((hit) => h(Row, { key: hit.id, t, item: hit, onOpen })),
         last?.hasMore
           ? h('button', { type: 'button', className: 'loci-btn', disabled: loading, onClick: () => request(last.cursor) }, t('panel.more'))
@@ -2021,6 +2223,8 @@ window.__ModuleLoader__.load({
       const archived = useJson('/archived');
       const [busy, setBusy] = useState(undefined);
       const [failed, setFailed] = useState(undefined);
+      // Which row is asking "are you sure": a state change deserves one deliberate second click.
+      const [confirming, setConfirming] = useState(undefined);
       const act = async (path, body, id) => {
         setBusy(id);
         setFailed(undefined);
@@ -2038,8 +2242,12 @@ window.__ModuleLoader__.load({
       const row = (item, actions) =>
         h(
           'div',
-          { key: item.id, className: 'loci-row' },
-          h('span', { className: 'loci-id' }, item.id.slice(0, 10)),
+          { key: item.id, className: 'loci-row loci-archive-row' },
+          h(
+            'span',
+            { className: 'loci-archive-when' },
+            item.archivedAt ? new Date(item.archivedAt).toLocaleDateString() : '—',
+          ),
           h(
             'div',
             { className: 'loci-main' },
@@ -2047,17 +2255,17 @@ window.__ModuleLoader__.load({
             h(
               'div',
               { className: 'loci-meta' },
-              h('span', null, t(`kind.${item.kind}`)),
-              item.archivedAt
-                ? h('span', null, `${t('panel.archivedOn')} ${new Date(item.archivedAt).toLocaleDateString()}`)
-                : null,
+              h('span', { className: 'loci-row-class' }, t(`kind.${item.kind}`)),
+              item.pinned ? h('span', null, '★') : null,
+              item.scope ? h('span', null, item.scope) : null,
             ),
           ),
-          h('div', { className: 'loci-actions' }, actions, h('button', {
-            type: 'button',
-            className: 'loci-btn',
-            onClick: () => onOpen?.(item.id),
-          }, t('panel.open'))),
+          h(
+            'div',
+            { className: 'loci-actions' },
+            ...actions,
+            h('button', { type: 'button', className: 'loci-btn', onClick: () => onOpen?.(item.id) }, t('panel.open')),
+          ),
         );
       const block = (title, state, empty, actions) =>
         h(
@@ -2072,19 +2280,33 @@ window.__ModuleLoader__.load({
             ? (state.data?.entries ?? state.data?.items).map((item) => row(item, actions(item)))
             : h('div', { className: 'loci-muted' }, empty),
         );
-      const archivedActions = (item) => [
-        h(
-          'button',
-          {
-            key: 'u',
-            type: 'button',
-            className: 'loci-btn is-primary',
-            disabled: busy !== undefined,
-            onClick: () => act('/archive', { id: item.id, archived: false, reason: 'restored from the archive tab' }, item.id),
-          },
-          t('panel.unarchive'),
-        ),
-      ];
+      const archivedActions = (item) =>
+        confirming === item.id
+          ? [
+              h(
+                'button',
+                {
+                  key: 'yes',
+                  type: 'button',
+                  className: 'loci-btn is-primary',
+                  disabled: busy !== undefined,
+                  onClick: () => {
+                    setConfirming(undefined);
+                    act('/archive', { id: item.id, archived: false, reason: 'restored from the archive tab' });
+                  },
+                },
+                t('panel.confirmRestore'),
+              ),
+              h('button', { key: 'no', type: 'button', className: 'loci-btn', onClick: () => setConfirming(undefined) }, t('panel.cancel')),
+            ]
+          : [
+              h(
+                'button',
+                { key: 'u', type: 'button', className: 'loci-btn', disabled: busy !== undefined, onClick: () => setConfirming(item.id) },
+                t('panel.unarchive'),
+              ),
+            ];
+
       return h(
         'div',
         null,
@@ -2506,7 +2728,18 @@ window.__ModuleLoader__.load({
               const active = selected === point.id || hover?.id === point.id;
               return h(
                 'g',
-                { key: `node-${point.id}`, className: 'loci-map-node' },
+                {
+                  key: `node-${point.id}`,
+                  // The selected node keeps a ring; hover only lifts. Selection is a state the reader left behind, hover is not.
+                  className: `loci-map-node${selected === point.id ? ' is-selected' : ''}`,
+                },
+                // A halo under the node, hidden until selected: a ring drawn on top would cover the class colour that carries meaning.
+                h('circle', {
+                  cx: point.x.toFixed(1),
+                  cy: point.y.toFixed(1),
+                  r: (point.radius + 5).toFixed(1),
+                  className: 'loci-map-halo',
+                }),
                 h('circle', {
                   cx: point.x.toFixed(1),
                   cy: point.y.toFixed(1),
