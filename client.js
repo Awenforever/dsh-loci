@@ -442,7 +442,7 @@ window.__ModuleLoader__.load({
       'panel.yesterday': 'Yesterday',
       'panel.feedHint': 'What was remembered, revised, archived or removed. Newest first.',
       'panel.searchEmpty': 'Search the memory store: every word must match, and the store ranks whole entries rather than single fields.',
-      'panel.searchExamples': '拖延|hook 不触发|fuzz 假阳性|窗口 只读',
+      'panel.searchExamples': 'timeout|hook not firing|fuzz false positive|read-only window',
       'panel.searchResults': '{n} results shown · {total} match',
       'panel.searchNone': 'Nothing matched. Try fewer words, or a word that appears in the body rather than the title.',
       'panel.searchOther': 'Other',
@@ -1741,7 +1741,7 @@ mark.loci-hit { background: var(--dsw-alias-state-warn-primary); color: var(--ds
                   h(
                     'div',
                     { className: 'loci-main' },
-                    h('div', { className: 'loci-name' }, item.title ?? (item.action === 'maintained' ? t('action.maintained') : t('action.removed'))),
+                    h('div', { className: 'loci-name' }, item.title ?? (item.action === 'maintained' ? t('action.maintained') : t('action.deleted'))),
                     h(
                       'div',
                       { className: 'loci-meta' },
