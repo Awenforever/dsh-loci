@@ -454,6 +454,10 @@ window.__ModuleLoader__.load({
       'panel.indexHint': 'What a protocol-driven recall would surface first, with its byte cost.',
       'panel.bytes': 'bytes',
       'panel.bytesOf': '{bytes} ≤{allowed}',
+      'panel.bytesTriple': '{bytes} | {suggested} / {hard}',
+      'panel.bytesOfTip': 'suggested {suggested} B · hard {hard} B',
+      'panel.sessionUntitled': 'session {id} (no title recorded)',
+      'panel.sessionHint': 'Which conversation recorded this; the store records the id, and a title only when the writer supplied one',
       'panel.listed': 'listed',
       'panel.hidden': 'hidden',
       'panel.searchPlaceholder': 'Search titles and bodies…',
@@ -584,12 +588,26 @@ window.__ModuleLoader__.load({
 .loci-card-known-tag { flex: 0 0 auto; font-size: 8px; letter-spacing: .05em; text-transform: uppercase; color: var(--dsw-alias-label-secondary); }
 /* No line clamp: a memory title that is cut off cannot be recognised, and recognising it is the whole point of
    showing it. The card grows instead. */
-.loci-card-budget { position: relative; flex: 0 0 64px; height: 4px; border-radius: 2px; align-self: center; margin-left: auto;
+/* The size, then a bar that takes whatever room is left on the line. */
+.loci-card-budget-wrap { display: flex; align-items: center; gap: 6px; flex: 1 1 auto; min-width: 60px; margin-left: auto; }
+.loci-card-budget-bytes { font-size: 9px; color: var(--dsw-alias-label-secondary); font-variant-numeric: tabular-nums; }
+.loci-card-budget { position: relative; flex: 1 1 auto; min-width: 36px; height: 3px; border-radius: 2px;
   background: var(--dsw-alias-border-l1); overflow: visible; }
 .loci-card-budget-fill { position: absolute; left: 0; top: 0; bottom: 0; border-radius: 2px;
   background: var(--dsw-alias-state-success-primary); }
-.loci-card-budget-mark { position: absolute; top: -2px; bottom: -2px; width: 2px; margin-left: -1px; border-radius: 1px;
-  background: var(--dsw-alias-state-warn-primary); }
+/* The suggested size is a target, not a second fill: a hairline with a small diamond where the two cross. The glow is drawn with the
+   same token as the line, so it reads in both themes without a second palette. */
+.loci-card-budget-mark { position: absolute; top: -3px; bottom: -3px; width: 1px; margin-left: -0.5px;
+  background: var(--dsw-alias-state-warn-primary); box-shadow: 0 0 3px var(--dsw-alias-state-warn-primary); }
+.loci-card-budget-mark::after { content: ''; position: absolute; left: 50%; top: 50%; width: 3px; height: 3px;
+  transform: translate(-50%, -50%) rotate(45deg); background: var(--dsw-alias-state-warn-primary); }
+/* The feed's version: a 26px inline bar before the numbers. */
+.loci-row-budget { display: inline-flex; align-items: center; gap: 5px; font-variant-numeric: tabular-nums; }
+.loci-row-budget-bar { position: relative; display: inline-block; width: 26px; height: 3px; border-radius: 2px;
+  background: var(--dsw-alias-border-l1); }
+.loci-row-budget-fill { position: absolute; left: 0; top: 0; bottom: 0; border-radius: 2px;
+  background: var(--dsw-alias-state-success-primary); }
+.loci-row-budget-mark { position: absolute; top: -2px; bottom: -2px; width: 1px; background: var(--dsw-alias-state-warn-primary); }
 .loci-card-age { margin-left: auto; color: var(--dsw-alias-state-idle-primary); }
 .is-over-soft { color: var(--dsw-alias-state-warn-primary); }
 .is-over-hard { color: var(--dsw-alias-state-error-primary); }
@@ -727,7 +745,7 @@ window.__ModuleLoader__.load({
 .loci-tree-name { flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .loci-tree-total { flex: 0 0 auto; min-width: 24px; text-align: right; font-variant-numeric: tabular-nums;
   color: var(--dsw-alias-label-primary); }
-.loci-map { position: relative; height: 420px; margin-top: 4px; border: 1px solid var(--dsw-alias-border-l1);
+.loci-map { position: relative; aspect-ratio: 1 / 1; width: 100%; margin-top: 4px; border: 1px solid var(--dsw-alias-border-l1);
   border-radius: 10px; background: var(--dsw-alias-bg-base); overflow: hidden; cursor: crosshair; touch-action: none;
   overscroll-behavior: contain; color: var(--dsw-alias-label-secondary); }
 .loci-map.is-dragging { cursor: grabbing; }
@@ -1267,20 +1285,27 @@ window.__ModuleLoader__.load({
                 : h(
                     'span',
                     {
-                      className: 'loci-card-budget',
+                      className: 'loci-card-budget-wrap',
                       title: t('card.budgetTip')
                         .replace('{bytes}', String(latestBytes))
                         .replace('{allowed}', String(latestBudget.suggested))
                         .replace('{hard}', String(latestBudget.hard)),
                     },
-                    h('span', {
-                      className: 'loci-card-budget-fill',
-                      style: { width: `${Math.min(100, (latestBytes / latestBudget.hard) * 100).toFixed(1)}%` },
-                    }),
-                    h('span', {
-                      className: 'loci-card-budget-mark',
-                      style: { left: `${Math.min(100, (latestBudget.suggested / latestBudget.hard) * 100).toFixed(1)}%` },
-                    }),
+                    // The size itself is written; the two allowances live in the bar and in the tooltip, because three numbers on a
+                    // two-word line is a table, not a glance.
+                    h('span', { className: 'loci-card-budget-bytes' }, fmtBytes(latestBytes)),
+                    h(
+                      'span',
+                      { className: 'loci-card-budget' },
+                      h('span', {
+                        className: 'loci-card-budget-fill',
+                        style: { width: `${Math.min(100, (latestBytes / latestBudget.hard) * 100).toFixed(1)}%` },
+                      }),
+                      h('span', {
+                        className: 'loci-card-budget-mark',
+                        style: { left: `${Math.min(100, (latestBudget.suggested / latestBudget.hard) * 100).toFixed(1)}%` },
+                      }),
+                    ),
                   ),
               h('span', { className: 'loci-card-known-text' }, latest),
             )
@@ -1575,10 +1600,30 @@ window.__ModuleLoader__.load({
                   ? null
                   : h(
                       'span',
-                      { className: item.budget?.over === 'hard' ? 'is-over-hard' : item.budget?.over === 'suggested' ? 'is-over-soft' : '' },
+                      {
+                        className: `loci-row-budget${item.budget?.over === 'hard' ? ' is-over-hard' : item.budget?.over === 'suggested' ? ' is-over-soft' : ''}`,
+                        title: t('panel.bytesOfTip')
+                          .replace('{suggested}', String(item.budget?.suggested ?? '—'))
+                          .replace('{hard}', String(item.budget?.hard ?? '—')),
+                      },
+                      h(
+                        'span',
+                        { className: 'loci-row-budget-bar' },
+                        h('span', {
+                          className: 'loci-row-budget-fill',
+                          style: { width: `${item.budget === null || item.budget === undefined ? 0 : Math.min(100, (item.bytes / item.budget.hard) * 100).toFixed(1)}%` },
+                        }),
+                        h('span', {
+                          className: 'loci-row-budget-mark',
+                          style: { left: `${item.budget === null || item.budget === undefined ? 0 : Math.min(100, (item.budget.suggested / item.budget.hard) * 100).toFixed(1)}%` },
+                        }),
+                      ),
                       item.budget === null || item.budget === undefined
                         ? fmtBytes(item.bytes)
-                        : t('panel.bytesOf').replace('{bytes}', fmtBytes(item.bytes)).replace('{allowed}', fmtBytes(item.budget.suggested)),
+                        : t('panel.bytesTriple')
+                            .replace('{bytes}', String(item.bytes))
+                            .replace('{suggested}', String(item.budget.suggested))
+                            .replace('{hard}', String(item.budget.hard)),
                     ),
                 item.revision === null || item.revision === undefined
                   ? null
@@ -1697,6 +1742,18 @@ window.__ModuleLoader__.load({
                       'span',
                       { title: t('panel.sizeHint') },
                       `${entry.budget.bytes ?? '—'}B ≤ ${entry.budget.suggested}B${entry.budget.over === 'hard' ? ` · ${t('panel.overHard')}` : entry.budget.over === 'suggested' ? ` · ${t('panel.overSoft')}` : ''}`,
+                    ),
+                // The session is the one level with no stored name: `source_session_title` is NULL for every row written so far, so
+                // the id is all there is. Saying "no title recorded" is better than showing an id and letting the reader assume the
+                // name was lost somewhere else.
+                entry.sourceSession === null || entry.sourceSession === undefined
+                  ? null
+                  : h(
+                      'span',
+                      { title: t('panel.sessionHint') },
+                      entry.sourceSessionTitle === null || entry.sourceSessionTitle === undefined
+                        ? t('panel.sessionUntitled').replace('{id}', String(entry.sourceSession).slice(0, 12))
+                        : `${entry.sourceSessionTitle}`,
                     ),
                 h('span', null, `${fmtDate(entry.validFrom)} → ${entry.validTo === null ? 'now' : fmtDate(entry.validTo)}`),
               ),
@@ -2164,8 +2221,10 @@ window.__ModuleLoader__.load({
 
     function MemoryMap({ tree, t, onOpen }) {
       const layout = useMemo(() => treeLayout(tree), [tree]);
+      // A square window: the crown grows upward and outward roughly equally, and the old 960×420 letterbox threw away the vertical
+      // space the tree actually needs.
       const width = 960;
-      const height = 420;
+      const height = 960;
       const fit = layout === null ? null : mapFit(layout, width, height);
       const [camera, setCamera] = useState(() => fit);
       const [hover, setHover] = useState(null);
@@ -2327,7 +2386,9 @@ window.__ModuleLoader__.load({
               });
             }),
             ...layout.points.flatMap((point) => {
-              if (detail < 2) return [];
+              // Draw always; fade with distance. A leaf that blinks out at a zoom threshold looks like the memory was lost.
+              const leafOpacity = Math.min(1, Math.max(0, (camera.scale - 0.35) / 0.85));
+              if (leafOpacity <= 0.02) return [];
               if (memoryOf(point).length === 0) return [];
               if (selected !== null && selected !== point.id && totalOf(point) === 0) return [];
               return leavesOf(point).flatMap((leaf, index) => [
@@ -2349,13 +2410,14 @@ window.__ModuleLoader__.load({
                   fill: 'none',
                   stroke: 'currentColor',
                   strokeWidth: 0.7,
-                  opacity: 0.45,
+                  opacity: 0.45 * leafOpacity,
                 }),
                 h('circle', {
                   key: `leaf-${point.id}-${index}`,
                   cx: leaf.x.toFixed(1),
                   cy: leaf.y.toFixed(1),
                   r: (2.6 + Math.min(4.2, Math.log2(1 + Number(leaf.memory.bytes ?? 0) / 260) * 1.5)).toFixed(1),
+                  opacity: leafOpacity.toFixed(2),
                   className: `loci-map-leaf is-${leaf.memory.class ?? 'episode'}${leaf.memory.budget?.over === 'hard' ? ' is-over' : ''}`,
                   onMouseEnter: (event) => {
                     const { px, py } = toBoard(event);
@@ -2789,7 +2851,15 @@ window.__ModuleLoader__.load({
       const [selected, setSelected] = useState(undefined);
       const [nonce, setNonce] = useState(0);
       // Ctrl+wheel zooms the whole panel, the way a browser zooms a page. It is a view preference, not data, so it lives here.
-      const [panelZoom, setPanelZoom] = useState(1);
+      // Restored from storage so the preference outlives a reload — and a DSH restart, since the Web client keeps localStorage.
+      const [panelZoom, setPanelZoom] = useState(() => {
+        try {
+          const stored = Number(window.localStorage?.getItem('loci.panelZoom'));
+          return Number.isFinite(stored) && stored >= 0.7 && stored <= 1.7 ? stored : 1;
+        } catch {
+          return 1;
+        }
+      });
       const zoomHost = useRef(null);
       useEffect(() => {
         const host = zoomHost.current;
@@ -2800,7 +2870,13 @@ window.__ModuleLoader__.load({
           event.stopPropagation();
           setPanelZoom((current) => {
             const next = current * Math.exp(-event.deltaY * 0.0018);
-            return Math.min(1.7, Math.max(0.7, Math.round(next * 100) / 100));
+            const clamped = Math.min(1.7, Math.max(0.7, Math.round(next * 100) / 100));
+            try {
+              window.localStorage?.setItem('loci.panelZoom', String(clamped));
+            } catch {
+              // Storage can be unavailable; the zoom still works for this session.
+            }
+            return clamped;
           });
         };
         host.addEventListener('wheel', onZoomWheel, { passive: false });

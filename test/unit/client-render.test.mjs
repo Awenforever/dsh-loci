@@ -1066,6 +1066,8 @@ test('the feed pairs each size with its allowance, and the card draws the bar', 
     // A templated label only becomes "1211 ≤1400" after substitution, so this test translates the few templates it asserts on.
     const dictionary = {
       'panel.bytesOf': '{bytes} ≤{allowed}',
+      'panel.bytesTriple': '{bytes} | {suggested} / {hard}',
+      'panel.bytesOfTip': 'suggested {suggested} B · hard {hard} B',
       'card.age': '{n}μ',
       'card.budgetTip': '{bytes} B of {allowed} B suggested ({hard} B hard)',
     };
@@ -1102,7 +1104,11 @@ test('the feed pairs each size with its allowance, and the card draws the bar', 
       return kids.map(textOf).join('');
     };
     const allText = textOf(tree);
-    assert.ok(allText.includes('1211') && allText.includes('1400'), `the feed row carries the size and the allowance (saw ${allText.slice(0, 300)})`);
+    // size | suggested / hard
+    assert.ok(
+      allText.includes('1211') && allText.includes('1400') && allText.includes('1867'),
+      `the feed row carries size, suggestion and ceiling (saw ${allText.slice(0, 300)})`,
+    );
 
     // The card is not part of the panel: it is registered in its own slot, and asserting on it here was looking in the wrong tree.
     const card = registrations.find((entry) => entry.slot === 'sidebar.footer.action');
