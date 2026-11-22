@@ -347,7 +347,9 @@ window.__ModuleLoader__.load({
       'card.archiveHint': '{n} item(s) set aside or quarantined — open Archive to look.',
       'card.withheldHint': '{n} kept out of recall because the text reads like an instruction. Open the panel to review.',
       'card.latest': 'Latest',
-      'card.age': '{n}μ old',
+      'card.age': '{n}μ',
+      'card.budgetTip': '{bytes} B of {allowed} B suggested ({hard} B hard)',
+      'card.zoomHint': 'Ctrl + wheel to zoom the panel',
       'card.woken': 'woken {n}μ',
       'card.wokenTip': 'μ since this entry was last injected into a prompt or read in full',
       'card.usedTip': 'How many times the full text was opened',
@@ -451,6 +453,7 @@ window.__ModuleLoader__.load({
       'panel.deleteHint': 'Soft delete: the row leaves the index and stays readable in history.',
       'panel.indexHint': 'What a protocol-driven recall would surface first, with its byte cost.',
       'panel.bytes': 'bytes',
+      'panel.bytesOf': '{bytes} ≤{allowed}',
       'panel.listed': 'listed',
       'panel.hidden': 'hidden',
       'panel.searchPlaceholder': 'Search titles and bodies…',
@@ -581,6 +584,15 @@ window.__ModuleLoader__.load({
 .loci-card-known-tag { flex: 0 0 auto; font-size: 8px; letter-spacing: .05em; text-transform: uppercase; color: var(--dsw-alias-label-secondary); }
 /* No line clamp: a memory title that is cut off cannot be recognised, and recognising it is the whole point of
    showing it. The card grows instead. */
+.loci-card-budget { position: relative; flex: 0 0 64px; height: 4px; border-radius: 2px; align-self: center; margin-left: auto;
+  background: var(--dsw-alias-border-l1); overflow: visible; }
+.loci-card-budget-fill { position: absolute; left: 0; top: 0; bottom: 0; border-radius: 2px;
+  background: var(--dsw-alias-state-success-primary); }
+.loci-card-budget-mark { position: absolute; top: -2px; bottom: -2px; width: 2px; margin-left: -1px; border-radius: 1px;
+  background: var(--dsw-alias-state-warn-primary); }
+.loci-card-age { margin-left: auto; color: var(--dsw-alias-state-idle-primary); }
+.is-over-soft { color: var(--dsw-alias-state-warn-primary); }
+.is-over-hard { color: var(--dsw-alias-state-error-primary); }
 .loci-card-known-text { min-width: 0; flex: 1 1 100%; font-size: 11.5px; line-height: 1.5; font-family: "Segoe UI", "Microsoft YaHei UI", "Microsoft YaHei", "PingFang SC", "Noto Sans CJK SC", sans-serif; color: var(--dsw-alias-label-primary); white-space: normal; word-break: break-word; }
 /* What kind of memory it is: does it apply to every task, or only when the topic comes up. */
 /* Right-aligned on the tag line: margin-left:auto pushes it to the end of that line, while the title below keeps the full
@@ -1164,6 +1176,9 @@ window.__ModuleLoader__.load({
         latestEntry !== undefined && Number.isFinite(Number(latestEntry.sinceActive))
           ? Math.round(Number(latestEntry.sinceActive))
           : null;
+      // The latest memory's size and allowance, for the card's bar: bytes against the hard line, with the suggestion marked.
+      const latestBytes = latestEntry !== undefined && Number.isFinite(Number(latestEntry.bytes)) ? Number(latestEntry.bytes) : null;
+      const latestBudget = latestEntry?.budget ?? null;
       const latestUsageRow = usage.find((row) => row.id === top?.id);
       const latestUsed = latestUsageRow === undefined ? null : Number(latestUsageRow.reads ?? 0);
 
@@ -1244,12 +1259,28 @@ window.__ModuleLoader__.load({
               // tooltip: the number on screen answers "how recent", which is the question the line is already asking.
               // Its age in μ: how much of the memory space has passed since it was written. The position is already drawn below, and a
               // recall moves the position without making the entry younger, so position would be the wrong number here.
-              latestAge === null
+
+              // How much room this memory has used: the fill is bytes against the hard line, and the gold mark is where the suggestion
+              // sits. No numbers — the card is a glance, and the exact pair is one hover away.
+              latestBudget === null || Number(latestBudget?.hard) <= 0 || latestBytes === null
                 ? null
                 : h(
                     'span',
-                    { className: 'loci-card-known-mu', title: t('card.ageHint') },
-                    t('card.age').replace('{n}', String(Math.round(latestAge))),
+                    {
+                      className: 'loci-card-budget',
+                      title: t('card.budgetTip')
+                        .replace('{bytes}', String(latestBytes))
+                        .replace('{allowed}', String(latestBudget.suggested))
+                        .replace('{hard}', String(latestBudget.hard)),
+                    },
+                    h('span', {
+                      className: 'loci-card-budget-fill',
+                      style: { width: `${Math.min(100, (latestBytes / latestBudget.hard) * 100).toFixed(1)}%` },
+                    }),
+                    h('span', {
+                      className: 'loci-card-budget-mark',
+                      style: { left: `${Math.min(100, (latestBudget.suggested / latestBudget.hard) * 100).toFixed(1)}%` },
+                    }),
                   ),
               h('span', { className: 'loci-card-known-text' }, latest),
             )
@@ -1309,6 +1340,12 @@ window.__ModuleLoader__.load({
                   ? null
                   : h('span', { title: t('card.usedTip') }, t('card.used').replace('{n}', String(latestUsed))),
                 h('span', { className: 'loci-card-foot-grow' }),
+                // The age sits with the other two numbers about the same entry, at the end of the line, and without the word "old":
+                // the unit is the label.
+                latestAge === null
+                  ? null
+                  : h('span', { className: 'loci-card-age', title: t('card.ageHint') }, t('card.age').replace('{n}', String(Math.round(latestAge)))),
+
               );
             })()
           : null,
@@ -1532,7 +1569,17 @@ window.__ModuleLoader__.load({
                 item.age === null || item.age === undefined
                   ? null
                   : h('span', { className: 'loci-row-mu', title: t('panel.ageHint') }, t('panel.age').replace('{n}', String(Math.round(item.age)))),
-                item.bytes === null || item.bytes === undefined ? null : h('span', null, fmtBytes(item.bytes)),
+                // "1211 B" alone is half a fact: the reader needs to know whether that is a problem. The allowance travels with the
+                // size, and the pair is the thing the budget exists to communicate.
+                item.bytes === null || item.bytes === undefined
+                  ? null
+                  : h(
+                      'span',
+                      { className: item.budget?.over === 'hard' ? 'is-over-hard' : item.budget?.over === 'suggested' ? 'is-over-soft' : '' },
+                      item.budget === null || item.budget === undefined
+                        ? fmtBytes(item.bytes)
+                        : t('panel.bytesOf').replace('{bytes}', fmtBytes(item.bytes)).replace('{allowed}', fmtBytes(item.budget.suggested)),
+                    ),
                 item.revision === null || item.revision === undefined
                   ? null
                   : h('span', null, t('panel.revision').replace('{n}', String(item.revision))),
@@ -2132,6 +2179,8 @@ window.__ModuleLoader__.load({
         const host = hostRef.current;
         if (host === null || host === undefined || typeof host.addEventListener !== 'function') return undefined;
         const onNativeWheel = (event) => {
+          // Ctrl is the panel's zoom, not the board's: letting both run made one gesture do two things.
+          if (event.ctrlKey === true) return;
           event.preventDefault();
           // Stop here: the root-delegated React handler would otherwise apply the same gesture a second time.
           event.stopPropagation();
@@ -2164,6 +2213,7 @@ window.__ModuleLoader__.load({
       };
 
       const onWheel = (event) => {
+        if (event?.ctrlKey === true) return;
         event?.preventDefault?.();
         const { px, py } = toBoard(event);
         const factor = Math.exp(-(event?.deltaY ?? 0) * 0.0015);
@@ -2738,6 +2788,24 @@ window.__ModuleLoader__.load({
       });
       const [selected, setSelected] = useState(undefined);
       const [nonce, setNonce] = useState(0);
+      // Ctrl+wheel zooms the whole panel, the way a browser zooms a page. It is a view preference, not data, so it lives here.
+      const [panelZoom, setPanelZoom] = useState(1);
+      const zoomHost = useRef(null);
+      useEffect(() => {
+        const host = zoomHost.current;
+        if (host === null || host === undefined || typeof host.addEventListener !== 'function') return undefined;
+        const onZoomWheel = (event) => {
+          if (event.ctrlKey !== true) return;
+          event.preventDefault();
+          event.stopPropagation();
+          setPanelZoom((current) => {
+            const next = current * Math.exp(-event.deltaY * 0.0018);
+            return Math.min(1.7, Math.max(0.7, Math.round(next * 100) / 100));
+          });
+        };
+        host.addEventListener('wheel', onZoomWheel, { passive: false });
+        return () => host.removeEventListener('wheel', onZoomWheel);
+      }, []);
       const tabs = useMemo(
         () => [
           { id: 'feed', label: t('panel.feed') },
@@ -2751,7 +2819,7 @@ window.__ModuleLoader__.load({
       const changed = useCallback(() => setNonce((value) => value + 1), []);
       return h(
         'div',
-        { className: 'loci-root' },
+        { className: 'loci-root', ref: zoomHost, style: { zoom: panelZoom } },
         h('style', null, CSS),
         h(
           'div',

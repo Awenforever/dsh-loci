@@ -847,7 +847,7 @@ export class Store {
     const bytesBefore = Buffer.byteLength(String(head.row.title ?? '')) + Buffer.byteLength(String(head.row.body ?? ''));
     const bytesAfter = Buffer.byteLength(prepared.title) + Buffer.byteLength(prepared.body);
     const position = this.muPositions().entries.find((row) => row.id === id);
-    const budgetParams = this.#budgetParameters();
+    const budgetParams = this.budgetParameters();
     const budgetAfter = budgetFor({ bytes: bytesAfter, p: position?.p, class: input.class ?? head.row.class }, budgetParams);
     const overBefore = budgetFor({ bytes: bytesBefore, p: position?.p, class: input.class ?? head.row.class }, budgetParams).over;
 
@@ -2379,7 +2379,7 @@ export class Store {
 
     // The budget is computed here, once, from the same parameters the tools use: a panel that re-derived it would be a second source
     // of truth for a number the model is also being held to.
-    const budgetParams = this.#budgetParameters();
+    const budgetParams = this.budgetParameters();
     for (const node of nodes) {
       for (const memory of node.memories ?? []) {
         memory.budget = budgetFor({ bytes: memory.bytes, p: memory.p, class: memory.class }, budgetParams);
@@ -2484,6 +2484,9 @@ export class Store {
         // μ lived since the entry was written. This is the age; `p` is a position, and a recall moves the position without
         // making the entry younger.
         age: row.mu_born === null || row.mu_born === undefined ? null : Math.max(0, now - Number(row.mu_born)),
+        // Bytes against the allowance the axis gives this entry. The card draws it as a bar, which is the one place a person sees
+        // "how much room is left" without opening anything.
+        budget: budgetFor({ bytes: Number(row.bytes ?? 0), p, class: row.class ?? 'episode' }, this.budgetParameters()),
         // μ since this entry was last used, or null when it never was. Unlike sinceRecall this cannot be confused with the age
         // of a freshly written entry, because creation does not write it.
         sinceActive: row.mu_active === null || row.mu_active === undefined ? null : Math.max(0, now - Number(row.mu_active)),
@@ -2957,7 +2960,7 @@ export class Store {
    * Kept beside `#axisParameters` because the budget is a function of the axis: the anchor position is the entrance depth, so a
    * recalibrated axis moves the curve with it instead of leaving two coordinate systems behind.
    */
-  #budgetParameters() {
+  budgetParameters() {
     const read = (key, fallback) => {
       const value = Number(this.live?.(key) ?? this.config?.[key]);
       return Number.isFinite(value) ? value : fallback;

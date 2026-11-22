@@ -985,3 +985,155 @@ test('a leaf is sized by its bytes and marked when it is over the hard line', as
     restore();
   }
 });
+
+test('the feed pairs each size with its allowance, and the card draws the bar', async () => {
+  // Two complaints, one test. The feed said "1211 B" — half a fact, because whether that is a problem depends on the allowance. The card
+  // said the age on the line above the numbers that belong with it, and had no way to show "how much room is left" at all.
+  OVERRIDES.unshift([
+    /\/activity/,
+    () => ({
+      items: [
+        {
+          id: 'm_1',
+          action: 'added',
+          chain: ['write', 'added'],
+          ts: 1_700_000_000_000,
+          title: '一条记忆',
+          class: 'episode',
+          scope: 'workspace',
+          age: 3,
+          p: 390,
+          bytes: 1211,
+          budget: { bytes: 1211, suggested: 1400, hard: 1867, over: 'none' },
+        },
+      ],
+      digest: { events: 1 },
+      generatedAt: 1_700_000_000_000,
+    }),
+  ]);
+  OVERRIDES.unshift([
+    /\/stats/,
+    () => ({
+      schemaVersion: 21,
+      indexRev: 3,
+      revisions: 5,
+      heads: 1,
+      byStatus: { active: 1 },
+      byKind: { episode: 1 },
+      byScope: { workspace: 1 },
+      hostVersion: '0.2.2-rc.5',
+      withheld: 0,
+      lastInjection: null,
+      dbBytes: 1024,
+      vector: { mode: 'off', healthy: true },
+      memoryRoot: 'C:/tmp/loci',
+      usage: [{ id: 'm_1', status: 'active', injections: 0, reads: 0, title: '一条记忆' }],
+      mu: {
+        now: 10,
+        entries: [
+          {
+            id: 'm_1',
+            title: '一条记忆',
+            class: 'episode',
+            p: 390,
+            region: 'entrance',
+            pinned: false,
+            injections: 0,
+            sinceRecall: null,
+            sinceActive: null,
+            age: 3,
+            bytes: 1211,
+            budget: { bytes: 1211, suggested: 1400, hard: 1867, over: 'none' },
+            tracked: true,
+          },
+        ],
+        regions: { entrance: 1, digesting: 0, habitat: 0, compressing: 0, forgotten: 0, unknown: 0 },
+        parameters: { entranceDepth: 400, recallBase: 30 },
+        untracked: 0,
+        retireAfter: 0,
+      },
+      muTrail: [],
+      audit: [],
+      injections: [],
+      pluginVersion: '8.0.0',
+      generatedAt: 1_700_000_000_000,
+    }),
+  ]);
+
+  const { renderer, registrations, restore } = await mountClient({ dock: null });
+  try {
+    const panel = registrations.find((entry) => entry.slot === 'main');
+    // A templated label only becomes "1211 ≤1400" after substitution, so this test translates the few templates it asserts on.
+    const dictionary = {
+      'panel.bytesOf': '{bytes} ≤{allowed}',
+      'card.age': '{n}μ',
+      'card.budgetTip': '{bytes} B of {allowed} B suggested ({hard} B hard)',
+    };
+    const props = { t: (key) => dictionary[key] ?? key };
+    renderer.reset();
+    renderer.render(panel.component, props);
+    await renderer.runEffects();
+    renderer.reset();
+    let tree = renderer.render(panel.component, props);
+    await renderer.runEffects();
+    renderer.reset();
+    tree = renderer.render(panel.component, props);
+
+    // Open the feed tab explicitly, then let its own fetch settle.
+    const feedTab = collect(tree, (node) => {
+      const kids = Array.isArray(node.children) ? node.children : [node.children];
+      return kids.some((child) => child === 'panel.feed') && typeof node.props?.onClick === 'function';
+    })[0];
+    assert.ok(feedTab, 'the feed tab control must be reachable');
+    feedTab.props.onClick();
+    for (let round = 0; round < 3; round += 1) {
+      renderer.reset();
+      tree = renderer.render(panel.component, props);
+      await renderer.runEffects();
+    }
+    renderer.reset();
+    tree = renderer.render(panel.component, props);
+
+    const textOf = (node) => {
+      if (typeof node === 'string') return node;
+      if (node === null || node === undefined) return '';
+      if (Array.isArray(node)) return node.map(textOf).join('');
+      const kids = node.children === undefined ? [] : Array.isArray(node.children) ? node.children : [node.children];
+      return kids.map(textOf).join('');
+    };
+    const allText = textOf(tree);
+    assert.ok(allText.includes('1211') && allText.includes('1400'), `the feed row carries the size and the allowance (saw ${allText.slice(0, 300)})`);
+
+    // The card is not part of the panel: it is registered in its own slot, and asserting on it here was looking in the wrong tree.
+    const card = registrations.find((entry) => entry.slot === 'sidebar.footer.action');
+    assert.ok(card, 'the sidebar card is registered');
+
+    renderer.reset();
+    let cardTree = renderer.render(card.component, { t: (key) => dictionary[key] ?? key, wide: true, openPanel: () => {} });
+    await renderer.runEffects();
+    renderer.reset();
+    cardTree = renderer.render(card.component, { t: (key) => dictionary[key] ?? key, wide: true, openPanel: () => {} });
+
+    const byClass = (name) =>
+      collect(cardTree, (node) => String(node.props?.className ?? '').split(/\s+/).includes(name));
+
+    const bar = byClass('loci-card-budget');
+    assert.equal(bar.length, 1, 'the card draws a budget bar on the identity row');
+    const fill = byClass('loci-card-budget-fill')[0];
+    const mark = byClass('loci-card-budget-mark')[0];
+    assert.ok(fill, 'the bar has a fill');
+    assert.ok(mark, 'and a mark for the suggested size');
+    // 1211 / 1867 hard ≈ 64.9%
+    assert.ok(Math.abs(Number(String(fill.props.style.width).replace('%', '')) - 64.9) < 0.5, 'the fill is bytes over the hard line');
+    // 1400 / 1867 ≈ 75.0%
+    assert.ok(Math.abs(Number(String(mark.props.style.left).replace('%', '')) - 75.0) < 0.5, 'the mark sits at the suggested size');
+
+    const age = byClass('loci-card-age')[0];
+    assert.ok(age, 'the age is on the counts line');
+    assert.match(String(age.children), /μ$/, 'and carries the unit without the word "old"');
+    assert.ok(!String(age.children).includes('old'), 'the word "old" is gone');
+  } finally {
+    OVERRIDES.length = 0;
+    restore();
+  }
+});

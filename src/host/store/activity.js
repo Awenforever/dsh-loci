@@ -26,6 +26,7 @@ const TITLE_CLIP = 96;
 const GIST_CHARS = 52;
 
 import { positionOf } from './axis.js';
+import { budgetFor } from '../budget.js';
 import { muNow } from './mu.js';
 
 /**
@@ -161,6 +162,7 @@ export function buildActivity(store, options = {}) {
     for (const row of store.db
       .prepare(
         `SELECT m.id, m.class, m.title, m.scope, m.scope_label, m.status, m.mu_born,
+                LENGTH(CAST(COALESCE(m.body, '') AS BLOB)) AS bytes,
                 u.p_base AS pBase, u.mu_base AS muBase
          FROM memory m
          LEFT JOIN memory_usage u ON u.id = m.id
@@ -173,6 +175,9 @@ export function buildActivity(store, options = {}) {
         ...row,
         p: positionOf(row, now),
         age: row.mu_born === null || row.mu_born === undefined ? null : Math.max(0, now - Number(row.mu_born)),
+        // The allowance at this row's position: the list shows "now big" beside "how big it may be", which is the pair that tells a
+        // reader whether the entry is a problem.
+        budget: budgetFor({ bytes: Number(row.bytes ?? 0), p: positionOf(row, now), class: row.class ?? 'episode' }, store.budgetParameters()),
       });
     }
   }
@@ -216,7 +221,8 @@ function normalize(event, row, title) {
     class: row?.class ?? null,
     scope: row?.scope_label ?? row?.scope ?? null,
     status: row?.status ?? event.status ?? null,
-    bytes: Number.isFinite(event.bytes) ? Number(event.bytes) : null,
+    bytes: Number.isFinite(row?.bytes) ? Number(row.bytes) : Number.isFinite(event.bytes) ? Number(event.bytes) : null,
+    budget: row?.budget ?? null,
     // Where the entry sits on the μ axis, or null when the row predates the axis. Carried as a number so the panel renders it
     // rather than guessing: the feed is a list of events, but "which memory, and how old is it" is one question.
     p: Number.isFinite(row?.p) ? row.p : null,
