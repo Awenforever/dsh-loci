@@ -742,6 +742,9 @@ function hydrateOne(entry, detail) {
     // Filled by `attachPathLabels` once the page is assembled — one query per page, not per hit.
     pathLabels: [],
     title: row.title,
+    // The panel groups hits by class and labels each with it. Without it every result fell into "Other", and the row tried to print a
+    // `kind` the payload never had ("kind.undefined").
+    class: row.class ?? null,
     status: row.status,
     snippet: text,
     truncated: maxChars < body.length,

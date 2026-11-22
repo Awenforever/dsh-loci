@@ -1929,7 +1929,8 @@ mark.loci-hit { background: var(--dsw-alias-state-warn-primary); color: var(--ds
           h(
             'div',
             { className: 'loci-meta' },
-            h('span', { className: 'loci-row-class' }, t(`kind.${item.kind}`)),
+            // `kind` is a legacy field most payloads no longer carry; asking for it printed "kind.undefined" on every row.
+            item.kind ? h('span', { className: 'loci-row-class' }, t(`kind.${item.kind}`)) : null,
             item.class ? h('span', { className: 'loci-row-class' }, item.class) : null,
             h('span', null, item.scope),
             h('span', null, fmtDate(item.validFrom)),
@@ -2377,7 +2378,9 @@ mark.loci-hit { background: var(--dsw-alias-state-warn-primary); color: var(--ds
             h(
               'div',
               { className: 'loci-meta' },
-              h('span', { className: 'loci-row-class' }, t(`kind.${item.kind}`)),
+              // Same guard as the feed row: an absent `kind` must not become the word "undefined".
+              item.kind ? h('span', { className: 'loci-row-class' }, t(`kind.${item.kind}`)) : null,
+              item.class ? h('span', { className: 'loci-row-class' }, item.class) : null,
               item.pinned ? h('span', null, '★') : null,
               item.scope ? h('span', null, item.scope) : null,
             ),
