@@ -166,7 +166,16 @@ function renderEntryLine(hit) {
  * @returns the five definitions.
  */
 export function createTools(deps) {
-  const { store, config, log, capture, sessionTitle } = deps;
+  const { store, config, log, capture, sessionTitle, afterWrite } = deps;
+
+  /** Poke the title drain after a stored write. Never awaited, never throws: a title is a nicety. */
+  const pokeTitleBackfill = () => {
+    try {
+      afterWrite?.();
+    } catch {
+      /* the write already succeeded */
+    }
+  };
 
   /**
    * The title of the session that recorded this memory, read from the Host.
@@ -692,6 +701,8 @@ export function createTools(deps) {
         ...writeProvenance(context, titleOfSession(context, str(args, 'sessionTitle', { fallback: undefined, maxChars: 200 })), deps),
         ...fields,
       });
+      // The write is stored; titles for other sessions that still lack one are filled as a side effect of ordinary work, not on a timer.
+      pokeTitleBackfill();
       return { ...result, budget };
     },
   };

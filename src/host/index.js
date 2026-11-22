@@ -317,16 +317,19 @@ export function apply(ctx, rawConfig = {}) {
           log,
           // The Host owns session titles; the store only ever records a snapshot. Reading it here makes the title a fact about the
           // session rather than something the model has to remember to pass.
-          // The Host's in-memory fold only: reading the log here would decompress tens of megabytes on every write. Rows that end up
-          // without a snapshot are filled by the background pass below, which can afford the cost.
+          // Host first (in memory, free), then the log under the throttle above: a write for a session that has never had a title
+          // should get one now, not ten minutes later.
           sessionTitle: (session) => {
             try {
               const title = ctx.get('sessionTitle')?.get(session)?.title;
-              return typeof title === 'string' && title.length > 0 ? title : undefined;
+              if (typeof title === 'string' && title.length > 0) return title;
             } catch {
-              return undefined;
+              // fall through to the log
             }
+            return resolveTitleByLog(session?.id) ?? undefined;
           },
+          // Told after a write has been stored, so history fills in as a side effect of ordinary work.
+          afterWrite: () => backfillMissingTitles(2),
           modelComplete: () => modelRoute.complete,
           // The harness version travels into every memory's provenance. It is the harness, not the agent preset: a
           // memory that only reproduces on one version is a fact worth carrying, while a preset is one person's setting.
@@ -336,47 +339,62 @@ export function apply(ctx, rawConfig = {}) {
     ),
   );
 
-  // Session titles, filled in quietly for anything recorded before the snapshot existed.
+  // Session titles, without a timer.
   //
-  // The log reader needs no collaborator, so this cannot be blocked by service ordering — which is exactly what happened with the Host's
-  // `sessionTitle` injection (it never fired). It fills empty values only, never overwrites, and never throws into the plugin: a title is
-  // a nicety, not a reason to fail activation. One audit line per run that had anything to ask about, so a background task stays visible
-  // without anyone reading logs.
-  if (read('sessionTitleBackfill') !== false) {
-    const runTitleBackfill = () => {
-      let asked = 0;
-      try {
-        // Bounded: each id may cost a multi-megabyte decompression, so one pass takes a handful and the next pass continues.
-        const ids = store.sessionsMissingTitles(8);
-        asked = ids.length;
-        if (ids.length === 0) return;
-        const entries = [];
-        for (const id of ids) {
-          const title = readSessionTitle(id);
-          if (typeof title === 'string' && title.trim().length > 0) entries.push({ sessionId: id, title });
-        }
-        const filled = store.fillSessionTitles(entries);
-        store.audit.append('maintenance', { task: 'title-backfill', asked, filled }, { sync: false });
-        if (filled > 0) log.info?.(`loci: filled ${filled} session-title snapshot(s)`);
-      } catch (error) {
-        try {
-          store.audit.append('maintenance', { task: 'title-backfill', asked, error: String(error?.message ?? error).slice(0, 160) });
-        } catch {
-          /* the audit itself is best-effort here */
-        }
+  // A title is only needed when something is recorded, so nothing runs on a clock: a write asks for the title it is about, and then
+  // drains a couple of older sessions that still have none. Two bounds keep that honest — the **log read is throttled per session** (the
+  // current session's log changes every turn, and re-decompressing 40 MB on each write is not a cost a record call should pay), and the
+  // **drain is capped** so a write never turns into a batch job.
+  const titleReadAt = new Map();
+  /** How often one session's log may be decompressed for a title. */
+  const TITLE_READ_INTERVAL_MS = 10 * 60 * 1000;
+
+  /**
+   * The session's title, from the Host when it can answer and from the log otherwise — at most once per interval per session.
+   *
+   * @param sessionId - session id; the Host form and the bare form both resolve.
+   * @returns title text, or null.
+   */
+  const resolveTitleByLog = (sessionId) => {
+    const key = String(sessionId ?? '');
+    if (key.length === 0) return null;
+    const last = titleReadAt.get(key) ?? 0;
+    const now = Date.now();
+    if (now - last < TITLE_READ_INTERVAL_MS) return null;
+    titleReadAt.set(key, now);
+    return readSessionTitle(key);
+  };
+
+  /**
+   * Fill in snapshots for sessions that still have none, a few at a time.
+   *
+   * Fire-and-forget: the caller is a tool that has already answered its result, so a failure here can never surface as a failed write.
+   * The audit line is the only trace, and only when something was asked.
+   *
+   * @param limit - most sessions to look at in this pass.
+   */
+  const backfillMissingTitles = (limit = 2) => {
+    let asked = 0;
+    try {
+      const ids = store.sessionsMissingTitles(limit);
+      asked = ids.length;
+      if (ids.length === 0) return;
+      const entries = [];
+      for (const id of ids) {
+        const title = titleReadAt.get(String(id)) === undefined ? readSessionTitle(id) : null;
+        if (typeof title === 'string' && title.trim().length > 0) entries.push({ sessionId: id, title });
       }
-    };
-    const first = setTimeout(runTitleBackfill, 5_000);
-    // Every ten minutes until the backlog is gone; the audit line records what each pass asked and filled, so the queue draining is
-    // visible without a UI.
-    const repeated = setInterval(runTitleBackfill, 10 * 60 * 1000);
-    first.unref?.();
-    repeated.unref?.();
-    disposers.push(() => {
-      clearTimeout(first);
-      clearInterval(repeated);
-    });
-  }
+      const filled = store.fillSessionTitles(entries);
+      store.audit.append('maintenance', { task: 'title-backfill', asked, filled, trigger: 'write' }, { sync: false });
+      if (filled > 0) log.info?.(`loci: filled ${filled} session-title snapshot(s)`);
+    } catch (error) {
+      try {
+        store.audit.append('maintenance', { task: 'title-backfill', asked, error: String(error?.message ?? error).slice(0, 160), trigger: 'write' });
+      } catch {
+        /* the audit itself is best-effort here */
+      }
+    }
+  };
 
   // Optional collaborators come and go with the composition: acquire them
   // through `ctx.inject` so the panel API and `/loci` mount whenever the
