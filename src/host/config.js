@@ -59,6 +59,13 @@ export const DEFAULTS = Object.freeze({
    * roughly 140 characters: short, but still able to hold the meaning, because compression is meant to shorten a memory, not to
    * hollow it out.
    */
+  /**
+   * Fill in session-title snapshots for memories recorded before the title service was wired.
+   *
+   * Quiet by design: it only ever fills empty values, never overwrites a stored title (a rename later must not rewrite history), and it
+   * runs in the background at activation and every few hours. A person never has to ask for it.
+   */
+  sessionTitleBackfill: true,
   budgetAnchorBytes: 1400,
   budgetFloorBytes: 650,
   /** Floors per class: a boundary is a sentence, a procedure carries steps and a verify command. */
@@ -290,6 +297,7 @@ function buildSchema() {
     autoVerifyConversationMemory: z.boolean().default(DEFAULTS.autoVerifyConversationMemory).volatile(),
     maintenanceMode: z.union(ENUMS.maintenanceMode).default(DEFAULTS.maintenanceMode).volatile(),
     maintenanceIntervalHours: z.number().step(0.5).min(0.5).max(168).default(DEFAULTS.maintenanceIntervalHours).volatile(),
+    sessionTitleBackfill: z.boolean().default(DEFAULTS.sessionTitleBackfill),
     budgetAnchorBytes: z.number().step(1).min(200).max(20000).default(DEFAULTS.budgetAnchorBytes),
     budgetFloorBytes: z.number().step(1).min(100).max(20000).default(DEFAULTS.budgetFloorBytes),
     budgetFloorBoundary: z.number().step(1).min(100).max(20000).default(DEFAULTS.budgetFloorBoundary),

@@ -2591,6 +2591,61 @@ export class Store {
    * @param limit - how many rows.
    * @returns `[{ts, sessionId, bytes, listed, hidden}]`.
    */
+  /**
+   * Sessions that recorded memories without a title snapshot.
+   *
+   * The snapshot is written at record time, so anything written before the title service was wired has none. These ids are what the
+   * silent backfill asks the Host about — bounded, because the caller is a background task and must not walk a huge store at once.
+   *
+   * @param limit - most ids to return.
+   * @returns session ids, oldest first.
+   */
+  sessionsMissingTitles(limit = 50) {
+    return this.db
+      .prepare(
+        `SELECT source_session AS id
+           FROM memory
+          WHERE source_session IS NOT NULL AND LENGTH(source_session) > 0
+            AND (source_session_title IS NULL OR LENGTH(TRIM(source_session_title)) = 0)
+          GROUP BY source_session
+          ORDER BY MIN(recorded_at) ASC
+          LIMIT ?`,
+      )
+      .all(Math.max(1, Math.min(500, limit)))
+      .map((row) => row.id);
+  }
+
+  /**
+   * Fill in session titles for memories that never had one.
+   *
+   * **Only ever fills empty snapshots.** A title already stored is a fact about what the writer saw at the time — a rename afterwards
+   * must not rewrite history, so the WHERE clause refuses to touch a non-empty value. Returns how many rows changed.
+   *
+   * @param entries - `[{sessionId, title}]`.
+   * @returns number of rows updated.
+   */
+  fillSessionTitles(entries) {
+    const usable = (Array.isArray(entries) ? entries : []).filter(
+      (entry) => typeof entry?.sessionId === 'string' && entry.sessionId.length > 0 && typeof entry?.title === 'string' && entry.title.trim().length > 0,
+    );
+    if (usable.length === 0) return 0;
+    let updated = 0;
+    withTransaction(this.db, () => {
+      const statement = this.db.prepare(
+        `UPDATE memory
+            SET source_session_title = ?
+          WHERE source_session = ?
+            AND (source_session_title IS NULL OR LENGTH(TRIM(source_session_title)) = 0)`,
+      );
+      for (const entry of usable) {
+        const result = statement.run(entry.title.trim().slice(0, 200), entry.sessionId);
+        updated += Number(result.changes ?? 0);
+      }
+    });
+    if (updated > 0) this.audit.append('backfill', { sessions: usable.length, rows: updated }, { sync: true });
+    return updated;
+  }
+
   recentInjections(limit = 50) {
     return this.db
       .prepare(

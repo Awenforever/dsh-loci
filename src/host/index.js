@@ -11,6 +11,7 @@ import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { cfg, effectiveConfig } from './config.js';
 import { ensureMemoryRoot, layout, resolveDshHome, resolveMemoryRoot } from './paths.js';
+import { createTitleReader } from './session-title.js';
 import { syncProtocol } from './protocol.js';
 import { readScopeKeys, resolveScopes } from './scope.js';
 import { Store } from './store/store.js';
@@ -116,6 +117,9 @@ export function apply(ctx, rawConfig = {}) {
   }
 
   const home = resolveDshHome(config.home);
+  // A session's title lives in its own log, and the Host's title service is not guaranteed to be injectable here (measured: the
+  // injection never fired). Reading the log is deterministic; the reader caches by file size + mtime so a title is decompressed once.
+  const readSessionTitle = createTitleReader(join(home, 'sessions'));
   const memoryRoot = resolveMemoryRoot(home);
   ensureMemoryRoot(memoryRoot);
   const paths = layout(memoryRoot);
@@ -313,9 +317,12 @@ export function apply(ctx, rawConfig = {}) {
           log,
           // The Host owns session titles; the store only ever records a snapshot. Reading it here makes the title a fact about the
           // session rather than something the model has to remember to pass.
+          // The Host's in-memory fold only: reading the log here would decompress tens of megabytes on every write. Rows that end up
+          // without a snapshot are filled by the background pass below, which can afford the cost.
           sessionTitle: (session) => {
             try {
-              return ctx.get('sessionTitle')?.get(session)?.title ?? undefined;
+              const title = ctx.get('sessionTitle')?.get(session)?.title;
+              return typeof title === 'string' && title.length > 0 ? title : undefined;
             } catch {
               return undefined;
             }
@@ -328,6 +335,49 @@ export function apply(ctx, rawConfig = {}) {
       'loci: tools',
     ),
   );
+
+  // Session titles, filled in quietly for anything recorded before the snapshot existed.
+  //
+  // The log reader needs no collaborator, so this cannot be blocked by service ordering — which is exactly what happened with the Host's
+  // `sessionTitle` injection (it never fired). It fills empty values only, never overwrites, and never throws into the plugin: a title is
+  // a nicety, not a reason to fail activation. One audit line per run that had anything to ask about, so a background task stays visible
+  // without anyone reading logs.
+  if (read('sessionTitleBackfill') !== false) {
+    const runTitleBackfill = () => {
+      let asked = 0;
+      try {
+        // Bounded: each id may cost a multi-megabyte decompression, so one pass takes a handful and the next pass continues.
+        const ids = store.sessionsMissingTitles(8);
+        asked = ids.length;
+        if (ids.length === 0) return;
+        const entries = [];
+        for (const id of ids) {
+          const title = readSessionTitle(id);
+          if (typeof title === 'string' && title.trim().length > 0) entries.push({ sessionId: id, title });
+        }
+        const filled = store.fillSessionTitles(entries);
+        store.audit.append('maintenance', { task: 'title-backfill', asked, filled }, { sync: false });
+        if (filled > 0) log.info?.(`loci: filled ${filled} session-title snapshot(s)`);
+      } catch (error) {
+        try {
+          store.audit.append('maintenance', { task: 'title-backfill', asked, error: String(error?.message ?? error).slice(0, 160) });
+        } catch {
+          /* the audit itself is best-effort here */
+        }
+      }
+    };
+    const first = setTimeout(runTitleBackfill, 5_000);
+    // Every ten minutes until the backlog is gone; the audit line records what each pass asked and filled, so the queue draining is
+    // visible without a UI.
+    const repeated = setInterval(runTitleBackfill, 10 * 60 * 1000);
+    first.unref?.();
+    repeated.unref?.();
+    disposers.push(() => {
+      clearTimeout(first);
+      clearInterval(repeated);
+    });
+  }
+
   // Optional collaborators come and go with the composition: acquire them
   // through `ctx.inject` so the panel API and `/loci` mount whenever the
   // service appears, instead of being skipped forever because it was not yet
