@@ -744,6 +744,16 @@ test('the stats tab draws the memory space, and the window pans and zooms', asyn
     assert.equal(rows.length, 2, 'clicking a node lists what hangs off it');
     const titles = rows.map((row) => String(row.children?.[1]?.children ?? ''));
     assert.deepEqual(titles.sort(), ['第一条记忆', '第二条记忆'].sort(), 'the rows are the node\'s memories');
+
+    // Selection is a state the reader left behind, so it must be visible after the click: one selected group, and its halo drawn *before*
+    // the node so the ring sits under the class colour instead of hiding it.
+    const selectedGroups = byClass(tree, 'is-selected');
+    assert.equal(selectedGroups.length, 1, 'the clicked node keeps a selected state');
+    const kids = Array.isArray(selectedGroups[0].children) ? selectedGroups[0].children : [selectedGroups[0].children];
+    const haloIndex = kids.findIndex((child) => String(child?.props?.className ?? '').includes('loci-map-halo'));
+    const nodeIndex = kids.findIndex((child) => String(child?.props?.className ?? '').includes('loci-tree-node'));
+    assert.ok(haloIndex >= 0, 'the selected node has a halo');
+    assert.ok(haloIndex < nodeIndex, 'the halo is drawn under the node, not over it');
   } finally {
     OVERRIDES.length = 0;
     restore();
