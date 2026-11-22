@@ -346,13 +346,13 @@ window.__ModuleLoader__.load({
       'card.pendingHint': '{n} item(s) waiting for you in Review.',
       'card.archiveHint': '{n} item(s) set aside or quarantined — open Archive to look.',
       'card.withheldHint': '{n} kept out of recall because the text reads like an instruction. Open the panel to review.',
-      'card.latest': 'Last used',
-      'card.muPos': '{n}μ',
+      'card.latest': 'Latest',
+      'card.age': '{n}μ old',
       'card.woken': 'woken {n}μ',
       'card.wokenTip': 'μ since this entry was last injected into a prompt or read in full',
       'card.usedTip': 'How many times the full text was opened',
       'card.used': 'used {n}×',
-      'card.muHint': 'Position on the μ axis; internal time, not wallpaper time',
+      'card.ageHint': 'How much of the memory space this entry has lived through since it was written',
       'card.standing': 'always',
       'card.topical': 'topic',
       'card.updated': 'updated',
@@ -507,8 +507,10 @@ window.__ModuleLoader__.load({
       'panel.regionCompressing': 'compressing',
       'panel.regionForgotten': 'forgotten',
       'panel.muClock': 'μ clock',
-      'panel.muHint': 'Position on the μ axis',
+      'panel.age': '{n}μ',
+      'panel.ageHint': 'Age in memory units: how much of the memory space has passed since this entry was written',
       'panel.revision': 'rev {n}',
+      'panel.properties': 'Properties',
       'panel.muClockHint': 'The one clock the store keeps. It advances by work done — writes, supersessions, turns, activity — never by wall time, and it belongs to the store as a whole rather than to any single memory. A memory carries a position on this clock, not a reading of its own.',
       'panel.clusterAt': 'memories here',
       'panel.axisForgotten': 'forgotten',
@@ -692,7 +694,7 @@ window.__ModuleLoader__.load({
 /* memory_head.status holds exactly two values; styling anything else was styling a value that cannot occur. */
 .loci-pill.is-active { color: var(--dsw-alias-state-success-primary); border-color: var(--dsw-alias-state-success-primary); }
 .loci-pill.is-superseded { color: var(--dsw-alias-label-secondary); border-color: var(--dsw-alias-border-l1); }
-.loci-legend { display: flex; flex-wrap: wrap; gap: 6px 14px; margin: 0 0 10px; padding: 8px 10px; border: 1px solid var(--dsw-alias-border-l1); border-radius: 8px; background: var(--dsw-alias-bg-layer-2); font-size: 12px; color: var(--dsw-alias-label-secondary); }
+.loci-legend { display: flex; flex-direction: column; align-items: flex-start; flex-wrap: nowrap; gap: 6px; margin: 0 0 10px; padding: 8px 10px; border: 1px solid var(--dsw-alias-border-l1); border-radius: 8px; background: var(--dsw-alias-bg-layer-2); font-size: 12px; color: var(--dsw-alias-label-secondary); }
 .loci-scope { display: inline-flex; align-items: center; flex: 0 0 auto; }
 .loci-select { font: inherit; font-size: 12px; line-height: 18px; padding: 3px 8px; border-radius: 8px; border: 1px solid var(--dsw-alias-border-l3); background: transparent; color: var(--dsw-alias-label-secondary); cursor: pointer; max-width: 220px; }
 .loci-select:hover { border-color: var(--dsw-alias-border-l4); color: var(--dsw-alias-label-primary); }
@@ -794,6 +796,20 @@ window.__ModuleLoader__.load({
     }
 
     const fmtDate = (ms) => (Number.isFinite(ms) ? new Date(ms).toISOString().slice(0, 10) : '—');
+
+    /**
+     * Render one detail-field value.
+     *
+     * The detail view lists **every** field the API returns rather than a hand-written subset, because a hand-written subset is a
+     * promise to update it every time the store grows a column — and the last three bugs on this panel were all fields that had
+     * drifted out of sync. Objects and arrays are shown as JSON, which is ugly and never wrong.
+     */
+    const fmtDetailValue = (value) => {
+      if (Array.isArray(value)) return value.length === 0 ? '—' : JSON.stringify(value);
+      if (value !== null && typeof value === 'object') return JSON.stringify(value);
+      if (typeof value === 'boolean') return value ? 'true' : 'false';
+      return String(value);
+    };
     const fmtBytes = (n) => `${Math.round(Number(n) || 0)} B`;
 
     /**
@@ -1030,7 +1046,8 @@ window.__ModuleLoader__.load({
 
       // Resolved once, so the header line and the miniature below cannot describe different entries.
       const latestEntry = (data?.mu?.entries ?? []).find((entry) => entry.id === top?.id);
-      const latestP = latestEntry !== undefined && Number.isFinite(Number(latestEntry.p)) ? Number(latestEntry.p) : null;
+      // Age, from the store's own birth stamp — not `p`, which a recall rewinds.
+      const latestAge = latestEntry !== undefined && Number.isFinite(Number(latestEntry.age)) ? Number(latestEntry.age) : null;
       // Where this memory is on its way: the region is the model's own name for it, and it answers "how close is this to being
       // compressed" without a second picture.
       const latestRegion = latestEntry?.region ?? null;
@@ -1118,17 +1135,14 @@ window.__ModuleLoader__.load({
                 : h('span', { className: 'loci-card-chip is-quiet' }, t(REGION_LABEL[latestRegion] ?? latestRegion)),
               // How far this memory has travelled, pushed to the far end of the same line. The raw position is in the
               // tooltip: the number on screen answers "how recent", which is the question the line is already asking.
-              // Its position on the μ axis — the same number the star carries in its tooltip, so the line and the picture
-              // cannot contradict each other.
-              latestP === null
+              // Its age in μ: how much of the memory space has passed since it was written. The position is already drawn below, and a
+              // recall moves the position without making the entry younger, so position would be the wrong number here.
+              latestAge === null
                 ? null
                 : h(
                     'span',
-                    {
-                      className: 'loci-card-known-mu',
-                      title: t('card.muHint').replace('{p}', String(Math.round(latestP))),
-                    },
-                    t('card.muPos').replace('{n}', String(Math.round(latestP))),
+                    { className: 'loci-card-known-mu', title: t('card.ageHint') },
+                    t('card.age').replace('{n}', String(Math.round(latestAge))),
                   ),
               h('span', { className: 'loci-card-known-text' }, latest),
             )
@@ -1408,9 +1422,9 @@ window.__ModuleLoader__.load({
                 item.scope ? h('span', null, item.scope) : null,
                 // Where it sits on the μ axis, then what the row cost and how many times it was rewritten — the three numbers a
                 // reader needs to judge the entry rather than the event.
-                item.p === null || item.p === undefined
+                item.age === null || item.age === undefined
                   ? null
-                  : h('span', { className: 'loci-row-mu', title: t('panel.muHint') }, `${Math.round(item.p)}μ`),
+                  : h('span', { className: 'loci-row-mu', title: t('panel.ageHint') }, t('panel.age').replace('{n}', String(Math.round(item.age)))),
                 item.bytes === null || item.bytes === undefined ? null : h('span', null, fmtBytes(item.bytes)),
                 item.revision === null || item.revision === undefined
                   ? null
@@ -1523,6 +1537,35 @@ window.__ModuleLoader__.load({
                 h('span', null, `${entry.scope}:${entry.scopeLabel}`),
                 h('span', null, `${fmtDate(entry.validFrom)} → ${entry.validTo === null ? 'now' : fmtDate(entry.validTo)}`),
               ),
+              // Every scalar the API returned. `body` gets its own section, `edges` its own, and the title is already the
+              // heading — everything else is listed, including fields this file has never heard of.
+              (() => {
+                const skip = new Set(['body', 'edges', 'history', 'title']);
+                const rows = Object.entries(entry)
+                  .filter(([key]) => !skip.has(key))
+                  .filter(([, value]) => {
+                    if (value === null || value === undefined || value === '') return false;
+                    if (Array.isArray(value) && value.length === 0) return false;
+                    if (value !== null && typeof value === 'object' && !Array.isArray(value)) {
+                      return Object.keys(value).length > 0;
+                    }
+                    return true;
+                  })
+                  .map(([key, value]) => [key, fmtDetailValue(value)]);
+                return h(
+                  'div',
+                  null,
+                  h('div', { className: 'loci-section' }, t('panel.properties')),
+                  h(
+                    'dl',
+                    { className: 'loci-kv' },
+                    ...rows.flatMap(([key, value]) => [
+                      h('dt', { key: key + '-k' }, key),
+                      h('dd', { key: key + '-v' }, value),
+                    ]),
+                  ),
+                );
+              })(),
               h('div', { className: 'loci-section' }, 'Body'),
               h('pre', { className: 'loci-pre' }, entry.body),
               // A lesson's shape, and the relations that record a partial correction.

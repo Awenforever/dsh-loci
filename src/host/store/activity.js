@@ -160,15 +160,20 @@ export function buildActivity(store, options = {}) {
     const marks = unique.map(() => '?').join(', ');
     for (const row of store.db
       .prepare(
-        `SELECT m.id, m.class, m.title, m.scope, m.scope_label, m.status,
+        `SELECT m.id, m.class, m.title, m.scope, m.scope_label, m.status, m.mu_born,
                 u.p_base AS pBase, u.mu_base AS muBase
          FROM memory m
          LEFT JOIN memory_usage u ON u.id = m.id
          WHERE m.id IN (${marks})`,
       )
       .all(...unique)) {
-      // Position is evaluated here, once, against the store's own clock — the same call the axis makes.
-      rows.set(row.id, { ...row, p: positionOf(row, muNow(store.db)) });
+      // Position and age are both evaluated here, once, against the store's own clock — the same one the axis uses.
+      const now = muNow(store.db);
+      rows.set(row.id, {
+        ...row,
+        p: positionOf(row, now),
+        age: row.mu_born === null || row.mu_born === undefined ? null : Math.max(0, now - Number(row.mu_born)),
+      });
     }
   }
 
@@ -215,6 +220,8 @@ function normalize(event, row, title) {
     // Where the entry sits on the μ axis, or null when the row predates the axis. Carried as a number so the panel renders it
     // rather than guessing: the feed is a list of events, but "which memory, and how old is it" is one question.
     p: Number.isFinite(row?.p) ? row.p : null,
+    // How old the entry is, in μ. The feed shows this rather than the position: position is already drawn on the axis, age is not.
+    age: Number.isFinite(row?.age) ? row.age : null,
   };
   switch (event.event) {
     case 'write':

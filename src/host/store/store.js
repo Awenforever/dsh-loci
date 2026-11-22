@@ -2306,6 +2306,9 @@ export class Store {
         pinned: Number(row.pinned) === 1,
         injections: Number(row.injections),
         sinceRecall: row.mu_base === null || row.mu_base === undefined ? null : Math.max(0, now - Number(row.mu_base)),
+        // μ lived since the entry was written. This is the age; `p` is a position, and a recall moves the position without
+        // making the entry younger.
+        age: row.mu_born === null || row.mu_born === undefined ? null : Math.max(0, now - Number(row.mu_born)),
         // μ since this entry was last used, or null when it never was. Unlike sinceRecall this cannot be confused with the age
         // of a freshly written entry, because creation does not write it.
         sinceActive: row.mu_active === null || row.mu_active === undefined ? null : Math.max(0, now - Number(row.mu_active)),
