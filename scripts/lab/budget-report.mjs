@@ -120,6 +120,57 @@ try {
     note: 'uncalibrated: fitted to this store only, and nothing here measures whether compression preserves meaning',
   };
 
+  // ── Compression events, from the audit log ───────────────────────────────────────────────────────────────────
+  // Every rewrite records what it did to the size and whether the entry was over its allowance at the time. That makes the third
+  // calibration question answerable: a compression that was budget-triggered, followed by no use at all, is a candidate for "this cut
+  // removed value". The proxy is weak (use = injected or opened, not "the meaning survived"), so it is reported as a proxy.
+  const auditPath = join(copyDir, 'audit.jsonl');
+  const compressions = [];
+  if (existsSync(auditPath)) {
+    const usage = new Map(
+      view.entries.map((entry) => [entry.id, {
+        muActive: entry.sinceActive === null ? null : view.now - Number(entry.sinceActive),
+      }]),
+    );
+    const text = readFileSync(auditPath, 'utf8');
+    for (const line of text.split('\n')) {
+      if (line.length === 0) continue;
+      let event;
+      try {
+        event = JSON.parse(line);
+      } catch {
+        continue;
+      }
+      if (event.event !== 'write' || event.op !== 'update') continue;
+      if (!Number.isFinite(event.bytesBefore) || !Number.isFinite(event.bytes)) continue;
+      if (event.bytesBefore <= event.bytes) continue;
+      const after = usage.get(event.id);
+      compressions.push({
+        id: event.id,
+        mu: Number.isFinite(event.mu) ? event.mu : null,
+        before: event.bytesBefore,
+        after: event.bytes,
+        overBefore: typeof event.overBefore === 'string' ? event.overBefore : null,
+        usedAfter: after?.muActive !== null && after?.muActive !== undefined && Number.isFinite(event.mu) ? after.muActive > event.mu : null,
+      });
+    }
+  }
+  const budgetTriggered = compressions.filter((row) => row.overBefore !== null && row.overBefore !== 'none');
+  const withOutcome = budgetTriggered.filter((row) => row.usedAfter !== null);
+  const usedAfter = withOutcome.filter((row) => row.usedAfter === true);
+  const compression = {
+    total: compressions.length,
+    budgetTriggered: budgetTriggered.length,
+    withOutcome: withOutcome.length,
+    usedAfter: usedAfter.length,
+    usedAfterRate: withOutcome.length === 0 ? null : usedAfter.length / withOutcome.length,
+    meanShrink: compressions.length === 0
+      ? null
+      : compressions.reduce((sum, row) => sum + (1 - row.after / row.before), 0) / compressions.length,
+  };
+  report.compression = compression;
+
+
   store.close();
 } finally {
   rmSync(copyDir, { recursive: true, force: true });
@@ -134,6 +185,14 @@ const habitatRate = habitat.n === 0 ? null : habitat.overSuggested / habitat.n;
 const verdicts = {
   entrance: entranceRate === null ? 'PENDING' : entranceRate <= 0.05 ? 'PASS' : 'FAIL',
   habitat: habitatRate === null ? 'PENDING' : habitatRate >= 0.3 && habitatRate <= 0.5 ? 'PASS' : 'FAIL',
+  // Needs a sample: three compressions cannot settle whether compression destroys value, so this stays PENDING until five have an
+  // observable outcome.
+  compression:
+    report.compression.withOutcome < 5
+      ? 'PENDING'
+      : report.compression.usedAfterRate >= 0.7
+        ? 'PASS'
+        : 'FAIL',
 };
 
 if (asJson) {
@@ -152,6 +211,9 @@ if (asJson) {
   }
   console.log(`  entrance over-rate: ${entranceRate === null ? 'no entries' : `${(entranceRate * 100).toFixed(0)}%`} → ${verdicts.entrance}`);
   console.log(`  habitat over-rate:  ${habitatRate === null ? 'no entries' : `${(habitatRate * 100).toFixed(0)}%`} → ${verdicts.habitat}`);
+  const c = report.compression;
+  console.log(['  compression events: ', c.total, ' · budget-triggered ', c.budgetTriggered, ' · mean shrink ', c.meanShrink === null ? 'n/a' : (c.meanShrink * 100).toFixed(0) + '%'].join(''));
+  console.log(['  still used after a budget-triggered compression: ', c.usedAfterRate === null ? 'no sample yet' : (c.usedAfterRate * 100).toFixed(0) + '% of ' + c.withOutcome, ' -> ', verdicts.compression].join(''));
   console.log(`  proposal from this data: anchor ${report.proposal.anchorBytes} B · floors ${JSON.stringify(report.proposal.classFloors)} · decay ${report.proposal.decay ?? 'cannot be fitted from this store yet'}`);
   console.log(`  ${report.note}`);
 }

@@ -79,3 +79,34 @@ test('a rewrite reports what it did to the size', async (t) => {
   assert.match(text, /size: \d+B → \d+B/, 'the answer carries before and after, because "compressed" without a number is a claim');
   assert.match(text, /within the allowance/);
 });
+import { readFileSync } from 'node:fs';
+
+test('a compression leaves an audit trail that can answer "was it the budget, and did it help"', async (t) => {
+  // The third calibration criterion needs two facts the audit did not record: whether the entry was over its allowance when the rewrite
+  // happened, and the clock at that moment (so later use can be compared against it). Without them "compression destroyed value" is
+  // unanswerable and the budget can never be re-fitted honestly.
+  const p = openTestStore(t);
+  const tools = toolsFor(p.store);
+  const context = fakeExec('session-audit', p.home);
+  const written = await tools.loci_record.execute(episode('会被压缩的一条', long), context);
+
+  await tools.loci_revise.execute(
+    { action: 'compress', id: written.entry.id, reason: 'over the allowance', content: '压缩后的正文，明显更短。' },
+    context,
+  );
+
+  const lines = readFileSync(p.paths.audit, 'utf8')
+    .split('\n')
+    .filter((line) => line.length > 0)
+    .map((line) => JSON.parse(line))
+    .filter((event) => event.event === 'write' && event.op === 'update');
+
+  assert.ok(lines.length >= 1, 'the compression produced an audit line');
+  const event = lines[lines.length - 1];
+  assert.ok(Number.isFinite(event.bytesBefore), 'the size before the rewrite is recorded');
+  assert.ok(Number.isFinite(event.bytes), 'and the size after');
+  assert.ok(event.bytesBefore > event.bytes, 'the rewrite made the entry smaller');
+  assert.equal(typeof event.overBefore, 'string', 'whether it was over the allowance is recorded');
+  assert.ok(Number.isFinite(event.mu), 'the clock at the rewrite is recorded, so later use can be compared');
+  assert.ok(event.budget !== undefined && Number.isFinite(event.budget.hard), 'the allowance in force is recorded too');
+});

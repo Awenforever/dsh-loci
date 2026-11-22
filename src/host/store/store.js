@@ -842,6 +842,15 @@ export class Store {
       return inserted;
     });
 
+    // The size before the edit, and where both sizes stood against the allowance. Without these, the audit can say "a rewrite
+    // happened" but not "the budget asked for it" or "it made the memory smaller" — and the third calibration criterion needs both.
+    const bytesBefore = Buffer.byteLength(String(head.row.title ?? '')) + Buffer.byteLength(String(head.row.body ?? ''));
+    const bytesAfter = Buffer.byteLength(prepared.title) + Buffer.byteLength(prepared.body);
+    const position = this.muPositions().entries.find((row) => row.id === id);
+    const budgetParams = this.#budgetParameters();
+    const budgetAfter = budgetFor({ bytes: bytesAfter, p: position?.p, class: input.class ?? head.row.class }, budgetParams);
+    const overBefore = budgetFor({ bytes: bytesBefore, p: position?.p, class: input.class ?? head.row.class }, budgetParams).over;
+
     this.audit.append(
       'write',
       {
@@ -850,7 +859,11 @@ export class Store {
         op: 'update',
         status,
         scopeKey: input.scopeKey ?? head.row.scope_key,
-        bytes: Buffer.byteLength(prepared.title) + Buffer.byteLength(prepared.body),
+        bytes: bytesAfter,
+        bytesBefore,
+        mu: this.muNow(),
+        overBefore,
+        budget: { suggested: budgetAfter.suggested, hard: budgetAfter.hard, over: budgetAfter.over },
         redactions: prepared.redactions.length,
         flags: prepared.flags,
         supplied: {
