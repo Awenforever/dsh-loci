@@ -695,10 +695,6 @@ window.__ModuleLoader__.load({
 .loci-pill.is-active { color: var(--dsw-alias-state-success-primary); border-color: var(--dsw-alias-state-success-primary); }
 .loci-pill.is-superseded { color: var(--dsw-alias-label-secondary); border-color: var(--dsw-alias-border-l1); }
 .loci-legend { display: flex; flex-direction: column; align-items: flex-start; flex-wrap: nowrap; gap: 6px; margin: 0 0 10px; padding: 8px 10px; border: 1px solid var(--dsw-alias-border-l1); border-radius: 8px; background: var(--dsw-alias-bg-layer-2); font-size: 12px; color: var(--dsw-alias-label-secondary); }
-.loci-scope { display: inline-flex; align-items: center; flex: 0 0 auto; }
-.loci-select { font: inherit; font-size: 12px; line-height: 18px; padding: 3px 8px; border-radius: 8px; border: 1px solid var(--dsw-alias-border-l3); background: transparent; color: var(--dsw-alias-label-secondary); cursor: pointer; max-width: 220px; }
-.loci-select:hover { border-color: var(--dsw-alias-border-l4); color: var(--dsw-alias-label-primary); }
-.loci-select:disabled { opacity: .5; cursor: default; }
 .loci-legend-item { display: inline-flex; align-items: center; gap: 5px; }
 .loci-legend-key { font-weight: 500; color: var(--dsw-alias-label-primary); }
 .loci-tag { font-size: 10px; border: 1px solid var(--dsw-alias-border-l1); border-radius: 4px; padding: 0 5px; color: var(--dsw-alias-label-secondary); }
@@ -1954,49 +1950,6 @@ window.__ModuleLoader__.load({
      * The choices come from the Host, not from a local list, so the panel cannot offer a mode
      * the resolver does not know.
      */
-    function ScopeSelect({ t }) {
-      const { data, reload } = useJson('/scope');
-      const [saving, setSaving] = useState(false);
-      const choices = data?.choices ?? [];
-      const change = async (event) => {
-        // The automatic option carries the scope it resolved to in its value (two "automatic"
-        // options would otherwise be indistinguishable), so strip that back to `auto`.
-        const raw = event.target.value;
-        const mode = raw.startsWith('auto:') ? 'auto' : raw;
-        setSaving(true);
-        try {
-          await apiFetch('/scope', { method: 'POST', body: JSON.stringify({ mode }) });
-          reload();
-        } catch (failure) {
-          window.console?.warn?.('loci: cannot set memory boundary', failure);
-        } finally {
-          setSaving(false);
-        }
-      };
-      if (data === undefined || choices.length === 0) return null;
-      const current = data.mode === 'auto' ? `auto:${data.effective}` : data.mode;
-      return h(
-        'span',
-        { className: 'loci-scope' },
-        h(
-          'select',
-          {
-            className: 'loci-select',
-            value: current,
-            disabled: saving || data.sessionId === null,
-            title: data.reason,
-            onChange: change,
-          },
-          // "Automatic" carries the answer it resolved to, because "automatic" alone does not
-          // tell anyone where the memory actually goes.
-          choices.map((choice) => {
-            const value = choice.value === 'auto' ? `auto:${data.effective}` : choice.value;
-            const label = choice.value === 'auto' ? `${choice.label} — ${data.effective}` : choice.label;
-            return h('option', { key: choice.value, value }, label);
-          }),
-        ),
-      );
-    }
 
     function MemoryPanel({ t }) {
       const [tab, setTab] = useState(() => {
@@ -2026,7 +1979,6 @@ window.__ModuleLoader__.load({
           'div',
           { className: 'loci-bar' },
           h('span', { className: 'loci-title' }, t('panel.title')),
-          h(ScopeSelect, { t }),
           h('span', { className: 'loci-grow' }),
           selected === undefined ? h(Tabs, { value: tab, onChange: setTab, tabs }) : null,
         ),

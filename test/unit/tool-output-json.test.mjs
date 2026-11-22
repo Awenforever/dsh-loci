@@ -90,3 +90,39 @@ test('every tool result is lossless JSON', async () => {
   }
   p.store.close();
 });
+
+test('recall reports what matched, what it showed, and that it was truncated', async () => {
+  // The failure this prevents: `total` used to be the count *after* the per-group slice, so it always equalled the visible rows and
+  // a model could not tell "nothing is remembered" from "the window filled up". Two memories, one per group, with limit 1 means
+  // three entries matched and one was shown — the numbers have to disagree, and the text has to say so.
+  const p = openTestStore({ after() {}, before() {} });
+  const tools = toolsFor(p.store);
+  const context = fakeExec('session-test', p.home);
+
+  const shared = { evidence: '发布窗口固定在周四凌晨两点到四点', title: '发布窗口固定在周四凌晨两点' };
+  await tools.loci_record.execute({ ...episode, ...shared }, context);
+  // A second episode matching the same word: `limit` is per group, so truncation only shows up inside one class.
+  await tools.loci_record.execute(
+    {
+      ...episode,
+      title: '发布前必须演练回滚',
+      body: '发布前必须演练回滚，否则不做发布',
+      evidence: '发布前必须演练回滚，否则不做发布',
+    },
+    context,
+  );
+
+  const page = await tools.loci_recall.execute({ query: '发布', limit: 1 }, context);
+  assert.ok(page.total >= 2, `expected at least two matches, got ${page.total}`);
+  assert.equal(page.returned, 1, 'the per-group slice keeps one entry');
+  assert.equal(page.hasMore, true, 'more matched than were shown');
+  assert.equal(page.partial, true, 'a bounded window is explicitly partial');
+  assert.equal(page.cursor, null, 'recall does not paginate, and says so');
+
+  const text = page.__rendered ?? tools.loci_recall.output.render({}, page)[0].text;
+  assert.match(text, /matched,/, 'the head names how many matched');
+  assert.match(text, /shown/, 'the head names how many are shown');
+  assert.match(text, /does not paginate/, 'the footer explains how to see more');
+
+  p.store.close();
+});

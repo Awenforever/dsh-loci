@@ -265,11 +265,19 @@ export function createTools(deps) {
         groups[kind] = groups[kind].slice(0, limit);
       }
 
-      const total = Object.values(groups).reduce((sum, list) => sum + list.length, 0);
+      const returned = Object.values(groups).reduce((sum, list) => sum + list.length, 0);
+      // What matched, before the per-group slice. `returned` is what the caller is shown; `total` is what exists.
+      const total = seen.size;
       return {
         query,
         now,
         total,
+        returned,
+        // No cursor: recall answers one question and does not paginate. Saying so explicitly is better than omitting the field,
+        // because a caller that sees only `hasMore` would go looking for a cursor that does not exist.
+        hasMore: returned < total,
+        cursor: null,
+        partial: returned < total,
         // Reported through the structured value as well as the rendered text: the renderer is the only consumer today, but a
         // value-only field is what the panel and any future caller read, and one that exists in neither is not a feature.
         withheld: Number(found.withheld ?? 0),
@@ -823,9 +831,15 @@ function renderOrigin(entry) {
 }
 
 function renderRecall(value) {
+  // Three numbers, not one: how many matched, how many are shown, and whether that is everything. A single count that always
+  // equals the visible rows cannot tell "there is nothing" from "the window filled".
+  const returned = Number(value.returned ?? value.total);
+  const truncated = value.hasMore === true || value.partial === true;
   const head = value.total === 0
     ? `nothing remembered for "${value.query}" (clock ${value.now.toFixed(1)})`
-    : `clock ${value.now.toFixed(1)} · ${value.total} entr${value.total === 1 ? 'y' : 'ies'}`;
+    : truncated
+      ? `clock ${value.now.toFixed(1)} · ${value.total} matched, ${returned} shown`
+      : `clock ${value.now.toFixed(1)} · ${value.total} entr${value.total === 1 ? 'y' : 'ies'}`;
   const lines = [head];
 
   const sections = [
@@ -866,6 +880,15 @@ function renderRecall(value) {
       if (origin !== '') lines.push(`    from: ${origin}`);
     }
   }
+  // Never let a bounded window look like a complete answer. Recall has no cursor, so the way to see more is a narrower
+  // question or a bigger per-group limit — saying that is more useful than leaving the caller to guess.
+  if (truncated) {
+    lines.push(
+      '',
+      `Showing ${returned} of ${value.total}. Recall does not paginate: narrow the query, or raise the per-group limit (max 20).`,
+    );
+  }
+
   // What the library withheld, said out loud.
   //
   // The gate removes entries before ranking, so an empty result is ambiguous: nothing matched, or something matched and was
