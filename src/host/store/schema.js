@@ -8,7 +8,7 @@
  */
 
 /** Schema version this build writes and expects. */
-export const SCHEMA_VERSION = 20;
+export const SCHEMA_VERSION = 21;
 
 /**
  * DDL for the v2 per-entry usage table.
@@ -60,6 +60,10 @@ CREATE TABLE IF NOT EXISTS memory_usage (
   read_count       INTEGER NOT NULL DEFAULT 0,
   last_injected_at INTEGER,
   last_read_at     INTEGER,
+  -- v21: the μ at which this entry was last *used* (injected into a prompt or read in full), or NULL when it never was.
+  -- mu_base cannot answer this: creation writes it too, so "anchor age" cannot tell a memory nobody has touched from one
+  -- written this minute. Kept separate instead of derived, because the distinction is the whole point.
+  mu_active        REAL,
   -- v7: the clock stamp. Deprecated in v9 — it was written by *three* different events (creation,
   -- injection, read), so it could not tell "just remembered" from "just used", and the position derived
   -- from it pointed the wrong way: a fresh write landed at 0 (the habitat) instead of at the entrance.

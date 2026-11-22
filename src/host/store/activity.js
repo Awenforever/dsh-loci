@@ -25,6 +25,9 @@ const TITLE_CLIP = 96;
 /** One clause of a note: long enough to say something, short enough for a narrow card. */
 const GIST_CHARS = 52;
 
+import { positionOf } from './axis.js';
+import { muNow } from './mu.js';
+
 /**
  * The change a `write` audit line represents.
  * @param event - parsed audit line.
@@ -156,9 +159,16 @@ export function buildActivity(store, options = {}) {
     const unique = [...new Set(wanted)].slice(-200);
     const marks = unique.map(() => '?').join(', ');
     for (const row of store.db
-      .prepare(`SELECT id, class, title, scope, scope_label, status FROM memory WHERE id IN (${marks})`)
+      .prepare(
+        `SELECT m.id, m.class, m.title, m.scope, m.scope_label, m.status,
+                u.p_base AS pBase, u.mu_base AS muBase
+         FROM memory m
+         LEFT JOIN memory_usage u ON u.id = m.id
+         WHERE m.id IN (${marks})`,
+      )
       .all(...unique)) {
-      rows.set(row.id, row);
+      // Position is evaluated here, once, against the store's own clock — the same call the axis makes.
+      rows.set(row.id, { ...row, p: positionOf(row, muNow(store.db)) });
     }
   }
 
@@ -202,6 +212,9 @@ function normalize(event, row, title) {
     scope: row?.scope_label ?? row?.scope ?? null,
     status: row?.status ?? event.status ?? null,
     bytes: Number.isFinite(event.bytes) ? Number(event.bytes) : null,
+    // Where the entry sits on the μ axis, or null when the row predates the axis. Carried as a number so the panel renders it
+    // rather than guessing: the feed is a list of events, but "which memory, and how old is it" is one question.
+    p: Number.isFinite(row?.p) ? row.p : null,
   };
   switch (event.event) {
     case 'write':

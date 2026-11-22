@@ -597,6 +597,20 @@ export const SHIPPED_MIGRATIONS = [
       db.exec('CREATE INDEX IF NOT EXISTS ix_memory_scope ON memory (scope_key, status, updated_at DESC)');
     },
   },
+  {
+    from: 20,
+    to: 21,
+    /**
+     * Record when an entry was last *used*, separately from when its axis anchor was written.
+     *
+     * Both creation and recall write mu_base, so the age of the anchor cannot distinguish "nobody has touched this since it was
+     * written" from "written a minute ago" — and the card was reporting that age under a label that claimed to be about use.
+     * The column starts NULL: "never used" is a fact, and back-filling it from mu_base would invent one.
+     */
+    up(db) {
+      addColumnIfMissing(db, 'memory_usage', 'mu_active', 'REAL');
+    },
+  },
 ];
 
 /**

@@ -24,7 +24,7 @@ const OVERRIDES = [];
 /** A fetch replacement: every endpoint answers with a plausible payload, so the loaded branch renders too. */
 const PAYLOADS = [
   [/\/stats/, () => ({
-    schemaVersion: 20,
+    schemaVersion: 21,
     indexRev: 3,
     revisions: 5,
     heads: 3,
@@ -42,7 +42,7 @@ const PAYLOADS = [
       now: 12.5,
       entries: [
         // A real shape: without `p` the axis places nothing, and any code reading a position takes a short-circuit.
-        { id: 'm_1', class: 'episode', title: 'a memory', p: 300, region: 'entrance', pinned: false, injections: 0, sinceRecall: 5, tracked: true },
+        { id: 'm_1', class: 'episode', title: 'a memory', p: 300, region: 'entrance', pinned: false, injections: 0, sinceRecall: 5, sinceActive: 4, tracked: true },
       ],
       regions: { entrance: 0, digesting: 1, habitat: 2, compressing: 0, forgotten: 0 },
       parameters: { entranceDepth: 400, recallBase: 30 },
@@ -482,7 +482,7 @@ test('co-located memories are drawn as one clustered symbol on the panel axis, n
   OVERRIDES.unshift([
     /\/stats/,
     () => ({
-      schemaVersion: 20,
+      schemaVersion: 21,
       indexRev: 3,
       revisions: 5,
       heads: 24,

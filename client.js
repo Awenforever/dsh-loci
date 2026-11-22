@@ -223,6 +223,28 @@ window.__ModuleLoader__.load({
         );
       };
 
+      // The five regions, in the panel only. Same boundaries as `axisRegion` in the store: entrance above 0.6R, digesting down to
+      // 0.05R, habitat inside ±0.05R, compressing down to −0.6R, then forgotten. Converted through `at()` so the bands and the
+      // stars share one coordinate system.
+      const bands = compact
+        ? []
+        : [
+            ['forgotten', -Infinity, -0.6 * R],
+            ['compressing', -0.6 * R, -0.05 * R],
+            ['habitat', -0.05 * R, 0.05 * R],
+            ['digesting', 0.05 * R, 0.6 * R],
+            ['entrance', 0.6 * R, Infinity],
+          ].map(([region, from, to]) => {
+            const left = from === -Infinity ? 0 : at(from);
+            const right = to === Infinity ? 100 : at(to);
+            return h('span', {
+              key: 'band-' + region,
+              className: 'loci-axis-band is-' + region,
+              'aria-hidden': true,
+              style: { left: left + '%', width: Math.max(0, right - left) + '%' },
+            });
+          });
+
       const tick = (key, p, label) =>
         h('span', { key, className: 'loci-axis-tick', style: { left: at(p) + '%' } }, label);
 
@@ -230,6 +252,7 @@ window.__ModuleLoader__.load({
       return h(
         'div',
         { className: compact ? 'loci-axis loci-axis-compact' : 'loci-axis', style: { height: height + 'px' } },
+        ...bands,
         h('div', { className: 'loci-axis-track', style: { top: centre + 'px' } }),
         ...clusters.map((group) => (group.entries.length === 1 ? star(group.entries[0]) : clusterSymbol(group))),
         compact
@@ -325,8 +348,8 @@ window.__ModuleLoader__.load({
       'card.withheldHint': '{n} kept out of recall because the text reads like an instruction. Open the panel to review.',
       'card.latest': 'Last used',
       'card.muPos': '{n}μ',
-      'card.touched': 'touched {n}μ',
-      'card.touchedTip': 'μ elapsed since this entry was written or last recalled',
+      'card.woken': 'woken {n}μ',
+      'card.wokenTip': 'μ since this entry was last injected into a prompt or read in full',
       'card.usedTip': 'How many times the full text was opened',
       'card.used': 'used {n}×',
       'card.muHint': 'Position on the μ axis; internal time, not wallpaper time',
@@ -484,6 +507,8 @@ window.__ModuleLoader__.load({
       'panel.regionCompressing': 'compressing',
       'panel.regionForgotten': 'forgotten',
       'panel.muClock': 'μ clock',
+      'panel.muHint': 'Position on the μ axis',
+      'panel.revision': 'rev {n}',
       'panel.muClockHint': 'The one clock the store keeps. It advances by work done — writes, supersessions, turns, activity — never by wall time, and it belongs to the store as a whole rather than to any single memory. A memory carries a position on this clock, not a reading of its own.',
       'panel.clusterAt': 'memories here',
       'panel.axisForgotten': 'forgotten',
@@ -568,6 +593,15 @@ window.__ModuleLoader__.load({
  */
 .loci-axis { position: relative; margin: 4px 0 0; }
 /* The track is the baseline of the picture and is deliberately substantial: it is the axis, not a decoration. */
+/* Region tints. Very low opacity on purpose: they are a coordinate system, not a decoration, and the rainbow track plus the
+   stars must stay the thing you look at. */
+.loci-axis-band { position: absolute; top: 0; bottom: 0; border-radius: 3px; pointer-events: none; }
+.loci-axis-band.is-entrance { background: var(--dsw-alias-state-success-primary); opacity: .07; }
+.loci-axis-band.is-digesting { background: var(--dsw-alias-label-secondary); opacity: .06; }
+.loci-axis-band.is-habitat { background: var(--dsw-alias-brand-primary); opacity: .07; }
+.loci-axis-band.is-compressing { background: var(--dsw-alias-state-warn-primary); opacity: .08; }
+.loci-axis-band.is-forgotten { background: var(--dsw-alias-state-error-primary); opacity: .06; }
+
 .loci-axis-track { position: absolute; left: 0; right: 0; height: 3px; border-radius: 2px;
   /* A hue ramp, not the semantic palette. The old gradient ended on the brand token, which in this theme is near-black, so
      the freshest end of the axis was the darkest thing on the card and read as "fades out here" — the opposite of what the
@@ -990,7 +1024,7 @@ window.__ModuleLoader__.load({
             onClick: () => open?.(),
           },
           h('style', null, CSS),
-          h(LociMark, { size: 13 }),
+          h(LociMark, { size: 14 }),
         );
       }
 
@@ -1000,11 +1034,11 @@ window.__ModuleLoader__.load({
       // Where this memory is on its way: the region is the model's own name for it, and it answers "how close is this to being
       // compressed" without a second picture.
       const latestRegion = latestEntry?.region ?? null;
-      // μ elapsed since the entry's anchor. A duration in μ, which is what "how recently was this touched" is judged by —
-      // it is *not* a calendar age, and the store does not distinguish an anchor written at creation from one written by a recall.
-      const latestTouched =
-        latestEntry !== undefined && Number.isFinite(Number(latestEntry.sinceRecall))
-          ? Math.round(Number(latestEntry.sinceRecall))
+      // μ since the entry was last used — injected into a prompt or read in full — or null when it never was. This is stamped
+      // separately from the axis anchor precisely so it cannot be confused with the age of a freshly written entry.
+      const latestWoken =
+        latestEntry !== undefined && Number.isFinite(Number(latestEntry.sinceActive))
+          ? Math.round(Number(latestEntry.sinceActive))
           : null;
       const latestUsageRow = usage.find((row) => row.id === top?.id);
       const latestUsed = latestUsageRow === undefined ? null : Number(latestUsageRow.reads ?? 0);
@@ -1035,7 +1069,7 @@ window.__ModuleLoader__.load({
           : h(
           'div',
           { className: 'loci-card-head' },
-          h('span', { className: 'loci-card-mark', 'aria-hidden': true }, h(LociMark, { size: 13 })),
+          h('span', { className: 'loci-card-mark', 'aria-hidden': true }, h(LociMark, { size: 14 })),
           h('span', { className: 'loci-card-title' }, t('card.title')),
           h(VersionLabel, { t, update: fresh ?? update.data, onCheck: check, checking }),
         // Only when there is something to say: amber for pending or disputed, red for an error. The
@@ -1141,13 +1175,13 @@ window.__ModuleLoader__.load({
                   h('span', { className: item.tone, title: item.tip }, h('b', null, String(item.value)), ` ${item.label}`),
                 ]),
                 // The newest memory's own two facts, on the same line as the store's counts: they are all small numbers that
-                // answer "how much is here, and is it being used". `touched` is μ since its anchor, `used` is how many times
+                // answer "how much is here, and is it being used". `woken` is μ since the entry was last used, `used` is how many times
                 // the full text was actually opened.
-                latestTouched === null && latestUsed === null ? null : h('span', { className: 'loci-card-sep', 'aria-hidden': true }, '·'),
-                latestTouched === null
+                latestWoken === null && latestUsed === null ? null : h('span', { className: 'loci-card-sep', 'aria-hidden': true }, '·'),
+                latestWoken === null
                   ? null
-                  : h('span', { title: t('card.touchedTip') }, t('card.touched').replace('{n}', String(latestTouched))),
-                latestTouched !== null && latestUsed !== null
+                  : h('span', { title: t('card.wokenTip') }, t('card.woken').replace('{n}', String(latestWoken))),
+                latestWoken !== null && latestUsed !== null
                   ? h('span', { className: 'loci-card-sep', 'aria-hidden': true }, '·')
                   : null,
                 latestUsed === null
@@ -1275,7 +1309,7 @@ window.__ModuleLoader__.load({
                 onFocus: () => setMarkHovered(true),
                 onBlur: () => setMarkHovered(false),
               },
-              showSwitch ? h(SwitchMark, { target: dockTarget }) : h(LociMark, { size: 13 }),
+              showSwitch ? h(SwitchMark, { target: dockTarget }) : h(LociMark, { size: 14 }),
             ),
             h('span', { className: 'loci-card-title' }, t('card.title')),
             h(VersionLabel, { t, update: update.data, onCheck: check, checking }),
@@ -1370,8 +1404,17 @@ window.__ModuleLoader__.load({
                   ),
                 ),
                 h('span', null, fmtSince(item.ts, t)),
-                item.kind ? h('span', null, t(`kind.${item.kind}`)) : null,
+                item.class ? h('span', { className: 'loci-row-class' }, item.class) : null,
                 item.scope ? h('span', null, item.scope) : null,
+                // Where it sits on the μ axis, then what the row cost and how many times it was rewritten — the three numbers a
+                // reader needs to judge the entry rather than the event.
+                item.p === null || item.p === undefined
+                  ? null
+                  : h('span', { className: 'loci-row-mu', title: t('panel.muHint') }, `${Math.round(item.p)}μ`),
+                item.bytes === null || item.bytes === undefined ? null : h('span', null, fmtBytes(item.bytes)),
+                item.revision === null || item.revision === undefined
+                  ? null
+                  : h('span', null, t('panel.revision').replace('{n}', String(item.revision))),
                 item.detail
                   ? h(
                       'span',

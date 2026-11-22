@@ -2094,12 +2094,15 @@ export class Store {
     // weight this product exists to find.
     if (Array.isArray(row.ids) && row.ids.length > 0) {
       const bump = this.db.prepare(
-        `INSERT INTO memory_usage (id, inject_count, read_count, last_injected_at, mu_touched, p_base, mu_base)
-         VALUES (?, 1, 0, ?, ?, ?, ?)
+        // mu_active is the use stamp: it moves only when the entry is actually used, which is what makes "never used"
+         // distinguishable from "written a minute ago". mu_base cannot serve — creation writes it too.
+         `INSERT INTO memory_usage (id, inject_count, read_count, last_injected_at, mu_touched, p_base, mu_base, mu_active)
+         VALUES (?, 1, 0, ?, ?, ?, ?, ?)
          ON CONFLICT(id) DO UPDATE SET inject_count = inject_count + 1,
                                        last_injected_at = excluded.last_injected_at,
                                        p_base = excluded.p_base,
-                                       mu_base = excluded.mu_base`,
+                                       mu_base = excluded.mu_base,
+                                       mu_active = excluded.mu_active`,
       );
       const now = this.now();
       withTransaction(this.db, () => {
@@ -2115,7 +2118,7 @@ export class Store {
           // small far away, floored so nothing becomes unreachable.
           const current = this.#anchorOf(id);
           const next = anchorAfterRecall(current, mu, this.#axisParameters());
-          bump.run(id, now, mu, next.pBase, next.muBase);
+          bump.run(id, now, mu, next.pBase, next.muBase, mu);
         }
       });
     }
@@ -2157,15 +2160,16 @@ export class Store {
         const next = anchorAfterRecall(current, mu, this.#axisParameters());
         this.db
           .prepare(
-            `INSERT INTO memory_usage (id, inject_count, read_count, last_read_at, mu_touched, p_base, mu_base)
-             VALUES (?, 0, 1, ?, ?, ?, ?)
+            `INSERT INTO memory_usage (id, inject_count, read_count, last_read_at, mu_touched, p_base, mu_base, mu_active)
+             VALUES (?, 0, 1, ?, ?, ?, ?, ?)
              ON CONFLICT(id) DO UPDATE SET read_count = read_count + 1,
                                            last_read_at = excluded.last_read_at,
                                            mu_touched = excluded.mu_touched,
                                            p_base = excluded.p_base,
-                                           mu_base = excluded.mu_base`,
+                                           mu_base = excluded.mu_base,
+                                           mu_active = excluded.mu_active`,
           )
-          .run(id, this.now(), mu, next.pBase, next.muBase);
+          .run(id, this.now(), mu, next.pBase, next.muBase, mu);
       });
     } catch {
       // A counter must never fail a read.
@@ -2277,7 +2281,7 @@ export class Store {
     const marks = Array.isArray(keys) && keys.length > 0 ? ` AND m.scope_key IN (${keys.map(() => '?').join(', ')})` : '';
     const rows = this.db
       .prepare(
-        `SELECT m.id, m.title, m.pinned, u.p_base, u.mu_base,
+        `SELECT m.id, m.title, m.pinned, u.p_base, u.mu_base, u.mu_active,
                 COALESCE(u.inject_count, 0) AS injections, m.mu_born
            FROM memory m
            JOIN memory_head h ON h.ord = m.ord
@@ -2302,6 +2306,9 @@ export class Store {
         pinned: Number(row.pinned) === 1,
         injections: Number(row.injections),
         sinceRecall: row.mu_base === null || row.mu_base === undefined ? null : Math.max(0, now - Number(row.mu_base)),
+        // μ since this entry was last used, or null when it never was. Unlike sinceRecall this cannot be confused with the age
+        // of a freshly written entry, because creation does not write it.
+        sinceActive: row.mu_active === null || row.mu_active === undefined ? null : Math.max(0, now - Number(row.mu_active)),
         region: p === null ? 'unknown' : axisRegion(p, parameters.entranceDepth),
         tracked: p !== null,
       };
