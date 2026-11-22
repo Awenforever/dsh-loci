@@ -1059,7 +1059,7 @@ mark.loci-hit { background: var(--dsw-alias-state-warn-primary); color: var(--ds
 .loci-detail-budget-mark { position: absolute; top: -3px; bottom: -3px; width: 1px; margin-left: -0.5px;
   background: var(--dsw-alias-state-warn-primary); }
 /* The entry's own text reads as a document, not as a dump. */
-.loci-body { margin: 0 0 4px; padding: 10px 12px; border-radius: 8px; border: 1px solid var(--dsw-alias-border-l1);
+.loci-entry-body { margin: 0 0 4px; padding: 10px 12px; border-radius: 8px; border: 1px solid var(--dsw-alias-border-l1);
   background: var(--dsw-alias-bg-layer-1); font-size: 12px; line-height: 1.7; white-space: pre-wrap;
   word-break: break-word; max-height: 46vh; overflow: auto; }
 .loci-kv { font-size: 11.5px; row-gap: 5px; }
@@ -1147,9 +1147,26 @@ mark.loci-hit { background: var(--dsw-alias-state-warn-primary); color: var(--ds
      * promise to update it every time the store grows a column — and the last three bugs on this panel were all fields that had
      * drifted out of sync. Objects and arrays are shown as JSON, which is ugly and never wrong.
      */
-    const fmtDetailValue = (value) => {
-      if (Array.isArray(value)) return value.length === 0 ? '—' : JSON.stringify(value);
-      if (value !== null && typeof value === 'object') return JSON.stringify(value);
+    const fmtDetailValue = (value, key) => {
+      // Timestamps: a millisecond count is a number, not an answer. Keys that end in At/From/To are times by construction.
+      if (typeof value === 'number' && /At$|From$|To$/.test(String(key ?? '')) && value > 1e12) return fmtDate(value);
+      if (Array.isArray(value)) {
+        if (value.length === 0) return '—';
+        if (value.every((item) => item === null || typeof item !== 'object')) return value.join(', ');
+        if (value.every((item) => item !== null && typeof item === 'object')) {
+          // A list of records: say how many and show the label most of them share, rather than the raw shape.
+          const first = value[0];
+          const label = first.title ?? first.name ?? first.id ?? Object.keys(first)[0];
+          return value.length === 1 ? String(label) : `${value.length} × ${String(label)}`;
+        }
+        return JSON.stringify(value);
+      }
+      if (value !== null && typeof value === 'object') {
+        const pairs = Object.entries(value)
+          .filter(([, item]) => item !== null && item !== undefined && item !== '')
+          .map(([name, item]) => `${name}: ${typeof item === 'object' ? JSON.stringify(item) : String(item)}`);
+        return pairs.length === 0 ? '—' : pairs.join(' · ');
+      }
       if (typeof value === 'boolean') return value ? 'true' : 'false';
       return String(value);
     };
@@ -2027,7 +2044,9 @@ mark.loci-hit { background: var(--dsw-alias-state-warn-primary); color: var(--ds
               // Every scalar the API returned. `body` gets its own section, `edges` its own, and the title is already the
               // heading — everything else is listed, including fields this file has never heard of.
               (() => {
-                const skip = new Set(['body', 'edges', 'history', 'title']);
+                // `evidence` has its own section; `body`, `edges`, `history` and the title are handled elsewhere. Everything else is
+                // listed, including fields this file has never heard of — but an object that already has a real section is not a property.
+                const skip = new Set(['body', 'edges', 'history', 'title', 'evidence', 'budget']);
                 const rows = Object.entries(entry)
                   .filter(([key]) => !skip.has(key))
                   .filter(([, value]) => {
@@ -2038,7 +2057,7 @@ mark.loci-hit { background: var(--dsw-alias-state-warn-primary); color: var(--ds
                     }
                     return true;
                   })
-                  .map(([key, value]) => [key, fmtDetailValue(value)]);
+                  .map(([key, value]) => [key, fmtDetailValue(value, key)]);
                 return h(
                   'div',
                   null,
@@ -2054,7 +2073,7 @@ mark.loci-hit { background: var(--dsw-alias-state-warn-primary); color: var(--ds
                 );
               })(),
               h('div', { className: 'loci-section' }, t('panel.body')),
-              h('pre', { className: 'loci-body' }, entry.body),
+              h('pre', { className: 'loci-entry-body' }, entry.body),
               // A lesson's shape, and the relations that record a partial correction.
               // Both are read-only here: they come from the write that created the entry.
               ['pattern', 'fix', 'prevents', 'when'].some((key) => typeof entry[key === 'when' ? 'whenCondition' : key] === 'string')
