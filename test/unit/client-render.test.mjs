@@ -563,6 +563,57 @@ test('co-located memories are drawn as one clustered symbol on the panel axis, n
   }
 });
 
+test('the index tab renders the section it was given, not a loading placeholder', async () => {
+  OVERRIDES.unshift([
+    /\/preview/,
+    () => ({
+      text: '- [m_1] a boundary about retries\n- [m_2] an episode about ports\n',
+      bytes: 412,
+      listed: 2,
+      hidden: 0,
+      scopeKeys: ['workspace:w'],
+      scopeLabel: 'default-workspace',
+      surface: { sectionMaxBytes: 3584, recallMode: 'index' },
+    }),
+  ]);
+
+  const { renderer, registrations, restore } = await mountClient({ dock: null });
+  try {
+    const panel = registrations.find((entry) => entry.slot === 'main');
+    const props = { t: (key) => key };
+    renderer.reset();
+    let tree = renderer.render(panel.component, props);
+    await renderer.runEffects();
+    renderer.reset();
+    tree = renderer.render(panel.component, props);
+
+    const tab = collect(tree, (node) => {
+      const kids = Array.isArray(node.children) ? node.children : [node.children];
+      return kids.some((child) => child === 'panel.index') && typeof node.props?.onClick === 'function';
+    })[0];
+    assert.ok(tab, 'the index tab control must be reachable');
+
+    tab.props.onClick();
+    renderer.reset();
+    tree = renderer.render(panel.component, props);
+    await renderer.runEffects();
+    renderer.reset();
+    tree = renderer.render(panel.component, props);
+
+    const pre = collect(tree, (node) => node.props?.className === 'loci-index-pre')[0];
+    assert.ok(pre, 'the section text must render in its own block');
+    assert.match(String(pre.children?.[0] ?? ''), /a boundary about retries/, 'and it must be the text from /preview');
+
+    // The gauge denominator comes from the payload, not from a hard-coded ceiling.
+    const gauge = collect(tree, (node) => node.props?.className === 'loci-gauge-value')[0];
+    assert.ok(gauge, 'the gauge renders');
+    assert.match(String(gauge.children), /412/, 'with the real byte count');
+  } finally {
+    OVERRIDES.length = 0;
+    restore();
+  }
+});
+
 test('the stats tab draws the memory space, and the window pans and zooms', async () => {
   const nodes = [
     { id: 'user:local', kind: 'user', label: 'local', parentId: null, total: 0, byClass: {}, memories: [] },

@@ -2146,7 +2146,9 @@ mark.loci-hit { background: var(--dsw-alias-state-warn-primary); color: var(--ds
       // The rendered section is what the model would see; the entries are what a person can recognise. Both are the same question from
       // two sides, so the page carries a switch rather than a second page.
       const [view, setView] = useState('text');
-      const listed = useJson('/list?limit=60&status=any');
+      // Only when the reader asks for it: firing two requests on mount made the page sit on "Loading" while the store answered the heavier
+      // list query first, and the entries view is a second question anyway.
+      const listed = useJson('/list?limit=60&status=any', { enabled: view === 'entries' });
       const ceiling = data?.surface?.sectionMaxBytes ?? null;
       const mode = data?.surface?.recallMode ?? null;
       const used = Number(data?.bytes ?? 0);
