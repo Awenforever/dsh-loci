@@ -9,6 +9,7 @@
  * @module dsh-loci/api
  */
 import { readScopeKeys, resolveScopes, effectiveWriteScope, scopeChoices, SCOPE_KINDS } from '../scope.js';
+import { budgetFor, utf8Bytes } from '../budget.js';
 import { search } from '../store/search.js';
 import { exportMarkdown, importMarkdown } from '../store/export.js';
 import { renderIndexBody } from '../inject/index-section.js';
@@ -314,7 +315,30 @@ export function registerApiRoutes(ctx, deps) {
     const id = url.searchParams.get('id');
     if (id === null) return json({ error: 'id is required' }, 400);
     const includeHistory = url.searchParams.get('history') !== '0';
-    return json(store.get(id, { includeHistory }));
+    const payload = store.get(id, { includeHistory });
+    // The detail view lists every property the API returns, so the budget is added here rather than being recomputed in the panel:
+    // two places computing the same curve is how the panel and the tool came to disagree before.
+    const position = store.muPositions().entries.find((row) => row.id === id);
+    const entry = payload?.entry;
+    if (entry !== undefined && entry !== null) {
+      const budget = budgetFor(
+        { bytes: utf8Bytes(entry.body), p: position?.p, class: entry.class },
+        {
+          entranceDepth: config.axisEntranceDepth,
+          anchorBytes: config.budgetAnchorBytes,
+          floorBytes: config.budgetFloorBytes,
+          floorByClass: {
+            boundary: config.budgetFloorBoundary,
+            episode: config.budgetFloorEpisode,
+            procedure: config.budgetFloorProcedure,
+          },
+          hardRatio: config.budgetHardRatio,
+          decay: config.budgetDecay,
+        },
+      );
+      payload.entry = { ...entry, p: position?.p ?? null, budget };
+    }
+    return json(payload);
   });
 
   route('/api/loci/write', ['POST'], async (request) => {

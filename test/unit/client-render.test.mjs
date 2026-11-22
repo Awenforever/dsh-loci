@@ -915,3 +915,73 @@ test('the list view and the agent label both keep what identifies a node', async
     restore();
   }
 });
+
+test('a leaf is sized by its bytes and marked when it is over the hard line', async () => {
+  // A fixed dot wastes the one free visual channel. Size carries the byte count (log-scaled, because 268 B to 1241 B would make the
+  // small ones invisible linearly), and the over-hard mark is the only thing on the board that asks for an action.
+  const memories = [
+    { id: 'm_small', title: '短记忆', class: 'episode', p: 399, region: 'entrance', age: 1, sinceActive: null, injections: 0, reads: 0, bytes: 300, pinned: false, budget: { bytes: 300, suggested: 1400, hard: 1867, over: 'none' } },
+    { id: 'm_big', title: '长记忆', class: 'episode', p: 398, region: 'entrance', age: 2, sinceActive: null, injections: 0, reads: 0, bytes: 1500, pinned: false, budget: { bytes: 1500, suggested: 1400, hard: 1867, over: 'suggested' } },
+    { id: 'm_huge', title: '超标记忆', class: 'episode', p: 397, region: 'entrance', age: 3, sinceActive: null, injections: 0, reads: 0, bytes: 2000, pinned: false, budget: { bytes: 2000, suggested: 1400, hard: 1867, over: 'hard' } },
+  ];
+  const nodes = [
+    { id: 'user:local', kind: 'user', label: 'local', parentId: null, total: 0, byClass: {}, memories: [] },
+    { id: 'workspace:w1', kind: 'workspace', label: 'default-workspace', parentId: 'user:local', total: 3, byClass: { episode: 3 }, memories },
+  ];
+
+  OVERRIDES.unshift([
+    /\/space/,
+    () => ({
+      tree: { nodes, roots: ['user:local'] },
+      shape: { now: 10, total: 3, regions: { entrance: 3, digesting: 0, habitat: 0, compressing: 0, forgotten: 0, unknown: 0 }, untracked: 0, ages: null },
+      generatedAt: 1_700_000_000_000,
+    }),
+  ]);
+
+  const { renderer, registrations, restore } = await mountClient({ dock: null });
+  try {
+    const panel = registrations.find((entry) => entry.slot === 'main');
+    const props = { t: (key) => key };
+    const settle = async () => {
+      renderer.reset();
+      let view = renderer.render(panel.component, props);
+      await renderer.runEffects();
+      renderer.reset();
+      view = renderer.render(panel.component, props);
+      return view;
+    };
+
+    let tree = await settle();
+    const tab = collect(tree, (node) => {
+      const kids = Array.isArray(node.children) ? node.children : [node.children];
+      return kids.some((child) => child === 'panel.stats') && typeof node.props?.onClick === 'function';
+    })[0];
+    tab.props.onClick();
+    tree = await settle();
+
+    // Zoom in so the leaves exist.
+    const map = collect(tree, (node) => String(node.props?.className ?? '').split(/\s+/).includes('loci-map'))[0];
+    map.props.onWheel({
+      deltaY: -900,
+      clientX: 480,
+      clientY: 210,
+      currentTarget: { getBoundingClientRect: () => ({ left: 0, top: 0, width: 960, height: 420 }) },
+      preventDefault() {},
+    });
+    tree = await settle();
+
+    const leaves = collect(tree, (node) => String(node.props?.className ?? '').startsWith('loci-map-leaf'));
+    assert.equal(leaves.length, 3, 'one leaf per memory');
+
+    const radiusOf = (index) => Number(leaves[index].props.r);
+    assert.ok(radiusOf(1) > radiusOf(0), 'a bigger memory draws a bigger leaf');
+    assert.ok(radiusOf(2) > radiusOf(1), 'and the largest draws the largest');
+
+    const over = leaves.filter((leaf) => String(leaf.props.className).includes('is-over'));
+    assert.equal(over.length, 1, 'only the memory over the hard line is marked');
+    assert.ok(String(over[0].props.className).includes('is-episode'), 'the mark sits on the leaf that owns it');
+  } finally {
+    OVERRIDES.length = 0;
+    restore();
+  }
+});

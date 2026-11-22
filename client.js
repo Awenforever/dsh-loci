@@ -520,6 +520,10 @@ window.__ModuleLoader__.load({
       'panel.mapHint': 'Drag to move the board · scroll to zoom · hover for details · click a node to list what it holds, a dot to open the entry',
       'panel.nodeMeta': '{kind} · {count} memories',
       'panel.leafMeta': '{class} · {region} · {age} μ old · used {used}×',
+      'panel.leafSize': '{bytes}B of {allowed}B allowed {verdict}',
+      'panel.overSoft': '· over',
+      'panel.overHard': '· over the hard line',
+      'panel.sizeHint': 'Bytes against the allowance the axis gives this memory; compress when it is over',
       'panel.treeHint': 'Where each memory came from: user → device → agent → workspace → session, with how many live entries hang off each node.',
       'panel.shape': 'Shape of the memory space',
       'panel.shapeHint': 'How the entries are spread across the five regions, and how old they are in memory units.',
@@ -725,6 +729,8 @@ window.__ModuleLoader__.load({
 .loci-map-leaf.is-episode { fill: var(--dsw-alias-label-secondary); }
 .loci-map-leaf.is-boundary { fill: var(--dsw-alias-state-warn-primary); }
 .loci-map-leaf.is-procedure { fill: var(--dsw-alias-state-success-primary); }
+/* Over the hard line: the one mark on the board that asks for an action. */
+.loci-map-leaf.is-over { stroke: var(--dsw-alias-state-error-primary); stroke-width: 1.6; }
 .loci-minimap { position: absolute; right: 8px; bottom: 8px; width: 132px; height: 92px; cursor: pointer;
   color: var(--dsw-alias-label-secondary); background: var(--dsw-alias-bg-layer-1);
   border: 1px solid var(--dsw-alias-border-l1); border-radius: 6px; opacity: .92; }
@@ -1636,6 +1642,15 @@ window.__ModuleLoader__.load({
                 h(StatusPill, { status: entry.status, t }),
                 h('span', null, entry.class),
                 h('span', null, `${entry.scope}:${entry.scopeLabel}`),
+                // The budget is a nested object in the payload; the Properties list would print it as JSON, which is honest and
+                // unreadable. The one line that matters is the verdict.
+                entry.budget === undefined || entry.budget === null
+                  ? null
+                  : h(
+                      'span',
+                      { title: t('panel.sizeHint') },
+                      `${entry.budget.bytes ?? '—'}B ≤ ${entry.budget.suggested}B${entry.budget.over === 'hard' ? ` · ${t('panel.overHard')}` : entry.budget.over === 'suggested' ? ` · ${t('panel.overSoft')}` : ''}`,
+                    ),
                 h('span', null, `${fmtDate(entry.validFrom)} → ${entry.validTo === null ? 'now' : fmtDate(entry.validTo)}`),
               ),
               // Every scalar the API returned. `body` gets its own section, `edges` its own, and the title is already the
@@ -2290,8 +2305,8 @@ window.__ModuleLoader__.load({
                   key: `leaf-${point.id}-${index}`,
                   cx: leaf.x.toFixed(1),
                   cy: leaf.y.toFixed(1),
-                  r: 3.4,
-                  className: `loci-map-leaf is-${leaf.memory.class ?? 'episode'}`,
+                  r: (2.6 + Math.min(4.2, Math.log2(1 + Number(leaf.memory.bytes ?? 0) / 260) * 1.5)).toFixed(1),
+                  className: `loci-map-leaf is-${leaf.memory.class ?? 'episode'}${leaf.memory.budget?.over === 'hard' ? ' is-over' : ''}`,
                   onMouseEnter: (event) => {
                     const { px, py } = toBoard(event);
                     setHover({ kind: 'memory', memory: leaf.memory, ...toBoard(event) });
@@ -2433,6 +2448,16 @@ window.__ModuleLoader__.load({
               hover.kind === 'memory'
                 ? [
                     h('div', { key: 'title', className: 'loci-map-tip-title' }, hover.memory.title),
+                    hover.memory.budget === undefined
+                      ? null
+                      : h(
+                          'div',
+                          { key: 'size', className: 'loci-map-tip-meta' },
+                          t('panel.leafSize')
+                            .replace('{bytes}', String(hover.memory.budget.bytes ?? hover.memory.bytes ?? '—'))
+                            .replace('{allowed}', String(hover.memory.budget.suggested ?? '—'))
+                            .replace('{verdict}', hover.memory.budget.over === 'hard' ? t('panel.overHard') : hover.memory.budget.over === 'suggested' ? t('panel.overSoft') : ''),
+                        ),
                     h('div', { key: 'meta', className: 'loci-map-tip-meta' }, t('panel.leafMeta')
                       .replace('{class}', hover.memory.class)
                       .replace('{region}', hover.memory.region)

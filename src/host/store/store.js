@@ -21,6 +21,7 @@ import { newEntityId, newMemoryId } from './ids.js';
 import { migrate } from './migrate.js';
 import { EmbeddingChannel, vectorToBlob } from './embedding.js';
 import { MU_TURN_WEIGHT, MU_USE_WEIGHT, deriveBandEdges, muAdvance, muBand, muNow, muTrail } from './mu.js';
+import { BUDGET_DEFAULTS, budgetFor } from '../budget.js';
 import { bigramJaccard } from './tokenize.js';
 import { AXIS_DEFAULTS, anchorAfterRecall, anchorForCreation, axisRegion, positionOf } from './axis.js';
 import { META_KEYS, SCHEMA_VERSION, databaseVersion, readMeta, writeMeta } from './schema.js';
@@ -2363,6 +2364,14 @@ export class Store {
       return total;
     };
 
+    // The budget is computed here, once, from the same parameters the tools use: a panel that re-derived it would be a second source
+    // of truth for a number the model is also being held to.
+    const budgetParams = this.#budgetParameters();
+    for (const node of nodes) {
+      for (const memory of node.memories ?? []) {
+        memory.budget = budgetFor({ bytes: memory.bytes, p: memory.p, class: memory.class }, budgetParams);
+      }
+    }
     for (const node of nodes) {
       if (node.parentId === null || !byId.has(node.parentId)) rollup(node, new Set());
     }
@@ -2929,6 +2938,31 @@ export class Store {
    * rate-derived defaults in `axis.js`. Every one of them is uncalibrated — see `docs/AXIS.md` §3.
    * @returns the parameter set expected by `anchorAfterRecall` / `recallBoost`.
    */
+  /**
+   * The byte-budget parameters in force, read from config the same way the axis parameters are.
+   *
+   * Kept beside `#axisParameters` because the budget is a function of the axis: the anchor position is the entrance depth, so a
+   * recalibrated axis moves the curve with it instead of leaving two coordinate systems behind.
+   */
+  #budgetParameters() {
+    const read = (key, fallback) => {
+      const value = Number(this.live?.(key) ?? this.config?.[key]);
+      return Number.isFinite(value) ? value : fallback;
+    };
+    return {
+      ...this.#axisParameters(),
+      anchorBytes: read('budgetAnchorBytes', BUDGET_DEFAULTS.anchorBytes),
+      floorBytes: read('budgetFloorBytes', BUDGET_DEFAULTS.floorBytes),
+      floorByClass: {
+        boundary: read('budgetFloorBoundary', BUDGET_DEFAULTS.floorByClass.boundary),
+        episode: read('budgetFloorEpisode', BUDGET_DEFAULTS.floorByClass.episode),
+        procedure: read('budgetFloorProcedure', BUDGET_DEFAULTS.floorByClass.procedure),
+      },
+      hardRatio: read('budgetHardRatio', BUDGET_DEFAULTS.hardRatio),
+      decay: read('budgetDecay', BUDGET_DEFAULTS.decay),
+    };
+  }
+
   #axisParameters() {
     const read = (key, fallback) => {
       const value = Number(this.live?.(key) ?? this.config?.[key]);
