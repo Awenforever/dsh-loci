@@ -533,6 +533,11 @@ window.__ModuleLoader__.load({
       'panel.sizeHint': 'Bytes against the allowance the axis gives this memory; compress when it is over',
       'panel.treeHint': 'Where each memory came from: user → device → agent → workspace → session, with how many live entries hang off each node.',
       'panel.shape': 'Shape of the memory space',
+      'panel.indexOff': 'nothing is injected while the mode is off',
+      'panel.indexOffBody': 'The prompt section is empty because recallMode is "off": that switch means no memory content reaches the prompt, and the blank page is the switch working.',
+      'panel.clockHistory': 'Memory clock, recent work',
+      'panel.trailCaption': 'μ {from} → {to} · +{add} written · +{use} used',
+      'panel.injectionsHint': 'Every time the prompt section was assembled (mode: {mode}). Bytes are the section, not memory content; 0 listed with a hidden count means the gate withheld every candidate.',
       'panel.shapeHint': 'How the entries are spread across the five regions, and how old they are in memory units.',
       'panel.ages': 'mean {mean} μ · median {median} μ · oldest {oldest} μ',
       'panel.untracked': '{n} entries have no position on the axis yet',
@@ -818,6 +823,38 @@ window.__ModuleLoader__.load({
 .loci-shape-fill.is-habitat { background: var(--dsw-alias-brand-primary); }
 .loci-shape-fill.is-compressing { background: var(--dsw-alias-state-warn-primary); }
 .loci-shape-fill.is-forgotten { background: var(--dsw-alias-state-error-primary); }
+/* Index page: a gauge (bytes against the section ceiling) and a readable document block. */
+.loci-gauge { margin-bottom: 10px; padding: 8px 10px; border: 1px solid var(--dsw-alias-border-l1);
+  border-radius: 8px; background: var(--dsw-alias-bg-layer-1); }
+.loci-gauge-head { display: flex; align-items: baseline; gap: 6px; }
+.loci-gauge-value { font-size: 14px; font-weight: 600; color: var(--dsw-alias-label-primary); font-variant-numeric: tabular-nums; }
+.loci-gauge-limit { font-size: 10px; color: var(--dsw-alias-label-secondary); font-variant-numeric: tabular-nums; }
+.loci-gauge-chip { font-size: 9px; letter-spacing: .04em; text-transform: uppercase;
+  color: var(--dsw-alias-label-secondary); border: 1px solid var(--dsw-alias-border-l1);
+  border-radius: 4px; padding: 0 4px; }
+.loci-gauge-track { height: 4px; border-radius: 2px; background: var(--dsw-alias-border-l1); margin: 6px 0 4px; overflow: hidden; }
+.loci-gauge-fill { height: 100%; border-radius: 2px; background: var(--dsw-alias-brand-primary); }
+.loci-gauge-foot { display: flex; gap: 10px; font-size: 10px; color: var(--dsw-alias-label-secondary); }
+.loci-index-pre { margin: 0; padding: 10px 12px; border-radius: 8px; background: var(--dsw-alias-bg-layer-1);
+  border: 1px solid var(--dsw-alias-border-l1); font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+  font-size: 11px; line-height: 1.75; white-space: pre-wrap; word-break: break-word; color: var(--dsw-alias-label-primary);
+  max-height: 60vh; overflow: auto; }
+.loci-empty-note { padding: 12px; border-radius: 8px; border: 1px dashed var(--dsw-alias-border-l1);
+  font-size: 11px; line-height: 1.6; color: var(--dsw-alias-label-secondary); }
+.loci-trail-svg { display: block; width: 100%; height: 52px; margin-top: 2px; }
+.loci-trail-add { fill: var(--dsw-alias-brand-primary); opacity: .55; }
+.loci-trail-use { fill: var(--dsw-alias-state-success-primary); opacity: .85; }
+.loci-trail-caption { font-size: 10px; color: var(--dsw-alias-label-secondary); }
+.loci-injection-row { display: flex; align-items: center; gap: 8px; font-size: 11px; line-height: 18px;
+  padding: 1px 0; }
+.loci-injection-time { flex: 0 0 42px; color: var(--dsw-alias-label-secondary); font-variant-numeric: tabular-nums; }
+.loci-injection-bar { position: relative; flex: 1 1 auto; height: 3px; border-radius: 2px;
+  background: var(--dsw-alias-border-l1); }
+.loci-injection-fill { display: block; height: 100%; border-radius: 2px; background: var(--dsw-alias-state-idle-primary); }
+.loci-injection-bytes { flex: 0 0 48px; text-align: right; font-variant-numeric: tabular-nums;
+  color: var(--dsw-alias-label-primary); }
+.loci-injection-counts { flex: 0 0 64px; text-align: right; color: var(--dsw-alias-label-secondary);
+  font-variant-numeric: tabular-nums; }
 .loci-shape-count { flex: 0 0 34px; text-align: right; font-variant-numeric: tabular-nums;
   color: var(--dsw-alias-label-primary); }
 
@@ -1867,29 +1904,55 @@ window.__ModuleLoader__.load({
       );
     }
 
+    /**
+     * The index page: what would go into the prompt, and how much room it takes.
+     *
+     * The old version was a raw `<pre>` under a line of numbers. Two things were missing that a page needs before it can be read: a
+     * denominator (bytes mean nothing without the ceiling they are measured against) and a reason for an empty body (mode `off`
+     * renders nothing, which is a design decision, not a failure).
+     */
     function IndexTab({ t }) {
       const { data, error, loading, reload } = useJson('/preview');
+      const ceiling = data?.surface?.sectionMaxBytes ?? null;
+      const mode = data?.surface?.recallMode ?? null;
+      const used = Number(data?.bytes ?? 0);
+      const ratio = ceiling !== null && ceiling > 0 ? Math.min(100, (used / ceiling) * 100) : 0;
       return h(
         'div',
         null,
         h('div', { className: 'loci-muted', style: { marginBottom: '8px' } }, t('panel.indexHint')),
         h(
           'div',
-          { className: 'loci-actions', style: { marginBottom: '10px' } },
-          h('button', { type: 'button', className: 'loci-btn', onClick: reload }, t('panel.refresh')),
-          data
-            ? h(
-                'span',
-                { className: 'loci-meta' },
-                h('span', null, `${fmtBytes(data.bytes)} ${t('panel.bytes')}`),
-                h('span', null, `${t('panel.listed')}: ${data.listed}`),
-                h('span', null, `${t('panel.hidden')}: ${data.hidden}`),
-              )
-            : null,
+          { className: 'loci-gauge' },
+          h(
+            'div',
+            { className: 'loci-gauge-head' },
+            h('span', { className: 'loci-gauge-value' }, `${used} B`),
+            ceiling === null ? null : h('span', { className: 'loci-gauge-limit' }, `/ ${ceiling} B`),
+            h('span', { className: 'loci-grow' }),
+            mode === null ? null : h('span', { className: 'loci-gauge-chip' }, `mode ${mode}`),
+            h('button', { type: 'button', className: 'loci-btn', onClick: reload }, t('panel.refresh')),
+          ),
+          h(
+            'div',
+            { className: 'loci-gauge-track' },
+            h('div', { className: 'loci-gauge-fill', style: { width: `${ratio.toFixed(1)}%` } }),
+          ),
+          h(
+            'div',
+            { className: 'loci-gauge-foot' },
+            h('span', null, `${t('panel.listed')}: ${data?.listed ?? 0}`),
+            h('span', null, `${t('panel.hidden')}: ${data?.hidden ?? 0}`),
+            mode === 'off' ? h('span', null, t('panel.indexOff')) : null,
+          ),
         ),
         h(ErrorLine, { error, t }),
         loading && data === undefined ? h('div', { className: 'loci-muted' }, t('panel.loading')) : null,
-        data ? h('pre', { className: 'loci-pre' }, data.text.length === 0 ? t('panel.empty') : data.text) : null,
+        data
+          ? data.text.length === 0
+            ? h('div', { className: 'loci-empty-note' }, mode === 'off' ? t('panel.indexOffBody') : t('panel.empty'))
+            : h('pre', { className: 'loci-index-pre' }, data.text)
+          : null,
       );
     }
 
@@ -2770,31 +2833,75 @@ window.__ModuleLoader__.load({
                       ? h(
                           'div',
                           { style: { marginTop: '10px' } },
-                          (data.muTrail ?? [])
-                            .slice(-6)
-                            .reverse()
-                            .map((row, index) =>
+                          // A picture of the clock, not a column of arrows: two stacked bars per event (what was written, what was
+                          // used) answer "when did work happen, and of which kind" at a glance, and the numbers stay in the tooltip.
+                          (() => {
+                            const trail = (data.muTrail ?? []).slice(-12);
+                            const peak = Math.max(1, ...trail.map((row) => Number(row.add ?? 0) + Number(row.use ?? 0)));
+                            const svgWidth = 320;
+                            const svgHeight = 52;
+                            const slot = svgWidth / trail.length;
+                            const granted = trail.reduce((sum, row) => sum + Number(row.add ?? 0), 0);
+                            const spent = trail.reduce((sum, row) => sum + Number(row.use ?? 0), 0);
+                            return h(
+                              'div',
+                              { className: 'loci-trail' },
+                              h(
+                                'svg',
+                                { className: 'loci-trail-svg', viewBox: `0 0 ${svgWidth} ${svgHeight}`, role: 'img', 'aria-label': 'memory clock history' },
+                                ...trail.map((row, index) => {
+                                  const add = Number(row.add ?? 0);
+                                  const use = Number(row.use ?? 0);
+                                  const addHeight = Math.max(add === 0 ? 0 : 1.5, (add / peak) * (svgHeight - 6));
+                                  const useHeight = Math.max(use === 0 ? 0 : 1.5, (use / peak) * (svgHeight - 6));
+                                  const x = index * slot + slot * 0.22;
+                                  const barW = slot * 0.56;
+                                  return h(
+                                    'g',
+                                    { key: `trail-${index}` },
+                                    h('rect', { x: x.toFixed(1), y: (svgHeight - addHeight).toFixed(1), width: barW.toFixed(1), height: addHeight.toFixed(1), className: 'loci-trail-add' }),
+                                    h('rect', { x: x.toFixed(1), y: (svgHeight - addHeight - useHeight).toFixed(1), width: barW.toFixed(1), height: useHeight.toFixed(1), className: 'loci-trail-use' }),
+                                    h('title', null, `μ ${Number(row.mu).toFixed(1)} · ${row.reason} · +${add} new · +${use} use`),
+                                  );
+                                }),
+                              ),
                               h(
                                 'div',
-                                { key: `${row.mu}-${index}`, className: 'loci-row' },
-                                h('span', { className: 'loci-id' }, row.mu.toFixed(1)),
-                                h(
-                                  'div',
-                                  { className: 'loci-main' },
-                                  h('div', { className: 'loci-meta' }, `${row.reason} · +${row.add} new · +${row.use} use`),
-                                ),
+                                { className: 'loci-trail-caption' },
+                                t('panel.trailCaption')
+                                  .replace('{from}', Number(trail[0].mu).toFixed(1))
+                                  .replace('{to}', Number(trail[trail.length - 1].mu).toFixed(1))
+                                  .replace('{add}', String(granted))
+                                  .replace('{use}', String(spent)),
                               ),
-                            ),
+                            );
+                          })(),
                         )
                       : null,
                   )
                 : null,
-              h('div', { className: 'loci-section' }, t('panel.injections')),              (data.injections ?? []).slice(0, 20).map((row, index) =>
+              h('div', { className: 'loci-section' }, t('panel.injections')),
+              h(
+                'div',
+                { className: 'loci-meta', style: { marginBottom: '6px' } },
+                t('panel.injectionsHint').replace('{mode}', String(data.surface?.recallMode ?? '—')),
+              ),              (data.injections ?? []).slice(0, 20).map((row, index) =>
                 h(
                   'div',
-                  { key: `${row.ts}-${index}`, className: 'loci-row' },
-                  h('span', { className: 'loci-id' }, new Date(row.ts).toLocaleTimeString()),
-                  h('div', { className: 'loci-main' }, h('div', { className: 'loci-name' }, `${row.sectionBytes} ${t('panel.bytes')}`), h('div', { className: 'loci-meta' }, `${row.listed} listed · ${row.hidden} hidden`)),
+                  { key: `${row.ts}-${index}`, className: 'loci-injection-row' },
+                  h('span', { className: 'loci-injection-time' }, new Date(row.ts).toLocaleTimeString().slice(0, 5)),
+                  h(
+                    'span',
+                    { className: 'loci-injection-bar', title: `${row.sectionBytes} / ${data.surface?.sectionMaxBytes ?? '—'} bytes` },
+                    h('span', {
+                      className: 'loci-injection-fill',
+                      style: {
+                        width: `${data.surface?.sectionMaxBytes ? Math.min(100, (row.sectionBytes / data.surface.sectionMaxBytes) * 100).toFixed(1) : 0}%`,
+                      },
+                    }),
+                  ),
+                  h('span', { className: 'loci-injection-bytes' }, `${row.sectionBytes} B`),
+                  h('span', { className: 'loci-injection-counts' }, `${row.listed}↑ ${row.hidden}·`),
                 ),
               ),
               h('div', { className: 'loci-meta', style: { marginTop: '14px' } }, `${t('panel.version')} v${data.pluginVersion ?? '—'}`),

@@ -103,6 +103,9 @@ export function registerApiRoutes(ctx, deps) {
     return json({
       ...store.stats({ scopeKeys }),
       pluginVersion: deps.version ?? '0.0.0',
+      // The two numbers a reader needs to make sense of the page: the section's own ceiling (so an injection's bytes have a denominator)
+      // and the mode (so "why are there injections at all" is answerable without reading the config screen).
+      surface: { sectionMaxBytes: config.sectionMaxBytes, recallMode: config.recallMode },
       injections: store.recentInjections(50),
       audit: store.auditTail(50),
       // Which entries spend prompt bytes and are never opened. Aggregate request
@@ -215,6 +218,9 @@ export function registerApiRoutes(ctx, deps) {
       }),
       scopeKeys,
       scopeLabel,
+      // An empty body is a legitimate state (mode `off` renders nothing at all), and a page that cannot say which state it is showing
+      // is indistinguishable from a broken one.
+      surface: { sectionMaxBytes: config.sectionMaxBytes, recallMode: config.recallMode },
     });
   });
 
