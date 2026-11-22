@@ -219,6 +219,13 @@ export function registerApiRoutes(ctx, deps) {
 
   // The sidebar mirror reads this: what changed, newest first, plus the two
   // counters the compact card shows. It carries ids and titles, never bodies.
+  // The two pictures on the Stats tab: where memory came from (the provenance tree) and how it is distributed (regions and
+  // ages). One request because they are read together and neither is worth a round trip on its own.
+  route('/api/loci/space', ['GET'], async () => {
+    const tree = store.provenanceTree();
+    return json({ tree, shape: store.spaceShape(), generatedAt: Date.now() });
+  });
+
   route('/api/loci/activity', ['GET'], async (request) => {
     const url = new URL(request.url);
     const limit = Math.max(1, Math.min(200, Number(url.searchParams.get('limit') ?? 40)));

@@ -511,6 +511,12 @@ window.__ModuleLoader__.load({
       'panel.ageHint': 'Age in memory units: how much of the memory space has passed since this entry was written',
       'panel.revision': 'rev {n}',
       'panel.properties': 'Properties',
+      'panel.tree': 'Provenance tree',
+      'panel.treeHint': 'Where each memory came from: user → device → agent → workspace → session, with how many live entries hang off each node.',
+      'panel.shape': 'Shape of the memory space',
+      'panel.shapeHint': 'How the entries are spread across the five regions, and how old they are in memory units.',
+      'panel.ages': 'mean {mean} μ · median {median} μ · oldest {oldest} μ',
+      'panel.untracked': '{n} entries have no position on the axis yet',
       'panel.muClockHint': 'The one clock the store keeps. It advances by work done — writes, supersessions, turns, activity — never by wall time, and it belongs to the store as a whole rather than to any single memory. A memory carries a position on this clock, not a reading of its own.',
       'panel.clusterAt': 'memories here',
       'panel.axisForgotten': 'forgotten',
@@ -680,6 +686,33 @@ window.__ModuleLoader__.load({
 .loci-btn.is-quiet { border-color: transparent; background: transparent; color: var(--dsw-alias-label-secondary); padding: 2px 8px; font-size: 12px; }
 .loci-btn.is-quiet:hover { color: var(--dsw-alias-label-primary); background: var(--dsw-alias-bg-layer-2); }
 .loci-input { width: 100%; box-sizing: border-box; border: 1px solid var(--dsw-alias-border-l3); background: var(--dsw-alias-bg-base); color: var(--dsw-alias-label-primary); border-radius: 8px; padding: 8px 12px; font: inherit; font-size: 13px; }
+
+/* Provenance tree: one row per node, counts right-aligned so the column can be scanned. */
+.loci-tree { display: flex; flex-direction: column; gap: 1px; }
+.loci-tree-row { display: flex; align-items: baseline; gap: 6px; font-size: 12px; line-height: 20px;
+  border-radius: 4px; padding-right: 4px; }
+.loci-tree-row:hover { background: var(--dsw-alias-interactive-bg-hover); }
+.loci-tree-kind { flex: 0 0 auto; font-size: 9px; letter-spacing: .04em; text-transform: uppercase;
+  color: var(--dsw-alias-label-tertiary); min-width: 58px; }
+.loci-tree-label { flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.loci-tree-count { flex: 0 0 auto; font-size: 9px; color: var(--dsw-alias-label-secondary); }
+.loci-tree-total { flex: 0 0 auto; min-width: 22px; text-align: right; font-variant-numeric: tabular-nums;
+  font-weight: 600; color: var(--dsw-alias-label-primary); }
+
+/* Space shape: one bar per region. */
+.loci-shape { display: flex; flex-direction: column; gap: 4px; margin-top: 2px; }
+.loci-shape-row { display: flex; align-items: center; gap: 8px; font-size: 11px; }
+.loci-shape-label { flex: 0 0 92px; color: var(--dsw-alias-label-secondary); }
+.loci-shape-bar { flex: 1 1 auto; height: 8px; border-radius: 4px; background: var(--dsw-alias-border-l1); overflow: hidden; }
+.loci-shape-fill { display: block; height: 100%; border-radius: 4px; background: var(--dsw-alias-brand-primary); }
+.loci-shape-fill.is-entrance { background: var(--dsw-alias-state-success-primary); }
+.loci-shape-fill.is-digesting { background: var(--dsw-alias-label-secondary); }
+.loci-shape-fill.is-habitat { background: var(--dsw-alias-brand-primary); }
+.loci-shape-fill.is-compressing { background: var(--dsw-alias-state-warn-primary); }
+.loci-shape-fill.is-forgotten { background: var(--dsw-alias-state-error-primary); }
+.loci-shape-count { flex: 0 0 34px; text-align: right; font-variant-numeric: tabular-nums;
+  color: var(--dsw-alias-label-primary); }
+
 .loci-row { display: flex; gap: 12px; align-items: flex-start; width: 100%; box-sizing: border-box; margin: 0 -10px; padding: 12px 10px; border: 0; border-radius: var(--dsw-radius-xl, 12px); background: transparent; color: inherit; font: inherit; text-align: left; cursor: pointer; }
 .loci-chevron { color: var(--dsw-alias-label-tertiary, var(--dsw-alias-label-secondary)); font-size: 13px; line-height: 20px; transition: transform .12s ease; }
 .loci-row:hover .loci-chevron { transform: translateX(2px); color: var(--dsw-alias-label-primary); }
@@ -1805,8 +1838,101 @@ window.__ModuleLoader__.load({
         block(t('panel.archived'), archived, t('panel.noArchived'), archivedActions),
       );
     }
+    /**
+     * The provenance tree as indented rows.
+     *
+     * Depth comes from walking `parentId` once, and a node whose parent is missing is treated as a root rather than dropped: a
+     * picture that silently hides part of the store is worse than one that shows an orphan at the top level.
+     */
+    function treeRows(tree, t) {
+      if (tree === undefined || !Array.isArray(tree.nodes) || tree.nodes.length === 0) return [];
+      const children = new Map();
+      const ids = new Set(tree.nodes.map((node) => node.id));
+      for (const node of tree.nodes) {
+        const parent = node.parentId !== null && ids.has(node.parentId) ? node.parentId : '';
+        if (!children.has(parent)) children.set(parent, []);
+        children.get(parent).push(node);
+      }
+      const rows = [];
+      const visit = (parent, depth, seen) => {
+        for (const node of children.get(parent) ?? []) {
+          if (seen.has(node.id)) continue;
+          seen.add(node.id);
+          rows.push({ node, depth });
+          visit(node.id, depth + 1, seen);
+        }
+      };
+      visit('', 0, new Set());
+      return rows.map(({ node, depth }) =>
+        h(
+          'div',
+          {
+            key: node.id,
+            className: 'loci-tree-row',
+            style: { paddingLeft: depth * 14 + 'px' },
+            title: node.id,
+          },
+          h('span', { className: 'loci-tree-kind' }, node.kind),
+          h('span', { className: 'loci-tree-label' }, node.label || node.id),
+          h('span', { className: 'loci-grow' }),
+          Object.entries(node.byClass ?? {})
+            .sort((a, b) => b[1] - a[1])
+            .map(([kind, count]) => h('span', { key: kind, className: 'loci-tree-count' }, `${count} ${kind}`)),
+          h('span', { className: 'loci-tree-total' }, String(node.total)),
+        ),
+      );
+    }
+
+    /**
+     * The shape of the memory space: a bar per region plus how old the store is.
+     *
+     * The bars are proportional to the largest region, not to the total, so a store of three entries still reads as a shape rather
+     * than as three invisible slivers — with the count printed beside each bar, the absolute numbers are never lost.
+     */
+    function spaceRows(shape, t) {
+      if (shape === undefined) return [];
+      const regions = ['entrance', 'digesting', 'habitat', 'compressing', 'forgotten'];
+      const counts = regions.map((region) => Number(shape.regions?.[region] ?? 0));
+      const largest = Math.max(1, ...counts);
+      const rows = regions.map((region, index) =>
+        h(
+          'div',
+          { key: region, className: 'loci-shape-row' },
+          h('span', { className: 'loci-shape-label' }, t(`panel.region${region[0].toUpperCase()}${region.slice(1)}`)),
+          h(
+            'span',
+            { className: 'loci-shape-bar' },
+            h('span', { className: 'loci-shape-fill is-' + region, style: { width: (counts[index] / largest) * 100 + '%' } }),
+          ),
+          h('span', { className: 'loci-shape-count' }, String(counts[index])),
+        ),
+      );
+
+      const ages = shape.ages;
+      if (ages !== null && ages !== undefined) {
+        rows.push(
+          h(
+            'div',
+            { key: 'ages', className: 'loci-meta', style: { marginTop: '8px' } },
+            t('panel.ages')
+              .replace('{mean}', ages.mean.toFixed(1))
+              .replace('{median}', ages.median.toFixed(1))
+              .replace('{oldest}', ages.oldest.toFixed(1)),
+          ),
+        );
+      }
+      if (Number(shape.untracked ?? 0) > 0) {
+        rows.push(
+          h('div', { key: 'untracked', className: 'loci-meta' }, t('panel.untracked').replace('{n}', String(shape.untracked))),
+        );
+      }
+      return rows;
+    }
+
     function StatsTab({ t }) {
       const { data, error, loading, reload } = useJson('/stats', { intervalMs: 15_000 });
+      // The two pictures are read together and refreshed with the stats, so one interval covers both.
+      const space = useJson('/space', { intervalMs: 15_000 });
       if (loading && data === undefined) return h('div', { className: 'loci-muted' }, t('panel.loading'));
       const cell = (label, value) => h('div', { className: 'loci-cell' }, h('span', { className: 'loci-label' }, label), h('b', null, value));
       const vs = data?.vector ?? {};
@@ -1876,6 +2002,19 @@ window.__ModuleLoader__.load({
                       { className: 'loci-meta', style: { marginTop: '6px' } },
                       t('panel.axisHint'),
                     ),
+                    // Where memory came from, and how it is spread across the space. Two pictures, same request.
+                    space.data === undefined
+                      ? null
+                      : h(
+                          'div',
+                          null,
+                          h('div', { className: 'loci-section' }, t('panel.tree')),
+                          h('div', { className: 'loci-meta' }, t('panel.treeHint')),
+                          h('div', { className: 'loci-tree' }, ...treeRows(space.data.tree, t)),
+                          h('div', { className: 'loci-section' }, t('panel.shape')),
+                          h('div', { className: 'loci-meta' }, t('panel.shapeHint')),
+                          h('div', { className: 'loci-shape' }, ...spaceRows(space.data.shape, t)),
+                        ),
                     (data.muTrail ?? []).length > 0
                       ? h(
                           'div',

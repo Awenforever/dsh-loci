@@ -556,3 +556,72 @@ test('co-located memories are drawn as one clustered symbol on the panel axis, n
     restore();
   }
 });
+
+test('the stats tab draws the provenance tree and the shape of the space', async () => {
+  // Both pictures come from `/space`. The failure this prevents is the one this file exists for: a section that throws, or one that
+  // silently renders nothing because the payload key was renamed — the panel has no error boundary around it.
+  OVERRIDES.unshift([
+    /\/space/,
+    () => ({
+      tree: {
+        nodes: [
+          { id: 'user:local', kind: 'user', label: 'local', parentId: null, total: 0, byClass: {} },
+          { id: 'workspace:w1', kind: 'workspace', label: 'default-workspace', parentId: 'user:local', total: 3, byClass: { episode: 2, boundary: 1 } },
+          { id: 'session:s1', kind: 'session', label: 'session one', parentId: 'workspace:w1', total: 1, byClass: { procedure: 1 } },
+          { id: 'orphan:scope', kind: 'unattached', label: 'orphan:scope', parentId: null, total: 2, byClass: { episode: 2 }, synthetic: true },
+        ],
+        roots: ['user:local', 'orphan:scope'],
+      },
+      shape: {
+        now: 12.5,
+        total: 6,
+        regions: { entrance: 4, digesting: 1, habitat: 1, compressing: 0, forgotten: 0, unknown: 0 },
+        untracked: 2,
+        ages: { count: 6, mean: 3.25, median: 2.5, oldest: 9, youngest: 0.5 },
+      },
+      generatedAt: 1_700_000_000_000,
+    }),
+  ]);
+
+  const { renderer, registrations, restore } = await mountClient({ dock: null });
+  try {
+    const panel = registrations.find((entry) => entry.slot === 'main');
+    assert.ok(panel, 'the main-area panel must be registered');
+
+    const props = { t: (key) => key };
+    renderer.reset();
+    renderer.render(panel.component, props);
+    await renderer.runEffects();
+    renderer.reset();
+    let tree = renderer.render(panel.component, props);
+
+    const tab = collect(tree, (node) => {
+      const kids = Array.isArray(node.children) ? node.children : [node.children];
+      return kids.some((child) => child === 'panel.stats') && typeof node.props?.onClick === 'function';
+    })[0];
+    assert.ok(tab, 'the stats tab control must be reachable');
+    tab.props.onClick();
+
+    renderer.reset();
+    tree = renderer.render(panel.component, props);
+    await renderer.runEffects();
+    renderer.reset();
+    tree = renderer.render(panel.component, props);
+
+    const byClass = (name) =>
+      collect(tree, (node) => typeof node.props?.className === 'string' && node.props.className.split(/\s+/).includes(name));
+
+    const rows = byClass('loci-tree-row');
+    assert.equal(rows.length, 4, 'every node in the answer gets a row, including the unattached one');
+    const totals = byClass('loci-tree-total').map((node) => String(node.children));
+    assert.deepEqual(totals, ['0', '3', '1', '2'], 'the totals line up with the nodes, in tree order');
+
+    const bars = byClass('loci-shape-row');
+    assert.equal(bars.length, 5, 'one bar per region');
+    const counts = byClass('loci-shape-count').map((node) => String(node.children));
+    assert.deepEqual(counts, ['4', '1', '1', '0', '0'], 'the counts are the region counts, in axis order');
+  } finally {
+    OVERRIDES.length = 0;
+    restore();
+  }
+});

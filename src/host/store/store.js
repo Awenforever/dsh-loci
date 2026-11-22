@@ -2265,6 +2265,91 @@ export class Store {
    * @param options - `scopeKeys`, `edges`, `bandEdges` (`'auto'` | `'fixed'`).
    * @returns `{now, entries, bands, untracked, edges, retireAfter}`.
    */
+  /**
+   * The provenance tree with what hangs off each node.
+   *
+   * The tree answers "where did this come from" — user → device → agent → workspace → session — and the counts answer "how much
+   * memory lives there". A node with memories but no children is a leaf; a node with children but no memories is a path segment.
+   * Both are worth showing, because "nothing here yet" is a fact about a workspace, not an absence of one.
+   *
+   * @returns `{nodes, roots}` where each node carries `{id, kind, label, parentId, total, byClass}`.
+   */
+  provenanceTree() {
+    const nodes = this.db
+      .prepare('SELECT id, kind, parent_id, label FROM node ORDER BY kind, label')
+      .all()
+      .map((row) => ({
+        id: row.id,
+        kind: row.kind,
+        label: row.label ?? '',
+        parentId: row.parent_id ?? null,
+        total: 0,
+        byClass: {},
+      }));
+
+    // Counted per live revision, so a memory that was rewritten three times counts once — at its current scope.
+    const counts = this.db
+      .prepare(
+        `SELECT m.scope_key AS scopeKey, m.class AS class, COUNT(*) AS n
+           FROM memory m
+           JOIN memory_head h ON h.ord = m.ord
+          WHERE h.status = 'active' AND m.valid_to IS NULL
+          GROUP BY m.scope_key, m.class`,
+      )
+      .all();
+
+    const byId = new Map(nodes.map((node) => [node.id, node]));
+    for (const row of counts) {
+      let node = byId.get(row.scopeKey);
+      if (node === undefined) {
+        // No provenance row for this scope: show it as an unattached root rather than dropping its memories from the count.
+        node = { id: row.scopeKey, kind: 'unattached', label: row.scopeKey, parentId: null, total: 0, byClass: {}, synthetic: true };
+        nodes.push(node);
+        byId.set(node.id, node);
+      }
+      node.total += Number(row.n);
+      node.byClass[row.class] = (node.byClass[row.class] ?? 0) + Number(row.n);
+    }
+
+    const roots = nodes.filter((node) => node.parentId === null).map((node) => node.id);
+    return { nodes, roots };
+  }
+
+  /**
+   * The shape of the memory space: how many entries sit in each region, and how old they are.
+   *
+   * "Old" means μ lived since the entry was written, not a calendar date — a store that sat idle for a month is not a month older.
+   * Ages are reported only when at least one entry carries a birth stamp, because an empty mean reads as a measurement.
+   *
+   * @returns `{now, regions, total, ages}`
+   */
+  spaceShape() {
+    const view = this.muPositions();
+    const ages = view.entries
+      .map((entry) => Number(entry.age))
+      .filter((value) => Number.isFinite(value))
+      .sort((a, b) => a - b);
+
+    const summary =
+      ages.length === 0
+        ? null
+        : {
+            count: ages.length,
+            mean: ages.reduce((sum, value) => sum + value, 0) / ages.length,
+            median: ages[Math.floor(ages.length / 2)],
+            oldest: ages[ages.length - 1],
+            youngest: ages[0],
+          };
+
+    return {
+      now: view.now,
+      total: view.entries.length,
+      regions: view.regions,
+      untracked: view.untracked,
+      ages: summary,
+    };
+  }
+
   muPositions(options = {}) {
     const now = this.muNow();
     const keys = options.scopeKeys;
