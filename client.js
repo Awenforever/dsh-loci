@@ -201,6 +201,8 @@ window.__ModuleLoader__.load({
           x: (group.centre / 100) * 1000,
           jitter: jitter(lead.id),
           radius: Math.min(7, 2.4 + Math.log2(group.entries.length) * 1.1),
+          // One memory wears its class; two or more wear the cluster mark.
+          style: group.entries.length > 1 ? 'flare' : (SHAPE_BY_CLASS[lead.class] ?? 'sparkle'),
           pinned: group.entries.some((entry) => entry.pinned === true),
           title:
             group.entries.length === 1
@@ -370,7 +372,7 @@ window.__ModuleLoader__.load({
               className: `loci-axis-halo${point.pinned ? ' is-standing' : ''}`,
             }),
             h('path', {
-              d: starPath(point.radius),
+              d: starPath(point.style === 'flare' ? point.radius * 1.1 : point.radius, point.style),
               transform: `translate(${point.x.toFixed(1)} ${(centreY + point.jitter).toFixed(1)})`,
               className: `loci-axis-star${point.pinned ? ' is-standing' : ''}`,
             }),
@@ -1279,10 +1281,25 @@ mark.loci-hit { background: var(--dsw-alias-state-warn-primary); color: var(--ds
      *
      * `STAR_STYLE` selects one: `sparkle` (the original), `star5`, `flare` (dot plus rays), `diamond` (wider waist).
      */
-    const STAR_STYLE = 'sparkle';
+    /**
+     * Which mark a memory gets.
+     *
+     * The four shapes are not interchangeable decoration; each one answers a different question at a glance:
+     *
+     * | shape | means | why that shape |
+     * |---|---|---|
+     * | diamond | `boundary` | a hard edge: something that must not happen has corners |
+     * | sparkle | `episode` | an event: one point of light |
+     * | star5 | `procedure` | a skill to aim with: the star on a badge |
+     * | flare | a **cluster** (two or more memories at one spot) | a brighter light: the rays say "several here" |
+     *
+     * Colour still carries standing (green) versus topical (blue), and size carries how many memories a cluster stands for. When a cluster
+     * mixes classes there is no single class shape, which is another reason the cluster mark is its own shape rather than one member's.
+     */
+    const SHAPE_BY_CLASS = { boundary: 'diamond', episode: 'sparkle', procedure: 'star5' };
 
-    /** A normalised path (unit radius) scaled to `r`, for the selected style. */
-    function starPath(r) {
+    /** A normalised path (unit radius) scaled to `r`, for one of the four styles. */
+    function starPath(r, style = 'sparkle') {
       const scale = (points) =>
         points.map(([x, y]) => `${(x * r).toFixed(2)},${(y * r).toFixed(2)}`).join(' ');
       const polygon = (points) => {
@@ -1304,9 +1321,9 @@ mark.loci-hit { background: var(--dsw-alias-state-warn-primary); color: var(--ds
         [0, -1], [0.3, -0.3], [1, 0], [0.3, 0.3],
         [0, 1], [-0.3, 0.3], [-1, 0], [-0.3, -0.3],
       ];
-      if (STAR_STYLE === 'star5') return polygon(star5);
-      if (STAR_STYLE === 'diamond') return polygon(diamond);
-      if (STAR_STYLE === 'flare') {
+      if (style === 'star5') return polygon(star5);
+      if (style === 'diamond') return polygon(diamond);
+      if (style === 'flare') {
         // A dot with four tapering rays: reads as a distant light, and keeps a solid centre at small sizes.
         const rays = [
           [0, -1], [0.16, -0.2], [0.16, -0.16], [1, 0], [0.16, 0.16], [0.16, 0.2],

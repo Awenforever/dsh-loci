@@ -614,6 +614,93 @@ test('the index tab renders the section it was given, not a loading placeholder'
   }
 });
 
+test('the axis draws a different shape per class, and one flare for a cluster', async () => {
+  // The four marks are a vocabulary, not decoration: diamond = boundary, sparkle = episode, star5 = procedure, flare = a cluster. This pins
+  // the mapping at the level that renders, because a shape that silently falls back to the default makes the legend a lie.
+  const entry = (id, cls, p) => ({
+    id,
+    class: cls,
+    title: `${cls} at ${p}`,
+    p,
+    pinned: false,
+    injections: 0,
+    sinceRecall: null,
+    region: 'compressing',
+    tracked: true,
+  });
+  const entries = [
+    entry('m_b', 'boundary', 300),
+    entry('m_e', 'episode', 120),
+    entry('m_p', 'procedure', -40),
+    // Two at the same spot: a cluster, which must beat the class shape.
+    entry('m_c1', 'episode', 380),
+    entry('m_c2', 'boundary', 380.4),
+  ];
+
+  OVERRIDES.unshift([
+    /\/stats/,
+    () => ({
+      schemaVersion: 21,
+      indexRev: 3,
+      revisions: 5,
+      heads: 5,
+      byStatus: { active: 5 },
+      byKind: { episode: 3, boundary: 1, procedure: 1 },
+      byScope: { workspace: 5 },
+      hostVersion: '0.2.2-rc.5',
+      withheld: 0,
+      lastInjection: null,
+      dbBytes: 1024,
+      vector: { mode: 'off', healthy: true },
+      memoryRoot: 'C:/tmp/loci',
+      usage: [],
+      mu: {
+        now: 10,
+        entries,
+        regions: { entrance: 0, digesting: 0, habitat: 0, compressing: 5, forgotten: 0, unknown: 0 },
+        parameters: { entranceDepth: 400, recallBase: 30 },
+        untracked: 0,
+        retireAfter: 0,
+      },
+      muTrail: [],
+      audit: [],
+      injections: [],
+      pluginVersion: '8.0.0',
+      generatedAt: 1_700_000_000_000,
+    }),
+  ]);
+
+  const { renderer, registrations, restore } = await mountClient({ dock: null });
+  try {
+    const panel = registrations.find((entryPoint) => entryPoint.slot === 'main');
+    const props = { t: (key) => key };
+    renderer.reset();
+    let tree = renderer.render(panel.component, props);
+    await renderer.runEffects();
+    renderer.reset();
+    tree = renderer.render(panel.component, props);
+
+    const tab = collect(tree, (node) => {
+      const kids = Array.isArray(node.children) ? node.children : [node.children];
+      return kids.some((child) => child === 'panel.stats') && typeof node.props?.onClick === 'function';
+    })[0];
+    tab.props.onClick();
+    renderer.reset();
+    tree = renderer.render(panel.component, props);
+    await renderer.runEffects();
+    renderer.reset();
+    tree = renderer.render(panel.component, props);
+
+    const marks = collect(tree, (node) => typeof node.props?.className === 'string' && node.props.className.includes('loci-axis-star'));
+    assert.equal(marks.length, 4, `three single memories and one cluster, each with one mark (saw ${marks.length})`);
+    const shapes = marks.map((mark) => String(mark.props.d));
+    assert.equal(new Set(shapes).size, 4, 'every mark has a distinct path: no silent fallback to one shape');
+  } finally {
+    OVERRIDES.length = 0;
+    restore();
+  }
+});
+
 test('the stats tab draws the memory space, and the window pans and zooms', async () => {
   const nodes = [
     { id: 'user:local', kind: 'user', label: 'local', parentId: null, total: 0, byClass: {}, memories: [] },
