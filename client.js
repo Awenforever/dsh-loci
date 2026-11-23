@@ -1024,7 +1024,7 @@ body[data-ds-dark-theme] .loci-map-tip { box-shadow: 0 6px 20px rgba(0, 0, 0, 0.
 .loci-gauge-foot { display: flex; gap: 10px; font-size: 10px; color: var(--dsw-alias-label-secondary); }
 .loci-index-pre { margin: 0; padding: 12px 14px; border-radius: 10px; background: var(--dsw-alias-bg-layer-1);
   border: 1px solid var(--dsw-alias-border-l1);
-  font-family: "Microsoft YaHei", "微软雅黑", "PingFang SC", "Noto Sans CJK SC", system-ui, sans-serif;
+  font-family: "Microsoft YaHei", "PingFang SC", "Noto Sans CJK SC", system-ui, sans-serif;
   font-size: 12.5px; line-height: 1.85; white-space: pre-wrap; word-break: break-word; color: var(--dsw-alias-label-primary);
   max-height: 62vh; overflow: auto; }
 .loci-empty-note { padding: 12px; border-radius: 8px; border: 1px dashed var(--dsw-alias-border-l1);
