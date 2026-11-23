@@ -831,6 +831,15 @@ export class Store {
           ? input.hitSessions
           : parseJsonArray(head.row.hit_sessions),
       });
+      // The tree position travels with the revision. It is not in `#insertRevision`'s column list, and without this the edited memory
+      // silently moved from its session to its workspace — the tree claimed the provenance changed when only the wording did.
+      const inheritedNodeId = input.nodeId ?? head.row.node_id ?? null;
+      const inheritedPath = input.path ?? head.row.path ?? null;
+      if (inheritedNodeId !== null || inheritedPath !== null) {
+        this.db
+          .prepare('UPDATE memory SET node_id = ?, path = ? WHERE id = ? AND revision = ?')
+          .run(inheritedNodeId, inheritedPath, id, revision);
+      }
       // Supersession used to be recorded twice — in the `supersedes` column and as a `memory_edge` row. The
       // edge copy is gone with the rest of the graph; the column is the record, and every reader uses it.
       // A revision is not always a full replacement. "The rollback window is 45 minutes
@@ -2405,6 +2414,49 @@ export class Store {
       if (node.label.length === 0 && node.memories.length > 0) node.label = node.memories[0].title;
     }
     for (const node of nodes) delete node.own;
+
+    // ---------------------------------------------------------------- the memory's own history
+    //
+    // A revision used to replace the entry in place: the tree showed one leaf no matter how many times the memory had been rewritten, so
+    // the path a memory took — written, corrected, compressed — was invisible. That is the wrong model for a memory space: the evolution is
+    // the interesting part, not a footnote.
+    //
+    // So a memory with revisions gets a chain of small nodes below the session it lives in (`r2 → r3 → …`) and its leaf hangs off the
+    // newest one. The tree deepens exactly as far as the memory has evolved, and a memory that was never revised keeps its single leaf.
+    // These nodes are derived on read; nothing is written to the node table for them.
+    const chains = new Map(
+      this.db
+        .prepare('SELECT id, MAX(revision) AS latest FROM memory GROUP BY id HAVING latest > 1')
+        .all()
+        .map((row) => [row.id, Number(row.latest)]),
+    );
+    if (chains.size > 0) {
+      for (const node of [...nodes]) {
+        if (node.memories.length === 0) continue;
+        for (const memory of [...node.memories]) {
+          const latest = chains.get(memory.id) ?? 0;
+          if (latest <= 1) continue;
+          // Move the leaf off the session: it now belongs to the newest revision node of its own chain.
+          node.memories = node.memories.filter((candidate) => candidate.id !== memory.id);
+          let parentId = node.id;
+          for (let revision = 2; revision <= latest; revision += 1) {
+            const id = `revision:${memory.id}@${revision}`;
+            const revisionNode = {
+              id,
+              kind: 'revision',
+              label: `r${revision}`,
+              parentId,
+              total: revision === latest ? 1 : 0,
+              byClass: revision === latest ? { [memory.class]: 1 } : {},
+              memories: revision === latest ? [memory] : [],
+            };
+            nodes.push(revisionNode);
+            byId.set(id, revisionNode);
+            parentId = id;
+          }
+        }
+      }
+    }
 
     const roots = nodes.filter((node) => node.parentId === null || !byId.has(node.parentId)).map((node) => node.id);
     return { nodes, roots };

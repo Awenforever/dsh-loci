@@ -203,6 +203,8 @@ window.__ModuleLoader__.load({
           radius: Math.min(7, 2.4 + Math.log2(group.entries.length) * 1.1),
           // One memory wears its class; two or more wear the cluster mark.
           style: group.entries.length > 1 ? 'flare' : (SHAPE_BY_CLASS[lead.class] ?? 'sparkle'),
+          // Ray length is the memory's vitality: a memory that keeps being confirmed shines further along its own axes.
+          degree: 0.85 + vitalityOf(lead, R) * 0.5,
           pinned: group.entries.some((entry) => entry.pinned === true),
           title:
             group.entries.length === 1
@@ -365,14 +367,21 @@ window.__ModuleLoader__.load({
             'g',
             { key: `st-${point.id}`, className: 'loci-axis-marker' },
             h('title', null, point.title),
-            h('circle', {
-              cx: point.x.toFixed(1),
-              cy: (centreY + point.jitter).toFixed(1),
-              r: (point.radius * 2.4).toFixed(1),
-              className: `loci-axis-halo${point.pinned ? ' is-standing' : ''}`,
+            // The glow is the mark's own shape, scaled: a circle around a star reads as a disc with a star in it, which is exactly what a
+            // light does not look like. Two soft copies give the falloff; the degree stretches their rays first, so a brighter memory
+            // glows further along the same axes it already points at.
+            h('path', {
+              d: starPath((point.style === 'flare' ? point.radius : point.radius) * 2.6, point.style, point.degree * 1.15),
+              transform: `translate(${point.x.toFixed(1)} ${(centreY + point.jitter).toFixed(1)})`,
+              className: 'loci-axis-glow is-far',
             }),
             h('path', {
-              d: starPath(point.style === 'flare' ? point.radius * 1.1 : point.radius, point.style),
+              d: starPath(point.radius * 1.8, point.style, point.degree),
+              transform: `translate(${point.x.toFixed(1)} ${(centreY + point.jitter).toFixed(1)})`,
+              className: 'loci-axis-glow',
+            }),
+            h('path', {
+              d: starPath(point.style === 'flare' ? point.radius * 1.1 : point.radius, point.style, point.degree),
               transform: `translate(${point.x.toFixed(1)} ${(centreY + point.jitter).toFixed(1)})`,
               className: `loci-axis-star${point.pinned ? ' is-standing' : ''}`,
             }),
@@ -792,8 +801,9 @@ body[data-ds-dark-theme] .loci-map-tip { box-shadow: 0 6px 20px rgba(0, 0, 0, 0.
 .loci-axis-name { font-size: 9px; letter-spacing: .04em; fill: var(--dsw-alias-label-secondary); }
 .loci-axis-track-svg { pointer-events: none; }
 /* A halo under each mark: the glow is what makes a mark read as a light rather than as a bullet. */
-.loci-axis-halo { fill: var(--dsw-alias-brand-primary); opacity: .16; }
-.loci-axis-halo.is-standing { fill: var(--dsw-alias-state-success-primary); opacity: .2; }
+.loci-axis-glow { fill: var(--dsw-alias-brand-primary); opacity: .16; pointer-events: none; }
+.loci-axis-glow.is-far { opacity: .08; }
+.loci-axis-glow.is-standing { fill: var(--dsw-alias-state-success-primary); }
 .loci-axis-star { fill: var(--dsw-alias-brand-primary); opacity: .92; }
 .loci-axis-star.is-standing { fill: var(--dsw-alias-state-success-primary); opacity: .98; }
 /* The track is the baseline of the picture and is deliberately substantial: it is the axis, not a decoration. */
@@ -900,7 +910,7 @@ body[data-ds-dark-theme] .loci-map-tip { box-shadow: 0 6px 20px rgba(0, 0, 0, 0.
 .loci-tree-name { flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .loci-tree-total { flex: 0 0 auto; min-width: 24px; text-align: right; font-variant-numeric: tabular-nums;
   color: var(--dsw-alias-label-primary); }
-.loci-map { position: relative; aspect-ratio: 1 / 1; height: min(74vh, 820px); width: auto; max-width: 100%; margin: 4px auto 0; border: 1px solid var(--dsw-alias-border-l1);
+.loci-map { position: relative; width: 100%; max-height: 78vh; margin-top: 4px; border: 1px solid var(--dsw-alias-border-l1);
   border-radius: 10px; background: var(--dsw-alias-bg-base); overflow: hidden; cursor: crosshair; touch-action: none;
   overscroll-behavior: contain; color: var(--dsw-alias-label-secondary); }
 .loci-map.is-dragging { cursor: grabbing; }
@@ -970,6 +980,8 @@ body[data-ds-dark-theme] .loci-map-tip { box-shadow: 0 6px 20px rgba(0, 0, 0, 0.
 .loci-map-svg .loci-tree-node.is-workspace { fill: var(--dsw-alias-brand-primary); opacity: .8; }
 .loci-map-svg .loci-tree-node.is-session { fill: var(--dsw-alias-state-idle-primary); }
 .loci-map-svg .loci-tree-node.is-unattached { fill: var(--dsw-alias-state-warn-primary); }
+/* A revision is a step in the memory's own history: a small, quiet ring between the session and the leaf. */
+.loci-map-svg .loci-tree-node.is-revision { fill: var(--dsw-alias-bg-base); stroke: var(--dsw-alias-label-secondary); stroke-width: 1; }
 
 /* Space shape: one bar per region. */
 .loci-shape { display: flex; flex-direction: column; gap: 4px; margin-top: 2px; }
@@ -1299,9 +1311,16 @@ mark.loci-hit { background: var(--dsw-alias-state-warn-primary); color: var(--ds
     const SHAPE_BY_CLASS = { boundary: 'diamond', episode: 'sparkle', procedure: 'star5' };
 
     /** A normalised path (unit radius) scaled to `r`, for one of the four styles. */
-    function starPath(r, style = 'sparkle') {
+    function starPath(r, style = 'sparkle', degree = 1) {
+      // `degree` stretches only the outer points, so the rays lengthen while the centre stays put — a brighter light, not a bigger one.
+      const outer = (x, y) => Math.hypot(x, y) > 0.66;
       const scale = (points) =>
-        points.map(([x, y]) => `${(x * r).toFixed(2)},${(y * r).toFixed(2)}`).join(' ');
+        points
+          .map(([x, y]) => {
+            const k = outer(x, y) ? degree : 1;
+            return `${(x * r * k).toFixed(2)},${(y * r * k).toFixed(2)}`;
+          })
+          .join(' ');
       const polygon = (points) => {
         const scaled = scale(points);
         return `M ${scaled.replace(/ /g, ' L ')} Z`;
@@ -2640,9 +2659,11 @@ mark.loci-hit { background: var(--dsw-alias-state-warn-primary); color: var(--ds
         if (anchor !== undefined) edges.push({ from: anchor, to: point, weight: Number(orphan.total ?? 0), orphan: true });
       }
 
-      const maxRadius = points.reduce((max, point) => Math.max(max, point.depth), 0) * RING;
+      // Measured from the drawn points, not from depth × step: the outer levels carry an extra spacing term, so a depth-only estimate
+      // understates the crown and the fit then clips its top.
+      const maxRadius = points.reduce((max, point) => Math.max(max, Math.hypot(point.x, point.y) + point.radius), 0);
       const maxAbsX = points.reduce((max, point) => Math.max(max, Math.abs(point.x) + point.radius + 46), 0);
-      return { points, edges, maxRadius, halfWidth: Math.max(maxAbsX, 120) };
+      return { points, edges, maxRadius, halfWidth: Math.max(maxAbsX, 120), ringStep: RING };
     }
 
     /** Zoom bounds for the observation window. Below the floor the labels are unreadable; above the ceiling there is nothing new. */
@@ -2732,10 +2753,12 @@ mark.loci-hit { background: var(--dsw-alias-state-warn-primary); color: var(--ds
 
     function MemoryMap({ tree, t, onOpen }) {
       const layout = useMemo(() => treeLayout(tree), [tree]);
-      // A square window: the crown grows upward and outward roughly equally, and the old 960×420 letterbox threw away the vertical
-      // space the tree actually needs.
+      // The window follows the drawing: full panel width, and only as tall as the crown needs. A fixed square was always wrong — it was
+      // too tall for this crown (most of it below the fold) and too narrow once the crown widened.
       const width = 960;
-      const height = 960;
+      const crownHeight = layout === null ? 420 : layout.maxRadius + 150;
+      const crownWidth = layout === null ? 960 : layout.halfWidth * 2 + 160;
+      const height = Math.round(Math.min(760, Math.max(300, (width * crownHeight) / Math.max(1, crownWidth))));
       const fit = layout === null ? null : mapFit(layout, width, height);
       const [camera, setCamera] = useState(() => fit);
       // Set the moment the reader pans or zooms: after that, a refit would undo their view.
@@ -2878,6 +2901,9 @@ mark.loci-hit { background: var(--dsw-alias-state-warn-primary); color: var(--ds
       return h(
         'div',
         {
+          // The window's height follows the crown's aspect, so a wide shallow tree gets a wide shallow window instead of a square whose
+          // lower half is always below the fold.
+          style: { aspectRatio: `${width} / ${height}` },
           className: `loci-map${dragging === null ? '' : ' is-dragging'}`,
           ref: hostRef,
           onWheel,
@@ -2895,12 +2921,13 @@ mark.loci-hit { background: var(--dsw-alias-state-warn-primary); color: var(--ds
           h(
             'g',
             { transform: `translate(${camera.x} ${camera.y}) scale(${camera.scale})` },
-            ...Array.from({ length: Math.max(1, Math.round(layout.maxRadius / 74)) }, (_, index) =>
-              h('circle', { key: `ring-${index}`, r: (index + 1) * 74, fill: 'none', stroke: 'currentColor', strokeWidth: 0.6, opacity: 0.1 }),
+            ...Array.from({ length: Math.max(1, Math.round(layout.maxRadius / (layout.ringStep ?? 96))) }, (_, index) =>
+              h('circle', { key: `ring-${index}`, r: (index + 1) * (layout.ringStep ?? 96), fill: 'none', stroke: 'currentColor', strokeWidth: 0.6, opacity: 0.1 }),
             ),
             ...layout.edges.map((edge, index) => {
-              const mx = Math.cos(edge.to.angle) * ((edge.from.depth + 0.55) * 74);
-              const my = Math.sin(edge.to.angle) * ((edge.from.depth + 0.55) * 74);
+              const step = layout.ringStep ?? 96;
+              const mx = Math.cos(edge.to.angle) * ((edge.from.depth + 0.55) * step);
+              const my = Math.sin(edge.to.angle) * ((edge.from.depth + 0.55) * step);
               const onPath = selected !== null && (edge.to.id === selected || edge.from.id === selected);
               return h('path', {
                 key: `edge-${index}`,
