@@ -916,6 +916,12 @@ body[data-ds-dark-theme] .loci-map-tip { box-shadow: 0 6px 20px rgba(0, 0, 0, 0.
 .loci-map.is-dragging { cursor: grabbing; }
 .loci-map-svg { display: block; width: 100%; height: 100%; user-select: none; }
 .loci-map-label { font-size: 10px; fill: var(--dsw-alias-label-secondary); paint-order: stroke; stroke-width: 2.4px;
+  transition: fill .16s ease, opacity .16s ease; }
+.loci-map-label.is-dim { opacity: .35; }
+.loci-map-label.is-on-path { fill: var(--dsw-alias-label-primary); }
+.loci-map-tag { font-size: 7.5px; letter-spacing: .07em; text-transform: uppercase; fill: var(--dsw-alias-label-secondary);
+  opacity: .8; }
+.loci-map-label.is-on-path .loci-map-tag { fill: var(--dsw-alias-brand-primary); opacity: 1; }
   stroke: var(--dsw-alias-bg-base); stroke-width: 3px; stroke-linejoin: round; pointer-events: none; }
 .loci-map-node { cursor: pointer; transition: opacity .18s ease; }
 /* Hover and selection are the board's only motion, and both are quiet: the crown is already busy, so a change has to read as "this one"
@@ -1351,6 +1357,49 @@ mark.loci-hit { background: var(--dsw-alias-state-warn-primary); color: var(--ds
         return `${polygon(rays)} ${polygon([[0, -0.34], [0.34, 0], [0, 0.34], [-0.34, 0]])}`;
       }
       return polygon(sparkle);
+    }
+
+    /**
+     * Wrap a node label for the board.
+     *
+     * CJK has no spaces, so the text is measured by display width: a CJK glyph counts as 2 and a Latin one as 1, and the line breaks when
+     * the next word (or glyph run) would exceed `maxWidth`. The last line ellipsises instead of overflowing sideways into its neighbours.
+     */
+    function wrapLabel(text, maxWidth = 20, maxLines = 2) {
+      const value = String(text ?? '');
+      if (value.length === 0) return [''];
+      const widthOf = (glyph) => (/[\u3000-\u9fff\uff00-\uffef]/.test(glyph) ? 2 : 1);
+      const lines = [];
+      let current = '';
+      let used = 0;
+      for (const word of value.split(/(\s+)/)) {
+        const wordWidth = [...word].reduce((sum, glyph) => sum + widthOf(glyph), 0);
+        if (used > 0 && used + wordWidth > maxWidth) {
+          lines.push(current);
+          current = '';
+          used = 0;
+          if (lines.length === maxLines) break;
+        }
+        for (const glyph of word) {
+          const glyphWidth = widthOf(glyph);
+          if (used + glyphWidth > maxWidth && current.length > 0) {
+            lines.push(current);
+            current = '';
+            used = 0;
+            if (lines.length === maxLines) break;
+          }
+          current += glyph;
+          used += glyphWidth;
+        }
+        if (lines.length === maxLines) break;
+      }
+      if (lines.length < maxLines && current.length > 0) lines.push(current);
+      if (lines.length === maxLines) {
+        const last = lines[maxLines - 1];
+        const joined = lines.join('');
+        if (joined.length < value.length) lines[maxLines - 1] = `${last.slice(0, Math.max(1, last.length - 1))}…`;
+      }
+      return lines;
     }
 
     function dayKeyOf(ts) {
@@ -2898,6 +2947,20 @@ mark.loci-hit { background: var(--dsw-alias-state-warn-primary); color: var(--ds
         h: height / camera.scale,
       };
 
+      const focusId = hover?.id ?? selected ?? null;
+      const byPointId = new Map(layout.points.map((point) => [point.id, point]));
+      const focusChain = new Set();
+      if (focusId !== null) {
+        let cursor = byPointId.get(focusId) ?? null;
+        let hops = 0;
+        while (cursor !== undefined && cursor !== null && hops < 64) {
+          focusChain.add(cursor.id);
+          const parentId = cursor.node?.parentId ?? null;
+          cursor = parentId === null ? null : byPointId.get(parentId) ?? null;
+          hops += 1;
+        }
+      }
+      const onPath = (id) => focusChain.has(id);
       return h(
         'div',
         {
@@ -2928,22 +2991,24 @@ mark.loci-hit { background: var(--dsw-alias-state-warn-primary); color: var(--ds
               const step = layout.ringStep ?? 96;
               const mx = Math.cos(edge.to.angle) * ((edge.from.depth + 0.55) * step);
               const my = Math.sin(edge.to.angle) * ((edge.from.depth + 0.55) * step);
-              const onPath = selected !== null && (edge.to.id === selected || edge.from.id === selected);
+              // Both ends on the chain: the path from the root to the hovered node, not the single edge touching it.
+              const highlighted = focusChain.size > 0 && onPath(edge.to.id) && onPath(edge.from.id);
+              const dimmed = focusChain.size > 0 && !highlighted;
               return h('path', {
                 key: `edge-${index}`,
                 d: `M ${edge.from.x.toFixed(1)} ${edge.from.y.toFixed(1)} Q ${mx.toFixed(1)} ${my.toFixed(1)} ${edge.to.x.toFixed(1)} ${edge.to.y.toFixed(1)}`,
                 fill: 'none',
-                stroke: onPath ? 'var(--dsw-alias-brand-primary)' : 'currentColor',
+                stroke: highlighted ? 'var(--dsw-alias-brand-primary)' : 'currentColor',
                 strokeWidth: Math.min(3.2, 1 + Math.log2(1 + edge.weight) * 0.6),
                 strokeDasharray: edge.orphan === true ? '3 3' : undefined,
                 strokeLinecap: 'round',
-                opacity: onPath ? 0.95 : edge.weight > 0 ? 0.55 : 0.28,
-                className: 'loci-map-edge',
+                opacity: highlighted ? 0.95 : dimmed ? 0.12 : edge.weight > 0 ? 0.55 : 0.28,
+                className: `loci-map-edge${highlighted ? ' is-on-path' : dimmed ? ' is-dim' : ''}`,
               });
             }),
             ...layout.points.flatMap((point) => {
               // Draw always; fade with distance. A leaf that blinks out at a zoom threshold looks like the memory was lost.
-              const leafOpacity = Math.min(1, Math.max(0, (camera.scale - 0.35) / 0.85));
+                    const leafOpacity = Math.min(1, Math.max(0, (camera.scale - 0.35) / 0.85));
               if (leafOpacity <= 0.02) return [];
               if (memoryOf(point).length === 0) return [];
               if (selected !== null && selected !== point.id && totalOf(point) === 0) return [];
@@ -3019,16 +3084,32 @@ mark.loci-hit { background: var(--dsw-alias-state-warn-primary); color: var(--ds
                   },
                 }),
                 showLabel(point)
-                  ? h(
-                      'text',
-                      {
-                        x: point.x.toFixed(1),
-                        y: (point.y + (point.depth === 0 ? 20 : point.radius + 12)).toFixed(1),
-                        textAnchor: 'middle',
-                        className: 'loci-map-label',
-                      },
-                      totalOf(point) > 0 ? `${labelOf(point)} · ${totalOf(point)}` : labelOf(point),
-                    )
+                  ? (() => {
+                      // A tag says what the node *is*; the title says which one. Mixing both into one line is what made the crown read as a
+                      // paragraph: every line started with "session ·" and the eye had nothing to skip.
+                      const kindTag =
+                        point.node.kind === 'session'
+                          ? (byPointId.get(point.node.parentId)?.node?.kind === 'session' ? 'sub-session' : 'session')
+                          : point.node.kind;
+                      const title = totalOf(point) > 0 ? `${labelOf(point)} · ${totalOf(point)}` : labelOf(point);
+                      const lines = wrapLabel(title, 20, 2);
+                      const baseY = point.y + (point.depth === 0 ? 20 : point.radius + 12);
+                      const dim = focusChain.size > 0 && !onPath(point.id);
+                      const lit = onPath(point.id);
+                      return h(
+                        'text',
+                        {
+                          x: point.x.toFixed(1),
+                          y: baseY.toFixed(1),
+                          textAnchor: 'middle',
+                          className: `loci-map-label${lit ? ' is-on-path' : ''}${dim ? ' is-dim' : ''}`,
+                        },
+                        h('tspan', { x: point.x.toFixed(1), dy: 0, className: 'loci-map-tag' }, String(kindTag ?? '')),
+                        ...lines.map((line, index) =>
+                          h('tspan', { key: `line-${index}`, x: point.x.toFixed(1), dy: index === 0 ? 10 : 11 }, line),
+                        ),
+                      );
+                    })()
                   : null,
               );
             }),

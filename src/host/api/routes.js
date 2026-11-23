@@ -76,7 +76,8 @@ export function registerApiRoutes(ctx, deps) {
     deps.log?.info?.('loci: no connection service; panel API not mounted (tools and index still work)');
     return () => {};
   }
-  const { store, paths, config, log } = deps;
+  // sessionParent comes from the session logs (index.js builds the reader); without it the tree falls back to flat sessions.
+  const { store, paths, config, log, sessionParent } = deps;
   const disposers = [];
   const route = (path, methods, handler) => {
     const dispose = connection.fetch.register({
@@ -229,7 +230,7 @@ export function registerApiRoutes(ctx, deps) {
   // The two pictures on the Stats tab: where memory came from (the provenance tree) and how it is distributed (regions and
   // ages). One request because they are read together and neither is worth a round trip on its own.
   route('/api/loci/space', ['GET'], async () => {
-    const tree = store.provenanceTree();
+    const tree = store.provenanceTree({ sessionParent: deps.sessionParent });
     return json({ tree, shape: store.spaceShape(), generatedAt: Date.now() });
   });
 

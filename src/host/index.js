@@ -12,6 +12,7 @@ import { join } from 'node:path';
 import { cfg, effectiveConfig } from './config.js';
 import { ensureMemoryRoot, layout, resolveDshHome, resolveMemoryRoot } from './paths.js';
 import { createTitleReader } from './session-title.js';
+import { createSessionMetaReader } from './session-meta.js';
 import { syncProtocol } from './protocol.js';
 import { readScopeKeys, resolveScopes } from './scope.js';
 import { Store } from './store/store.js';
@@ -120,6 +121,8 @@ export function apply(ctx, rawConfig = {}) {
   // A session's title lives in its own log, and the Host's title service is not guaranteed to be injectable here (measured: the
   // injection never fired). Reading the log is deterministic; the reader caches by file size + mtime so a title is decompressed once.
   const readSessionTitle = createTitleReader(join(home, 'sessions'));
+  // The tree needs the parent of a sub-agent session; the session log header is where that relation lives.
+  const readSessionMeta = createSessionMetaReader(join(home, 'sessions'));
   const memoryRoot = resolveMemoryRoot(home);
   ensureMemoryRoot(memoryRoot);
   const paths = layout(memoryRoot);
@@ -403,7 +406,20 @@ export function apply(ctx, rawConfig = {}) {
   // after a profile-installed bundle activates).
   disposers.push(
     ctx.inject(['connection'], (child) =>
-      child.effect(() => registerApiRoutes(child, { store, paths, config, log, updates, version: VERSION }), 'loci: panel api'),
+      child.effect(
+        () =>
+          registerApiRoutes(child, {
+            store,
+            paths,
+            config,
+            log,
+            updates,
+            version: VERSION,
+            // Which session spawned which: read from the session logs, used to nest sub-agent sessions under their parent.
+            sessionParent: (sessionId) => readSessionMeta(sessionId)?.parentSession ?? null,
+          }),
+        'loci: panel api',
+      ),
     ),
   );
   disposers.push(

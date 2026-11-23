@@ -38,8 +38,10 @@ export function registerCommands(ctx, deps) {
 
   return commands.register({
     name: 'loci',
-    description: 'Inspect, search, export, or maintain the Loci memory store',
-    input: { hint: 'stats | doctor | search <query> | review | export | maintenance' },
+    // The menu shows this beside the name, so it says what the command is for in the words a person uses; the hint below it stays short,
+    // because it is the one line that has to fit under a narrow column.
+    description: 'Inspect, search, export, or maintain this project\'s memory',
+    input: { hint: 'stats | search <query> | review | export | doctor' },
     handler: async ({ rawInput, agent } = {}) => {
       const input = String(rawInput ?? '').trim();
       const [verb, ...rest] = input.split(/\s+/);

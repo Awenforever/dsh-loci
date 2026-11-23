@@ -1047,7 +1047,15 @@ test('the list view and the agent label both keep what identifies a node', async
     tab.props.onClick();
     tree = await settle();
 
-    const texts = collect(tree, (node) => node.type === 'text').map((node) => String(node.children));
+    // Labels are a `<text>` with a tag `<tspan>` and one `<tspan>` per wrapped line, so the string is one level deeper than it used to be.
+    const textOf = (node) => {
+      if (typeof node === 'string') return node;
+      if (node === null || node === undefined) return '';
+      if (Array.isArray(node)) return node.map(textOf).join('');
+      const kids = node.children === undefined ? [] : Array.isArray(node.children) ? node.children : [node.children];
+      return kids.map(textOf).join('');
+    };
+    const texts = collect(tree, (node) => node.type === 'text').map(textOf);
     assert.ok(texts.some((text) => text.includes('dsh@0.2.2-rc.5')), `the agent keeps its version (saw ${texts.join(' | ')})`);
     assert.ok(texts.some((text) => text.includes('dsh@unknown')), 'the other agent keeps its own distinguisher');
 

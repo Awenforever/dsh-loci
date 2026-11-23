@@ -2300,7 +2300,7 @@ export class Store {
    *
    * @returns `{nodes, roots}` where each node carries `{id, kind, label, parentId, total, byClass, memories}`.
    */
-  provenanceTree() {
+  provenanceTree({ sessionParent } = {}) {
     const nodes = this.db
       .prepare('SELECT id, kind, parent_id, label FROM node')
       .all()
@@ -2350,6 +2350,57 @@ export class Store {
       const home = byId.get(chain[chain.length - 1]);
       if (home === undefined) continue;
       home.own.push(entry);
+    }
+
+    // ---------------------------------------------------------------- sub-agent sessions hang off their parent session
+    //
+    // A provenance path stops at the session, so a sub-agent's session was drawn beside its parent, hanging off the workspace — the tree
+    // then claimed the memory came from a conversation that did not spawn it. The session log's header carries `parentSession`, so the
+    // relation exists; it is applied here, before the rollup, so totals follow the real tree.
+    //
+    // A parent that never recorded a memory has no node yet: one is created from the child's own parent, because an incomplete chain is the
+    // thing this is meant to avoid.
+    const parentOfSession = typeof sessionParent === 'function' ? sessionParent : null;
+    if (parentOfSession !== null) {
+      const bySessionId = (bare) => byId.get(`session:${bare}`) ?? byId.get(bare) ?? null;
+      const isAncestor = (candidate, node) => {
+        // Refuse a move that would put a node under itself: logs are append-only, but a half-written import is not.
+        let cursor = candidate;
+        let hops = 0;
+        while (cursor !== null && hops < 64) {
+          if (cursor.id === node.id) return true;
+          cursor = cursor.parentId === null ? null : byId.get(cursor.parentId) ?? null;
+          hops += 1;
+        }
+        return false;
+      };
+      for (const node of [...nodes]) {
+        if (node.kind !== 'session') continue;
+        let cursorNode = node;
+        let seen = new Set([node.id]);
+        for (let depth = 0; depth < 8; depth += 1) {
+          const bare = String(cursorNode.id).replace(/^session:/, '').replace(/^session-/, '');
+          let parentSession = null;
+          try {
+            parentSession = parentOfSession(bare);
+          } catch {
+            parentSession = null;
+          }
+          if (typeof parentSession !== 'string' || parentSession.length === 0) break;
+          const wanted = `session:${parentSession}`;
+          if (seen.has(wanted)) break;
+          seen.add(wanted);
+          let parentNode = bySessionId(parentSession);
+          if (parentNode === null) {
+            const created = ensure(wanted, cursorNode.parentId);
+            created.label = '';
+            parentNode = created;
+          }
+          if (parentNode.id === cursorNode.id || isAncestor(parentNode, cursorNode)) break;
+          cursorNode.parentId = parentNode.id;
+          cursorNode = parentNode;
+        }
+      }
     }
 
     // Aggregate upward: a node holds its own memories plus everything its descendants hold.
