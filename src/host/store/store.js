@@ -2300,7 +2300,7 @@ export class Store {
    *
    * @returns `{nodes, roots}` where each node carries `{id, kind, label, parentId, total, byClass, memories}`.
    */
-  provenanceTree({ sessionParent } = {}) {
+  provenanceTree({ sessionParent, sessionTitle } = {}) {
     const nodes = this.db
       .prepare('SELECT id, kind, parent_id, label FROM node')
       .all()
@@ -2463,6 +2463,18 @@ export class Store {
         continue;
       }
       if (node.label.length === 0 && node.memories.length > 0) node.label = node.memories[0].title;
+    }
+    if (typeof sessionTitle === 'function') {
+      for (const node of nodes) {
+        if (node.kind !== 'session' || node.label.length > 0) continue;
+        const bare = String(node.id).replace(/^session:/, '').replace(/^session-/, '');
+        try {
+          const title = sessionTitle(bare);
+          if (typeof title === 'string' && title.trim().length > 0) node.label = title.trim().slice(0, 120);
+        } catch {
+          /* a missing log is not a reason to fail the tree */
+        }
+      }
     }
     for (const node of nodes) delete node.own;
 

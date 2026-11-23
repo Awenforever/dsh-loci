@@ -673,6 +673,9 @@ window.__ModuleLoader__.load({
       'panel.indexOff': 'nothing is injected while the mode is off',
       'panel.indexOffBody': 'The prompt section is empty because recallMode is "off": that switch means no memory content reaches the prompt, and the blank page is the switch working.',
       'panel.clockHistory': 'Memory clock, recent work',
+      'panel.trailWritten': 'written',
+      'panel.trailUsed': 'used',
+      'panel.trailPeak': 'peak +{n} / step',
       'panel.trailCaption': 'μ {from} → {to} · +{add} written · +{use} used',
       'panel.injCounts': '{listed} listed · {hidden} withheld',
       'panel.injCountsTip': 'How many entries the section showed, and how many the instruction-like gate withheld',
@@ -753,8 +756,8 @@ body[data-ds-dark-theme] .loci-map-tip { box-shadow: 0 6px 20px rgba(0, 0, 0, 0.
   transform: translate(-50%, -50%) rotate(45deg); background: var(--dsw-alias-state-warn-primary); }
 /* The feed's version: a 26px inline bar before the numbers. */
 .loci-row-budget { display: inline-flex; align-items: center; gap: 5px; font-variant-numeric: tabular-nums; }
-.loci-row-budget-bar { position: relative; display: inline-block; width: 26px; height: 3px; border-radius: 2px;
-  background: var(--dsw-alias-border-l1); }
+.loci-row-budget-bar { position: relative; display: inline-block; width: 30px; height: 5px; border-radius: 3px;
+  background: var(--dsw-alias-bg-layer-2); border: 1px solid var(--dsw-alias-border-l2); box-sizing: border-box; }
 .loci-row-budget-fill { position: absolute; left: 0; top: 0; bottom: 0; border-radius: 2px;
   background: var(--dsw-alias-state-success-primary); }
 .loci-row-budget-mark { position: absolute; top: -2px; bottom: -2px; width: 1px; background: var(--dsw-alias-state-warn-primary); }
@@ -919,6 +922,9 @@ body[data-ds-dark-theme] .loci-map-tip { box-shadow: 0 6px 20px rgba(0, 0, 0, 0.
   transition: fill .16s ease, opacity .16s ease; }
 .loci-map-label.is-dim { opacity: .35; }
 .loci-map-label.is-on-path { fill: var(--dsw-alias-label-primary); }
+/* The count inside a node: a page-coloured halo keeps it legible over brand black, agent green and idle grey alike. */
+.loci-node-count { font-size: 8px; font-weight: 600; fill: var(--dsw-alias-label-primary); paint-order: stroke;
+  stroke: var(--dsw-alias-bg-base); stroke-width: 2.2px; pointer-events: none; font-variant-numeric: tabular-nums; }
 .loci-map-tag { font-size: 7.5px; letter-spacing: .07em; text-transform: uppercase; fill: var(--dsw-alias-label-secondary);
   opacity: .8; }
 .loci-map-label.is-on-path .loci-map-tag { fill: var(--dsw-alias-brand-primary); opacity: 1; }
@@ -1016,16 +1022,32 @@ body[data-ds-dark-theme] .loci-map-tip { box-shadow: 0 6px 20px rgba(0, 0, 0, 0.
 .loci-gauge-track { height: 4px; border-radius: 2px; background: var(--dsw-alias-border-l1); margin: 6px 0 4px; overflow: hidden; }
 .loci-gauge-fill { height: 100%; border-radius: 2px; background: var(--dsw-alias-brand-primary); }
 .loci-gauge-foot { display: flex; gap: 10px; font-size: 10px; color: var(--dsw-alias-label-secondary); }
-.loci-index-pre { margin: 0; padding: 10px 12px; border-radius: 8px; background: var(--dsw-alias-bg-layer-1);
-  border: 1px solid var(--dsw-alias-border-l1); font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
-  font-size: 11px; line-height: 1.75; white-space: pre-wrap; word-break: break-word; color: var(--dsw-alias-label-primary);
-  max-height: 60vh; overflow: auto; }
+.loci-index-pre { margin: 0; padding: 12px 14px; border-radius: 10px; background: var(--dsw-alias-bg-layer-1);
+  border: 1px solid var(--dsw-alias-border-l1);
+  font-family: "Microsoft YaHei", "微软雅黑", "PingFang SC", "Noto Sans CJK SC", system-ui, sans-serif;
+  font-size: 12.5px; line-height: 1.85; white-space: pre-wrap; word-break: break-word; color: var(--dsw-alias-label-primary);
+  max-height: 62vh; overflow: auto; }
 .loci-empty-note { padding: 12px; border-radius: 8px; border: 1px dashed var(--dsw-alias-border-l1);
   font-size: 11px; line-height: 1.6; color: var(--dsw-alias-label-secondary); }
-.loci-trail-svg { display: block; width: 100%; height: 52px; margin-top: 2px; }
-.loci-trail-add { fill: var(--dsw-alias-brand-primary); opacity: .55; }
-.loci-trail-use { fill: var(--dsw-alias-state-success-primary); opacity: .85; }
-.loci-trail-caption { font-size: 10px; color: var(--dsw-alias-label-secondary); }
+.loci-trail-card { margin-top: 6px; padding: 10px 12px 8px; border-radius: 12px;
+  border: 1px solid var(--dsw-alias-border-l1);
+  background: color-mix(in srgb, var(--dsw-alias-bg-layer-1) 82%, transparent);
+  backdrop-filter: blur(6px); }
+.loci-trail-head { display: flex; align-items: center; gap: 10px; font-size: 10px;
+  color: var(--dsw-alias-label-secondary); margin-bottom: 4px; }
+.loci-trail-legend { display: inline-flex; align-items: center; gap: 5px; }
+.loci-trail-dot { display: inline-block; width: 7px; height: 7px; border-radius: 2px; }
+.loci-trail-dot.is-add { background: var(--dsw-alias-brand-primary); }
+.loci-trail-dot.is-use { background: var(--dsw-alias-state-success-primary); }
+.loci-trail-peak { font-variant-numeric: tabular-nums; opacity: .8; }
+.loci-trail-svg { display: block; width: 100%; height: auto; }
+.loci-trail-grid { stroke: var(--dsw-alias-border-l1); stroke-width: 1; stroke-dasharray: 2 4; }
+.loci-trail-axis { stroke: var(--dsw-alias-border-l2); stroke-width: 1; }
+.loci-trail-tick { font-size: 8px; fill: var(--dsw-alias-label-secondary); font-variant-numeric: tabular-nums; }
+.loci-trail-add { fill: var(--dsw-alias-brand-primary); opacity: .8; }
+.loci-trail-use { fill: var(--dsw-alias-state-success-primary); opacity: .95; }
+/* Centred under the axis: the caption is the chart's summary, so it belongs to the chart, not to the left margin. */
+.loci-trail-caption { margin-top: 4px; text-align: center; font-size: 10px; color: var(--dsw-alias-label-secondary); }
 .loci-injection-row { display: flex; align-items: center; gap: 8px; font-size: 11px; line-height: 18px;
   padding: 1px 0; }
 .loci-injection-time { flex: 0 0 42px; color: var(--dsw-alias-label-secondary); font-variant-numeric: tabular-nums; }
@@ -2665,7 +2687,8 @@ mark.loci-hit { background: var(--dsw-alias-state-warn-primary); color: var(--ds
           angle,
           x: Math.cos(angle) * radius,
           y: Math.sin(angle) * radius,
-          radius: depth === 0 ? 7 : 3.2 + Math.min(5.5, Math.log2(1 + Number(node.total ?? 0)) * 2.1),
+          // A node carries its count as text inside the ball now, so it has to be big enough to hold two digits without a halo of ink.
+          radius: depth === 0 ? 12 : 6 + Math.min(6, Math.log2(1 + Number(node.total ?? 0)) * 2.4),
         };
         points.push(point);
         if (parent !== undefined) edges.push({ from: parent, to: point, weight: Number(node.total ?? 0) });
@@ -3042,7 +3065,9 @@ mark.loci-hit { background: var(--dsw-alias-state-warn-primary); color: var(--ds
                   className: `loci-map-leaf is-${leaf.memory.class ?? 'episode'}${leaf.memory.budget?.over === 'hard' ? ' is-over' : ''}`,
                   onMouseEnter: (event) => {
                     const { px, py } = toBoard(event);
-                    setHover({ kind: 'memory', memory: leaf.memory, ...toBoard(event) });
+                    // The focus chain is built from nodes, and a leaf is not one: point it at the node it hangs off, so hovering a memory
+                    // lights the whole provenance path rather than nothing. The hover card still describes the memory itself.
+                    setHover({ kind: 'memory', memory: leaf.memory, ...toBoard(event), id: point.id });
                   },
                   onMouseLeave: () => setHover(null),
                   onClick: (event) => {
@@ -3083,6 +3108,18 @@ mark.loci-hit { background: var(--dsw-alias-state-warn-primary); color: var(--ds
                     setSelected(selected === point.id ? null : point.id);
                   },
                 }),
+                totalOf(point) > 0
+                  ? h(
+                      'text',
+                      {
+                        x: point.x.toFixed(1),
+                        y: (point.y + 3).toFixed(1),
+                        textAnchor: 'middle',
+                        className: 'loci-node-count',
+                      },
+                      String(Math.min(999, totalOf(point))),
+                    )
+                  : null,
                 showLabel(point)
                   ? (() => {
                       // A tag says what the node *is*; the title says which one. Mixing both into one line is what made the crown read as a
@@ -3091,7 +3128,7 @@ mark.loci-hit { background: var(--dsw-alias-state-warn-primary); color: var(--ds
                         point.node.kind === 'session'
                           ? (byPointId.get(point.node.parentId)?.node?.kind === 'session' ? 'sub-session' : 'session')
                           : point.node.kind;
-                      const title = totalOf(point) > 0 ? `${labelOf(point)} · ${totalOf(point)}` : labelOf(point);
+                      const title = labelOf(point);
                       const lines = wrapLabel(title, 20, 2);
                       const baseY = point.y + (point.depth === 0 ? 20 : point.radius + 12);
                       const dim = focusChain.size > 0 && !onPath(point.id);
@@ -3418,37 +3455,105 @@ mark.loci-hit { background: var(--dsw-alias-state-warn-primary); color: var(--ds
                       ? h(
                           'div',
                           { style: { marginTop: '10px' } },
-                          // A picture of the clock, not a column of arrows: two stacked bars per event (what was written, what was
-                          // used) answer "when did work happen, and of which kind" at a glance, and the numbers stay in the tooltip.
+                          // A chart, not a column of arrows: rounded bars, real axes, a legend and the summary centred underneath. The
+                          // old version was two grey rectangles floating on nothing — it answered "when" only if you already knew the scale.
                           (() => {
                             const trail = (data.muTrail ?? []).slice(-12);
                             const peak = Math.max(1, ...trail.map((row) => Number(row.add ?? 0) + Number(row.use ?? 0)));
-                            const svgWidth = 320;
-                            const svgHeight = 52;
-                            const slot = svgWidth / trail.length;
+                            const svgWidth = 520;
+                            const svgHeight = 130;
+                            const padLeft = 26;
+                            const padBottom = 20;
+                            const plotW = svgWidth - padLeft - 6;
+                            const plotH = svgHeight - 8 - padBottom;
+                            const slot = plotW / trail.length;
                             const granted = trail.reduce((sum, row) => sum + Number(row.add ?? 0), 0);
                             const spent = trail.reduce((sum, row) => sum + Number(row.use ?? 0), 0);
+                            const yOf = (value) => 8 + plotH - (value / peak) * plotH;
                             return h(
                               'div',
-                              { className: 'loci-trail' },
+                              { className: 'loci-trail-card' },
+                              h(
+                                'div',
+                                { className: 'loci-trail-head' },
+                                h(
+                                  'span',
+                                  { className: 'loci-trail-legend' },
+                                  h('i', { className: 'loci-trail-dot is-add' }),
+                                  t('panel.trailWritten'),
+                                  h('i', { className: 'loci-trail-dot is-use' }),
+                                  t('panel.trailUsed'),
+                                ),
+                                h('span', { className: 'loci-grow' }),
+                                h('span', { className: 'loci-trail-peak' }, t('panel.trailPeak').replace('{n}', String(peak))),
+                              ),
                               h(
                                 'svg',
                                 { className: 'loci-trail-svg', viewBox: `0 0 ${svgWidth} ${svgHeight}`, role: 'img', 'aria-label': 'memory clock history' },
+                                // Axes: a baseline, a left rail, and three gridlines at whole steps of the peak.
+                                ...[0, 0.5, 1].map((fraction) =>
+                                  h('line', {
+                                    key: `grid-${fraction}`,
+                                    x1: padLeft,
+                                    x2: svgWidth - 6,
+                                    y1: yOf(peak * fraction).toFixed(1),
+                                    y2: yOf(peak * fraction).toFixed(1),
+                                    className: fraction === 0 ? 'loci-trail-axis' : 'loci-trail-grid',
+                                  }),
+                                ),
+                                h('line', { x1: padLeft, x2: padLeft, y1: 8, y2: 8 + plotH, className: 'loci-trail-axis' }),
+                                ...[0, 0.5, 1].map((fraction) =>
+                                  h(
+                                    'text',
+                                    {
+                                      key: `ytick-${fraction}`,
+                                      x: padLeft - 6,
+                                      y: (yOf(peak * fraction) + 3).toFixed(1),
+                                      textAnchor: 'end',
+                                      className: 'loci-trail-tick',
+                                    },
+                                    String(Math.round(peak * fraction)),
+                                  ),
+                                ),
                                 ...trail.map((row, index) => {
                                   const add = Number(row.add ?? 0);
                                   const use = Number(row.use ?? 0);
-                                  const addHeight = Math.max(add === 0 ? 0 : 1.5, (add / peak) * (svgHeight - 6));
-                                  const useHeight = Math.max(use === 0 ? 0 : 1.5, (use / peak) * (svgHeight - 6));
-                                  const x = index * slot + slot * 0.22;
-                                  const barW = slot * 0.56;
+                                  const x = padLeft + index * slot + slot * 0.18;
+                                  const barW = slot * 0.64;
+                                  const addHeight = add === 0 ? 0 : Math.max(1.5, (add / peak) * plotH);
+                                  const useHeight = use === 0 ? 0 : Math.max(1.5, (use / peak) * plotH);
                                   return h(
                                     'g',
                                     { key: `trail-${index}` },
-                                    h('rect', { x: x.toFixed(1), y: (svgHeight - addHeight).toFixed(1), width: barW.toFixed(1), height: addHeight.toFixed(1), className: 'loci-trail-add' }),
-                                    h('rect', { x: x.toFixed(1), y: (svgHeight - addHeight - useHeight).toFixed(1), width: barW.toFixed(1), height: useHeight.toFixed(1), className: 'loci-trail-use' }),
+                                    h('rect', {
+                                      x: x.toFixed(1),
+                                      y: (8 + plotH - addHeight).toFixed(1),
+                                      width: barW.toFixed(1),
+                                      height: addHeight.toFixed(1),
+                                      rx: 2.5,
+                                      className: 'loci-trail-add',
+                                    }),
+                                    h('rect', {
+                                      x: x.toFixed(1),
+                                      y: (8 + plotH - addHeight - useHeight).toFixed(1),
+                                      width: barW.toFixed(1),
+                                      height: useHeight.toFixed(1),
+                                      rx: 2.5,
+                                      className: 'loci-trail-use',
+                                    }),
                                     h('title', null, `μ ${Number(row.mu).toFixed(1)} · ${row.reason} · +${add} new · +${use} use`),
                                   );
                                 }),
+                                h(
+                                  'text',
+                                  { x: padLeft, y: svgHeight - 5, textAnchor: 'start', className: 'loci-trail-tick' },
+                                  `μ ${Number(trail[0].mu).toFixed(1)}`,
+                                ),
+                                h(
+                                  'text',
+                                  { x: svgWidth - 6, y: svgHeight - 5, textAnchor: 'end', className: 'loci-trail-tick' },
+                                  `μ ${Number(trail[trail.length - 1].mu).toFixed(1)}`,
+                                ),
                               ),
                               h(
                                 'div',

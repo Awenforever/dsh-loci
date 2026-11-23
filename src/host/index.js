@@ -421,6 +421,8 @@ export function apply(ctx, rawConfig = {}) {
             version: VERSION,
             // Which session spawned which: read from the session logs, used to nest sub-agent sessions under their parent.
             sessionParent: (sessionId) => readSessionMeta(sessionId)?.parentSession ?? null,
+            // A session node with no snapshot title (a parent that recorded nothing) still has a title in its own log.
+            sessionTitle: (sessionId) => readSessionTitle(sessionId) ?? undefined,
             sessionDescendants: descendantsOfSession,
           }),
         'loci: panel api',
