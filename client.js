@@ -332,7 +332,32 @@ window.__ModuleLoader__.load({
             region.label,
           ),
         ),
-        h('line', { x1: 0, y1: centreY, x2: svgWidth, y2: centreY, className: 'loci-axis-line' }),
+        // The axis is the hue ramp it always was: 3px, full spectrum, sitting on the baseline. The SVG rewrite replaced it with a plain
+        // grey line, which threw away the one element that said "this is the memory clock" rather than "this is a table".
+        h('defs', null,
+          h(
+            'linearGradient',
+            { id: 'loci-axis-spectrum', x1: '0%', y1: '0%', x2: '100%', y2: '0%' },
+            // theme-check:data-spectrum — the hue is the information (freshest at the right), so it does not follow the theme.
+            h('stop', { offset: '0%', stopColor: 'hsl(352 72% 58%)' }),
+            h('stop', { offset: '16%', stopColor: 'hsl(22 78% 56%)' }),
+            h('stop', { offset: '33%', stopColor: 'hsl(45 80% 52%)' }),
+            h('stop', { offset: '50%', stopColor: 'hsl(150 52% 46%)' }),
+            h('stop', { offset: '67%', stopColor: 'hsl(190 68% 48%)' }),
+            h('stop', { offset: '84%', stopColor: 'hsl(222 70% 58%)' }),
+            h('stop', { offset: '100%', stopColor: 'hsl(280 62% 62%)' }),
+          ),
+        ),
+        h('rect', {
+          x: 0,
+          y: (centreY - 1.5).toFixed(1),
+          width: svgWidth,
+          height: 3,
+          rx: 1.5,
+          fill: 'url(#loci-axis-spectrum)',
+          opacity: 0.5,
+          className: 'loci-axis-track-svg',
+        }),
         ...clusterPoints.map((point) =>
           h(
             'g',
@@ -341,7 +366,12 @@ window.__ModuleLoader__.load({
             h('circle', {
               cx: point.x.toFixed(1),
               cy: (centreY + point.jitter).toFixed(1),
-              r: point.radius.toFixed(1),
+              r: (point.radius * 2.4).toFixed(1),
+              className: `loci-axis-halo${point.pinned ? ' is-standing' : ''}`,
+            }),
+            h('path', {
+              d: starPath(point.radius),
+              transform: `translate(${point.x.toFixed(1)} ${(centreY + point.jitter).toFixed(1)})`,
               className: `loci-axis-star${point.pinned ? ' is-standing' : ''}`,
             }),
           ),
@@ -758,9 +788,12 @@ body[data-ds-dark-theme] .loci-map-tip { box-shadow: 0 6px 20px rgba(0, 0, 0, 0.
 .loci-axis-region.is-digesting { fill: var(--dsw-alias-label-secondary); opacity: .1; }
 .loci-axis-region.is-entrance { fill: var(--dsw-alias-state-success-primary); opacity: .12; }
 .loci-axis-name { font-size: 9px; letter-spacing: .04em; fill: var(--dsw-alias-label-secondary); }
-.loci-axis-line { stroke: var(--dsw-alias-border-l2); stroke-width: 1; }
-.loci-axis-star { fill: var(--dsw-alias-brand-primary); opacity: .85; }
-.loci-axis-star.is-standing { fill: var(--dsw-alias-state-success-primary); opacity: .95; }
+.loci-axis-track-svg { pointer-events: none; }
+/* A halo under each mark: the glow is what makes a mark read as a light rather than as a bullet. */
+.loci-axis-halo { fill: var(--dsw-alias-brand-primary); opacity: .16; }
+.loci-axis-halo.is-standing { fill: var(--dsw-alias-state-success-primary); opacity: .2; }
+.loci-axis-star { fill: var(--dsw-alias-brand-primary); opacity: .92; }
+.loci-axis-star.is-standing { fill: var(--dsw-alias-state-success-primary); opacity: .98; }
 /* The track is the baseline of the picture and is deliberately substantial: it is the axis, not a decoration. */
 /* Region tints. Very low opacity on purpose: they are a coordinate system, not a decoration, and the rainbow track plus the
    stars must stay the thing you look at. */
@@ -865,7 +898,7 @@ body[data-ds-dark-theme] .loci-map-tip { box-shadow: 0 6px 20px rgba(0, 0, 0, 0.
 .loci-tree-name { flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .loci-tree-total { flex: 0 0 auto; min-width: 24px; text-align: right; font-variant-numeric: tabular-nums;
   color: var(--dsw-alias-label-primary); }
-.loci-map { position: relative; aspect-ratio: 1 / 1; width: 100%; margin-top: 4px; border: 1px solid var(--dsw-alias-border-l1);
+.loci-map { position: relative; aspect-ratio: 1 / 1; height: min(74vh, 820px); width: auto; max-width: 100%; margin: 4px auto 0; border: 1px solid var(--dsw-alias-border-l1);
   border-radius: 10px; background: var(--dsw-alias-bg-base); overflow: hidden; cursor: crosshair; touch-action: none;
   overscroll-behavior: contain; color: var(--dsw-alias-label-secondary); }
 .loci-map.is-dragging { cursor: grabbing; }
@@ -1235,6 +1268,53 @@ mark.loci-hit { background: var(--dsw-alias-state-warn-primary); color: var(--ds
       return parts.map((part, index) =>
         index % 2 === 1 ? h('mark', { key: `hit-${index}`, className: 'loci-hit' }, part) : part,
       );
+    }
+
+    /**
+     * The star drawn for one memory on the axis.
+     *
+     * The panel's stars were always a thin four-point sparkle (a `clip-path` polygon), and the SVG rewrite turned them into solid discs —
+     * which read as bullets on a timeline rather than as lights in a space. The shape lives here as a path so it stays vector at any
+     * scale; variants exist because choosing a mark is a visual judgement, not a code one.
+     *
+     * `STAR_STYLE` selects one: `sparkle` (the original), `star5`, `flare` (dot plus rays), `diamond` (wider waist).
+     */
+    const STAR_STYLE = 'sparkle';
+
+    /** A normalised path (unit radius) scaled to `r`, for the selected style. */
+    function starPath(r) {
+      const scale = (points) =>
+        points.map(([x, y]) => `${(x * r).toFixed(2)},${(y * r).toFixed(2)}`).join(' ');
+      const polygon = (points) => {
+        const scaled = scale(points);
+        return `M ${scaled.replace(/ /g, ' L ')} Z`;
+      };
+      // Points are [x, y] with the centre at 0,0 and the outer radius 1.
+      const sparkle = [
+        [0, -1], [0.075, -0.16], [1, 0], [0.075, 0.16],
+        [0, 1], [-0.075, 0.16], [-1, 0], [-0.075, -0.16],
+      ];
+      const star5 = [];
+      for (let index = 0; index < 10; index += 1) {
+        const radius = index % 2 === 0 ? 1 : 0.45;
+        const angle = -Math.PI / 2 + (index * Math.PI) / 5;
+        star5.push([Math.cos(angle) * radius, Math.sin(angle) * radius]);
+      }
+      const diamond = [
+        [0, -1], [0.3, -0.3], [1, 0], [0.3, 0.3],
+        [0, 1], [-0.3, 0.3], [-1, 0], [-0.3, -0.3],
+      ];
+      if (STAR_STYLE === 'star5') return polygon(star5);
+      if (STAR_STYLE === 'diamond') return polygon(diamond);
+      if (STAR_STYLE === 'flare') {
+        // A dot with four tapering rays: reads as a distant light, and keeps a solid centre at small sizes.
+        const rays = [
+          [0, -1], [0.16, -0.2], [0.16, -0.16], [1, 0], [0.16, 0.16], [0.16, 0.2],
+          [0, 1], [-0.16, 0.2], [-0.16, 0.16], [-1, 0], [-0.16, -0.16], [-0.16, -0.2],
+        ];
+        return `${polygon(rays)} ${polygon([[0, -0.34], [0.34, 0], [0, 0.34], [-0.34, 0]])}`;
+      }
+      return polygon(sparkle);
     }
 
     function dayKeyOf(ts) {
@@ -2473,7 +2553,7 @@ mark.loci-hit { background: var(--dsw-alias-state-warn-primary); color: var(--ds
 
       // Level spacing. Smaller rings and a narrower fan make the crown taller than it is wide, which reads as a tree; at the old
       // spacing every node sat at almost the same height and the picture looked like a scatter plot.
-      const RING = 74;
+      const RING = 96;
       const leaves = new Map();
       const countLeaves = (id, seen) => {
         if (leaves.has(id)) return leaves.get(id);
@@ -2488,11 +2568,11 @@ mark.loci-hit { background: var(--dsw-alias-state-warn-primary); color: var(--ds
       const points = [];
       const edges = [];
       // The semicircle above the root: from -179° to -1°, in screen coordinates (y grows down, so sine is negative upward).
-      const sweep = Math.PI * 0.82;
+      const sweep = Math.PI * 0.9;
       const start = -Math.PI / 2 - sweep / 2;
       const place = (node, depth, from, to, parent) => {
         const angle = (from + to) / 2;
-        const radius = depth * RING;
+        const radius = depth * RING + depth * depth * 5;
         const point = {
           id: node.id,
           node,
@@ -2641,6 +2721,15 @@ mark.loci-hit { background: var(--dsw-alias-state-warn-primary); color: var(--ds
       const height = 960;
       const fit = layout === null ? null : mapFit(layout, width, height);
       const [camera, setCamera] = useState(() => fit);
+      // Set the moment the reader pans or zooms: after that, a refit would undo their view.
+      const cameraTouched = useRef(false);
+      const fitKey = layout === null ? 0 : layout.points.length;
+      useEffect(() => {
+        if (fit === null || cameraTouched.current) return;
+        setCamera(fit);
+        // Only when the drawing changes size, not on every render.
+        // eslint-disable-next-line react-hooks/exhaustive-deps
+      }, [fitKey]);
       const [hover, setHover] = useState(null);
       const [selected, setSelected] = useState(null);
       const [dragging, setDragging] = useState(null);
@@ -2661,6 +2750,7 @@ mark.loci-hit { background: var(--dsw-alias-state-warn-primary); color: var(--ds
           const px = ((event.clientX - rect.left) * width) / Math.max(1, rect.width);
           const py = ((event.clientY - rect.top) * height) / Math.max(1, rect.height);
           const factor = Math.exp(-event.deltaY * 0.0015);
+          cameraTouched.current = true;
           setCamera((current) => mapZoom(current ?? fit, factor, px, py));
         };
         host.addEventListener('wheel', onNativeWheel, { passive: false });
@@ -2690,13 +2780,15 @@ mark.loci-hit { background: var(--dsw-alias-state-warn-primary); color: var(--ds
         event?.preventDefault?.();
         const { px, py } = toBoard(event);
         const factor = Math.exp(-(event?.deltaY ?? 0) * 0.0015);
-        setCamera((current) => mapZoom(current ?? camera, factor, px, py));
+        cameraTouched.current = true;
+      setCamera((current) => mapZoom(current ?? camera, factor, px, py));
       };
 
       const onPointerDown = (event) => {
         if (event?.button !== undefined && event.button !== 0) return;
         const { px, py } = toBoard(event);
-        setDragging({ startX: px, startY: py, camX: camera.x, camY: camera.y, moved: 0 });
+        cameraTouched.current = true;
+      setDragging({ startX: px, startY: py, camX: camera.x, camY: camera.y, moved: 0 });
       };
 
       const onPointerMove = (event) => {
