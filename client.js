@@ -1049,14 +1049,14 @@ body[data-ds-dark-theme] .loci-map-tip { box-shadow: 0 6px 20px rgba(0, 0, 0, 0.
   color: var(--dsw-alias-label-secondary); margin-bottom: 4px; }
 .loci-trail-legend { display: inline-flex; align-items: center; gap: 5px; }
 .loci-trail-dot { display: inline-block; width: 7px; height: 7px; border-radius: 2px; }
-.loci-trail-dot.is-add { background: var(--dsw-alias-brand-primary); }
+.loci-trail-dot.is-add { background: var(--dsw-alias-state-warn-primary); }
 .loci-trail-dot.is-use { background: var(--dsw-alias-state-success-primary); }
 .loci-trail-peak { font-variant-numeric: tabular-nums; opacity: .8; }
 .loci-trail-svg { display: block; width: 100%; height: auto; }
 .loci-trail-grid { stroke: var(--dsw-alias-border-l1); stroke-width: 1; stroke-dasharray: 2 4; }
 .loci-trail-axis { stroke: var(--dsw-alias-border-l2); stroke-width: 1; }
 .loci-trail-tick { font-size: 8px; fill: var(--dsw-alias-label-secondary); font-variant-numeric: tabular-nums; }
-.loci-trail-add { fill: var(--dsw-alias-brand-primary); opacity: .8; }
+.loci-trail-add { fill: var(--dsw-alias-state-warn-primary); opacity: .85; }
 .loci-trail-use { fill: var(--dsw-alias-state-success-primary); opacity: .95; }
 /* Centred under the axis: the caption is the chart's summary, so it belongs to the chart, not to the left margin. */
 .loci-trail-caption { margin-top: 4px; text-align: center; font-size: 10px; color: var(--dsw-alias-label-secondary); }
