@@ -25,6 +25,9 @@ const PATTERN_DATA = new Set([
   // is about what the plugin says to the model at run time; this text never enters a tool result. Its language is
   // chosen per phrase rather than per file — precision over purity — so Chinese here is expected, not a leak.
   join('src', 'host', 'protocol.js'),
+  // The slash command's display name. `CommandDefinition` exposes only name/description/hint, so the menu column a built-in command fills
+  // with its localized label is only reachable for a plugin through the name itself. That string is UI, never model input.
+  join('src', 'host', 'commands.js'),
 ]);
 
 function walk(dir) {

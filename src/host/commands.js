@@ -36,8 +36,7 @@ export function registerCommands(ctx, deps) {
   }
   const { store, paths, config, sessionDescendants } = deps;
 
-  return commands.register({
-    name: 'loci',
+  const definition = {
     // The menu shows this beside the name, so it says what the command is for in the words a person uses; the hint below it stays short,
     // because it is the one line that has to fit under a narrow column.
     description: 'Inspect, search, export, or maintain this project\'s memory',
@@ -123,5 +122,17 @@ export function registerCommands(ctx, deps) {
         return { kind: 'error', text: `loci: ${String(error?.message ?? error)}` };
       }
     },
-  });
+  };
+
+  // Both names run the same handler. The alias is what a person sees in the menu: a feather and the word, like a built-in row.
+  const disposers = [commands.register({ ...definition, name: 'loci' })];
+  // The display alias is an experiment with the registry's name rules: if a non-ASCII name is rejected, /loci must still work.
+  try {
+    disposers.push(commands.register({ ...definition, name: '🪶记忆' }));
+  } catch (error) {
+    deps.log?.info?.(`loci: display alias rejected (${String(error?.message ?? error)})`);
+  }
+  return () => {
+    for (const dispose of disposers) dispose();
+  };
 }

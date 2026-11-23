@@ -930,6 +930,18 @@ body[data-ds-dark-theme] .loci-map-tip { box-shadow: 0 6px 20px rgba(0, 0, 0, 0.
 .loci-map-label.is-on-path .loci-map-tag { fill: var(--dsw-alias-brand-primary); opacity: 1; }
   stroke: var(--dsw-alias-bg-base); stroke-width: 3px; stroke-linejoin: round; pointer-events: none; }
 .loci-map-node { cursor: pointer; transition: opacity .18s ease; }
+.loci-map-node-glow { pointer-events: none; opacity: .1; transition: opacity .18s ease; }
+.loci-map-node-glow.is-user { fill: var(--dsw-alias-brand-primary); }
+.loci-map-node-glow.is-device { fill: var(--dsw-alias-label-primary); }
+.loci-map-node-glow.is-agent { fill: var(--dsw-alias-state-success-primary); }
+.loci-map-node-glow.is-workspace { fill: var(--dsw-alias-brand-primary); }
+.loci-map-node-glow.is-session { fill: var(--dsw-alias-state-idle-primary); opacity: .08; }
+.loci-map-node-glow.is-revision { fill: var(--dsw-alias-label-secondary); opacity: .07; }
+.loci-map-node:hover .loci-map-node-glow { opacity: .2; }
+.loci-map-node.is-selected .loci-map-node-glow { opacity: .26; }
+/* The pulse: a short bright dash marching along the path from the root to the node under the pointer. */
+@keyframes loci-flow { to { stroke-dashoffset: -24; } }
+.loci-map-pulse { animation: loci-flow 1.1s linear infinite; opacity: .8; }
 /* Hover and selection are the board's only motion, and both are quiet: the crown is already busy, so a change has to read as "this one"
    rather than as an event. The selected node gets a ring that eases in; leaves lift under the pointer. */
 .loci-map-node:hover .loci-tree-node { stroke: var(--dsw-alias-label-primary); stroke-width: 1.4; }
@@ -3017,17 +3029,43 @@ mark.loci-hit { background: var(--dsw-alias-state-warn-primary); color: var(--ds
               // Both ends on the chain: the path from the root to the hovered node, not the single edge touching it.
               const highlighted = focusChain.size > 0 && onPath(edge.to.id) && onPath(edge.from.id);
               const dimmed = focusChain.size > 0 && !highlighted;
-              return h('path', {
-                key: `edge-${index}`,
-                d: `M ${edge.from.x.toFixed(1)} ${edge.from.y.toFixed(1)} Q ${mx.toFixed(1)} ${my.toFixed(1)} ${edge.to.x.toFixed(1)} ${edge.to.y.toFixed(1)}`,
-                fill: 'none',
-                stroke: highlighted ? 'var(--dsw-alias-brand-primary)' : 'currentColor',
-                strokeWidth: Math.min(3.2, 1 + Math.log2(1 + edge.weight) * 0.6),
-                strokeDasharray: edge.orphan === true ? '3 3' : undefined,
-                strokeLinecap: 'round',
-                opacity: highlighted ? 0.95 : dimmed ? 0.12 : edge.weight > 0 ? 0.55 : 0.28,
-                className: `loci-map-edge${highlighted ? ' is-on-path' : dimmed ? ' is-dim' : ''}`,
-              });
+              const d = `M ${edge.from.x.toFixed(1)} ${edge.from.y.toFixed(1)} Q ${mx.toFixed(1)} ${my.toFixed(1)} ${edge.to.x.toFixed(1)} ${edge.to.y.toFixed(1)}`;
+              const width = Math.min(3.2, 1 + Math.log2(1 + edge.weight) * 0.6);
+              // Flow: a wide, faint underlay gives the branch body; the core line rides on top; the active path carries a travelling dash.
+              return h(
+                'g',
+                { key: `edge-${index}`, className: 'loci-map-branch' },
+                h('path', {
+                  d,
+                  fill: 'none',
+                  stroke: highlighted ? 'var(--dsw-alias-brand-primary)' : 'currentColor',
+                  strokeWidth: width + 5,
+                  strokeLinecap: 'round',
+                  opacity: highlighted ? 0.14 : dimmed ? 0.03 : 0.07,
+                  className: 'loci-map-edge-under',
+                }),
+                h('path', {
+                  d,
+                  fill: 'none',
+                  stroke: highlighted ? 'var(--dsw-alias-brand-primary)' : 'currentColor',
+                  strokeWidth: width,
+                  strokeDasharray: edge.orphan === true ? '3 3' : undefined,
+                  strokeLinecap: 'round',
+                  opacity: highlighted ? 0.95 : dimmed ? 0.12 : edge.weight > 0 ? 0.55 : 0.28,
+                  className: `loci-map-edge${highlighted ? ' is-on-path' : dimmed ? ' is-dim' : ''}`,
+                }),
+                highlighted
+                  ? h('path', {
+                      d,
+                      fill: 'none',
+                      stroke: 'var(--dsw-alias-bg-base)',
+                      strokeWidth: Math.max(2, width * 0.7),
+                      strokeLinecap: 'round',
+                      strokeDasharray: '2 10',
+                      className: 'loci-map-pulse',
+                    })
+                  : null,
+              );
             }),
             ...layout.points.flatMap((point) => {
               // Draw always; fade with distance. A leaf that blinks out at a zoom threshold looks like the memory was lost.
@@ -3092,6 +3130,13 @@ mark.loci-hit { background: var(--dsw-alias-state-warn-primary); color: var(--ds
                   cy: point.y.toFixed(1),
                   r: (point.radius + 5).toFixed(1),
                   className: 'loci-map-halo',
+                }),
+                // Flow: a permanent soft glow in the node's colour, so the crown reads as lights rather than as circles drawn on paper.
+                h('circle', {
+                  cx: point.x.toFixed(1),
+                  cy: point.y.toFixed(1),
+                  r: (point.radius * 2.1).toFixed(1),
+                  className: `loci-map-node-glow is-${point.node.kind ?? 'other'}`,
                 }),
                 h('circle', {
                   cx: point.x.toFixed(1),

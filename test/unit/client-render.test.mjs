@@ -771,9 +771,10 @@ test('the stats tab draws the memory space, and the window pans and zooms', asyn
     const drawn = byClass(tree, 'loci-tree-node');
     assert.equal(drawn.length, 3, 'every node is drawn');
 
-    const edges = collect(svg[0], (node) => typeof node.props?.className === 'string' && node.props.className.includes('loci-map-edge'));
+    // A branch is now a group (underlay + core + optional pulse), so the unit is the group, not every path carrying "edge" in its class.
+    const edges = collect(svg[0], (node) => typeof node.props?.className === 'string' && /(^|\s)loci-map-branch(\s|$)/.test(node.props.className));
     assert.equal(edges.length, 2, 'one branch per non-root node');
-    const dashed = edges.filter((edge) => String(edge.props.strokeDasharray ?? '').length > 0);
+    const dashed = collect(svg[0], (node) => typeof node.props?.className === 'string' && /(^|\s)loci-map-edge(\s|$)/.test(node.props.className) && String(node.props.strokeDasharray ?? '').length > 0);
     assert.equal(dashed.length, 1, 'the branch with no provenance row is marked as incomplete');
 
     const board = () => collect(tree, (node) => node.type === 'g' && typeof node.props?.transform === 'string' && node.props.transform.includes('scale'))[0];
@@ -822,7 +823,7 @@ test('the stats tab draws the memory space, and the window pans and zooms', asyn
     assert.notEqual(panned, after, 'dragging moves the board');
 
     // Click a node: its memories are listed, so the map leads somewhere instead of being decoration.
-    const workspaceNode = collect(tree, (node) => node.type === 'circle' && String(node.props?.className ?? '').includes('is-workspace'))[0];
+    const workspaceNode = collect(tree, (node) => node.type === 'circle' && String(node.props?.className ?? '').includes('loci-tree-node') && String(node.props?.className ?? '').includes('is-workspace'))[0];
     assert.ok(workspaceNode, 'the workspace node is drawn');
     workspaceNode.props.onClick({ stopPropagation() {} });
     tree = await settle();
@@ -988,7 +989,7 @@ test('the hover card stays inside the window instead of being clipped', async ()
     tree = await settle();
 
     const box = { left: 0, top: 0, width: 1000, height: 420 };
-    const circle = collect(tree, (node) => node.type === 'circle' && String(node.props?.className ?? '').includes('is-workspace'))[0];
+    const circle = collect(tree, (node) => node.type === 'circle' && String(node.props?.className ?? '').includes('loci-tree-node') && String(node.props?.className ?? '').includes('is-workspace'))[0];
     assert.ok(circle, 'the workspace node is drawn');
 
     // Hover near the bottom edge: there is no room below, so the card has to go above the pointer.
