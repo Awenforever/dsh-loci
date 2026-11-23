@@ -485,6 +485,32 @@ Archive / Detail / Index 正文的深色像素核对也没有逐页留图——�
 **尚未做（刻意）**：写入时仍把 path 写成 `…/workspace/session:<child>`（扁平），层级由读取时按日志重挂得出。好处是不迁移历史数据；代价是
 `path` 自身不完整。若要让存储的 path 也带父子链，需要改 `writeProvenance` 的链构造并接受旧数据不一致。
 
+### 3.11 会话标题、节点内计数、链双向、图表（2026-11-23）
+
+**一、每个 session 节点都有标题。** 之前父 session 只有 `session:<id>`，因为它的节点是读取时补出来的、没有记忆快照可取名。现在
+`provenanceTree({sessionTitle})` 对没有快照标题的 session 节点回查它自己的日志（缓存按文件大小+mtime），零标题的 session 节点
+**实测 19 个节点 0 个为空**（`DSH-Codex-Advisor`、`Skiller`、`NAS 的订阅后端现在正常吗？`…）。ID 只在真的没有日志时才作为兜底。
+
+**二、数字进节点。** 标签不再追加 `· N`；节点半径改为 `6 + min(6, log2(1+total)·2.4)`（根 12），数字用 `paint-order` 描页面底色的
+2.2px 光晕 + label-primary 填充画在球里，因此在 brand 黑、agent 绿、idle 灰上都能读。
+
+**三、悬停叶子也亮路径。** 之前只有节点有祖先链，叶子（记忆）悬停不亮。现在叶子的 hover 指向它挂靠的节点 id，整条来源路径亮起、其余
+淡出；悬停卡仍描述记忆本身。
+
+**四、写入的 path 带会话链；读级双向。** `resolveChain({parentSessions})` 在 workspace 与叶子之间插入祖先 session 节点；
+`links.session` 改为指向**叶子** session（不是第 4 个节点）。读级对称：`sessionNeighbourhood = 祖先 + 后代`，于是父能读子、子也能读父
+（用户决定）。测试：`chain-both-ways.test.mjs`（写入链、无祖先退回扁平、双向读）。
+
+**五、Feed / Index / Stats 的外观。** Feed 的字节进度槽改为 `bg-layer-2` + `border-l2` 的 5px 槽（原来太淡）；Index 的 section 正文字体改为
+微软雅黑，12.5px/1.85；Stats 的 μ 历史重做为**带坐标轴、图例、圆角柱、玻璃卡片**的图表，摘要居中放在轴下方。
+
+**六、`/loci` 命令为何仍不像原生命令（查证结论）。** 不是没找对写法，是契约上做不到：`CommandDefinition` 只有
+`name / description / input.hint`（无 label、无 icon）；客户端服务目录（layout, locale, sessions, slots, theme, timer, uiWorkspace,
+workspaces）里**没有命令注册服务**；客户端 slot 树里也**没有命令菜单的行槽位**（只有 `conversation.chat.commandview`，那是聊天里渲染命令
+*结果*的键）。原生那列「计划/反馈/压缩」是内置客户端插件的 i18n。可行的三条路：① 向上游提 issue 给 `CommandDefinition` 加 `label`/`icon`；
+② 把命令名本身改成带符号/中文（需实测解析器是否接受，未验证）；③ fork 客户端（违反"不覆盖 client.js"的约定，升级即坏）。当前只做了
+描述与 hint 的结构对齐，语言保持英文。
+
 ## 4. 谱系树
 
 ### 4.1 表
