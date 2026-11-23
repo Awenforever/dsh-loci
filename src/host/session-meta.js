@@ -87,3 +87,65 @@ export function createSessionMetaReader(sessionsRoot) {
     return meta;
   };
 }
+
+/**
+ * The session tree, built once from the logs' headers.
+ *
+ * Only the first frame of each log is read (the header), so a few hundred sessions cost a few hundred small decompressions. The result serves
+ * two callers: nesting sub-agent sessions in the tree, and letting a conversation read what the sessions it spawned recorded.
+ *
+ * @param sessionsRoot - `$DSH_HOME/sessions`.
+ * @returns `(sessionId) => string[]` — the bare ids of every descendant, breadth first, without the session itself.
+ */
+export function createDescendantReader(sessionsRoot) {
+  let children = null;
+  let scanned = false;
+  const load = () => {
+    if (scanned) return;
+    scanned = true;
+    children = new Map();
+    let workspaces = [];
+    try {
+      workspaces = readdirSync(sessionsRoot, { withFileTypes: true }).filter((entry) => entry.isDirectory());
+    } catch {
+      return;
+    }
+    for (const workspace of workspaces) {
+      let dirs = [];
+      try {
+        dirs = readdirSync(join(sessionsRoot, workspace.name), { withFileTypes: true }).filter((entry) => entry.isDirectory());
+      } catch {
+        continue;
+      }
+      for (const dir of dirs) {
+        try {
+          const header = firstEventOf(readFileSync(join(sessionsRoot, workspace.name, dir.name, 'session.v4.jsonl.zstd')));
+          if (header === null || header.type !== 'session') continue;
+          const parent = typeof header.parentSession === 'string' ? String(header.parentSession).replace(/^session-/, '') : null;
+          if (parent === null) continue;
+          const child = String(header.id ?? dir.name).replace(/^session-/, '');
+          if (!children.has(parent)) children.set(parent, []);
+          children.get(parent).push(child);
+        } catch {
+          /* a log that cannot be read is not a child */
+        }
+      }
+    }
+  };
+  return (sessionId) => {
+    load();
+    const bare = String(sessionId ?? '').replace(/^session-/, '');
+    if (bare.length === 0 || children === null) return [];
+    const out = [];
+    const queue = [...(children.get(bare) ?? [])];
+    const seen = new Set();
+    while (queue.length > 0 && out.length < 200) {
+      const next = queue.shift();
+      if (seen.has(next)) continue;
+      seen.add(next);
+      out.push(next);
+      for (const grandchild of children.get(next) ?? []) queue.push(grandchild);
+    }
+    return out;
+  };
+}

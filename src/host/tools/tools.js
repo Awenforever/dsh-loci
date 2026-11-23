@@ -108,16 +108,18 @@ function assertInScope(store, id, scopeKeys, operation) {
   throw new Error(`${operation}: ${id} is not in this session's scope`);
 }
 
-function execContext(exec) {
+function execContext(exec, deps) {
   const session = exec?.agent?.session;
   const sessionId = session?.id;
   const cwd = session?.header?.cwd;
+  // A conversation reads what the sessions it spawned recorded; the resolver comes from the Host's session logs.
+  const sessionIds = typeof deps?.sessionDescendants === 'function' ? deps.sessionDescendants(sessionId) : undefined;
   return {
     sessionId,
         // The Host title reads take the session object, not the id.
         session,
     cwd,
-    scopes: resolveScopes({ sessionId, cwd }),
+    scopes: resolveScopes({ sessionId, cwd, sessionIds }),
     header: session?.header,
     // The tool call that produced this write, plus the root of a nested run when the host reports one. `ToolExecutionInput`
     // declares `callId` and an optional `rootCallId`; when the host has not filled them (a call outside a model step) the
@@ -260,7 +262,7 @@ export function createTools(deps) {
     timeoutMs: 15_000,
     isConcurrencySafe: () => true,
     execute: async (args, exec) => {
-      const context = execContext(exec);
+      const context = execContext(exec, deps);
       const query = str(args, 'query', { fallback: '', maxChars: 500 });
       const scopeKind = oneOf(args, 'scope', SCOPES, undefined);
       const onlyClass = oneOf(args, 'class', ['episode', 'boundary', 'procedure'], undefined);
@@ -445,7 +447,7 @@ export function createTools(deps) {
       // the mutation path had no scope check at all: any session could revise, merge or delete any entry in the store by
       // id. `loci_get` kept its guard, which is how the gap was found: the read path was protected and the write path
       // was not, the exact inversion that makes a bug like this survive review.
-      const context = execContext(exec);
+      const context = execContext(exec, deps);
       assertInScope(store, id, readScopeKeys(context.scopes, { includeGlobal: config('includeGlobal') }), action);
       const reason = str(args, 'reason', { fallback: undefined, maxChars: 400 });
       const change = oneOf(args, 'change', ['wording', 'claim', 'reversal'], 'wording');
@@ -592,7 +594,7 @@ export function createTools(deps) {
     timeoutMs: 20_000,
     isConcurrencySafe: () => false,
     execute: async (args, exec) => {
-      const context = execContext(exec);
+      const context = execContext(exec, deps);
       const cls = oneOf(args, 'class', ['episode', 'boundary', 'procedure'], undefined);
       if (cls === undefined) throw new Error('class is required: episode, boundary or procedure');
       const title = str(args, 'title', { required: true, maxChars: 200 });
@@ -771,7 +773,7 @@ export function createTools(deps) {
       const id = str(args, 'id', { required: true, maxChars: 64 });
       const revision = int(args, 'revision', { min: 1 });
       const includeHistory = bool(args, 'includeHistory', true);
-      const context = execContext(exec);
+      const context = execContext(exec, deps);
       assertInScope(store, id, readScopeKeys(context.scopes, { includeGlobal: config('includeGlobal') }), 'loci_get');
       const result = store.get(id, { revision, includeHistory });
       // A read counter is what separates "the index line was enough" from "the model
@@ -819,7 +821,7 @@ export function createTools(deps) {
     timeoutMs: 300_000,
     isConcurrencySafe: () => false,
     execute: async (args, exec) => {
-      const context = execContext(exec);
+      const context = execContext(exec, deps);
       const complete = deps.modelComplete?.();
       if (complete === undefined) return { error: 'no model route available' };
       return runAnswerEval({

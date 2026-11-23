@@ -34,7 +34,7 @@ export function registerCommands(ctx, deps) {
     deps.log?.info?.('loci: no commands service; /loci is not mounted (tools still work)');
     return () => {};
   }
-  const { store, paths, config } = deps;
+  const { store, paths, config, sessionDescendants } = deps;
 
   return commands.register({
     name: 'loci',
@@ -46,7 +46,11 @@ export function registerCommands(ctx, deps) {
       const input = String(rawInput ?? '').trim();
       const [verb, ...rest] = input.split(/\s+/);
       const session = agent?.session;
-      const scopes = resolveScopes({ sessionId: session?.id, cwd: session?.header?.cwd });
+      const scopes = resolveScopes({
+        sessionId: session?.id,
+        cwd: session?.header?.cwd,
+        sessionIds: typeof sessionDescendants === 'function' ? sessionDescendants(session?.id) : undefined,
+      });
       const scopeKeys = readScopeKeys(scopes, { includeGlobal: true });
       try {
         switch ((verb ?? 'help').toLowerCase()) {

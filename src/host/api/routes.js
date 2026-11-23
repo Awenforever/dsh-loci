@@ -77,7 +77,7 @@ export function registerApiRoutes(ctx, deps) {
     return () => {};
   }
   // sessionParent comes from the session logs (index.js builds the reader); without it the tree falls back to flat sessions.
-  const { store, paths, config, log, sessionParent } = deps;
+  const { store, paths, config, log, sessionParent, sessionDescendants } = deps;
   const disposers = [];
   const route = (path, methods, handler) => {
     const dispose = connection.fetch.register({
@@ -137,7 +137,12 @@ export function registerApiRoutes(ctx, deps) {
     if (request.method !== 'POST') {
       const active = store.activeSession();
       const sessionId = active?.sessionId;
-      const scopes = resolveScopes({ sessionId, cwd: active?.cwd });
+      const scopes = resolveScopes({
+    sessionId,
+    cwd: active?.cwd,
+    // The same rule the tools use: a reader sees what the sessions it spawned recorded.
+    sessionIds: typeof sessionDescendants === 'function' ? sessionDescendants(sessionId) : undefined,
+  });
       const override = store.getSessionScope(sessionId);
       const chosen = effectiveWriteScope(scopes, { override, configured: config.defaultScope });
       return json({
@@ -174,7 +179,11 @@ export function registerApiRoutes(ctx, deps) {
     const stored = store.setSessionScope(active.sessionId, mode);
     // Say what the choice resolves to, so a person who picked "project" on a directory that
     // is not inside one is told, instead of the wrong scope being applied silently.
-    const scopes = resolveScopes({ sessionId: active.sessionId, cwd: active.cwd });
+    const scopes = resolveScopes({
+      sessionId: active.sessionId,
+      cwd: active.cwd,
+      sessionIds: typeof sessionDescendants === 'function' ? sessionDescendants(active.sessionId) : undefined,
+    });
     const chosen = effectiveWriteScope(scopes, {
       override: stored,
       configured: config.defaultScope,
@@ -197,7 +206,13 @@ export function registerApiRoutes(ctx, deps) {
     const cwd = url.searchParams.get('cwd') ?? undefined;
     const sessionId = url.searchParams.get('session') ?? undefined;
     const scoped = cwd !== undefined || sessionId !== undefined;
-    const resolved = scoped ? resolveScopes({ cwd, sessionId }) : undefined;
+    const resolved = scoped
+      ? resolveScopes({
+          cwd,
+          sessionId,
+          sessionIds: typeof sessionDescendants === 'function' && sessionId !== undefined ? sessionDescendants(sessionId) : undefined,
+        })
+      : undefined;
     // `resolveScopes` returns `{session, workspace, project, global, labels, cwd,
     // projectRoot}` — there is no `readKeys` and no `label`, so this route threw
     // "Cannot read properties of undefined (reading 'length')" whenever a caller supplied

@@ -12,7 +12,7 @@ import { join } from 'node:path';
 import { cfg, effectiveConfig } from './config.js';
 import { ensureMemoryRoot, layout, resolveDshHome, resolveMemoryRoot } from './paths.js';
 import { createTitleReader } from './session-title.js';
-import { createSessionMetaReader } from './session-meta.js';
+import { createDescendantReader, createSessionMetaReader } from './session-meta.js';
 import { syncProtocol } from './protocol.js';
 import { readScopeKeys, resolveScopes } from './scope.js';
 import { Store } from './store/store.js';
@@ -123,6 +123,8 @@ export function apply(ctx, rawConfig = {}) {
   const readSessionTitle = createTitleReader(join(home, 'sessions'));
   // The tree needs the parent of a sub-agent session; the session log header is where that relation lives.
   const readSessionMeta = createSessionMetaReader(join(home, 'sessions'));
+  // The sessions a conversation spawned: used to nest them in the tree and to widen what the conversation may read.
+  const descendantsOfSession = createDescendantReader(join(home, 'sessions'));
   const memoryRoot = resolveMemoryRoot(home);
   ensureMemoryRoot(memoryRoot);
   const paths = layout(memoryRoot);
@@ -322,6 +324,8 @@ export function apply(ctx, rawConfig = {}) {
           // session rather than something the model has to remember to pass.
           // Host first (in memory, free), then the log under the throttle above: a write for a session that has never had a title
           // should get one now, not ten minutes later.
+          // A conversation reads what the sessions it spawned recorded.
+          sessionDescendants: descendantsOfSession,
           sessionTitle: (session) => {
             try {
               const title = ctx.get('sessionTitle')?.get(session)?.title;
@@ -417,6 +421,7 @@ export function apply(ctx, rawConfig = {}) {
             version: VERSION,
             // Which session spawned which: read from the session logs, used to nest sub-agent sessions under their parent.
             sessionParent: (sessionId) => readSessionMeta(sessionId)?.parentSession ?? null,
+            sessionDescendants: descendantsOfSession,
           }),
         'loci: panel api',
       ),
@@ -424,7 +429,7 @@ export function apply(ctx, rawConfig = {}) {
   );
   disposers.push(
     ctx.inject(['commands'], (child) =>
-      child.effect(() => registerCommands(child, { store, paths, config, log }), 'loci: commands'),
+      child.effect(() => registerCommands(child, { store, paths, config, log, sessionDescendants: descendantsOfSession }), 'loci: commands'),
     ),
   );
   // The rewrite rescue needs a model route. `llm` is provided by whichever provider

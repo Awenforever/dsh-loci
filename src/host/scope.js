@@ -107,14 +107,20 @@ function pathKey(prefix, path) {
  * @param options - `sessionId`, `cwd`.
  * @returns `{session, workspace, project, global, labels, cwd, projectRoot}`.
  */
-export function resolveScopes({ sessionId, cwd }) {
+export function resolveScopes({ sessionId, cwd, sessionIds }) {
   const requested = typeof cwd === 'string' && cwd.length > 0 ? cwd : undefined;
   const dir = requested === undefined ? undefined : canonicalDir(requested);
   const info = dir === undefined ? undefined : findProjectRootInfo(dir);
   const projectRoot = info?.root;
   const unresolved = dir === undefined;
+  // Own session first, then every descendant the caller resolved. A Set keeps a session that was passed twice from counting twice.
+  const sessionKeys = [...new Set([sessionId, ...(Array.isArray(sessionIds) ? sessionIds : [])].filter((id) => typeof id === 'string' && id.length > 0))].map(
+    (id) => `session:${id}`,
+  );
   return {
     session: `session:${sessionId ?? 'unknown'}`,
+    // The whole session level a reader may see: itself plus its descendants. Readers use `readScopeKeys`, which expands this.
+    sessions: sessionKeys.length > 0 ? sessionKeys : [`session:${sessionId ?? 'unknown'}`],
     workspace: unresolved ? 'workspace:unresolved' : pathKey('workspace', dir),
     project: unresolved ? 'project:unresolved' : pathKey('project', projectRoot),
     global: 'global:',
@@ -218,7 +224,10 @@ export function readScopeKeys(scopes, options = {}) {
   }
   // Deduplicated: a directory that is not inside a repository maps `project` to the same key
   // as `workspace`, and a repeated key makes every count downstream report double.
-  const keys = [...new Set([scopes.session, scopes.workspace, scopes.project])];
+  // scopes.sessions is the session level this reader may see — itself plus the sessions it spawned. A sub-agent's findings are
+  // the findings of the conversation that launched it.
+  const sessionLevel = Array.isArray(scopes.sessions) && scopes.sessions.length > 0 ? scopes.sessions : [scopes.session];
+  const keys = [...new Set([...sessionLevel, scopes.workspace, scopes.project])];
   if (includeGlobal) keys.push(scopes.global);
   return keys;
 }
