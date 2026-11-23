@@ -459,6 +459,32 @@ Archive / Detail / Index 正文的深色像素核对也没有逐页留图——�
 证据：`.shots/light-tree-revisions-20261123.png`（整冠可见 + `r2` 派生节点）、`.shots/glow-zoom.png`（4× 放大的形状发光）、
 `.shots/light-stats-full-20261123.png`。测试：`revision-chain.test.mjs`（链 + 叶子位置 + 未改过只有一片叶子），全套 481 通过。
 
+### 3.10 会话不是平的：树与读集（2026-11-23）
+
+**事实**：会话日志头的字段是 `id, type, version, createdAt, cwd, isSeeded, delegationDepth, parentSession, origin, agentPreset`。实测
+346 个会话里 **241 个是 `origin: subagent`，带 `parentSession`**，抽样 10/10 父日志可解析。也就是说"子 agent 的会话挂在父会话下"是日志里
+已有的事实，dsh-loci 之前把它当成了同级。
+
+**一、树**。`provenanceTree({sessionParent})` 在 rollup 之前重挂：子会话的 `parentId` 指向父会话节点；父会话若没记录过记忆，就为它补一个
+空节点（链条不能跳代）；成环会被拒绝。`index.js` 用新的 `session-meta.js` 只解日志**第一帧**（header）来建解析器。派生节点里的 session 若其
+父也是 session，标签显示 `SUB-SESSION`，否则 `SESSION`。
+
+**二、读集（这是语义决定，不只是画图）**。原来 scope 读集 = 自己的 session + workspace + project + global，于是**子 agent 写在
+`session:<child>` 的记忆，父会话召回不到**。按用户决定改为：父会话读集包含它派生出的全部后代会话（`resolveScopes({sessionIds})` →
+`scopes.sessions` → `readScopeKeys` 展开）。工具、`/loci` 命令、面板 API 三处都接同一个解析器（`createDescendantReader`，扫一遍 header，
+懒加载缓存）。测试 `hierarchical-scope.test.mjs`：父读得到、不带后代读不到、子读得到自己；`session-parenting.test.mjs`：挂父、补空父、无
+解析器保持扁平、成环被拒。
+
+**三、标签与聚焦**。每个节点标签是「小号大写 kind 标签 + 最多两行标题（CJK 按宽度 2 折行）+ 计数」；未触碰的标签变灰，触碰节点的
+**整条祖先链**（边与标签）亮起，其余淡出。`showLabel` 仍按缩放级别决定显示深度。
+
+**四、`/loci` 命令与原生菜单的差别（查证结论）**。原生「计划/反馈/压缩」那列是**客户端内置 i18n**；第三方命令契约
+（`CommandDefinition`）只有 `name / description / input.hint`，**没有 label 字段**，所以标签列无法对齐。能对齐的是结构与措辞：description
+改为面向使用者的短句、hint 收紧为 `stats | search <query> | review | export | doctor`。描述语言按用户决定保持英文（与插件其余 UI 一致）。
+
+**尚未做（刻意）**：写入时仍把 path 写成 `…/workspace/session:<child>`（扁平），层级由读取时按日志重挂得出。好处是不迁移历史数据；代价是
+`path` 自身不完整。若要让存储的 path 也带父子链，需要改 `writeProvenance` 的链构造并接受旧数据不一致。
+
 ## 4. 谱系树
 
 ### 4.1 表
