@@ -217,6 +217,12 @@ export function resolveChain(input = {}) {
   const deviceAliases = [...(device.aliases ?? [])];
   if (typeof input.devicePlatform === 'string' && input.devicePlatform !== '') deviceAliases.push(input.devicePlatform);
 
+  // A sub-agent's session hangs off the conversation that spawned it. The stored path has to say so, or every reader that trusts the path
+  // claims the memory came from the workspace — which is exactly the flat model the tree had to repair on read.
+  const parentSessions = (Array.isArray(input.parentSessions) ? input.parentSessions : [])
+    .filter((id) => typeof id === 'string' && id.length > 0)
+    .slice(-8);
+
   const chain = [
     { id: user.id, kind: 'user', label: user.label, aliases: [] },
     { id: device.id, kind: 'device', label: device.label, aliases: deviceAliases },
@@ -226,6 +232,12 @@ export function resolveChain(input = {}) {
       kind: 'workspace',
       label: typeof input.workspaceLabel === 'string' && input.workspaceLabel !== '' ? input.workspaceLabel : workspaceKey,
     },
+    ...parentSessions.map((parentSession) => ({
+      id: nodeId('session', parentSession),
+      kind: 'session',
+      label: '',
+      aliases: [],
+    })),
     {
       id: nodeId(originKind, originKey),
       kind: originKind,
@@ -250,7 +262,8 @@ export function resolveChain(input = {}) {
       device: chain[1].id,
       agent: chain[2].id,
       workspace: chain[3].id,
-      session: chain[4].id,
+      // The leaf session, not the fourth node: ancestor sessions now sit between the workspace and the leaf.
+      session: chain.filter((node) => node.kind === 'session').at(-1)?.id ?? chain[4].id,
     },
     deviceSource: device.source,
   };

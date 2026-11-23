@@ -125,6 +125,19 @@ export function apply(ctx, rawConfig = {}) {
   const readSessionMeta = createSessionMetaReader(join(home, 'sessions'));
   // The sessions a conversation spawned: used to nest them in the tree and to widen what the conversation may read.
   const descendantsOfSession = createDescendantReader(join(home, 'sessions'));
+  // The ancestors of a session, outermost first. The read level is symmetric: a conversation reads what it spawned and what spawned it.
+  const ancestorsOfSession = (sessionId) => {
+    const out = [];
+    let cursor = readSessionMeta(sessionId)?.parentSession ?? null;
+    let hops = 0;
+    while (typeof cursor === 'string' && cursor.length > 0 && hops < 8) {
+      out.unshift(cursor);
+      cursor = readSessionMeta(cursor)?.parentSession ?? null;
+      hops += 1;
+    }
+    return out;
+  };
+  const sessionNeighbourhood = (sessionId) => [...ancestorsOfSession(sessionId), ...descendantsOfSession(sessionId)];
   const memoryRoot = resolveMemoryRoot(home);
   ensureMemoryRoot(memoryRoot);
   const paths = layout(memoryRoot);
@@ -325,7 +338,8 @@ export function apply(ctx, rawConfig = {}) {
           // Host first (in memory, free), then the log under the throttle above: a write for a session that has never had a title
           // should get one now, not ten minutes later.
           // A conversation reads what the sessions it spawned recorded.
-          sessionDescendants: descendantsOfSession,
+          sessionDescendants: sessionNeighbourhood,
+          sessionAncestors: ancestorsOfSession,
           sessionTitle: (session) => {
             try {
               const title = ctx.get('sessionTitle')?.get(session)?.title;
@@ -423,7 +437,7 @@ export function apply(ctx, rawConfig = {}) {
             sessionParent: (sessionId) => readSessionMeta(sessionId)?.parentSession ?? null,
             // A session node with no snapshot title (a parent that recorded nothing) still has a title in its own log.
             sessionTitle: (sessionId) => readSessionTitle(sessionId) ?? undefined,
-            sessionDescendants: descendantsOfSession,
+            sessionDescendants: sessionNeighbourhood,
           }),
         'loci: panel api',
       ),
@@ -431,7 +445,7 @@ export function apply(ctx, rawConfig = {}) {
   );
   disposers.push(
     ctx.inject(['commands'], (child) =>
-      child.effect(() => registerCommands(child, { store, paths, config, log, sessionDescendants: descendantsOfSession }), 'loci: commands'),
+      child.effect(() => registerCommands(child, { store, paths, config, log, sessionDescendants: sessionNeighbourhood }), 'loci: commands'),
     ),
   );
   // The rewrite rescue needs a model route. `llm` is provided by whichever provider

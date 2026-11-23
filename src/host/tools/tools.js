@@ -153,6 +153,8 @@ function writeProvenance(context, sessionTitle, deps) {
     // DeepSeek Harness and its version — the platform a memory was recorded on, as distinct from the preset that was
     // running under it. A defect that reproduces only on one version needs this to be findable later.
     agentVersion: deps?.hostVersion,
+    // Ancestor sessions, outermost first: the stored path records the real chain instead of flattening to the workspace.
+    parentSessions: typeof deps?.sessionAncestors === 'function' ? deps.sessionAncestors(context.sessionId) : undefined,
   });
   return { path: chain.path, nodeId: chain.nodeId, provenance: chain.chain };
 }
