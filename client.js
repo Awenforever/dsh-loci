@@ -165,9 +165,18 @@ window.__ModuleLoader__.load({
               '--vital': vitality.toFixed(3),
             },
           },
-          h('i', { className: 'loci-halo' }),
-          h('i', { className: 'loci-glow' }),
-          h('i', { className: 'loci-star' }),
+          // The same four-point mark the board draws, as real geometry: the CSS clip-path version had a circular halo and a diamond-shaped
+          // glow, so the sidebar star and the Stats star never looked like the same symbol.
+          h(
+            'svg',
+            { className: 'loci-star-svg', viewBox: '-12 -12 24 24', 'aria-hidden': true },
+            h('path', {
+              className: 'loci-star-glow-svg',
+              d: starPath(10.5, 'sparkle', 1 + vitality * 0.25),
+              style: { opacity: (0.12 + vitality * 0.42).toFixed(2) },
+            }),
+            h('path', { className: 'loci-star-core-svg', d: starPath(6.2, 'sparkle', 0.9 + vitality * 0.4) }),
+          ),
         );
       };
 
@@ -755,27 +764,23 @@ body[data-ds-dark-theme] .loci-map-tip { box-shadow: 0 6px 20px rgba(0, 0, 0, 0.
 /* The size, then a bar that takes whatever room is left on the line. */
 .loci-card-budget-wrap { display: flex; align-items: center; gap: 6px; flex: 1 1 auto; min-width: 60px; margin-left: auto; }
 .loci-card-budget-bytes { font-size: 9px; color: var(--dsw-alias-label-secondary); font-variant-numeric: tabular-nums; }
-.loci-card-budget { position: relative; flex: 1 1 auto; min-width: 36px; height: 3px; border-radius: 2px;
-  background: var(--dsw-alias-border-l1); overflow: visible; }
-.loci-card-budget-fill { position: absolute; left: 0; top: 0; bottom: 0; border-radius: 2px;
+/* One budget bar, three surfaces. The Feed version is the reference: a 6px pill track, no border, a solid fill, and a bare hairline for
+   the suggested mark. The card used to be a 3px line with a glowing diamond, the detail page another variant — that is what "each place
+   its own style" looked like. */
+.loci-card-budget { position: relative; flex: 1 1 auto; min-width: 36px; height: 6px; border-radius: 999px;
+  background: color-mix(in srgb, var(--dsw-alias-label-secondary) 18%, transparent); overflow: hidden; }
+.loci-card-budget-fill { position: absolute; left: 0; top: 0; bottom: 0; border-radius: 999px;
   background: var(--dsw-alias-state-success-primary); }
-/* The suggested size is a target, not a second fill: a hairline with a small diamond where the two cross. The glow is drawn with the
-   same token as the line, so it reads in both themes without a second palette. */
-.loci-card-budget-mark { position: absolute; top: -3px; bottom: -3px; width: 1px; margin-left: -0.5px;
-  background: var(--dsw-alias-state-warn-primary); box-shadow: 0 0 3px var(--dsw-alias-state-warn-primary); }
-.loci-card-budget-mark::after { content: ''; position: absolute; left: 50%; top: 50%; width: 3px; height: 3px;
-  transform: translate(-50%, -50%) rotate(45deg); background: var(--dsw-alias-state-warn-primary); }
+/* The suggested size is a target, not a second fill: a bare hairline. */
+.loci-card-budget-mark { position: absolute; top: 0; bottom: 0; width: 1px; margin-left: -0.5px;
+  background: var(--dsw-alias-state-warn-primary); }
 /* The feed's version: a 26px inline bar before the numbers. */
 .loci-row-budget { display: inline-flex; align-items: center; gap: 5px; font-variant-numeric: tabular-nums; }
-/* Same geometry as the quota card in the sidebar: a rounded track, no border, the fill on top. The track is deeper than that card's
-   .24, because here it sits next to a byte figure and has to be read at a glance. */
 .loci-row-budget-bar { position: relative; display: inline-block; width: 30px; height: 6px; border-radius: 999px;
-  background: var(--dsw-alias-state-idle-primary); opacity: 1; overflow: hidden; }
-.loci-row-budget-bar::before { content: ''; position: absolute; inset: 0; background: var(--dsw-alias-state-idle-primary);
-  opacity: .45; border-radius: 999px; }
-.loci-row-budget-fill { position: absolute; left: 0; top: 0; bottom: 0; border-radius: 2px;
+  background: color-mix(in srgb, var(--dsw-alias-label-secondary) 18%, transparent); overflow: hidden; }
+.loci-row-budget-fill { position: absolute; left: 0; top: 0; bottom: 0; border-radius: 999px;
   background: var(--dsw-alias-state-success-primary); }
-.loci-row-budget-mark { position: absolute; top: -2px; bottom: -2px; width: 1px; background: var(--dsw-alias-state-warn-primary); }
+.loci-row-budget-mark { position: absolute; top: 0; bottom: 0; width: 1px; background: var(--dsw-alias-state-warn-primary); }
 .loci-card-age { margin-left: auto; color: var(--dsw-alias-state-idle-primary); }
 .is-over-soft { color: var(--dsw-alias-state-warn-primary); }
 .is-over-hard { color: var(--dsw-alias-state-error-primary); }
@@ -853,6 +858,9 @@ body[data-ds-dark-theme] .loci-map-tip { box-shadow: 0 6px 20px rgba(0, 0, 0, 0.
 .loci-sym { position: absolute; transform: translate(-50%, -50%);
   transition: left .7s cubic-bezier(.22,.61,.36,1), opacity .7s ease, width .5s ease, height .5s ease; }
 .loci-sym > i { position: absolute; display: block; pointer-events: none; }
+.loci-star-svg { position: absolute; inset: 0; width: 100%; height: 100%; overflow: visible; pointer-events: none; }
+.loci-star-glow-svg { fill: currentColor; }
+.loci-star-core-svg { fill: currentColor; }
 
 /* 1. The circular halo. Gone by vitality 0.55 — this is the first thing a fading memory loses. */
 .loci-halo { inset: -52%; border-radius: 50%;
@@ -877,7 +885,7 @@ body[data-ds-dark-theme] .loci-map-tip { box-shadow: 0 6px 20px rgba(0, 0, 0, 0.
 
 /* A recall that actually happened within the last few μ. Layered on top of whatever the star already shows,
    never instead of it. */
-.loci-sym-pulse .loci-star { animation: loci-recall 1.4s ease-out 2; }
+.loci-sym-pulse .loci-star-core-svg { animation: loci-recall 1.4s ease-out 2; }
 @keyframes loci-recall {
   0%   { filter: brightness(calc(0.55 + var(--vital) * 0.95)); }
   45%  { filter: brightness(2.1) drop-shadow(0 0 5px currentColor); }
@@ -1197,11 +1205,11 @@ mark.loci-hit { background: var(--dsw-alias-state-warn-primary); color: var(--ds
 .loci-detail-chip.is-quiet { border-color: transparent; background: transparent; }
 .loci-detail-budget { display: inline-flex; align-items: center; gap: 6px; font-variant-numeric: tabular-nums;
   color: var(--dsw-alias-label-secondary); }
-.loci-detail-budget-bar { position: relative; display: inline-block; width: 46px; height: 3px; border-radius: 2px;
-  background: var(--dsw-alias-border-l1); }
-.loci-detail-budget-fill { position: absolute; left: 0; top: 0; bottom: 0; border-radius: 2px;
+.loci-detail-budget-bar { position: relative; display: inline-block; width: 46px; height: 6px; border-radius: 999px;
+  background: color-mix(in srgb, var(--dsw-alias-label-secondary) 18%, transparent); overflow: hidden; }
+.loci-detail-budget-fill { position: absolute; left: 0; top: 0; bottom: 0; border-radius: 999px;
   background: var(--dsw-alias-state-success-primary); }
-.loci-detail-budget-mark { position: absolute; top: -3px; bottom: -3px; width: 1px; margin-left: -0.5px;
+.loci-detail-budget-mark { position: absolute; top: 0; bottom: 0; width: 1px; margin-left: -0.5px;
   background: var(--dsw-alias-state-warn-primary); }
 /* The entry's own text reads as a document, not as a dump. */
 .loci-entry-body { margin: 0 0 4px; padding: 10px 12px; border-radius: 8px; border: 1px solid var(--dsw-alias-border-l1);
