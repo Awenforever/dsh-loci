@@ -540,6 +540,20 @@ workspaces）里**没有命令注册服务**；客户端 slot 树里也**没有�
 （轴拖拽平移、区间拖拽放大、双击还原）、[Premiere 时间轴导航](https://helpx.adobe.com/be_nl/premiere/desktop/edit-projects/change-clip-sequence/navigation-controls-in-the-timeline.html#1)
 （缩放滚动条 + Alt+滚轮以指针为中心缩放）。
 
+### 3.13 时间轴的动画与配色（2026-11-24）
+
+**为什么"一顿一顿"**：两个独立原因。
+1. 每次 `pointermove` / 滚轮都调用一个 260ms 的 tween，**每次都从当前位置重新起跑并取消上一条**，于是输入连发时时间轴在"起跑-取消-起跑"之间抖动；
+2. 总览滑块的 `windowX` 用了 `floor(startIndex)`，**滑块被量化到整步**——数据条在平滑滑动，滑块却在跳格，视觉上就是卡。现在 `windowX/windowW` 都按小数 `startIndex`/`span` 计算。
+
+**现在的运动**：一条可**中途重瞄**的缓动——输入只改目标，循环把 `from` 设为当前位置、`started` 设为当前时刻，220ms（拖动时 90ms）`ease-out cubic`。实测一次滚轮后滑块 x：`226.4 → 224.6 → 220.3 → 217.6 → 217`（单调、无回弹）。
+到站后有**软 detent**：距离整步 < 0.3 且已停稳时再补一个短缓动，落到整步（"咔哒"感），拖动中不触发。
+
+**配色**：`brand` 在本主题是黑（这就是灰色观感的来源），所以滑块改用**与数据同色系**的琥珀→绿渐变（`defs#loci-window-grad`，`warn @ .22 → success @ .22`），手柄用 `success @ .6`，边框 `success @ .35`。
+
+**顺带修掉的崩溃**：一次单行补丁里写入了字面量 `\n`，把 `const windowX = …` 注释掉了 → 面板整块白屏，错误是
+`ReferenceError: windowX is not defined` / `slot entry crashed in 'main'`。已修复并在镜像里确认 console 无错。
+
 ## 4. 谱系树
 
 ### 4.1 表

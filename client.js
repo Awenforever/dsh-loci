@@ -1094,9 +1094,11 @@ body[data-ds-dark-theme] .loci-peek { box-shadow: 0 12px 40px rgba(0, 0, 0, .55)
 .loci-trail-overview-rail { fill: var(--dsw-alias-border-l1); opacity: .45; }
 .loci-trail-mini { stroke: var(--dsw-alias-label-secondary); stroke-width: 1; opacity: .45; }
 /* A pale slider: a tinted pill on the rail, no outline — the shape itself says "this part of the clock is on screen". */
-.loci-trail-window { fill: var(--dsw-alias-brand-primary); fill-opacity: .16; stroke: none; rx: 6; cursor: grab; }
+/* Coloured like the series it selects: amber into green. Brand is monochrome in this theme, which is why the old pill read grey. */
+.loci-trail-window { fill: url(#loci-window-grad); stroke: var(--dsw-alias-state-success-primary); stroke-opacity: .35; stroke-width: 1;
+  rx: 6; cursor: grab; }
 .loci-trail-window:active { cursor: grabbing; }
-.loci-trail-grip { fill: var(--dsw-alias-brand-primary); opacity: .45; rx: 1.25; cursor: ew-resize; }
+.loci-trail-grip { fill: var(--dsw-alias-state-success-primary); opacity: .6; rx: 1.25; cursor: ew-resize; }
 .loci-trail-subtick { stroke: var(--dsw-alias-label-secondary); stroke-width: 1; opacity: .45; }
 .loci-trail-empty { font-size: 10px; color: var(--dsw-alias-label-secondary); padding: 6px 0; }
 .loci-trail-grid { stroke: var(--dsw-alias-border-l1); stroke-width: 1; stroke-dasharray: 2 4; }
@@ -2898,48 +2900,82 @@ function MuTimeline({ rows, t }) {
   const defaultSpan = Math.min(12, Math.max(1, total));
   const initial = { end: total, span: defaultSpan };
   const [view, setView] = useState(initial);
-  const viewRef = useRef(initial);
-  const rafId = useRef(0);
-  const idleId = useRef(0);
+  // One persistent loop owns the motion. Wheel and drag only move the *target*; the loop follows it with a spring, so a burst of wheel
+  // events or a fast drag reads as one damped glide instead of a series of restarted 260 ms tweens (that stutter was the complaint).
+  const target = useRef({ ...initial });
+  const shown = useRef({ ...initial });
+  // A tween that can be re-aimed mid-flight: every wheel notch or drag move sets a new goal and restarts the clock from wherever the view
+  // is at that moment. That is what makes a burst of input one continuous glide — the previous spring oscillated (it overshot and
+  // rebounded, which read as "一顿一顿").
+  const from = useRef({ ...initial });
+  const started = useRef(0);
+  const running = useRef(false);
+  const dragging = useRef(false);
+  const detentDone = useRef(false);
   const host = useRef(null);
   const drag = useRef(null);
+  const idleId = useRef(0);
 
-  // The view is continuous: no rounding to whole steps, so panning can sit between two memories instead of snapping.
   const clampView = (candidate) => {
     const span = Math.max(2, Math.min(total, candidate.span));
-    const end = Math.max(span, Math.min(total, candidate.end));
-    return { end, span };
+    return { end: Math.max(span, Math.min(total, candidate.end)), span };
   };
 
-  const animateTo = (next) => {
-    const goal = clampView(next);
-    if (typeof requestAnimationFrame !== 'function' || typeof performance === 'undefined') {
-      viewRef.current = goal;
-      setView(goal);
+  const easeOut = (k) => 1 - Math.pow(1 - k, 3);
+
+  const loop = (now) => {
+    const duration = dragging.current ? 90 : 220;
+    const k = Math.min(1, (now - started.current) / duration);
+    const eased = easeOut(k);
+    shown.current = {
+      end: from.current.end + (target.current.end - from.current.end) * eased,
+      span: from.current.span + (target.current.span - from.current.span) * eased,
+    };
+    setView({ ...shown.current });
+    if (k < 1) {
+      requestAnimationFrame(loop);
       return;
     }
-    cancelAnimationFrame(rafId.current);
-    const from = viewRef.current;
-    const started = performance.now();
-    const frame = (now) => {
-      const k = Math.min(1, (now - started) / 260);
-      const eased = 1 - Math.pow(1 - k, 3);
-      const value = {
-        end: from.end + (goal.end - from.end) * eased,
-        span: from.span + (goal.span - from.span) * eased,
-      };
-      viewRef.current = value;
-      setView(value);
-      if (k < 1) rafId.current = requestAnimationFrame(frame);
-    };
-    rafId.current = requestAnimationFrame(frame);
+    running.current = false;
+    // A soft detent: once the glide has arrived, pull the last fraction onto a whole step. The axis "clicks" into place instead of
+    // resting between two memories.
+    if (!dragging.current && !detentDone.current) {
+      const goal = target.current;
+      const nearest = Math.round(goal.end);
+      const distance = Math.abs(nearest - goal.end);
+      if (distance > 0.02 && distance < 0.3 && nearest >= goal.span && nearest <= total) {
+        detentDone.current = true;
+        aimAt({ end: nearest, span: goal.span });
+      }
+    }
+  };
+
+  const ensureLoop = () => {
+    if (running.current) return;
+    if (typeof requestAnimationFrame !== 'function') {
+      shown.current = { ...target.current };
+      setView({ ...target.current });
+      return;
+    }
+    running.current = true;
+    started.current = performance.now();
+    requestAnimationFrame(loop);
+  };
+
+  const aimAt = (next) => {
+    const goal = clampView(next);
+    detentDone.current = false;
+    // Re-aim from where the view actually is, so overlapping inputs blend instead of restarting from the previous start point.
+    from.current = { ...shown.current };
+    target.current = goal;
+    ensureLoop();
   };
 
   const scheduleReset = () => {
     if (typeof setTimeout !== 'function') return;
     clearTimeout(idleId.current);
-    // Standing still means "show me now": back to the default window, sliding to the newest clock value.
-    idleId.current = setTimeout(() => animateTo({ end: total, span: defaultSpan }), 4200);
+    // Standing still means "show me now": back to the default window, gliding to the newest clock value.
+    idleId.current = setTimeout(() => aimAt({ end: total, span: defaultSpan }), 4200);
   };
 
   // React's wheel is passive, and this one must prevent the page from scrolling while the axis moves.
@@ -2948,18 +2984,15 @@ function MuTimeline({ rows, t }) {
     if (node === null || typeof node.addEventListener !== 'function' || typeof document === 'undefined') return undefined;
     const onWheel = (event) => {
       event.preventDefault();
-      const current = viewRef.current;
+      // Drags accumulate on the target, so two notches in quick succession are one continuous movement rather than two animations.
       if (event.altKey) {
-        // Zoom around the pointer: the step under the cursor keeps its place.
         const rect = node.getBoundingClientRect();
         const fraction = Math.max(0, Math.min(1, (event.clientX - rect.left) / Math.max(1, rect.width)));
-        const anchor = current.end - current.span + current.span * fraction;
-        const span = Math.max(2, Math.min(total, event.deltaY > 0 ? current.span * 1.18 : current.span / 1.18));
-        animateTo({ span, end: anchor + span * (1 - fraction) });
+        const anchor = target.current.end - target.current.span + target.current.span * fraction;
+        const span = Math.max(2, Math.min(total, event.deltaY > 0 ? target.current.span * 1.18 : target.current.span / 1.18));
+        aimAt({ span, end: anchor + span * (1 - fraction) });
       } else {
-        // A notch moves 0.4 step: the axis glides, it does not jump from memory to memory.
-        const step = event.deltaY > 0 ? -0.4 : 0.4;
-        animateTo({ ...current, end: current.end + step });
+        aimAt({ ...target.current, end: target.current.end + (event.deltaY > 0 ? -0.35 : 0.35) });
       }
       scheduleReset();
     };
@@ -2969,17 +3002,21 @@ function MuTimeline({ rows, t }) {
 
   const beginDrag = (event, mode) => {
     event.preventDefault?.();
-    drag.current = { mode, x: event.clientX, view: { ...viewRef.current } };
+    dragging.current = true;
+    drag.current = { mode, x: event.clientX, view: { ...target.current } };
     const move = (next) => {
       if (drag.current === null) return;
       const started = drag.current;
-      const perPixel = started.view.span / 90;
+      const perPixel = started.view.span / 120;
       const delta = (next.clientX - started.x) * perPixel;
-      if (started.mode === 'pan') animateTo({ ...started.view, end: started.view.end - delta });
-      else animateTo({ span: started.view.span + delta * (started.mode === 'right' ? 1 : -1), end: started.view.end });
+      if (started.mode === 'pan') aimAt({ ...started.view, end: started.view.end - delta });
+      else aimAt({ span: started.view.span + delta * (started.mode === 'right' ? 1 : -1), end: started.view.end });
+      // The pointer owns the target while it is down; the loop still supplies the damping.
+      clearTimeout(idleId.current);
     };
     const up = () => {
       drag.current = null;
+      dragging.current = false;
       document.removeEventListener('pointermove', move);
       document.removeEventListener('pointerup', up);
       scheduleReset();
@@ -3011,8 +3048,9 @@ function MuTimeline({ rows, t }) {
   // The overview strip: the whole clock in one line, the window as a draggable box.
   const overviewH = 22;
   const overviewSlot = (width - 24) / Math.max(1, total);
-  const windowX = 12 + (first / Math.max(1, total)) * (width - 24);
-  const windowW = Math.max(6, (Math.min(total, end) - first) / Math.max(1, total) * (width - 24));
+  // Fractional: a floor() here quantised the slider to whole steps, so the pill jumped while the bars glided.
+  const windowX = 12 + (startIndex / Math.max(1, total)) * (width - 24);
+  const windowW = Math.max(6, (span / Math.max(1, total)) * (width - 24));
 
   return h(
     'div',
@@ -3040,6 +3078,12 @@ function MuTimeline({ rows, t }) {
         h(
           'defs',
           null,
+          h(
+            'linearGradient',
+            { id: 'loci-window-grad', x1: '0', y1: '0', x2: '1', y2: '0' },
+            h('stop', { offset: '0', stopColor: 'var(--dsw-alias-state-warn-primary)', stopOpacity: '0.22' }),
+            h('stop', { offset: '1', stopColor: 'var(--dsw-alias-state-success-primary)', stopOpacity: '0.22' }),
+          ),
           h(
             'linearGradient',
             { id: 'loci-bar-add', x1: '0', y1: '0', x2: '0', y2: '1' },
