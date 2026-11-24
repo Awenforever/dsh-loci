@@ -1091,12 +1091,16 @@ body[data-ds-dark-theme] .loci-peek { box-shadow: 0 12px 40px rgba(0, 0, 0, .55)
 .loci-trail-tickmark { stroke: var(--dsw-alias-border-l2); stroke-width: 1; opacity: .7; }
 .loci-trail-tickmark.is-major { opacity: 1; }
 .loci-trail-axis { stroke: var(--dsw-alias-border-l2); stroke-width: 1; }
+/* An inset groove with a light lip above it: the two lines together read as an engraved channel rather than a flat bar. */
+.loci-ruler-groove { fill: var(--dsw-alias-border-l1); opacity: .55; }
+.loci-ruler-lip { fill: var(--dsw-alias-bg-layer-2); opacity: .9; }
+/* The bevel: a light line one pixel beside each major tick, so the mark looks cut into the rail. */
+.loci-ruler-bevel { stroke: var(--dsw-alias-bg-layer-2); stroke-width: 1; opacity: .85; }
 .loci-trail-overview-rail { fill: var(--dsw-alias-border-l1); opacity: .45; }
 .loci-trail-mini { stroke: var(--dsw-alias-label-secondary); stroke-width: 1; opacity: .45; }
 /* A pale slider: a tinted pill on the rail, no outline — the shape itself says "this part of the clock is on screen". */
-/* Coloured like the series it selects: amber into green. Brand is monochrome in this theme, which is why the old pill read grey. */
-.loci-trail-window { fill: url(#loci-window-grad); stroke: var(--dsw-alias-state-success-primary); stroke-opacity: .35; stroke-width: 1;
-  rx: 6; cursor: grab; }
+/* Coloured like the series it selects, and borderless: the fill alone marks the window. */
+.loci-trail-window { fill: url(#loci-window-grad); stroke: none; rx: 6; cursor: grab; }
 .loci-trail-window:active { cursor: grabbing; }
 .loci-trail-grip { fill: var(--dsw-alias-state-success-primary); opacity: .6; rx: 1.25; cursor: ew-resize; }
 .loci-trail-subtick { stroke: var(--dsw-alias-label-secondary); stroke-width: 1; opacity: .45; }
@@ -3007,10 +3011,16 @@ function MuTimeline({ rows, t }) {
     const move = (next) => {
       if (drag.current === null) return;
       const started = drag.current;
-      const perPixel = started.view.span / 120;
+      const perPixel = started.view.span / 140;
       const delta = (next.clientX - started.x) * perPixel;
       if (started.mode === 'pan') aimAt({ ...started.view, end: started.view.end - delta });
-      else aimAt({ span: started.view.span + delta * (started.mode === 'right' ? 1 : -1), end: started.view.end });
+      else if (started.mode === 'right') {
+        // Dragging the right edge anchors the left one: the span grows `delta` and the end follows it.
+        aimAt({ span: started.view.span + delta, end: started.view.end + delta });
+      } else {
+        // Dragging the left edge anchors the right one: only the span changes.
+        aimAt({ span: started.view.span - delta, end: started.view.end });
+      }
       // The pointer owns the target while it is down; the loop still supplies the damping.
       clearTimeout(idleId.current);
     };
@@ -3038,7 +3048,9 @@ function MuTimeline({ rows, t }) {
   const height = 128;
   const padBottom = 48;
   const plotH = height - padBottom - 10;
-  const xFor = (index) => 12 + ((index - startIndex) / span) * (width - 24);
+  // A little empty scale on both sides: the axis fades at its edges, and without the extra room the oldest/newest bar sits inside the fade.
+  const PAD = 0.6;
+  const xFor = (index) => 12 + ((index - startIndex + PAD) / (span + PAD * 2)) * (width - 24);
   const granted = slice.reduce((sum, row) => sum + Number(row.add ?? 0), 0);
   const spent = slice.reduce((sum, row) => sum + Number(row.use ?? 0), 0);
 
@@ -3113,6 +3125,10 @@ function MuTimeline({ rows, t }) {
             h('title', null, `μ ${Number(row.mu).toFixed(1)} · ${row.reason} · +${add} new · +${use} use`),
           );
         }),
+        // The ruler is drawn like a dial scale: an inset groove behind the ticks, a light lip on top of it, then two-tone ticks —
+        // hairline minors and heavier majors. That is what makes it read as an instrument rather than a row of hairlines.
+        h('rect', { x: 12, y: 10 + plotH + 1, width: width - 24, height: 3, rx: 1.5, className: 'loci-ruler-groove' }),
+        h('rect', { x: 12, y: 10 + plotH + 1, width: width - 24, height: 1, rx: 0.5, className: 'loci-ruler-lip' }),
         // The ruler: a line at every step boundary, three shorter sub-ticks between them, and a μ label on majors.
         ...(() => {
           const marks = [];
@@ -3128,13 +3144,23 @@ function MuTimeline({ rows, t }) {
                 y2: (10 + plotH + (major ? 9 : 6)).toFixed(1),
                 className: major ? 'loci-trail-tickmark is-major' : 'loci-trail-tickmark',
               }),
+              major
+                ? h('line', {
+                    key: 'bevel-' + index,
+                    x1: (x + 1).toFixed(1),
+                    x2: (x + 1).toFixed(1),
+                    y1: 10 + plotH + 2,
+                    y2: 10 + plotH + 9,
+                    className: 'loci-ruler-bevel',
+                  })
+                : null,
             );
             if (major) {
               marks.push(
                 h(
                   'text',
                   { key: `label-${index}`, x: x.toFixed(1), y: 10 + plotH + 22, textAnchor: 'middle', className: 'loci-trail-tick' },
-                  `μ ${Number(all[index].mu).toFixed(0)}`,
+                  `${Number(all[index].mu).toFixed(0)} μ`,
                 ),
               );
             }
@@ -3160,16 +3186,27 @@ function MuTimeline({ rows, t }) {
         h('line', { x1: 12, x2: width - 12, y1: 10 + plotH + 2, y2: 10 + plotH + 2, className: 'loci-trail-axis' }),
         // Overview: a rounded rail, the whole clock as hairlines, and the window as a pale draggable pill.
         h('rect', { x: 12, y: 10 + plotH + 25, width: width - 24, height: 10, rx: 5, className: 'loci-trail-overview-rail' }),
-        ...all.map((row, index) =>
-          h('line', {
+        ...all.map((row, index) => {
+          // Distance from the window's centre, normalised: 0 at the centre, 1 at the window edge, >1 outside.
+          const centre = (windowX + windowW / 2);
+          const half = Math.max(1, windowW / 2);
+          const x = 12 + index * overviewSlot + overviewSlot / 2;
+          const distance = Math.abs(x - centre) / half;
+          // Under the glass: taller and stronger. Toward the rim: shorter and thinner, like a lens edge — until it is plain background.
+          const lift = Math.max(0, 1 - distance);
+          const height = 3 + lift * 8;
+          const weight = 0.6 + lift * 1.2;
+          const opacity = 0.3 + lift * 0.55;
+          return h('line', {
             key: `mini-${index}`,
-            x1: (12 + index * overviewSlot + overviewSlot / 2).toFixed(1),
-            x2: (12 + index * overviewSlot + overviewSlot / 2).toFixed(1),
-            y1: (10 + plotH + 27.5).toFixed(1),
-            y2: (10 + plotH + 32.5).toFixed(1),
+            x1: x.toFixed(1),
+            x2: x.toFixed(1),
+            y1: (10 + plotH + 30 - height / 2).toFixed(1),
+            y2: (10 + plotH + 30 + height / 2).toFixed(1),
             className: 'loci-trail-mini',
-          }),
-        ),
+            style: { strokeWidth: weight, opacity },
+          });
+        }),
         h('rect', {
           x: windowX.toFixed(1),
           y: 10 + plotH + 24,
