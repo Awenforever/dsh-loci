@@ -1029,11 +1029,14 @@ body[data-ds-dark-theme] .loci-peek { box-shadow: 0 12px 40px rgba(0, 0, 0, .55)
   border: 1px solid var(--dsw-alias-border-l1); border-radius: 6px; opacity: .92; }
 .loci-minimap:hover { opacity: 1; }
 .loci-minimap-view { fill: var(--dsw-alias-brand-primary); fill-opacity: .12; stroke: var(--dsw-alias-brand-primary); stroke-width: 1; }
-.loci-map-controls { position: absolute; right: 8px; top: 8px; display: flex; gap: 4px; z-index: 2; }
-.loci-map-btn { font: inherit; font-size: 11px; line-height: 16px; padding: 2px 7px; border-radius: 7px;
-  border: 1px solid var(--dsw-alias-border-l1); background: var(--dsw-alias-bg-layer-1);
-  color: var(--dsw-alias-label-secondary); cursor: pointer; }
+/* Four controls, one box: same 26px square, the icon centred by flex. Text glyphs (plus/minus/arrows) never line up with SVG icons
+   because their bearings differ, so every control is an SVG of the same 14px frame. */
+.loci-map-controls { position: absolute; right: 8px; top: 8px; display: flex; align-items: center; gap: 6px; z-index: 2; }
+.loci-map-btn { width: 26px; height: 26px; display: inline-flex; align-items: center; justify-content: center;
+  padding: 0; border-radius: 8px; border: 1px solid var(--dsw-alias-border-l1); background: var(--dsw-alias-bg-layer-1);
+  color: var(--dsw-alias-label-secondary); cursor: pointer; box-sizing: border-box; }
 .loci-map-btn:hover { color: var(--dsw-alias-label-primary); border-color: var(--dsw-alias-border-l2); }
+.loci-map-btn.is-active { color: var(--dsw-alias-brand-primary); border-color: var(--dsw-alias-brand-primary); }
 .loci-map-tip { position: absolute; max-width: 268px; padding: 8px 10px; border-radius: 8px; pointer-events: none;
   background: var(--dsw-alias-bg-layer-2); border: 1px solid var(--dsw-alias-border-l2);
   box-shadow: 0 6px 20px rgba(0,0,0,.22); z-index: 2; }
@@ -1123,9 +1126,10 @@ body[data-ds-dark-theme] .loci-peek { box-shadow: 0 12px 40px rgba(0, 0, 0, .55)
   -webkit-mask-image: linear-gradient(to right, transparent 0, black 7%, black 93%, transparent 100%); }
 .loci-trail-svg { display: block; width: 100%; height: auto; }
 /* Hairline marks in ink, not borders: the scale should look printed, not boxed. */
-.loci-trail-tickmark { stroke: var(--dsw-alias-label-primary); stroke-width: .8; opacity: .42; shape-rendering: crispEdges; }
-.loci-trail-tickmark.is-major { opacity: .9; stroke-width: 1; }
-.loci-trail-axis { stroke: var(--dsw-alias-border-l2); stroke-width: 1; }
+/* One weight for all majors, one for all minors: the scale is a printed rule, not a set of hairlines with varying strength. */
+.loci-trail-tickmark { stroke: var(--dsw-alias-label-primary); stroke-width: 1; opacity: .9; shape-rendering: crispEdges; }
+.loci-trail-tickmark.is-major { stroke-width: 1.2; opacity: 1; }
+.loci-trail-axis { stroke: var(--dsw-alias-label-primary); stroke-width: 1.2; opacity: .85; }
 /* An inset groove with a light lip above it: the two lines together read as an engraved channel rather than a flat bar. */
 .loci-ruler-groove { fill: var(--dsw-alias-border-l1); opacity: .38; }
 .loci-ruler-lip { fill: var(--dsw-alias-bg-layer-2); opacity: .75; }
@@ -1137,8 +1141,11 @@ body[data-ds-dark-theme] .loci-peek { box-shadow: 0 12px 40px rgba(0, 0, 0, .55)
 /* Coloured like the series it selects, and borderless: the fill alone marks the window. */
 .loci-trail-window { fill: url(#loci-window-grad); stroke: none; rx: 6; cursor: grab; }
 .loci-trail-window:active { cursor: grabbing; }
-.loci-trail-grip { fill: var(--dsw-alias-state-success-primary); opacity: .6; rx: 1.25; cursor: ew-resize; }
-.loci-trail-subtick { stroke: var(--dsw-alias-label-primary); stroke-width: .7; opacity: .3; shape-rendering: crispEdges; }
+/* Each grip takes the hue of the gradient under it: amber at the left end, green at the right. */
+.loci-trail-grip { opacity: .55; rx: 1.25; cursor: ew-resize; }
+.loci-trail-grip.is-left { fill: var(--dsw-alias-state-warn-primary); }
+.loci-trail-grip.is-right { fill: var(--dsw-alias-state-success-primary); }
+.loci-trail-subtick { stroke: var(--dsw-alias-label-primary); stroke-width: 1; opacity: .3; shape-rendering: crispEdges; }
 .loci-trail-empty { font-size: 10px; color: var(--dsw-alias-label-secondary); padding: 6px 0; }
 .loci-trail-grid { stroke: var(--dsw-alias-border-l1); stroke-width: 1; stroke-dasharray: 2 4; }
 .loci-trail-axis { stroke: var(--dsw-alias-border-l2); stroke-width: 1; }
@@ -1873,7 +1880,7 @@ mark.loci-hit { background: var(--dsw-alias-state-warn-primary); color: var(--ds
             entranceDepth: data.mu.parameters?.entranceDepth,
             compact: true,
             // The card is a glance: the mark has to be findable without hovering.
-            starScale: 1.7,
+            starScale: 2.2,
             t,
           });
         })(),
@@ -3012,6 +3019,16 @@ function MuTimeline({ rows, t }) {
     requestAnimationFrame(loop);
   };
 
+  // No easing while a pointer owns the window: set the state and let the next frame render it.
+  const applyNow = (next) => {
+    const goal = clampView(next);
+    target.current = goal;
+    from.current = { ...goal };
+    shown.current = { ...goal };
+    detentDone.current = true;
+    setView({ ...goal });
+  };
+
   const aimAt = (next) => {
     const goal = clampView(next);
     detentDone.current = false;
@@ -3039,10 +3056,10 @@ function MuTimeline({ rows, t }) {
         const rect = node.getBoundingClientRect();
         const fraction = Math.max(0, Math.min(1, (event.clientX - rect.left) / Math.max(1, rect.width)));
         const anchor = target.current.end - target.current.span + target.current.span * fraction;
-        const span = Math.max(2, Math.min(total, event.deltaY > 0 ? target.current.span * 1.18 : target.current.span / 1.18));
+        const span = Math.max(2, Math.min(total, event.deltaY > 0 ? target.current.span / 1.18 : target.current.span * 1.18));
         aimAt({ span, end: anchor + span * (1 - fraction) });
       } else {
-        aimAt({ ...target.current, end: target.current.end + (event.deltaY > 0 ? -0.35 : 0.35) });
+        aimAt({ ...target.current, end: target.current.end + (event.deltaY > 0 ? 0.35 : -0.35) });
       }
       scheduleReset();
     };
@@ -3050,24 +3067,39 @@ function MuTimeline({ rows, t }) {
     return () => node.removeEventListener('wheel', onWheel);
   });
 
+  // While a grip is held the window is set from the pointer's own position on the strip, not from an accumulated delta: the handle sits
+  // exactly under the cursor, with no easing lag ("don't compute a travel distance, just follow the mouse").
   const beginDrag = (event, mode) => {
     event.preventDefault?.();
     dragging.current = true;
     drag.current = { mode, x: event.clientX, view: { ...target.current } };
+    const stepAt = (clientX) => {
+      const node = host.current;
+      if (node === null || typeof node.getBoundingClientRect !== 'function') return null;
+      const rect = node.getBoundingClientRect();
+      const user = ((clientX - rect.left) / Math.max(1, rect.width)) * width;
+      return Math.max(0, Math.min(total, ((user - 12) / Math.max(1, width - 24)) * total));
+    };
     const move = (next) => {
       if (drag.current === null) return;
       const started = drag.current;
       // One pixel of pointer travel is one pixel of overview strip, so a grip follows the cursor. Scaling by the span instead made a
       // few pixels of movement shrink the window by whole steps ("mouse barely moved, the left edge flew").
-      const perPixel = total / Math.max(1, width - 24);
-      const delta = (next.clientX - started.x) * perPixel;
-      if (started.mode === 'pan') aimAt({ ...started.view, end: started.view.end - delta });
-      else if (started.mode === 'right') {
-        // Dragging the right edge anchors the left one: the span grows `delta` and the end follows it.
-        aimAt({ span: started.view.span + delta, end: started.view.end + delta });
+      if (started.mode === 'pan') {
+        const perPixel = total / Math.max(1, width - 24);
+        const delta = (next.clientX - started.x) * perPixel;
+        applyNow({ ...started.view, end: started.view.end - delta });
+        clearTimeout(idleId.current);
+        return;
+      }
+      const step = stepAt(next.clientX);
+      if (step === null) return;
+      if (started.mode === 'right') {
+        // The right grip IS the right edge: put that edge under the cursor and keep the left one where it was.
+        applyNow({ span: step - (started.view.end - started.view.span), end: step });
       } else {
-        // Dragging the left edge anchors the right one: only the span changes.
-        aimAt({ span: started.view.span - delta, end: started.view.end });
+        // The left grip IS the left edge: keep the right one and let the span fall out of the distance.
+        applyNow({ span: started.view.end - step, end: started.view.end });
       }
       // The pointer owns the target while it is down; the loop still supplies the damping.
       clearTimeout(idleId.current);
@@ -3169,7 +3201,7 @@ function MuTimeline({ rows, t }) {
           const add = Number(row.add ?? 0);
           const use = Number(row.use ?? 0);
           const stepPx = (width - 24) / span;
-          const barW = Math.max(1.6, Math.min(18, stepPx * 0.56));
+          const barW = Math.max(1.4, Math.min(10, stepPx * 0.36));
           const x = xFor(first + index) + (stepPx - barW) / 2;
           const addH = add === 0 ? 0 : Math.max(1.2, (add / peak) * plotH);
           const useH = use === 0 ? 0 : Math.max(1.2, (use / peak) * plotH);
@@ -3197,19 +3229,9 @@ function MuTimeline({ rows, t }) {
                 x1: x.toFixed(1),
                 x2: x.toFixed(1),
                 y1: 10 + plotH + 2,
-                y2: (10 + plotH + (major ? 9 : 6)).toFixed(1),
+                y2: (10 + plotH + (major ? 8 : 5)).toFixed(1),
                 className: major ? 'loci-trail-tickmark is-major' : 'loci-trail-tickmark',
               }),
-              major
-                ? h('line', {
-                    key: 'bevel-' + index,
-                    x1: (x + 1).toFixed(1),
-                    x2: (x + 1).toFixed(1),
-                    y1: 10 + plotH + 2,
-                    y2: 10 + plotH + 9,
-                    className: 'loci-ruler-bevel',
-                  })
-                : null,
             );
             if (major) {
               marks.push(
@@ -3230,7 +3252,7 @@ function MuTimeline({ rows, t }) {
                     x1: subX.toFixed(1),
                     x2: subX.toFixed(1),
                     y1: 10 + plotH + 2,
-                    y2: 10 + plotH + 4,
+                    y2: 10 + plotH + 3,
                     className: 'loci-trail-subtick',
                   }),
                 );
@@ -3272,8 +3294,8 @@ function MuTimeline({ rows, t }) {
           className: 'loci-trail-window',
           onPointerDown: (event) => beginDrag(event, 'pan'),
         }),
-        h('rect', { x: (windowX + 2).toFixed(1), y: 10 + plotH + 27, width: 2.5, height: 6, rx: 1.25, className: 'loci-trail-grip', onPointerDown: (event) => beginDrag(event, 'left') }),
-        h('rect', { x: (windowX + windowW - 4.5).toFixed(1), y: 10 + plotH + 27, width: 2.5, height: 6, rx: 1.25, className: 'loci-trail-grip', onPointerDown: (event) => beginDrag(event, 'right') }),
+        h('rect', { x: (windowX + 2).toFixed(1), y: 10 + plotH + 27, width: 2.5, height: 6, rx: 1.25, className: 'loci-trail-grip is-left', onPointerDown: (event) => beginDrag(event, 'left') }),
+        h('rect', { x: (windowX + windowW - 4.5).toFixed(1), y: 10 + plotH + 27, width: 2.5, height: 6, rx: 1.25, className: 'loci-trail-grip is-right', onPointerDown: (event) => beginDrag(event, 'right') }),
       ),
     ),
     h(
@@ -3744,15 +3766,43 @@ function MuTimeline({ rows, t }) {
         h(
           'div',
           { className: 'loci-map-controls' },
-          h('button', { type: 'button', className: 'loci-map-btn', title: t('panel.zoomIn'), 'aria-label': t('panel.zoomIn'), onClick: () => setCamera((c) => mapZoom(c ?? camera, 1.35, width / 2, height / 2)) }, '＋'),
-          h('button', { type: 'button', className: 'loci-map-btn', title: t('panel.zoomOut'), 'aria-label': t('panel.zoomOut'), onClick: () => setCamera((c) => mapZoom(c ?? camera, 1 / 1.35, width / 2, height / 2)) }, '−'),
+          h(
+            'button',
+            {
+              type: 'button',
+              className: 'loci-map-btn',
+              title: t('panel.zoomIn'),
+              'aria-label': t('panel.zoomIn'),
+              onClick: () => setCamera((c) => mapZoom(c ?? camera, 1.35, width / 2, height / 2)),
+            },
+            h(
+              'svg',
+              { width: 14, height: 14, viewBox: '0 0 14 14', fill: 'none', 'aria-hidden': true },
+              h('path', { d: 'M7 3v8M3 7h8', stroke: 'currentColor', strokeWidth: 1.4, strokeLinecap: 'round' }),
+            ),
+          ),
+          h(
+            'button',
+            {
+              type: 'button',
+              className: 'loci-map-btn',
+              title: t('panel.zoomOut'),
+              'aria-label': t('panel.zoomOut'),
+              onClick: () => setCamera((c) => mapZoom(c ?? camera, 1 / 1.35, width / 2, height / 2)),
+            },
+            h(
+              'svg',
+              { width: 14, height: 14, viewBox: '0 0 14 14', fill: 'none', 'aria-hidden': true },
+              h('path', { d: 'M3 7h8', stroke: 'currentColor', strokeWidth: 1.4, strokeLinecap: 'round' }),
+            ),
+          ),
           // An icon, not the word "Fit": a board's controls should read at a glance.
           h(
             'button',
             { type: 'button', className: 'loci-map-btn', title: t('panel.fit'), 'aria-label': t('panel.fit'), onClick: () => setCamera(fit) },
             h(
               'svg',
-              { width: 12, height: 12, viewBox: '0 0 12 12', fill: 'none', 'aria-hidden': true },
+              { width: 14, height: 14, viewBox: '0 0 12 12', fill: 'none', 'aria-hidden': true },
               h('path', { d: 'M1 4V1h3M11 4V1H8M1 8v3h3M11 8v3H8', stroke: 'currentColor', strokeWidth: 1.3, strokeLinecap: 'round' }),
               h('circle', { cx: 6, cy: 6, r: 1.6, fill: 'currentColor' }),
             ),
@@ -3765,14 +3815,33 @@ function MuTimeline({ rows, t }) {
               title: fullscreen ? t('panel.leaveFullscreen') : t('panel.enterFullscreen'),
               'aria-label': fullscreen ? t('panel.leaveFullscreen') : t('panel.enterFullscreen'),
               onClick: () => {
-                if (document.fullscreenElement === shellRef.current) {
-                  document.exitFullscreen?.();
+                const shell = shellRef.current;
+                if (shell === null) return;
+                if (document.fullscreenElement === shell) {
+                  // Flip the state first: the browser may leave the promise unresolved for a frame, and a label that trails the screen
+                  // is exactly the "exit means enter" confusion.
+                  setFullscreen(false);
+                  document.exitFullscreen?.()?.then?.(() => setFullscreen(false))?.catch?.(() => {});
                   return;
                 }
-                shellRef.current?.requestFullscreen?.();
+                setFullscreen(true);
+                const result = shell.requestFullscreen?.();
+                if (result !== undefined && typeof result.then === 'function') {
+                  result.then(() => setFullscreen(true)).catch(() => setFullscreen(false));
+                }
               },
             },
-            fullscreen ? '⤡' : '⛶',
+            h(
+              'svg',
+              { width: 14, height: 14, viewBox: '0 0 14 14', fill: 'none', 'aria-hidden': true },
+              h('path', {
+                d: fullscreen ? 'M2 5h3V2M12 5H9V2M2 9h3v3M12 9H9v3' : 'M5 2H2v3M9 2h3v3M5 12H2V9M9 12h3V9',
+                stroke: 'currentColor',
+                strokeWidth: 1.4,
+                strokeLinecap: 'round',
+                strokeLinejoin: 'round',
+              }),
+            ),
           ),
         ),
         // The fullscreen pane: the entry's own fields, read from the same item route the detail page uses, so nothing has to be
