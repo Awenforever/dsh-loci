@@ -1148,7 +1148,9 @@ body[data-ds-dark-theme] .loci-peek { box-shadow: 0 12px 40px rgba(0, 0, 0, .55)
 .loci-trail-grip { opacity: .55; rx: 1.25; cursor: ew-resize; }
 .loci-trail-grip.is-left { fill: var(--dsw-alias-state-warn-primary); }
 .loci-trail-grip.is-right { fill: var(--dsw-alias-state-success-primary); }
-.loci-trail-subtick { stroke: var(--dsw-alias-label-primary); stroke-width: 1; opacity: .3; shape-rendering: crispEdges; }
+/* Three levels, three weights: every line at a level has the same stroke. */
+.loci-trail-subtick { stroke: var(--dsw-alias-label-primary); stroke-width: .8; opacity: .32; shape-rendering: crispEdges; }
+.loci-trail-subtick.is-mid { stroke-width: 1; opacity: .55; }
 .loci-trail-empty { font-size: 10px; color: var(--dsw-alias-label-secondary); padding: 6px 0; }
 .loci-trail-grid { stroke: var(--dsw-alias-border-l1); stroke-width: 1; stroke-dasharray: 2 4; }
 
@@ -3244,18 +3246,20 @@ function MuTimeline({ rows, t }) {
                 ),
               );
             }
-            // Sub-ticks: the "between the memories" scale the window moves over.
+            // The fine scale: eight divisions per step, like a dial or a ruler at a fixed zoom — every fourth one is a mid tick,
+            // every eighth is the step tick above. Dense enough to read as a scale, still one line every few pixels.
             if (index < total - 1) {
-              for (let part = 1; part < 4; part += 1) {
-                const subX = xFor(index + part / 4);
+              for (let part = 1; part < 8; part += 1) {
+                const subX = xFor(index + part / 8);
+                const mid = part === 4;
                 marks.push(
                   h('line', {
                     key: `subtick-${index}-${part}`,
                     x1: subX.toFixed(1),
                     x2: subX.toFixed(1),
                     y1: 10 + plotH + 2,
-                    y2: 10 + plotH + 3,
-                    className: 'loci-trail-subtick',
+                    y2: (10 + plotH + (mid ? 5 : 3)).toFixed(1),
+                    className: mid ? 'loci-trail-subtick is-mid' : 'loci-trail-subtick',
                   }),
                 );
               }
