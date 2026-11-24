@@ -663,11 +663,11 @@ workspaces）里**没有命令注册服务**；客户端 slot 树里也**没有�
 只读查询 `~/.dsh/memory/loci/memory.db` 的结果，按问题排序。
 
 **`used` 恒为 0 的三层原因**
-1. `recallMode` 默认 **`off`**（`config.js:106`；同一段注释却写着 "Default is `index`"——文档与代码不一致），注入关闭，最近的 4472 次 section 组装 `entries_listed = 0`。
+1. `recallMode` 默认 **`off`**，而且这是**权威文档写明的产品边界**：CHANGELOG 8.0 "The plugin no longer injects anything" 与本文 §1「不自动向提示词注入」一致。`index` 模式仍在（`index.js:326` 挂 `ctx.systemPrompt.section`，单测 `injection-mode.test.mjs` 证明它产出非空且字节稳定），但它只是**静态索引**，不是按问题召回；开启它等于反转默认边界。此前 `config.js` 注释写 "Default is `index`" 是**陈旧注释**（已改），不是默认值错了。
 2. 历史上确有 **1732 次 listed > 0**（最后一次约 6.5 天前），但 `memory_usage.inject_count` 总和仍是 **0**、`mu_event` 里 **没有任何 `inject` 事件**——那批记录早于逐条记 use 的版本，或当时未传 ids，旧用量不可追。
 3. 现在唯一 use 来源是 `read`（打开详情全文），全库只有 **1 次**。所以 `used` 不是设计上恒 0，而是三条通道同时熄灭。
 
-**信任信号失真**：49 条 active，`verified_at == created_at` 有 **48/49**——写入时自动盖 "verified" 章（`store.js:576` `verifiedAt: status === 'active' ? now : null`），UI 的 verified 数不是人工确认。
+**`verified_at` 是旧信任模型的遗留，不是人工确认**：v19 删除了 `verified`/`candidate`/`disputed` 三个信任等级，`status` 只剩生命周期，`setTrust` 删除，面板的 verify 动作改为 pin-only（CHANGELOG 8.0 "The trust grades are gone"）。字段仍在、且写入路径对每个 active 行自动盖创建时间（`store.js:576`），所以 49 条里 48 条 `verified_at == created_at`。它唯一的读路径 `#textWasVerified` 原本喂给一个**每个分支都返回 `active` 的三元表达式**——结果不可能影响任何东西；该无效分支已于 2026-11-25 删除，字段在 schema 里标注为遗留。**结论：不需要改成人工确认**；设计已明确否决信任等级，正确做法是退役这个字段的信任含义，而不是新增人工工作流。`autoVerifyCaptured` 同样已无读取方，注释已标注为遗留。
 
 **区域永远是 entrance**：当前 p = 370.3–400.0，全部在 entrance；clock 才 **30.4 μ**，而 `entranceDepth = 400`，进入 digesting 要 p < 340（约 μ > 60）。五区域图在当前时标下看不出任何形状。
 
