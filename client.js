@@ -1187,6 +1187,8 @@ body[data-ds-dark-theme] .loci-trail-dot.is-use { background: #8b7cf0; }
 .loci-trail-link-dot { fill: var(--dsw-alias-state-warn-primary); }
 .loci-trail-link-label { font-size: 8px; fill: var(--dsw-alias-state-warn-primary); font-variant-numeric: tabular-nums; }
 .loci-trail-link-arrow { fill: var(--dsw-alias-state-warn-primary); }
+.loci-trail-overview-guide { stroke: var(--dsw-alias-state-warn-primary); stroke-width: 1; opacity: .9; }
+.loci-trail-overview-dot { fill: var(--dsw-alias-state-warn-primary); }
 .loci-trail-live { fill: var(--dsw-alias-state-success-primary); animation: loci-breath 2.8s ease-in-out infinite;
   pointer-events: none; }
 .loci-trail-tick { font-size: 8.5px; fill: var(--dsw-alias-label-primary); opacity: .78; font-variant-numeric: tabular-nums;
@@ -3198,7 +3200,7 @@ function MuTimeline({ rows, t }) {
           const a = Number(all[index].mu);
           const b = index < all.length - 1 ? Number(all[index + 1].mu) : a;
           const fraction = b > a ? (clamped - a) / (b - a) : 0;
-          return { index: index + fraction, inside: linkedMu >= firstMu && linkedMu <= lastMu, mu: linkedMu };
+          return { index: index + fraction, inside: linkedMu >= firstMu && linkedMu <= lastMu, mu: linkedMu, firstMu, lastMu };
         })();
   const peak = Math.max(1, ...slice.map((row) => Number(row.add ?? 0) + Number(row.use ?? 0)));
   const width = 560;
@@ -3362,6 +3364,11 @@ function MuTimeline({ rows, t }) {
               const x = Math.max(12, Math.min(width - 12, rawX)).toFixed(1);
               const before = rawX < 12;
               const after = rawX > width - 12;
+              // The overview strip is the whole clock, so it can always show the moment even when the window cannot.
+              const overviewX =
+                linkedPoint.lastMu > linkedPoint.firstMu
+                  ? 12 + ((linkedPoint.mu - linkedPoint.firstMu) / (linkedPoint.lastMu - linkedPoint.firstMu)) * (width - 24)
+                  : width / 2;
               const arrow = before
                 ? 'M 12 10 l 5 -4 l 0 8 z'
                 : after
@@ -3370,14 +3377,24 @@ function MuTimeline({ rows, t }) {
               return h(
                 'g',
                 { key: 'linked-guide' },
-                h('line', { x1: x, x2: x, y1: 6, y2: 10 + plotH + 2, className: 'loci-trail-guide' }),
-                h('circle', { cx: x, cy: 6, r: 2.6, className: 'loci-trail-link-dot' }),
+                h('line', { x1: x, x2: x, y1: 13, y2: 10 + plotH + 2, className: 'loci-trail-guide' }),
+                h('circle', { cx: x, cy: 11, r: 2.4, className: 'loci-trail-link-dot' }),
                 arrow === null ? null : h('path', { d: arrow, className: 'loci-trail-link-arrow' }),
+                // The label sits below the top edge: at y=4 an 8px baseline was clipped by the viewBox.
                 h(
                   'text',
-                  { x, y: 4, textAnchor: 'middle', className: 'loci-trail-link-label' },
+                  { x, y: 9, textAnchor: 'middle', className: 'loci-trail-link-label' },
                   `${linkedPoint.mu.toFixed(1)} μ${before || after ? (before ? ' ←' : ' →') : ''}`,
                 ),
+                // The same moment on the overview rail: visible even when it is outside the window.
+                h('line', {
+                  x1: overviewX.toFixed(1),
+                  x2: overviewX.toFixed(1),
+                  y1: 10 + plotH + 23,
+                  y2: 10 + plotH + 37,
+                  className: 'loci-trail-overview-guide',
+                }),
+                h('circle', { cx: overviewX.toFixed(1), cy: 10 + plotH + 30, r: 2.1, className: 'loci-trail-overview-dot' }),
               );
             })()
           : null,

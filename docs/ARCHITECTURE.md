@@ -658,6 +658,27 @@ workspaces）里**没有命令注册服务**；客户端 slot 树里也**没有�
 - **used 渐变**：按条目的第二段 rect 改挂 `.loci-trail-use`（violet 渐变）；旧绿色渐变退场。实测所有 used rect 的 computed fill 都是 `url(#loci-used-grad)`。
 - **呼吸点**：只在窗口处在最新端（`end >= total − 0.5`）时出现，固定在右端边缘。
 
+### 3.23 数据体检（2026-11-25，49 条真实记忆）
+
+只读查询 `~/.dsh/memory/loci/memory.db` 的结果，按问题排序。
+
+**`used` 恒为 0 的三层原因**
+1. `recallMode` 默认 **`off`**（`config.js:106`；同一段注释却写着 "Default is `index`"——文档与代码不一致），注入关闭，最近的 4472 次 section 组装 `entries_listed = 0`。
+2. 历史上确有 **1732 次 listed > 0**（最后一次约 6.5 天前），但 `memory_usage.inject_count` 总和仍是 **0**、`mu_event` 里 **没有任何 `inject` 事件**——那批记录早于逐条记 use 的版本，或当时未传 ids，旧用量不可追。
+3. 现在唯一 use 来源是 `read`（打开详情全文），全库只有 **1 次**。所以 `used` 不是设计上恒 0，而是三条通道同时熄灭。
+
+**信任信号失真**：49 条 active，`verified_at == created_at` 有 **48/49**——写入时自动盖 "verified" 章（`store.js:576` `verifiedAt: status === 'active' ? now : null`），UI 的 verified 数不是人工确认。
+
+**区域永远是 entrance**：当前 p = 370.3–400.0，全部在 entrance；clock 才 **30.4 μ**，而 `entranceDepth = 400`，进入 digesting 要 p < 340（约 μ > 60）。五区域图在当前时标下看不出任何形状。
+
+**预算从未被压到**：body 平均 **681.6 B**、最大 1241 B，**0 条**超过 anchor 1400；section 平均 **374 B / 3584 B ≈ 10%**。
+
+**演化路径基本没跑通**：只有 **1 条** revision 行；`meta.curator_probe` 为 `{version: '7.2.1', ok: false, error: 'reply has no keep array'}`。
+
+**树的空 session**：`node` 表 23 个 session，其中 **13 个没有 label**（无记忆的会话）。
+
+**分布**：episode 21 / procedure 17 / boundary 11；workspace 37（76%）/ global 8 / session 2 / project 2；23 个会话约 2 条/会话；无重复标题；vector/entity 未启用。
+
 ## 4. 谱系树
 
 ### 4.1 表
