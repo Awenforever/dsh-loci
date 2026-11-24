@@ -1946,8 +1946,10 @@ mark.loci-hit { background: var(--dsw-alias-state-warn-primary); color: var(--ds
      */
       function DockedCard(props) {
         const dock = typeof window !== 'undefined' ? window.__dshPanelDock : null;
-        // Read the side from the dock instead of assuming it: the user can move this card, and the frame has to follow.
-        const side = dock && typeof dock.getSide === 'function' ? dock.getSide(CARD_ID) : 'left';
+        // `panel(id).effective` is where the card actually landed; `side` is only the preference. Prefer the former, because a right
+        // rail that cannot open still reports the preference. Older docks without `panel()` fall back to `getSide`.
+        const record = dock && typeof dock.panel === 'function' ? dock.panel(CARD_ID) : null;
+        const side = record?.effective ?? (dock && typeof dock.getSide === 'function' ? dock.getSide(CARD_ID) : 'left');
         const t = props?.t ?? fallbackT ?? ((key) => key);
 
         // The version comes from the Host, not from this bundle: a client module cannot import its own package.json, and a
