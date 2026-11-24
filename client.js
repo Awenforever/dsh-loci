@@ -926,7 +926,7 @@ body[data-ds-dark-theme] .loci-map-tip { box-shadow: 0 6px 20px rgba(0, 0, 0, 0.
   color: var(--dsw-alias-label-primary); }
 .loci-map-shell { position: relative; }
 /* The screen's fullscreen: the board takes the display, on the sidebar's fill rather than a white sheet. ESC is the browser's own exit. */
-.loci-map-shell:fullscreen { background: var(--dsw-alias-bg-layer-1);
+.loci-map-shell:fullscreen { background: var(--dsw-specific-sidebar-fill, var(--dsw-alias-bg-module-platform));
   padding: 18px 20px 10px; display: flex; flex-direction: column; box-sizing: border-box; }
 .loci-map-shell:fullscreen .loci-map { max-height: none; flex: 1 1 auto; }
 .loci-peek { position: absolute; right: 16px; top: 52px; width: min(360px, 34vw); max-height: min(70vh, 620px);
@@ -940,8 +940,8 @@ body[data-ds-dark-theme] .loci-peek { box-shadow: 0 12px 40px rgba(0, 0, 0, .55)
 .loci-peek-meta { font-size: 10.5px; color: var(--dsw-alias-label-secondary); }
 .loci-peek-body { font-size: 12px; line-height: 1.65; color: var(--dsw-alias-label-primary); white-space: pre-wrap; }
 .loci-map { position: relative; width: 100%; max-height: 78vh;
-  background: var(--dsw-alias-bg-layer-1); margin-top: 4px; border: 1px solid var(--dsw-alias-border-l1);
-  border-radius: 10px; background: var(--dsw-alias-bg-base); overflow: hidden; cursor: crosshair; touch-action: none;
+  background: var(--dsw-specific-sidebar-fill, var(--dsw-alias-bg-module-platform)); margin-top: 4px; border: 1px solid var(--dsw-alias-border-l1);
+  border-radius: 10px; overflow: hidden; cursor: crosshair; touch-action: none;
   overscroll-behavior: contain; color: var(--dsw-alias-label-secondary); }
 .loci-map.is-dragging { cursor: grabbing; }
 .loci-map-svg { display: block; width: 100%; height: 100%; user-select: none; }
@@ -1088,7 +1088,15 @@ body[data-ds-dark-theme] .loci-peek { box-shadow: 0 12px 40px rgba(0, 0, 0, .55)
   mask-image: linear-gradient(to right, transparent 0, black 7%, black 93%, transparent 100%);
   -webkit-mask-image: linear-gradient(to right, transparent 0, black 7%, black 93%, transparent 100%); }
 .loci-trail-svg { display: block; width: 100%; height: auto; }
-.loci-trail-tickmark { stroke: var(--dsw-alias-border-l2); stroke-width: 1; }
+.loci-trail-tickmark { stroke: var(--dsw-alias-border-l2); stroke-width: 1; opacity: .7; }
+.loci-trail-tickmark.is-major { opacity: 1; }
+.loci-trail-axis { stroke: var(--dsw-alias-border-l2); stroke-width: 1; }
+.loci-trail-overview-rail { stroke: var(--dsw-alias-border-l1); stroke-width: 1; }
+.loci-trail-mini { stroke: var(--dsw-alias-label-secondary); stroke-width: 1; opacity: .35; }
+.loci-trail-window { fill: var(--dsw-alias-brand-primary); fill-opacity: .1; stroke: var(--dsw-alias-brand-primary); stroke-width: 1;
+  cursor: grab; }
+.loci-trail-window:active { cursor: grabbing; }
+.loci-trail-grip { fill: var(--dsw-alias-brand-primary); opacity: .55; cursor: ew-resize; }
 .loci-trail-empty { font-size: 10px; color: var(--dsw-alias-label-secondary); padding: 6px 0; }
 .loci-trail-grid { stroke: var(--dsw-alias-border-l1); stroke-width: 1; stroke-dasharray: 2 4; }
 .loci-trail-axis { stroke: var(--dsw-alias-border-l2); stroke-width: 1; }
@@ -2873,63 +2881,82 @@ mark.loci-hit { background: var(--dsw-alias-state-warn-primary); color: var(--ds
     }
 
 /**
- * The clock axis.
+ * The clock axis, after the video-timeline pattern the user pointed at:
  *
- * A timeline, not a bar column: no y-axis (the numbers are in the caption and the tooltip), a horizontal μ axis with ticks, thin rounded
- * bars, and a window that behaves like an editor's timeline — the wheel pans (with damping), Alt+wheel widens or narrows the window, and
- * after a few idle seconds it glides back to the default window ending at the newest clock value.
+ * - a **dense ruler**: one line per step, majors taller with a μ label, minors short — the tick density is chosen from the window width,
+ *   so a narrow window gets finer ticks instead of four lonely labels;
+ * - a **centred playhead** (the newest value sits at the right edge, the axis slides under it);
+ * - **wheel pans, Alt+wheel zooms around the pointer**, both eased over ~260 ms rather than jumping;
+ * - an **overview strip** under the axis: the whole clock, the bars, and a draggable window showing where the reader is — the missing
+ *   "map" that made pan/zoom feel blind;
+ * - after a few idle seconds the window glides back to the default span and the newest step.
  */
 function MuTimeline({ rows, t }) {
   const all = Array.isArray(rows) ? rows : [];
   const total = all.length;
   const defaultSpan = Math.min(12, Math.max(1, total));
-  const [span, setSpan] = useState(defaultSpan);
-  const [targetEnd, setTargetEnd] = useState(total);
-  const [shownEnd, setShownEnd] = useState(total);
-  const frame = useRef(0);
-  const idle = useRef(0);
+  const initial = { end: total, span: defaultSpan };
+  const [view, setView] = useState(initial);
+  const viewRef = useRef(initial);
+  const rafId = useRef(0);
+  const idleId = useRef(0);
   const host = useRef(null);
+  const drag = useRef(null);
 
-  // Damped glide: every change of the target leaves the current position easing toward it instead of jumping.
-  useEffect(() => {
-    if (typeof requestAnimationFrame !== 'function') {
-      setShownEnd(targetEnd);
-      return undefined;
+  const clampView = (candidate) => {
+    const span = Math.max(2, Math.min(total, Math.round(candidate.span)));
+    const end = Math.max(span, Math.min(total, candidate.end));
+    return { end, span };
+  };
+
+  const animateTo = (next) => {
+    const goal = clampView(next);
+    if (typeof requestAnimationFrame !== 'function' || typeof performance === 'undefined') {
+      viewRef.current = goal;
+      setView(goal);
+      return;
     }
-    const step = () => {
-      setShownEnd((current) => {
-        const delta = targetEnd - current;
-        if (Math.abs(delta) < 0.02) return targetEnd;
-        frame.current = requestAnimationFrame(step);
-        return current + delta * 0.22;
-      });
+    cancelAnimationFrame(rafId.current);
+    const from = viewRef.current;
+    const started = performance.now();
+    const frame = (now) => {
+      const k = Math.min(1, (now - started) / 260);
+      const eased = 1 - Math.pow(1 - k, 3);
+      const value = {
+        end: from.end + (goal.end - from.end) * eased,
+        span: from.span + (goal.span - from.span) * eased,
+      };
+      viewRef.current = value;
+      setView(value);
+      if (k < 1) rafId.current = requestAnimationFrame(frame);
     };
-    frame.current = requestAnimationFrame(step);
-    return () => cancelAnimationFrame(frame.current);
-  }, [targetEnd]);
+    rafId.current = requestAnimationFrame(frame);
+  };
 
   const scheduleReset = () => {
     if (typeof setTimeout !== 'function') return;
-    clearTimeout(idle.current);
-    // The reader stopped steering: go back to the default window and slide to the newest clock value.
-    idle.current = setTimeout(() => {
-      setSpan(defaultSpan);
-      setTargetEnd(total);
-    }, 4200);
+    clearTimeout(idleId.current);
+    // Standing still means "show me now": back to the default window, sliding to the newest clock value.
+    idleId.current = setTimeout(() => animateTo({ end: total, span: defaultSpan }), 4200);
   };
 
-  // Native listener: React's wheel is passive, and this one must prevent the page from scrolling while the axis pans.
+  // React's wheel is passive, and this one must prevent the page from scrolling while the axis moves.
   useEffect(() => {
     const node = host.current;
-    if (node === null || typeof node.addEventListener !== 'function') return undefined;
+    if (node === null || typeof node.addEventListener !== 'function' || typeof document === 'undefined') return undefined;
     const onWheel = (event) => {
       event.preventDefault();
+      const current = viewRef.current;
       if (event.altKey) {
-        setSpan((current) => Math.max(2, Math.min(total, event.deltaY > 0 ? current * 1.25 : current / 1.25)));
+        // Zoom around the pointer: the step under the cursor keeps its place.
+        const rect = node.getBoundingClientRect();
+        const fraction = Math.max(0, Math.min(1, (event.clientX - rect.left) / Math.max(1, rect.width)));
+        const anchor = current.end - current.span + current.span * fraction;
+        const span = Math.max(2, Math.min(total, event.deltaY > 0 ? current.span * 1.3 : current.span / 1.3));
+        animateTo({ span, end: anchor + span * (1 - fraction) });
       } else {
-        setTargetEnd((current) =>
-          Math.max(span, Math.min(total, current + (event.deltaY > 0 ? -1 : 1))),
-        );
+        const step = event.deltaY > 0 ? -1 : 1;
+        animateTo({ ...current, end: current.end + step });
       }
       scheduleReset();
     };
@@ -2937,22 +2964,50 @@ function MuTimeline({ rows, t }) {
     return () => node.removeEventListener('wheel', onWheel);
   });
 
+  const beginDrag = (event, mode) => {
+    event.preventDefault?.();
+    drag.current = { mode, x: event.clientX, view: { ...viewRef.current } };
+    const move = (next) => {
+      if (drag.current === null) return;
+      const started = drag.current;
+      const perPixel = started.view.span / 90;
+      const delta = (next.clientX - started.x) * perPixel;
+      if (started.mode === 'pan') animateTo({ ...started.view, end: started.view.end - delta });
+      else animateTo({ span: started.view.span + delta * (started.mode === 'right' ? 1 : -1), end: started.view.end });
+    };
+    const up = () => {
+      drag.current = null;
+      document.removeEventListener('pointermove', move);
+      document.removeEventListener('pointerup', up);
+      scheduleReset();
+    };
+    document.addEventListener('pointermove', move);
+    document.addEventListener('pointerup', up);
+  };
+
   if (total === 0) return h('div', { className: 'loci-trail-empty' }, t('panel.noTrail'));
 
-  const windowSpan = Math.max(2, Math.min(span, total));
-  const end = Math.max(windowSpan, Math.min(total, shownEnd));
-  const first = Math.max(0, Math.floor(end - windowSpan));
-  const slice = all.slice(first, Math.min(total, Math.floor(end)));
+  const span = Math.max(2, Math.min(total, view.span));
+  const end = Math.max(span, Math.min(total, view.end));
+  const first = Math.max(0, Math.floor(end - span));
+  const slice = all.slice(first, Math.min(total, Math.ceil(end)));
   const peak = Math.max(1, ...slice.map((row) => Number(row.add ?? 0) + Number(row.use ?? 0)));
-  const width = 520;
-  const height = 96;
-  const padBottom = 20;
-  const plotH = height - padBottom - 8;
-  const slot = (width - 20) / Math.max(1, slice.length);
-  const yOf = (value) => 8 + plotH - (value / peak) * plotH;
+  const width = 560;
+  const height = 104;
+  const padBottom = 24;
+  const plotH = height - padBottom - 10;
+  const slot = (width - 24) / Math.max(1, slice.length);
   const granted = slice.reduce((sum, row) => sum + Number(row.add ?? 0), 0);
   const spent = slice.reduce((sum, row) => sum + Number(row.use ?? 0), 0);
-  const ticks = slice.length === 0 ? [] : [0, 1, 2, 3].map((index) => Math.round((index * (slice.length - 1)) / 3)).filter((value, index, list) => list.indexOf(value) === index);
+
+  // Tick density: a major every 1/2/5/10 steps so a narrow window does not end up with four labels far apart.
+  const majorStep = [1, 2, 5, 10, 20, 50].find((step) => slice.length / step <= 8) ?? 50;
+
+  // The overview strip: the whole clock in one line, the window as a draggable box.
+  const overviewH = 22;
+  const overviewSlot = (width - 24) / Math.max(1, total);
+  const windowX = 12 + (first / Math.max(1, total)) * (width - 24);
+  const windowW = Math.max(6, (Math.min(total, end) - first) / Math.max(1, total) * (width - 24));
 
   return h(
     'div',
@@ -2984,63 +3039,73 @@ function MuTimeline({ rows, t }) {
             'linearGradient',
             { id: 'loci-bar-add', x1: '0', y1: '0', x2: '0', y2: '1' },
             h('stop', { offset: '0', stopColor: 'var(--dsw-alias-state-warn-primary)', stopOpacity: '0.95' }),
-            h('stop', { offset: '1', stopColor: 'var(--dsw-alias-state-warn-primary)', stopOpacity: '0.35' }),
+            h('stop', { offset: '1', stopColor: 'var(--dsw-alias-state-warn-primary)', stopOpacity: '0.3' }),
           ),
           h(
             'linearGradient',
             { id: 'loci-bar-use', x1: '0', y1: '0', x2: '0', y2: '1' },
             h('stop', { offset: '0', stopColor: 'var(--dsw-alias-state-success-primary)', stopOpacity: '0.95' }),
-            h('stop', { offset: '1', stopColor: 'var(--dsw-alias-state-success-primary)', stopOpacity: '0.35' }),
-          ),
-          h(
-            'linearGradient',
-            { id: 'loci-fade-left', x1: '0', y1: '0', x2: '1', y2: '0' },
-            h('stop', { offset: '0', stopColor: 'var(--dsw-specific-sidebar-fill, var(--dsw-alias-bg-base))', stopOpacity: '0.95' }),
-            h('stop', { offset: '1', stopColor: 'var(--dsw-specific-sidebar-fill, var(--dsw-alias-bg-base))', stopOpacity: '0' }),
+            h('stop', { offset: '1', stopColor: 'var(--dsw-alias-state-success-primary)', stopOpacity: '0.3' }),
           ),
         ),
         ...slice.map((row, index) => {
           const add = Number(row.add ?? 0);
           const use = Number(row.use ?? 0);
-          const x = 10 + index * slot + (slot - Math.min(7, slot * 0.32)) / 2;
           const barW = Math.max(2, Math.min(7, slot * 0.32));
+          const x = 12 + index * slot + (slot - barW) / 2;
           const addH = add === 0 ? 0 : Math.max(1.2, (add / peak) * plotH);
           const useH = use === 0 ? 0 : Math.max(1.2, (use / peak) * plotH);
           return h(
             'g',
             { key: `trail-${index}` },
-            h('rect', {
-              x: x.toFixed(1),
-              y: (8 + plotH - addH).toFixed(1),
-              width: barW.toFixed(1),
-              height: addH.toFixed(1),
-              rx: 2,
-              fill: 'url(#loci-bar-add)',
-            }),
-            h('rect', {
-              x: x.toFixed(1),
-              y: (8 + plotH - addH - useH).toFixed(1),
-              width: barW.toFixed(1),
-              height: useH.toFixed(1),
-              rx: 2,
-              fill: 'url(#loci-bar-use)',
-            }),
+            h('rect', { x: x.toFixed(1), y: (10 + plotH - addH).toFixed(1), width: barW.toFixed(1), height: addH.toFixed(1), rx: 2, fill: 'url(#loci-bar-add)' }),
+            h('rect', { x: x.toFixed(1), y: (10 + plotH - addH - useH).toFixed(1), width: barW.toFixed(1), height: useH.toFixed(1), rx: 2, fill: 'url(#loci-bar-use)' }),
             h('title', null, `μ ${Number(row.mu).toFixed(1)} · ${row.reason} · +${add} new · +${use} use`),
           );
         }),
-        // The axis: one line, smooth ticks, no vertical rail. The last tick is the newest clock value.
-        h('line', { x1: 10, x2: width - 10, y1: 8 + plotH + 2, y2: 8 + plotH + 2, className: 'loci-trail-axis' }),
-        ...ticks.map((index) => {
-          const x = 10 + index * slot + slot * 0.5;
-          const row = slice[index];
+        // The dense ruler: every step gets a line, majors are taller and carry the μ value.
+        ...slice.map((row, index) => {
+          const x = 12 + index * slot + slot / 2;
+          const major = index % majorStep === 0 || index === slice.length - 1;
           return h(
             'g',
             { key: `tick-${index}` },
-            h('line', { x1: x.toFixed(1), x2: x.toFixed(1), y1: 8 + plotH + 2, y2: 8 + plotH + 5, className: 'loci-trail-tickmark' }),
-            h('text', { x: x.toFixed(1), y: height - 4, textAnchor: 'middle', className: 'loci-trail-tick' }, `μ ${Number(row.mu).toFixed(0)}`),
+            h('line', {
+              x1: x.toFixed(1),
+              x2: x.toFixed(1),
+              y1: 10 + plotH + 2,
+              y2: (10 + plotH + (major ? 8 : 4)).toFixed(1),
+              className: major ? 'loci-trail-tickmark is-major' : 'loci-trail-tickmark',
+            }),
+            major
+              ? h('text', { x: x.toFixed(1), y: 10 + plotH + 20, textAnchor: 'middle', className: 'loci-trail-tick' }, `μ ${Number(row.mu).toFixed(0)}`)
+              : null,
           );
         }),
-
+        h('line', { x1: 12, x2: width - 12, y1: 10 + plotH + 2, y2: 10 + plotH + 2, className: 'loci-trail-axis' }),
+        // Overview: every step as a hairline, the window as a box the reader can drag.
+        h('line', { x1: 12, x2: width - 12, y1: 10 + plotH + 30, y2: 10 + plotH + 30, className: 'loci-trail-overview-rail' }),
+        ...all.map((row, index) =>
+          h('line', {
+            key: `mini-${index}`,
+            x1: (12 + index * overviewSlot + overviewSlot / 2).toFixed(1),
+            x2: (12 + index * overviewSlot + overviewSlot / 2).toFixed(1),
+            y1: (10 + plotH + 26).toFixed(1),
+            y2: (10 + plotH + 34).toFixed(1),
+            className: 'loci-trail-mini',
+          }),
+        ),
+        h('rect', {
+          x: windowX.toFixed(1),
+          y: 10 + plotH + 23,
+          width: windowW.toFixed(1),
+          height: 14,
+          rx: 4,
+          className: 'loci-trail-window',
+          onPointerDown: (event) => beginDrag(event, 'pan'),
+        }),
+        h('rect', { x: (windowX - 3).toFixed(1), y: 10 + plotH + 23, width: 6, height: 14, rx: 2, className: 'loci-trail-grip', onPointerDown: (event) => beginDrag(event, 'left') }),
+        h('rect', { x: (windowX + windowW - 3).toFixed(1), y: 10 + plotH + 23, width: 6, height: 14, rx: 2, className: 'loci-trail-grip', onPointerDown: (event) => beginDrag(event, 'right') }),
       ),
     ),
     h(
@@ -3251,13 +3316,16 @@ function MuTimeline({ rows, t }) {
       return h(
         'div',
         {
-          ref: shellRef,
-          className: `loci-map-shell${fullscreen ? ' is-fullscreen' : ''}`,
+          // One element is both the board and the fullscreen target. Declaring `ref`/`className` twice in one object silently kept the
+          // later pair, which is why the button did nothing.
+          ref: (node) => {
+            shellRef.current = node;
+            hostRef.current = node;
+          },
+          className: `loci-map-shell loci-map${dragging === null ? '' : ' is-dragging'}${fullscreen ? ' is-fullscreen' : ''}`,
           // The window's height follows the crown's aspect, so a wide shallow tree gets a wide shallow window instead of a square whose
           // lower half is always below the fold.
           style: { aspectRatio: `${width} / ${height}` },
-          className: `loci-map${dragging === null ? '' : ' is-dragging'}`,
-          ref: hostRef,
           onWheel,
           onPointerDown,
           onPointerMove,
