@@ -511,6 +511,35 @@ workspaces）里**没有命令注册服务**；客户端 slot 树里也**没有�
 ② 把命令名本身改成带符号/中文（需实测解析器是否接受，未验证）；③ fork 客户端（违反"不覆盖 client.js"的约定，升级即坏）。当前只做了
 描述与 hint 的结构对齐，语言保持英文。
 
+### 3.12 Memory Yggdrasil、全屏、时间轴（2026-11-24）
+
+**命名**：记忆树的标题是 **Memory Yggdrasil**（`panel.tree`）。
+
+**节点**：计数画在球内，**不再有白底/描边**；颜色按节点种类选（session/revision 用 label 墨色，实心节点用页面底色墨色），深浅主题都对。
+
+**Feed 字节条**：参照侧栏 `dsh-ustc-quota` 卡片的进度条（`state-idle-primary` 轨道、圆角 999、无边框），轨道不透明度从 0.24 提到 0.45；
+本插件版本用 `::before` 叠加实现（外层不再带边框）。
+
+**观察窗底色**：`bg-layer-1`，不再纯白。
+
+**全屏**：右上角 ⛶ 按钮对**棋盘外壳**调用 `requestFullscreen()`——真·全屏，ESC 退出（浏览器行为）；全屏下平移/缩放/悬停照常，点击记忆
+不再跳转详情页，而是在棋盘上浮出一张 `loci-peek` 玻璃卡（读 `/api/loci/item`，标题/类别/字节/正文），点 × 关闭。
+
+**时间轴（μ 历史）**：重写为 `MuTimeline` 组件。
+- **只有横轴**，无纵轴；细柱（≤7px）、竖向同色系渐变、圆角；
+- 横轴有刻度与 `μ` 标签（当前取 4 个等距刻度，标签是整数 μ）；
+- 窗口两端用 **mask** 渐隐（不再用两张底色矩形覆盖，之前深浅主题下会露出色块）；
+- **滚轮平移**（带缓动，`requestAnimationFrame` 指数逼近目标位置），**Alt+滚轮**改窗口宽度（2…全部）；
+- **无操作 4.2s 后**回到默认窗口（12 步）并滑到最新 μ；
+- 头部显示 `written / used` 图例与 `n of N steps`；摘要居中放在轴下方。
+
+**叶子路径**：悬停记忆叶子时，它自己的 twig 与叶子一起点亮（`is-hot`），此前只亮到 session 节点。
+
+**参考**（用户要求调研）：[futex-ai TimelineRuler](https://github.com/futex-ai/ui/blob/bf40b7db0c979fd9ac7d090b1ce8a9b2a25c2dcc/src/timeline/TimelineRuler.tsx#1)
+（刻度密度随缩放自适应，保持 1/2/5/10 节奏、标签不重叠）、[Grafana 时间范围平移缩放](https://grafana.com/whats-new/2026-01-15-time-range-pan-and-zoom/)
+（轴拖拽平移、区间拖拽放大、双击还原）、[Premiere 时间轴导航](https://helpx.adobe.com/be_nl/premiere/desktop/edit-projects/change-clip-sequence/navigation-controls-in-the-timeline.html#1)
+（缩放滚动条 + Alt+滚轮以指针为中心缩放）。
+
 ## 4. 谱系树
 
 ### 4.1 表
