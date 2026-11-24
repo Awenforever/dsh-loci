@@ -2998,8 +2998,8 @@ function MuTimeline({ rows, t }) {
   const slice = all.slice(first, Math.min(total, Math.ceil(end)));
   const peak = Math.max(1, ...slice.map((row) => Number(row.add ?? 0) + Number(row.use ?? 0)));
   const width = 560;
-  const height = 104;
-  const padBottom = 24;
+  const height = 128;
+  const padBottom = 48;
   const plotH = height - padBottom - 10;
   const xFor = (index) => 12 + ((index - startIndex) / span) * (width - 24);
   const granted = slice.reduce((sum, row) => sum + Number(row.add ?? 0), 0);
