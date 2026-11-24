@@ -1040,6 +1040,7 @@ body[data-ds-dark-theme] .loci-peek { box-shadow: 0 12px 40px rgba(0, 0, 0, .55)
 .loci-map-node .loci-tree-node.is-active { stroke: var(--dsw-alias-label-primary); stroke-width: 1.5; }
 .loci-map-twig.is-hot { stroke: var(--dsw-alias-brand-primary); opacity: .9; }
 .loci-map-leaf.is-hot { stroke: var(--dsw-alias-label-primary); stroke-width: 1.8; }
+.loci-map-leaf.is-linked { stroke: var(--dsw-alias-state-warn-primary); stroke-width: 2; }
 .loci-map-twig { pointer-events: none; }
 .loci-map-leaf { cursor: pointer; stroke: var(--dsw-alias-bg-base); stroke-width: 1; }
 .loci-map-leaf.is-episode { fill: var(--dsw-alias-label-secondary); }
@@ -1181,11 +1182,11 @@ body[data-ds-dark-theme] .loci-trail-dot.is-use { background: #8b7cf0; }
 .loci-trail-grid { stroke: var(--dsw-alias-border-l1); stroke-width: 1; stroke-dasharray: 2 4; }
 
 @keyframes loci-breath { 0%, 100% { opacity: .18; } 50% { opacity: .9; } }
-.loci-trail-bar.is-linked rect { stroke: var(--dsw-alias-state-warn-primary); stroke-width: 1.6; }
-/* The tree is pointing here: a tinted band behind the bar and its neighbours pushed back, so the link is findable at a glance. */
-.loci-trail-band { fill: var(--dsw-alias-state-warn-primary); opacity: .1; }
-.loci-trail-bar.is-dimmed rect { opacity: .45; }
-.loci-trail-guide { stroke: var(--dsw-alias-state-warn-primary); stroke-width: 1; stroke-dasharray: 2 3; opacity: .75; }
+/* One guide at the exact moment, not a band over the nearest bar: the bar is an event, the moment is a position. */
+.loci-trail-guide { stroke: var(--dsw-alias-state-warn-primary); stroke-width: 1; stroke-dasharray: 2 3; opacity: .85; }
+.loci-trail-link-dot { fill: var(--dsw-alias-state-warn-primary); }
+.loci-trail-link-label { font-size: 8px; fill: var(--dsw-alias-state-warn-primary); font-variant-numeric: tabular-nums; }
+.loci-trail-link-arrow { fill: var(--dsw-alias-state-warn-primary); }
 .loci-trail-live { fill: var(--dsw-alias-state-success-primary); animation: loci-breath 2.8s ease-in-out infinite;
   pointer-events: none; }
 .loci-trail-tick { font-size: 8.5px; fill: var(--dsw-alias-label-primary); opacity: .78; font-variant-numeric: tabular-nums;
@@ -3076,17 +3077,6 @@ function MuTimeline({ rows, t }) {
     setView({ ...goal });
   };
 
-  // The tree points at a moment; if it is outside the shown window, glide there rather than highlighting something invisible.
-  useEffect(() => {
-    if (linkedMu === null) return;
-    const current = target.current;
-    const start = current.end - current.span;
-    if (linkedMu < start || linkedMu > current.end) {
-      durationRef.current = 220;
-      aimAt({ span: current.span, end: Math.min(total, linkedMu + current.span * 0.25) });
-    }
-  }, [linkedMu]);
-
   const aimAt = (next) => {
     const goal = clampView(next);
     detentDone.current = false;
@@ -3193,13 +3183,23 @@ function MuTimeline({ rows, t }) {
   const startIndex = Math.max(0, end - span);
   const first = Math.max(0, Math.floor(startIndex));
   const slice = all.slice(first, Math.min(total, Math.ceil(end)));
-  const linkedIndex =
-    linkedMu === null
-      ? -1
-      : slice.reduce((best, row, index) => {
-          const distance = Math.abs(Number(row.mu) - linkedMu);
-          return best === null || distance < best.distance ? { index, distance } : best;
-        }, null)?.index ?? -1;
+  // Where a tree moment sits on this axis, as a fractional step index (interpolated between rows) — not "the nearest bar", which
+  // snapped old memories onto unrelated recent events.
+  const linkedPoint =
+    linkedMu === null || all.length === 0
+      ? null
+      : (() => {
+          const firstMu = Number(all[0].mu);
+          const lastMu = Number(all[all.length - 1].mu);
+          if (!Number.isFinite(firstMu) || !Number.isFinite(lastMu)) return null;
+          const clamped = Math.max(firstMu, Math.min(lastMu, linkedMu));
+          let index = 0;
+          while (index < all.length - 1 && Number(all[index + 1].mu) < clamped) index += 1;
+          const a = Number(all[index].mu);
+          const b = index < all.length - 1 ? Number(all[index + 1].mu) : a;
+          const fraction = b > a ? (clamped - a) / (b - a) : 0;
+          return { index: index + fraction, inside: linkedMu >= firstMu && linkedMu <= lastMu, mu: linkedMu };
+        })();
   const peak = Math.max(1, ...slice.map((row) => Number(row.add ?? 0) + Number(row.use ?? 0)));
   const width = 560;
   const height = 96;
@@ -3278,7 +3278,7 @@ function MuTimeline({ rows, t }) {
           ),
           h(
             'linearGradient',
-            { id: 'loci-bar-use', x1: '0', y1: '0', x2: '0', y2: '1' },
+            { id: 'loci-bar-use-legacy', x1: '0', y1: '0', x2: '0', y2: '1' },
             h('stop', { offset: '0', stopColor: 'var(--dsw-alias-state-success-primary)', stopOpacity: '0.95' }),
             h('stop', { offset: '1', stopColor: 'var(--dsw-alias-state-success-primary)', stopOpacity: '0.3' }),
           ),
@@ -3295,12 +3295,12 @@ function MuTimeline({ rows, t }) {
             'g',
             {
               key: `trail-${index}`,
-              className: `loci-trail-bar${linkedIndex === index ? ' is-linked' : ''}${linkedIndex >= 0 && linkedIndex !== index ? ' is-dimmed' : ''}`,
+              className: 'loci-trail-bar',
               onMouseEnter: () => linkEmit(Number(row.mu), 'timeline'),
               onMouseLeave: () => linkEmit(null, 'timeline'),
             },
             h('rect', { x: x.toFixed(1), y: (10 + plotH - addH).toFixed(1), width: barW.toFixed(1), height: addH.toFixed(1), rx: 2, fill: 'url(#loci-bar-sweep)' }),
-            h('rect', { x: x.toFixed(1), y: (10 + plotH - addH - useH).toFixed(1), width: barW.toFixed(1), height: useH.toFixed(1), rx: 2, fill: 'url(#loci-bar-use)' }),
+            h('rect', { className: 'loci-trail-use', x: x.toFixed(1), y: (10 + plotH - addH - useH).toFixed(1), width: barW.toFixed(1), height: useH.toFixed(1), rx: 2 }),
             h('title', null, `μ ${Number(row.mu).toFixed(1)} · ${row.reason} · +${add} new · +${use} use`),
           );
         }),
@@ -3354,31 +3354,42 @@ function MuTimeline({ rows, t }) {
           return marks;
         })(),
         h('line', { x1: 12, x2: width - 12, y1: 10 + plotH + 2, y2: 10 + plotH + 2, className: 'loci-trail-axis' }),
-        linkedIndex >= 0
-          ? h('rect', {
-              x: (12 + linkedIndex * slotPx - slotPx / 2).toFixed(1),
-              y: 8,
-              width: Math.max(2, slotPx).toFixed(1),
-              height: plotH + 4,
-              className: 'loci-trail-band',
-            })
-          : null,
-        linkedIndex >= 0
-          ? h('line', {
-              x1: (12 + linkedIndex * slotPx + slotPx / 2).toFixed(1),
-              x2: (12 + linkedIndex * slotPx + slotPx / 2).toFixed(1),
-              y1: 10,
-              y2: 10 + plotH + 2,
-              className: 'loci-trail-guide',
-            })
+        linkedPoint !== null
+          ? (() => {
+              // If the moment is outside the shown window, do not yank the window (hovering must not move the ground under the reader):
+              // pin the guide to the nearer edge and point outward.
+              const rawX = xFor(linkedPoint.index);
+              const x = Math.max(12, Math.min(width - 12, rawX)).toFixed(1);
+              const before = rawX < 12;
+              const after = rawX > width - 12;
+              const arrow = before
+                ? 'M 12 10 l 5 -4 l 0 8 z'
+                : after
+                  ? 'M ' + (width - 12) + ' 10 l -5 -4 l 0 8 z'
+                  : null;
+              return h(
+                'g',
+                { key: 'linked-guide' },
+                h('line', { x1: x, x2: x, y1: 6, y2: 10 + plotH + 2, className: 'loci-trail-guide' }),
+                h('circle', { cx: x, cy: 6, r: 2.6, className: 'loci-trail-link-dot' }),
+                arrow === null ? null : h('path', { d: arrow, className: 'loci-trail-link-arrow' }),
+                h(
+                  'text',
+                  { x, y: 4, textAnchor: 'middle', className: 'loci-trail-link-label' },
+                  `${linkedPoint.mu.toFixed(1)} μ${before || after ? (before ? ' ←' : ' →') : ''}`,
+                ),
+              );
+            })()
           : null,
         // The clock keeps moving: the newest end breathes, so "now" is visibly alive even when nothing is being written.
-        h('circle', {
-          cx: (width - 12).toFixed(1),
-          cy: (10 + plotH + 2).toFixed(1),
-          r: 2.4,
-          className: 'loci-trail-live',
-        }),
+        end >= total - 0.5
+          ? h('circle', {
+              cx: (width - 12).toFixed(1),
+              cy: (10 + plotH + 2).toFixed(1),
+              r: 2.4,
+              className: 'loci-trail-live',
+            })
+          : null,
         // Overview: a rounded rail, the whole clock as hairlines, and the window as a pale draggable pill.
         h('rect', { x: 12, y: 10 + plotH + 25, width: width - 24, height: 10, rx: 5, className: 'loci-trail-overview-rail' }),
         ...all.map((row, index) => {
@@ -3460,21 +3471,33 @@ function MuTimeline({ rows, t }) {
       }, [fitKey]);
       const [hover, setHover] = useState(null);
       // The node the clock axis is pointing at: nearest in clock time, not in the drawing, because the drawing is provenance.
-      const linkedId =
-        linkedMu === null
+      // The axis points at a *moment*. The closest thing that has one is an entry (memory-level); a node is the fallback when no single
+      // entry is close enough. Both are reported so the drawing can light the exact leaf when there is one.
+      const linkedHit =
+        linkedMu === null || layout === null
           ? null
-          : layout === null
-            ? null
-            : (() => {
-                let best = null;
-                for (const point of layout.points) {
-                  const moment = momentOf(point.node);
-                  if (moment === null) continue;
-                  const distance = Math.abs(moment - linkedMu);
-                  if (best === null || distance < best.distance) best = { id: point.id, distance };
+          : (() => {
+              let leaf = null;
+              let node = null;
+              for (const point of layout.points) {
+                const entries = Array.isArray(point.node.memories) ? point.node.memories : [];
+                for (const entry of entries) {
+                  const age = Number(entry?.age);
+                  if (!Number.isFinite(age) || !Number.isFinite(Number(muNow))) continue;
+                  const distance = Math.abs(Number(muNow) - age - linkedMu);
+                  if (leaf === null || distance < leaf.distance) leaf = { pointId: point.id, entryId: entry.id, distance };
                 }
-                return best !== null && best.distance <= 1.5 ? best.id : null;
-              })();
+                const moment = momentOf(point.node);
+                if (moment === null) continue;
+                const distance = Math.abs(moment - linkedMu);
+                if (node === null || distance < node.distance) node = { id: point.id, distance };
+              }
+              if (leaf !== null && leaf.distance <= 1.5) return { id: leaf.pointId, entryId: leaf.entryId };
+              if (node !== null && node.distance <= 1.5) return { id: node.id, entryId: null };
+              return null;
+            })();
+      const linkedId = linkedHit?.id ?? null;
+      const linkedEntryId = linkedHit?.entryId ?? null;
       // Pointing the tree at the axis is opt-in per surface: the card has no axis to talk to.
       const linkListenEnabled = true;
       const [selected, setSelected] = useState(null);
@@ -3782,12 +3805,17 @@ function MuTimeline({ rows, t }) {
                   cy: leaf.y.toFixed(1),
                   r: (2.6 + Math.min(4.2, Math.log2(1 + Number(leaf.memory.bytes ?? 0) / 260) * 1.5)).toFixed(1),
                   opacity: leafOpacity.toFixed(2),
-                  className: `loci-map-leaf is-${leaf.memory.class ?? 'episode'}${leaf.memory.budget?.over === 'hard' ? ' is-over' : ''}${leafHot ? ' is-hot' : ''}`,
+                  className: `loci-map-leaf is-${leaf.memory.class ?? 'episode'}${leaf.memory.budget?.over === 'hard' ? ' is-over' : ''}${leafHot ? ' is-hot' : ''}${linkedEntryId === leaf.memory.id ? ' is-linked' : ''}`,
                   onMouseEnter: (event) => {
                     const { px, py } = toBoard(event);
                     // The focus chain is built from nodes, and a leaf is not one: point it at the node it hangs off, so hovering a memory
                     // lights the whole provenance path rather than nothing. The hover card still describes the memory itself.
                     setHover({ kind: 'memory', memory: leaf.memory, ...toBoard(event), id: point.id });
+                    // A memory has an exact moment (its birth); the node only has "youngest entry". Emit the memory's own.
+                    const age = Number(leaf.memory.age);
+                    if (linkListenEnabled && Number.isFinite(age) && Number.isFinite(Number(muNow))) {
+                      linkEmit(Number(muNow) - age, 'tree');
+                    }
                   },
                   onMouseLeave: () => { setHover(null); if (linkListenEnabled) linkEmit(null, 'tree'); },
                   onClick: (event) => {
@@ -4292,7 +4320,7 @@ function MuTimeline({ rows, t }) {
                           ),
                           h('div', { className: 'loci-meta' }, t('panel.treeHint')),
                           spaceView === 'tree'
-                            ? h(MemoryMap, { tree: space.data.tree, t, onOpen, muNow: data?.mu?.now ?? space.data.shape?.now })
+                            ? h(MemoryMap, { tree: space.data.tree, t, onOpen, muNow: space.data.shape?.now ?? data?.mu?.now })
                             : h('div', { className: 'loci-tree' }, ...treeRows(space.data.tree)),
                           spaceView === 'tree' ? h('div', { className: 'loci-map-hint' }, t('panel.mapHint')) : null,
                           h('div', { className: 'loci-section' }, t('panel.shape')),
