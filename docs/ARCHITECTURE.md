@@ -579,7 +579,14 @@ workspaces）里**没有命令注册服务**；客户端 slot 树里也**没有�
 
 **验证**：一次性镜像装真实 `dsh-panel-dock 0.6.7`：`has('loci-memory'):true`、`.loci-card-root:1`、`panels:['loci-memory@left']`；对端在用户真实窗口（CDP 9222）读数一致，卡几何 `x=8 y=695 264x140`，`.loci-card-root` = 1。
 
-**客户端生效方式（2026-11-24 更正）**：`enable/disable` **不能**把新 client 载入当前页；客户端改动只能靠**重启 DSH**（或 dev HMR）。此前"关再开插件"的说法是错的。
+**客户端生效方式（2026-11-24 更正）**：Web UI **热更新**（客户端 bundle 由 HMR 重载，不需要刷新页面；用户实测未重启就看到新卡片）。两点边界：
+`enable/disable` **不能**把新 client 载入已加载的页面；**页面与宿主 release 不一致**时只能重启。此前"客户端只能靠重启"的说法过宽，已更正。
+
+### 3.16 进度条与星标（2026-11-24）
+
+- **一套进度条**：侧栏卡、Feed 行、记忆详情共用 6px 胶囊、无边框、轨道 `color-mix(label-secondary 18%)`、success 填充、warn 1px 标记（无光晕、无菱形）。此前三处各自实现（3px 线 / 6px 药丸 / 带 glow 的菱形标记），是"各做各的"的来源。
+- **按值着色**：`budgetFill(bytes, suggested)` —— 在建议值以内为**纯绿**；超过后按超出比例把绿与 `label-primary`（墨色）混合，越接近硬线越深、越黑（上限 2.2× 建议值）。三处填充都调用同一函数，不各自配色。
+- **卡片星标加大**：`memoryAxis({ starScale })`，卡片用 `1.7`（10px → 17px）；面板轴保持 1。星标本身用棋盘的 `starPath`（glow + core 两段 path），无圆形 halo。
 
 ## 4. 谱系树
 

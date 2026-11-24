@@ -96,7 +96,7 @@ window.__ModuleLoader__.load({
      *
      * Colour stays a separate axis: **green = standing, blue = topical**. Size is still `importance`.
      */
-    function memoryAxis({ entries, entranceDepth, compact = false, t }) {
+    function memoryAxis({ entries, entranceDepth, compact = false, starScale = 1, t }) {
       const R = Number(entranceDepth) || 400;
       const list = Array.isArray(entries) ? entries : [];
       const placed = list.filter((entry) => entry.p !== null && entry.p !== undefined && Number.isFinite(Number(entry.p)));
@@ -143,7 +143,8 @@ window.__ModuleLoader__.load({
         // A quarter smaller than the first pass, at the user's request. The old note claimed 12px was the floor before
         // the spikes merge into a cross; the compact star is now 11px, so that floor is met by shape (spikes are
         // proportionally longer than they were) rather than by size.
-        const size = compact ? 10 : 13;
+        // `starScale` exists because the card strip is tiny: the same 10px mark reads in the panel and is a speck there.
+        const size = (compact ? 10 : 13) * starScale;
         const since = entry.sinceRecall;
         const pulse = since !== null && since !== undefined && Number(since) <= PULSE_WINDOW;
         return h(
@@ -448,6 +449,22 @@ window.__ModuleLoader__.load({
      * suite and one that hangs until the runner kills it — which is exactly what happened when the poll was first added.
      * `unref` exists only in Node, so this is a no-op in the browser.
      */
+    /**
+     * The colour of a budget fill.
+     *
+     * Green means "at or under the suggestion". Past it the fill does not switch hue — it deepens toward ink, so a bar that is only just
+     * over the suggestion still reads green, and one heading for the hard limit reads nearly black. Measured against the suggestion and
+     * capped at 2.2x.
+     */
+    function budgetFill(bytes, suggested) {
+      const base = Number(suggested ?? 0);
+      const used = Number(bytes ?? 0);
+      if (base <= 0) return 'var(--dsw-alias-state-success-primary)';
+      const over = Math.max(0, Math.min(1.2, used / base - 1));
+      const green = Math.round(100 - (over / 1.2) * 85);
+      return `color-mix(in srgb, var(--dsw-alias-state-success-primary) ${green}%, var(--dsw-alias-label-primary))`;
+    }
+
     function pollTimer(fn, ms) {
       const id = setTimeout(fn, ms);
       if (id !== null && typeof id === 'object' && typeof id.unref === 'function') id.unref();
@@ -1829,7 +1846,10 @@ mark.loci-hit { background: var(--dsw-alias-state-warn-primary); color: var(--ds
                       { className: 'loci-card-budget' },
                       h('span', {
                         className: 'loci-card-budget-fill',
-                        style: { width: `${Math.min(100, (latestBytes / latestBudget.hard) * 100).toFixed(1)}%` },
+                        style: {
+                          width: `${Math.min(100, (latestBytes / latestBudget.hard) * 100).toFixed(1)}%`,
+                          background: budgetFill(latestBytes, latestBudget.suggested),
+                        },
                       }),
                       h('span', {
                         className: 'loci-card-budget-mark',
@@ -1850,6 +1870,8 @@ mark.loci-hit { background: var(--dsw-alias-state-warn-primary); color: var(--ds
             entries: [latestEntry],
             entranceDepth: data.mu.parameters?.entranceDepth,
             compact: true,
+            // The card is a glance: the mark has to be findable without hovering.
+            starScale: 1.7,
             t,
           });
         })(),
@@ -2159,7 +2181,10 @@ mark.loci-hit { background: var(--dsw-alias-state-warn-primary); color: var(--ds
                               { className: 'loci-row-budget-bar' },
                               h('span', {
                                 className: 'loci-row-budget-fill',
-                                style: { width: `${item.budget === null || item.budget === undefined ? 0 : Math.min(100, (item.bytes / item.budget.hard) * 100).toFixed(1)}%` },
+                                style: {
+                                  width: `${item.budget === null || item.budget === undefined ? 0 : Math.min(100, (item.bytes / item.budget.hard) * 100).toFixed(1)}%`,
+                                  background: budgetFill(item.bytes, item.budget?.suggested),
+                                },
                               }),
                               h('span', {
                                 className: 'loci-row-budget-mark',
@@ -2295,7 +2320,10 @@ mark.loci-hit { background: var(--dsw-alias-state-warn-primary); color: var(--ds
                         { className: 'loci-detail-budget-bar' },
                         h('span', {
                           className: 'loci-detail-budget-fill',
-                          style: { width: `${Math.min(100, ((entry.budget.bytes ?? 0) / Math.max(1, entry.budget.hard)) * 100).toFixed(1)}%` },
+                          style: {
+                            width: `${Math.min(100, ((entry.budget.bytes ?? 0) / Math.max(1, entry.budget.hard)) * 100).toFixed(1)}%`,
+                            background: budgetFill(entry.budget.bytes, entry.budget.suggested),
+                          },
                         }),
                         h('span', {
                           className: 'loci-detail-budget-mark',
