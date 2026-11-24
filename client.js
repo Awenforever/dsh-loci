@@ -1080,36 +1080,38 @@ body[data-ds-dark-theme] .loci-peek { box-shadow: 0 12px 40px rgba(0, 0, 0, .55)
   color: var(--dsw-alias-label-secondary); margin-bottom: 4px; }
 .loci-trail-legend { display: inline-flex; align-items: center; gap: 5px; }
 .loci-trail-dot { display: inline-block; width: 7px; height: 7px; border-radius: 2px; }
-.loci-trail-dot.is-add { background: var(--dsw-alias-state-warn-primary); }
-.loci-trail-dot.is-use { background: var(--dsw-alias-state-success-primary); }
+.loci-trail-dot.is-add { background: linear-gradient(90deg, var(--dsw-alias-state-warn-primary), var(--dsw-alias-state-success-primary)); }
+.loci-trail-dot.is-use { background: var(--dsw-alias-label-primary); opacity: .72; }
 .loci-trail-peak { font-variant-numeric: tabular-nums; opacity: .8; }
 .loci-trail-host { position: relative; overflow: hidden; border-radius: 8px;
   /* The window continues past both sides; the artwork fades instead of being covered by a painted band. */
   mask-image: linear-gradient(to right, transparent 0, black 7%, black 93%, transparent 100%);
   -webkit-mask-image: linear-gradient(to right, transparent 0, black 7%, black 93%, transparent 100%); }
 .loci-trail-svg { display: block; width: 100%; height: auto; }
-.loci-trail-tickmark { stroke: var(--dsw-alias-border-l2); stroke-width: 1; opacity: .7; }
-.loci-trail-tickmark.is-major { opacity: 1; }
+/* Hairline marks in ink, not borders: the scale should look printed, not boxed. */
+.loci-trail-tickmark { stroke: var(--dsw-alias-label-primary); stroke-width: .8; opacity: .42; shape-rendering: crispEdges; }
+.loci-trail-tickmark.is-major { opacity: .9; stroke-width: 1; }
 .loci-trail-axis { stroke: var(--dsw-alias-border-l2); stroke-width: 1; }
 /* An inset groove with a light lip above it: the two lines together read as an engraved channel rather than a flat bar. */
-.loci-ruler-groove { fill: var(--dsw-alias-border-l1); opacity: .55; }
-.loci-ruler-lip { fill: var(--dsw-alias-bg-layer-2); opacity: .9; }
+.loci-ruler-groove { fill: var(--dsw-alias-border-l1); opacity: .38; }
+.loci-ruler-lip { fill: var(--dsw-alias-bg-layer-2); opacity: .75; }
 /* The bevel: a light line one pixel beside each major tick, so the mark looks cut into the rail. */
-.loci-ruler-bevel { stroke: var(--dsw-alias-bg-layer-2); stroke-width: 1; opacity: .85; }
+.loci-ruler-bevel { stroke: var(--dsw-alias-bg-layer-2); stroke-width: .7; opacity: .7; }
 .loci-trail-overview-rail { fill: var(--dsw-alias-border-l1); opacity: .45; }
-.loci-trail-mini { stroke: var(--dsw-alias-label-secondary); stroke-width: 1; opacity: .45; }
+.loci-trail-mini { stroke: var(--dsw-alias-label-primary); }
 /* A pale slider: a tinted pill on the rail, no outline — the shape itself says "this part of the clock is on screen". */
 /* Coloured like the series it selects, and borderless: the fill alone marks the window. */
 .loci-trail-window { fill: url(#loci-window-grad); stroke: none; rx: 6; cursor: grab; }
 .loci-trail-window:active { cursor: grabbing; }
 .loci-trail-grip { fill: var(--dsw-alias-state-success-primary); opacity: .6; rx: 1.25; cursor: ew-resize; }
-.loci-trail-subtick { stroke: var(--dsw-alias-label-secondary); stroke-width: 1; opacity: .45; }
+.loci-trail-subtick { stroke: var(--dsw-alias-label-primary); stroke-width: .7; opacity: .3; shape-rendering: crispEdges; }
 .loci-trail-empty { font-size: 10px; color: var(--dsw-alias-label-secondary); padding: 6px 0; }
 .loci-trail-grid { stroke: var(--dsw-alias-border-l1); stroke-width: 1; stroke-dasharray: 2 4; }
 .loci-trail-axis { stroke: var(--dsw-alias-border-l2); stroke-width: 1; }
-.loci-trail-tick { font-size: 8px; fill: var(--dsw-alias-label-secondary); font-variant-numeric: tabular-nums; }
+.loci-trail-tick { font-size: 8.5px; fill: var(--dsw-alias-label-primary); opacity: .78; font-variant-numeric: tabular-nums;
+  letter-spacing: .01em; }
 .loci-trail-add { fill: var(--dsw-alias-state-warn-primary); opacity: .85; }
-.loci-trail-use { fill: var(--dsw-alias-state-success-primary); opacity: .95; }
+.loci-trail-use { fill: var(--dsw-alias-label-primary); opacity: .72; }
 /* Centred under the axis: the caption is the chart's summary, so it belongs to the chart, not to the left margin. */
 .loci-trail-caption { margin-top: 4px; text-align: center; font-size: 10px; color: var(--dsw-alias-label-secondary); }
 .loci-injection-row { display: flex; align-items: center; gap: 8px; font-size: 11px; line-height: 18px;
@@ -3011,7 +3013,9 @@ function MuTimeline({ rows, t }) {
     const move = (next) => {
       if (drag.current === null) return;
       const started = drag.current;
-      const perPixel = started.view.span / 140;
+      // One pixel of pointer travel is one pixel of overview strip, so a grip follows the cursor. Scaling by the span instead made a
+      // few pixels of movement shrink the window by whole steps ("mouse barely moved, the left edge flew").
+      const perPixel = total / Math.max(1, width - 24);
       const delta = (next.clientX - started.x) * perPixel;
       if (started.mode === 'pan') aimAt({ ...started.view, end: started.view.end - delta });
       else if (started.mode === 'right') {
@@ -3045,9 +3049,10 @@ function MuTimeline({ rows, t }) {
   const slice = all.slice(first, Math.min(total, Math.ceil(end)));
   const peak = Math.max(1, ...slice.map((row) => Number(row.add ?? 0) + Number(row.use ?? 0)));
   const width = 560;
-  const height = 128;
-  const padBottom = 48;
-  const plotH = height - padBottom - 10;
+  const height = 96;
+  const padBottom = 44;
+  // A clock strip, not a bar chart: the bars are marks under the ruler, so the plot is short.
+  const plotH = 34;
   // A little empty scale on both sides: the axis fades at its edges, and without the extra room the oldest/newest bar sits inside the fade.
   const PAD = 0.6;
   const xFor = (index) => 12 + ((index - startIndex + PAD) / (span + PAD * 2)) * (width - 24);
@@ -3104,6 +3109,13 @@ function MuTimeline({ rows, t }) {
           ),
           h(
             'linearGradient',
+            { id: 'loci-bar-sweep', gradientUnits: 'userSpaceOnUse', x1: '12', y1: '0', x2: String(width - 12), y2: '0' },
+            h('stop', { offset: '0', stopColor: 'var(--dsw-alias-state-warn-primary)', stopOpacity: '0.9' }),
+            h('stop', { offset: '0.55', stopColor: 'var(--dsw-alias-state-warn-primary)', stopOpacity: '0.75' }),
+            h('stop', { offset: '1', stopColor: 'var(--dsw-alias-state-success-primary)', stopOpacity: '0.85' }),
+          ),
+          h(
+            'linearGradient',
             { id: 'loci-bar-use', x1: '0', y1: '0', x2: '0', y2: '1' },
             h('stop', { offset: '0', stopColor: 'var(--dsw-alias-state-success-primary)', stopOpacity: '0.95' }),
             h('stop', { offset: '1', stopColor: 'var(--dsw-alias-state-success-primary)', stopOpacity: '0.3' }),
@@ -3113,14 +3125,14 @@ function MuTimeline({ rows, t }) {
           const add = Number(row.add ?? 0);
           const use = Number(row.use ?? 0);
           const stepPx = (width - 24) / span;
-          const barW = Math.max(2, Math.min(7, stepPx * 0.3));
+          const barW = Math.max(1.6, Math.min(18, stepPx * 0.56));
           const x = xFor(first + index) + (stepPx - barW) / 2;
           const addH = add === 0 ? 0 : Math.max(1.2, (add / peak) * plotH);
           const useH = use === 0 ? 0 : Math.max(1.2, (use / peak) * plotH);
           return h(
             'g',
             { key: `trail-${index}` },
-            h('rect', { x: x.toFixed(1), y: (10 + plotH - addH).toFixed(1), width: barW.toFixed(1), height: addH.toFixed(1), rx: 2, fill: 'url(#loci-bar-add)' }),
+            h('rect', { x: x.toFixed(1), y: (10 + plotH - addH).toFixed(1), width: barW.toFixed(1), height: addH.toFixed(1), rx: 2, fill: 'url(#loci-bar-sweep)' }),
             h('rect', { x: x.toFixed(1), y: (10 + plotH - addH - useH).toFixed(1), width: barW.toFixed(1), height: useH.toFixed(1), rx: 2, fill: 'url(#loci-bar-use)' }),
             h('title', null, `μ ${Number(row.mu).toFixed(1)} · ${row.reason} · +${add} new · +${use} use`),
           );
