@@ -2906,7 +2906,7 @@ function MuTimeline({ rows, t }) {
   const shown = useRef({ ...initial });
   // A tween that can be re-aimed mid-flight: every wheel notch or drag move sets a new goal and restarts the clock from wherever the view
   // is at that moment. That is what makes a burst of input one continuous glide — the previous spring oscillated (it overshot and
-  // rebounded, which read as "一顿一顿").
+  // rebounded, which read as a stutter).
   const from = useRef({ ...initial });
   const started = useRef(0);
   const running = useRef(false);
