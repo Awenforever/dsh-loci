@@ -1922,12 +1922,18 @@ mark.loci-hit { background: var(--dsw-alias-state-warn-primary); color: var(--ds
      * sidebar shows the card twice.
      */
     function MemoryCard(props) {
-      // The dock renders this card once it is loaded; this registration stays as the fallback for a host without it.
-      // Whether the dock is present is the whole test, deliberately: if it loaded and then failed to draw, that is its bug to
-      // fix, and a card that second-guesses it would double-render during the transition.
-      // Exactly one surface may draw this card. When the dock is present it renders the panel registered below; drawing here as
-      // well would mount two instances, each polling four endpoints — which is what froze the interface on 2026-11-21.
-      const docked = typeof window !== 'undefined' && Boolean(window.__dshPanelDock);
+      // The fallback draws unless the dock holds *this* card. Testing "the dock exists" was wrong: a dock can be present with our
+      // registration missing (HMR, a dock reload), and then the dock has nothing to draw and this slot drew nothing either — the card
+      // vanished from both surfaces. `has(id)` is the question that matters (panel-dock 0.6.7+).
+      const dock = typeof window === 'undefined' ? null : window.__dshPanelDock;
+      const holds = () => (dock && typeof dock.has === 'function' ? Boolean(dock.has(CARD_ID)) : Boolean(dock));
+      const [docked, setDocked] = useState(holds);
+      useEffect(() => {
+        if (!dock || typeof dock.subscribe !== 'function' || typeof dock.has !== 'function') return undefined;
+        const sync = () => setDocked(holds());
+        sync();
+        return dock.subscribe(sync);
+      }, []);
       if (docked) return null;
       return h(MemoryBody, Object.assign({}, props, { placement: 'left', chrome: 'own' }));
     }
@@ -4383,10 +4389,16 @@ function MuTimeline({ rows, t }) {
             timer = pollTimer(ensure, 250);
             return;
           }
-          if (dockRegistration.dock === dock && dockRegistration.generation === generation) {
+          const lost = typeof dock.has === 'function' ? dock.has(CARD_ID) === false : false;
+          if (dockRegistration.dock === dock && dockRegistration.generation === generation && !lost) {
             // Same dock, our registration is current: keep watching for a replacement, but slowly.
             timer = pollTimer(ensure, 2000);
             return;
+          }
+          if (dockRegistration.dock === dock && lost) {
+            // The dock is still here but its registry no longer lists us (a dock reload can clear it). Re-define; the disposer is
+            // identity-guarded in 0.6.7, so this cannot delete somebody else's record.
+            dockRegistration = { dock: null, generation: 0, dispose: null };
           }
           try {
             const dispose = dock.define({
@@ -4408,7 +4420,26 @@ function MuTimeline({ rows, t }) {
           timer = pollTimer(ensure, 2000);
         };
         ensure();
+        // define/dispose/setSide: if our id disappears, put it back now rather than on the next two-second tick.
+        const dockNow = typeof window === 'undefined' ? null : window.__dshPanelDock;
+        const unsubscribe =
+          dockNow && typeof dockNow.subscribe === 'function'
+            ? dockNow.subscribe(() => {
+                if (disposed) return;
+                if (typeof dockNow.has === 'function' && dockNow.has(CARD_ID) === false) {
+                  clearTimeout(timer);
+                  ensure();
+                }
+              })
+            : null;
         return () => {
+          if (unsubscribe) {
+            try {
+              unsubscribe();
+            } catch {
+              /* the dock may already be gone */
+            }
+          }
           disposed = true;
           if (timer) clearTimeout(timer);
           if (dockRegistration.generation !== generation) return;

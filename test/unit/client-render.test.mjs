@@ -350,6 +350,28 @@ function countClass(node, name) {
   return here + countClass(node.children, name);
 }
 
+test('a dock that does not hold our card lets the fallback draw', async () => {
+  // The missing-card bug: the sidebar slot used to surrender as soon as *any* dock existed, while the dock itself had no record of our
+  // panel (HMR/dock reload). Both surfaces drew nothing. The judgement must be `dock.has(id)`, not `Boolean(dock)`.
+  const dock = {
+    version: '0.6.7',
+    has: () => false,
+    panels: () => [],
+    subscribe: () => () => {},
+    define: () => () => {},
+    getSide: () => 'left',
+  };
+  const { renderer, registrations, restore } = await mountClient({ dock });
+  try {
+    const card = registrations.find((entry) => entry.slot === 'sidebar.footer.action');
+    const view = await renderTwice(renderer, card.component, { openPanel: () => {} });
+    assert.notEqual(view, null, 'the fallback must draw when the dock does not hold the card');
+    assert.ok(view !== null, 'and it is a real tree');
+  } finally {
+    restore();
+  }
+});
+
 test('a docked card draws exactly one frame and one top bar', async () => {
   // The freeze of 2026-11-21: DockedCard drew the outer frame and the top bar, and was also passing `chrome: 'own'`, so the body
   // drew a second frame and a second header — two instances of the same component, eight polling endpoints, one stuttering
