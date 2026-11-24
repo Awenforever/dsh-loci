@@ -1136,7 +1136,11 @@ body[data-ds-dark-theme] .loci-peek { box-shadow: 0 12px 40px rgba(0, 0, 0, .55)
 /* The bevel: a light line one pixel beside each major tick, so the mark looks cut into the rail. */
 .loci-ruler-bevel { stroke: var(--dsw-alias-bg-layer-2); stroke-width: .7; opacity: .7; }
 .loci-trail-overview-rail { fill: var(--dsw-alias-border-l1); opacity: .45; }
-.loci-trail-mini { stroke: var(--dsw-alias-label-primary); }
+/* Weight and opacity by distance from the window centre, as classes: no per-render inline style writes. */
+.loci-trail-mini { stroke: var(--dsw-alias-label-primary); stroke-width: .8; opacity: .3; }
+.loci-trail-mini.is-1 { stroke-width: 1.05; opacity: .45; }
+.loci-trail-mini.is-2 { stroke-width: 1.3; opacity: .62; }
+.loci-trail-mini.is-3 { stroke-width: 1.7; opacity: .85; }
 /* A pale slider: a tinted pill on the rail, no outline — the shape itself says "this part of the clock is on screen". */
 /* Coloured like the series it selects, and borderless: the fill alone marks the window. */
 .loci-trail-window { fill: url(#loci-window-grad); stroke: none; rx: 6; cursor: grab; }
@@ -3273,16 +3277,15 @@ function MuTimeline({ rows, t }) {
           // Under the glass: taller and stronger. Toward the rim: shorter and thinner, like a lens edge — until it is plain background.
           const lift = Math.max(0, 1 - distance);
           const height = 3 + lift * 8;
-          const weight = 0.6 + lift * 1.2;
-          const opacity = 0.3 + lift * 0.55;
+          // Four steps, expressed as classes: the value still follows the glass falloff, but React never writes element.style here.
+          const bucket = Math.min(3, Math.max(0, Math.floor(lift * 4)));
           return h('line', {
             key: `mini-${index}`,
             x1: x.toFixed(1),
             x2: x.toFixed(1),
             y1: (10 + plotH + 30 - height / 2).toFixed(1),
             y2: (10 + plotH + 30 + height / 2).toFixed(1),
-            className: 'loci-trail-mini',
-            style: { strokeWidth: weight, opacity },
+            className: `loci-trail-mini is-${bucket}`,
           });
         }),
         h('rect', {
