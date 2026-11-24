@@ -3245,7 +3245,12 @@ function MuTimeline({ rows, t }) {
     ),
     h(
       'div',
-      { className: 'loci-trail-host', ref: host, title: t('panel.trailHint') },
+      {
+        className: 'loci-trail-host',
+        ref: host,
+        title: t('panel.trailHint'),
+        onMouseLeave: () => linkEmit(null, 'timeline'),
+      },
       h(
         'svg',
         { className: 'loci-trail-svg', viewBox: `0 0 ${width} ${height}`, role: 'img', 'aria-label': 'memory clock timeline' },
@@ -3298,9 +3303,20 @@ function MuTimeline({ rows, t }) {
             {
               key: `trail-${index}`,
               className: 'loci-trail-bar',
+            },
+            // Transparent, but it is the hit target: enter/leave belong to the pointer's relationship with this bar, not with whichever
+            // painted rect it happens to be over.
+            h('rect', {
+              // The whole step is the target: the axis is a scrubber, so the nearest bar follows the pointer instead of only the ink.
+              x: (x + barW / 2 - stepPx / 2).toFixed(1),
+              y: 10,
+              width: stepPx.toFixed(1),
+              height: plotH,
+              fill: 'transparent',
+              pointerEvents: 'all',
               onMouseEnter: () => linkEmit(Number(row.mu), 'timeline'),
               onMouseLeave: () => linkEmit(null, 'timeline'),
-            },
+            }),
             h('rect', { x: x.toFixed(1), y: (10 + plotH - addH).toFixed(1), width: barW.toFixed(1), height: addH.toFixed(1), rx: 2, fill: 'url(#loci-bar-sweep)' }),
             h('rect', { className: 'loci-trail-use', x: x.toFixed(1), y: (10 + plotH - addH - useH).toFixed(1), width: barW.toFixed(1), height: useH.toFixed(1), rx: 2 }),
             h('title', null, `μ ${Number(row.mu).toFixed(1)} · ${row.reason} · +${add} new · +${use} use`),
