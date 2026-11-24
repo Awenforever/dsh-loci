@@ -1091,12 +1091,13 @@ body[data-ds-dark-theme] .loci-peek { box-shadow: 0 12px 40px rgba(0, 0, 0, .55)
 .loci-trail-tickmark { stroke: var(--dsw-alias-border-l2); stroke-width: 1; opacity: .7; }
 .loci-trail-tickmark.is-major { opacity: 1; }
 .loci-trail-axis { stroke: var(--dsw-alias-border-l2); stroke-width: 1; }
-.loci-trail-overview-rail { stroke: var(--dsw-alias-border-l1); stroke-width: 1; }
-.loci-trail-mini { stroke: var(--dsw-alias-label-secondary); stroke-width: 1; opacity: .35; }
-.loci-trail-window { fill: var(--dsw-alias-brand-primary); fill-opacity: .1; stroke: var(--dsw-alias-brand-primary); stroke-width: 1;
-  cursor: grab; }
+.loci-trail-overview-rail { fill: var(--dsw-alias-border-l1); opacity: .45; }
+.loci-trail-mini { stroke: var(--dsw-alias-label-secondary); stroke-width: 1; opacity: .45; }
+/* A pale slider: a tinted pill on the rail, no outline — the shape itself says "this part of the clock is on screen". */
+.loci-trail-window { fill: var(--dsw-alias-brand-primary); fill-opacity: .16; stroke: none; rx: 6; cursor: grab; }
 .loci-trail-window:active { cursor: grabbing; }
-.loci-trail-grip { fill: var(--dsw-alias-brand-primary); opacity: .55; cursor: ew-resize; }
+.loci-trail-grip { fill: var(--dsw-alias-brand-primary); opacity: .45; rx: 1.25; cursor: ew-resize; }
+.loci-trail-subtick { stroke: var(--dsw-alias-label-secondary); stroke-width: 1; opacity: .45; }
 .loci-trail-empty { font-size: 10px; color: var(--dsw-alias-label-secondary); padding: 6px 0; }
 .loci-trail-grid { stroke: var(--dsw-alias-border-l1); stroke-width: 1; stroke-dasharray: 2 4; }
 .loci-trail-axis { stroke: var(--dsw-alias-border-l2); stroke-width: 1; }
@@ -2903,8 +2904,9 @@ function MuTimeline({ rows, t }) {
   const host = useRef(null);
   const drag = useRef(null);
 
+  // The view is continuous: no rounding to whole steps, so panning can sit between two memories instead of snapping.
   const clampView = (candidate) => {
-    const span = Math.max(2, Math.min(total, Math.round(candidate.span)));
+    const span = Math.max(2, Math.min(total, candidate.span));
     const end = Math.max(span, Math.min(total, candidate.end));
     return { end, span };
   };
@@ -2952,10 +2954,11 @@ function MuTimeline({ rows, t }) {
         const rect = node.getBoundingClientRect();
         const fraction = Math.max(0, Math.min(1, (event.clientX - rect.left) / Math.max(1, rect.width)));
         const anchor = current.end - current.span + current.span * fraction;
-        const span = Math.max(2, Math.min(total, event.deltaY > 0 ? current.span * 1.3 : current.span / 1.3));
+        const span = Math.max(2, Math.min(total, event.deltaY > 0 ? current.span * 1.18 : current.span / 1.18));
         animateTo({ span, end: anchor + span * (1 - fraction) });
       } else {
-        const step = event.deltaY > 0 ? -1 : 1;
+        // A notch moves 0.4 step: the axis glides, it does not jump from memory to memory.
+        const step = event.deltaY > 0 ? -0.4 : 0.4;
         animateTo({ ...current, end: current.end + step });
       }
       scheduleReset();
@@ -2989,14 +2992,16 @@ function MuTimeline({ rows, t }) {
 
   const span = Math.max(2, Math.min(total, view.span));
   const end = Math.max(span, Math.min(total, view.end));
-  const first = Math.max(0, Math.floor(end - span));
+  // Fractional start: everything below is positioned by `xFor`, which is what makes the pan continuous instead of steppy.
+  const startIndex = Math.max(0, end - span);
+  const first = Math.max(0, Math.floor(startIndex));
   const slice = all.slice(first, Math.min(total, Math.ceil(end)));
   const peak = Math.max(1, ...slice.map((row) => Number(row.add ?? 0) + Number(row.use ?? 0)));
   const width = 560;
   const height = 104;
   const padBottom = 24;
   const plotH = height - padBottom - 10;
-  const slot = (width - 24) / Math.max(1, slice.length);
+  const xFor = (index) => 12 + ((index - startIndex) / span) * (width - 24);
   const granted = slice.reduce((sum, row) => sum + Number(row.add ?? 0), 0);
   const spent = slice.reduce((sum, row) => sum + Number(row.use ?? 0), 0);
 
@@ -3024,7 +3029,7 @@ function MuTimeline({ rows, t }) {
         t('panel.trailUsed'),
       ),
       h('span', { className: 'loci-grow' }),
-      h('span', { className: 'loci-trail-peak' }, t('panel.trailWindow').replace('{n}', String(slice.length)).replace('{of}', String(total))),
+      h('span', { className: 'loci-trail-peak' }, t('panel.trailWindow').replace('{n}', String(Math.round(span))).replace('{of}', String(total))),
     ),
     h(
       'div',
@@ -3051,8 +3056,9 @@ function MuTimeline({ rows, t }) {
         ...slice.map((row, index) => {
           const add = Number(row.add ?? 0);
           const use = Number(row.use ?? 0);
-          const barW = Math.max(2, Math.min(7, slot * 0.32));
-          const x = 12 + index * slot + (slot - barW) / 2;
+          const stepPx = (width - 24) / span;
+          const barW = Math.max(2, Math.min(7, stepPx * 0.3));
+          const x = xFor(first + index) + (stepPx - barW) / 2;
           const addH = add === 0 ? 0 : Math.max(1.2, (add / peak) * plotH);
           const useH = use === 0 ? 0 : Math.max(1.2, (use / peak) * plotH);
           return h(
@@ -3063,49 +3069,74 @@ function MuTimeline({ rows, t }) {
             h('title', null, `μ ${Number(row.mu).toFixed(1)} · ${row.reason} · +${add} new · +${use} use`),
           );
         }),
-        // The dense ruler: every step gets a line, majors are taller and carry the μ value.
-        ...slice.map((row, index) => {
-          const x = 12 + index * slot + slot / 2;
-          const major = index % majorStep === 0 || index === slice.length - 1;
-          return h(
-            'g',
-            { key: `tick-${index}` },
-            h('line', {
-              x1: x.toFixed(1),
-              x2: x.toFixed(1),
-              y1: 10 + plotH + 2,
-              y2: (10 + plotH + (major ? 8 : 4)).toFixed(1),
-              className: major ? 'loci-trail-tickmark is-major' : 'loci-trail-tickmark',
-            }),
-            major
-              ? h('text', { x: x.toFixed(1), y: 10 + plotH + 20, textAnchor: 'middle', className: 'loci-trail-tick' }, `μ ${Number(row.mu).toFixed(0)}`)
-              : null,
-          );
-        }),
+        // The ruler: a line at every step boundary, three shorter sub-ticks between them, and a μ label on majors.
+        ...(() => {
+          const marks = [];
+          for (let index = Math.max(0, Math.ceil(startIndex)); index <= Math.min(total - 1, Math.floor(end)); index += 1) {
+            const x = xFor(index);
+            const major = index % majorStep === 0;
+            marks.push(
+              h('line', {
+                key: `tick-${index}`,
+                x1: x.toFixed(1),
+                x2: x.toFixed(1),
+                y1: 10 + plotH + 2,
+                y2: (10 + plotH + (major ? 9 : 6)).toFixed(1),
+                className: major ? 'loci-trail-tickmark is-major' : 'loci-trail-tickmark',
+              }),
+            );
+            if (major) {
+              marks.push(
+                h(
+                  'text',
+                  { key: `label-${index}`, x: x.toFixed(1), y: 10 + plotH + 22, textAnchor: 'middle', className: 'loci-trail-tick' },
+                  `μ ${Number(all[index].mu).toFixed(0)}`,
+                ),
+              );
+            }
+            // Sub-ticks: the "between the memories" scale the window moves over.
+            if (index < total - 1) {
+              for (let part = 1; part < 4; part += 1) {
+                const subX = xFor(index + part / 4);
+                marks.push(
+                  h('line', {
+                    key: `subtick-${index}-${part}`,
+                    x1: subX.toFixed(1),
+                    x2: subX.toFixed(1),
+                    y1: 10 + plotH + 2,
+                    y2: 10 + plotH + 4,
+                    className: 'loci-trail-subtick',
+                  }),
+                );
+              }
+            }
+          }
+          return marks;
+        })(),
         h('line', { x1: 12, x2: width - 12, y1: 10 + plotH + 2, y2: 10 + plotH + 2, className: 'loci-trail-axis' }),
-        // Overview: every step as a hairline, the window as a box the reader can drag.
-        h('line', { x1: 12, x2: width - 12, y1: 10 + plotH + 30, y2: 10 + plotH + 30, className: 'loci-trail-overview-rail' }),
+        // Overview: a rounded rail, the whole clock as hairlines, and the window as a pale draggable pill.
+        h('rect', { x: 12, y: 10 + plotH + 25, width: width - 24, height: 10, rx: 5, className: 'loci-trail-overview-rail' }),
         ...all.map((row, index) =>
           h('line', {
             key: `mini-${index}`,
             x1: (12 + index * overviewSlot + overviewSlot / 2).toFixed(1),
             x2: (12 + index * overviewSlot + overviewSlot / 2).toFixed(1),
-            y1: (10 + plotH + 26).toFixed(1),
-            y2: (10 + plotH + 34).toFixed(1),
+            y1: (10 + plotH + 27.5).toFixed(1),
+            y2: (10 + plotH + 32.5).toFixed(1),
             className: 'loci-trail-mini',
           }),
         ),
         h('rect', {
           x: windowX.toFixed(1),
-          y: 10 + plotH + 23,
+          y: 10 + plotH + 24,
           width: windowW.toFixed(1),
-          height: 14,
-          rx: 4,
+          height: 12,
+          rx: 6,
           className: 'loci-trail-window',
           onPointerDown: (event) => beginDrag(event, 'pan'),
         }),
-        h('rect', { x: (windowX - 3).toFixed(1), y: 10 + plotH + 23, width: 6, height: 14, rx: 2, className: 'loci-trail-grip', onPointerDown: (event) => beginDrag(event, 'left') }),
-        h('rect', { x: (windowX + windowW - 3).toFixed(1), y: 10 + plotH + 23, width: 6, height: 14, rx: 2, className: 'loci-trail-grip', onPointerDown: (event) => beginDrag(event, 'right') }),
+        h('rect', { x: (windowX + 2).toFixed(1), y: 10 + plotH + 27, width: 2.5, height: 6, rx: 1.25, className: 'loci-trail-grip', onPointerDown: (event) => beginDrag(event, 'left') }),
+        h('rect', { x: (windowX + windowW - 4.5).toFixed(1), y: 10 + plotH + 27, width: 2.5, height: 6, rx: 1.25, className: 'loci-trail-grip', onPointerDown: (event) => beginDrag(event, 'right') }),
       ),
     ),
     h(
