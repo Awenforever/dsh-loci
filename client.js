@@ -450,19 +450,24 @@ window.__ModuleLoader__.load({
      * `unref` exists only in Node, so this is a no-op in the browser.
      */
     /**
-     * The colour of a budget fill.
+     * The style of a budget fill.
      *
-     * Green means "at or under the suggestion". Past it the fill does not switch hue — it deepens toward ink, so a bar that is only just
-     * over the suggestion still reads green, and one heading for the hard limit reads nearly black. Measured against the suggestion and
-     * capped at 2.2x.
+     * The fill is a **gradient along the bar, starting at 0**: pale green at the left, the pure success colour exactly at the suggested
+     * value, and ink at the hard limit. The gradient is sized to the whole track (not to the fill), so the colour under any point of the
+     * bar never moves as the fill grows — the fill simply reveals more of the same scale. Past the suggestion it darkens toward black.
      */
-    function budgetFill(bytes, suggested) {
-      const base = Number(suggested ?? 0);
-      const used = Number(bytes ?? 0);
-      if (base <= 0) return 'var(--dsw-alias-state-success-primary)';
-      const over = Math.max(0, Math.min(1.2, used / base - 1));
-      const green = Math.round(100 - (over / 1.2) * 85);
-      return `color-mix(in srgb, var(--dsw-alias-state-success-primary) ${green}%, var(--dsw-alias-label-primary))`;
+    function budgetFillStyle(bytes, suggested, hard) {
+      const limit = Number(hard ?? 0) > 0 ? Number(hard) : 1;
+      const usedPct = Math.max(0, Math.min(100, (Number(bytes ?? 0) / limit) * 100));
+      const suggestedPct = Math.max(0, Math.min(100, (Number(suggested ?? 0) / limit) * 100));
+      // The fill element is `usedPct` of the track wide; stretch the background so one gradient spans the track.
+      const size = usedPct > 0 ? 10000 / usedPct : 100;
+      return {
+        width: `${usedPct.toFixed(1)}%`,
+        background: `linear-gradient(90deg, color-mix(in srgb, var(--dsw-alias-state-success-primary) 55%, transparent) 0%, var(--dsw-alias-state-success-primary) ${suggestedPct.toFixed(1)}%, var(--dsw-alias-label-primary) 100%)`,
+        backgroundSize: `${size.toFixed(1)}% 100%`,
+        backgroundRepeat: 'no-repeat',
+      };
     }
 
     function pollTimer(fn, ms) {
@@ -1846,10 +1851,7 @@ mark.loci-hit { background: var(--dsw-alias-state-warn-primary); color: var(--ds
                       { className: 'loci-card-budget' },
                       h('span', {
                         className: 'loci-card-budget-fill',
-                        style: {
-                          width: `${Math.min(100, (latestBytes / latestBudget.hard) * 100).toFixed(1)}%`,
-                          background: budgetFill(latestBytes, latestBudget.suggested),
-                        },
+                        style: budgetFillStyle(latestBytes, latestBudget.suggested, latestBudget.hard),
                       }),
                       h('span', {
                         className: 'loci-card-budget-mark',
@@ -2181,10 +2183,7 @@ mark.loci-hit { background: var(--dsw-alias-state-warn-primary); color: var(--ds
                               { className: 'loci-row-budget-bar' },
                               h('span', {
                                 className: 'loci-row-budget-fill',
-                                style: {
-                                  width: `${item.budget === null || item.budget === undefined ? 0 : Math.min(100, (item.bytes / item.budget.hard) * 100).toFixed(1)}%`,
-                                  background: budgetFill(item.bytes, item.budget?.suggested),
-                                },
+                                style: budgetFillStyle(item.bytes, item.budget?.suggested, item.budget?.hard),
                               }),
                               h('span', {
                                 className: 'loci-row-budget-mark',
@@ -2320,10 +2319,7 @@ mark.loci-hit { background: var(--dsw-alias-state-warn-primary); color: var(--ds
                         { className: 'loci-detail-budget-bar' },
                         h('span', {
                           className: 'loci-detail-budget-fill',
-                          style: {
-                            width: `${Math.min(100, ((entry.budget.bytes ?? 0) / Math.max(1, entry.budget.hard)) * 100).toFixed(1)}%`,
-                            background: budgetFill(entry.budget.bytes, entry.budget.suggested),
-                          },
+                          style: budgetFillStyle(entry.budget.bytes, entry.budget.suggested, entry.budget.hard),
                         }),
                         h('span', {
                           className: 'loci-detail-budget-mark',
