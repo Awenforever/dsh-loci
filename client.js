@@ -1129,10 +1129,9 @@ body[data-ds-dark-theme] .loci-peek { box-shadow: 0 12px 40px rgba(0, 0, 0, .55)
 /* One weight for all majors, one for all minors: the scale is a printed rule, not a set of hairlines with varying strength. */
 .loci-trail-tickmark { stroke: var(--dsw-alias-label-primary); stroke-width: 1; opacity: .9; shape-rendering: crispEdges; }
 .loci-trail-tickmark.is-major { stroke-width: 1.2; opacity: 1; }
-.loci-trail-axis { stroke: var(--dsw-alias-label-primary); stroke-width: 1.2; opacity: .85; }
+.loci-trail-axis { stroke: var(--dsw-alias-label-primary); stroke-width: 1.2; opacity: 1; }
 /* An inset groove with a light lip above it: the two lines together read as an engraved channel rather than a flat bar. */
-.loci-ruler-groove { fill: var(--dsw-alias-border-l1); opacity: .38; }
-.loci-ruler-lip { fill: var(--dsw-alias-bg-layer-2); opacity: .75; }
+
 /* The bevel: a light line one pixel beside each major tick, so the mark looks cut into the rail. */
 .loci-ruler-bevel { stroke: var(--dsw-alias-bg-layer-2); stroke-width: .7; opacity: .7; }
 .loci-trail-overview-rail { fill: var(--dsw-alias-border-l1); opacity: .45; }
@@ -1152,7 +1151,7 @@ body[data-ds-dark-theme] .loci-peek { box-shadow: 0 12px 40px rgba(0, 0, 0, .55)
 .loci-trail-subtick { stroke: var(--dsw-alias-label-primary); stroke-width: 1; opacity: .3; shape-rendering: crispEdges; }
 .loci-trail-empty { font-size: 10px; color: var(--dsw-alias-label-secondary); padding: 6px 0; }
 .loci-trail-grid { stroke: var(--dsw-alias-border-l1); stroke-width: 1; stroke-dasharray: 2 4; }
-.loci-trail-axis { stroke: var(--dsw-alias-border-l2); stroke-width: 1; }
+
 .loci-trail-tick { font-size: 8.5px; fill: var(--dsw-alias-label-primary); opacity: .78; font-variant-numeric: tabular-nums;
   letter-spacing: .01em; }
 .loci-trail-add { fill: var(--dsw-alias-state-warn-primary); opacity: .85; }
@@ -3219,8 +3218,7 @@ function MuTimeline({ rows, t }) {
         }),
         // The ruler is drawn like a dial scale: an inset groove behind the ticks, a light lip on top of it, then two-tone ticks —
         // hairline minors and heavier majors. That is what makes it read as an instrument rather than a row of hairlines.
-        h('rect', { x: 12, y: 10 + plotH + 1, width: width - 24, height: 3, rx: 1.5, className: 'loci-ruler-groove' }),
-        h('rect', { x: 12, y: 10 + plotH + 1, width: width - 24, height: 1, rx: 0.5, className: 'loci-ruler-lip' }),
+
         // The ruler: a line at every step boundary, three shorter sub-ticks between them, and a μ label on majors.
         ...(() => {
           const marks = [];
