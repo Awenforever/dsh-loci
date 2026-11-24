@@ -76,6 +76,15 @@ export const DEFAULTS = Object.freeze({
   budgetDecay: 260,
   /** Most index lines rendered, independent of the byte budget. */
   indexMaxEntries: 200,
+  /**
+   * How many clock events the Stats timeline keeps.
+   *
+   * The timeline used to hard-code 20 rows, which meant the axis could only speak about the last few minutes of a store that had been
+   * alive for days — and the tree↔axis link could not reach any memory older than that window. 240 steps is long enough to show a
+   * session's whole arc without turning the payload into a history dump; it is configuration because the right number depends on how
+   * fast this store's clock moves.
+   */
+  clockHistory: 240,
   /** Longest single index line (title is clipped to fit). */
   indexLineMaxChars: 120,
   /** 'off' | 'session-start' — one bounded assist block on the first step. */
@@ -291,6 +300,7 @@ function buildSchema() {
     sectionMaxBytes: z.number().step(1).min(1024).max(16384).default(DEFAULTS.sectionMaxBytes).volatile(),
     rulesMaxBytes: z.number().step(1).min(0).max(8192).default(DEFAULTS.rulesMaxBytes).volatile(),
     indexMaxEntries: z.number().step(1).min(1).max(2000).default(DEFAULTS.indexMaxEntries).volatile(),
+    clockHistory: z.number().step(1).min(20).max(2000).default(DEFAULTS.clockHistory).volatile(),
     indexLineMaxChars: z.number().step(1).min(40).max(400).default(DEFAULTS.indexLineMaxChars).volatile(),
     recallMode: z.union(ENUMS.recallMode).default(DEFAULTS.recallMode).volatile(),
     autoVerifyCaptured: z.boolean().default(DEFAULTS.autoVerifyCaptured).volatile(),

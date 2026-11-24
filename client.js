@@ -1142,7 +1142,8 @@ body[data-ds-dark-theme] .loci-peek { box-shadow: 0 12px 40px rgba(0, 0, 0, .55)
 .loci-trail-dot { display: inline-block; width: 7px; height: 7px; border-radius: 2px; }
 .loci-trail-dot.is-add { background: linear-gradient(90deg, var(--dsw-alias-state-warn-primary), var(--dsw-alias-state-success-primary)); }
 /* theme-check:data-spectrum — same violet as the used bars, so the legend and the chart agree. */
-.loci-trail-dot.is-use { background: #6f5bd6; opacity: .95; }
+/* theme-check:data-spectrum — the same violet ramp as the used bars. */
+.loci-trail-dot.is-use { background: linear-gradient(180deg, #8b7cf0, #5b48b8); opacity: .95; }
 body[data-ds-dark-theme] .loci-trail-dot.is-use { background: #8b7cf0; }
 .loci-trail-peak { font-variant-numeric: tabular-nums; opacity: .8; }
 .loci-trail-host { position: relative; overflow: hidden; border-radius: 8px;
@@ -1152,9 +1153,9 @@ body[data-ds-dark-theme] .loci-trail-dot.is-use { background: #8b7cf0; }
 .loci-trail-svg { display: block; width: 100%; height: auto; }
 /* Hairline marks in ink, not borders: the scale should look printed, not boxed. */
 /* One weight for all majors, one for all minors: the scale is a printed rule, not a set of hairlines with varying strength. */
-.loci-trail-tickmark { stroke: var(--dsw-alias-label-primary); stroke-width: 1; opacity: .9; shape-rendering: crispEdges; }
-.loci-trail-tickmark.is-major { stroke-width: 1.2; opacity: 1; }
-.loci-trail-axis { stroke: var(--dsw-alias-label-primary); stroke-width: .9; opacity: 1; }
+.loci-trail-tickmark { stroke: var(--dsw-alias-label-primary); stroke-width: .8; opacity: .9; shape-rendering: crispEdges; }
+.loci-trail-tickmark.is-major { stroke-width: 1; opacity: 1; }
+.loci-trail-axis { stroke: var(--dsw-alias-label-primary); stroke-width: .7; opacity: 1; }
 /* An inset groove with a light lip above it: the two lines together read as an engraved channel rather than a flat bar. */
 
 /* The bevel: a light line one pixel beside each major tick, so the mark looks cut into the rail. */
@@ -1174,13 +1175,16 @@ body[data-ds-dark-theme] .loci-trail-dot.is-use { background: #8b7cf0; }
 .loci-trail-grip.is-left { fill: var(--dsw-alias-state-warn-primary); }
 .loci-trail-grip.is-right { fill: var(--dsw-alias-state-success-primary); }
 /* Three levels, three weights: every line at a level has the same stroke. */
-.loci-trail-subtick { stroke: var(--dsw-alias-label-primary); stroke-width: .8; opacity: .32; shape-rendering: crispEdges; }
+.loci-trail-subtick { stroke: var(--dsw-alias-label-primary); stroke-width: .7; opacity: .32; shape-rendering: crispEdges; }
 .loci-trail-subtick.is-mid { stroke-width: 1; opacity: .55; }
 .loci-trail-empty { font-size: 10px; color: var(--dsw-alias-label-secondary); padding: 6px 0; }
 .loci-trail-grid { stroke: var(--dsw-alias-border-l1); stroke-width: 1; stroke-dasharray: 2 4; }
 
 @keyframes loci-breath { 0%, 100% { opacity: .18; } 50% { opacity: .9; } }
-.loci-trail-bar.is-linked rect { stroke: var(--dsw-alias-state-warn-primary); stroke-width: 1; }
+.loci-trail-bar.is-linked rect { stroke: var(--dsw-alias-state-warn-primary); stroke-width: 1.6; }
+/* The tree is pointing here: a tinted band behind the bar and its neighbours pushed back, so the link is findable at a glance. */
+.loci-trail-band { fill: var(--dsw-alias-state-warn-primary); opacity: .1; }
+.loci-trail-bar.is-dimmed rect { opacity: .45; }
 .loci-trail-guide { stroke: var(--dsw-alias-state-warn-primary); stroke-width: 1; stroke-dasharray: 2 3; opacity: .75; }
 .loci-trail-live { fill: var(--dsw-alias-state-success-primary); animation: loci-breath 2.8s ease-in-out infinite;
   pointer-events: none; }
@@ -1189,7 +1193,8 @@ body[data-ds-dark-theme] .loci-trail-dot.is-use { background: #8b7cf0; }
 .loci-trail-add { fill: var(--dsw-alias-state-warn-primary); opacity: .85; }
 /* A deliberate clash with the amber→green sweep: violet reads as a different quantity without borrowing a state colour.
    theme-check:data-spectrum — a fixed hue, outside the token set by design. */
-.loci-trail-use { fill: #6f5bd6; opacity: .9; }
+/* theme-check:data-spectrum — the violet family, as a gradient so it is a material rather than a flat swatch. */
+.loci-trail-use { fill: url(#loci-used-grad); opacity: .95; }
 body[data-ds-dark-theme] .loci-trail-use { fill: #8b7cf0; opacity: .92; }
 /* Centred under the axis: the caption is the chart's summary, so it belongs to the chart, not to the left margin. */
 .loci-trail-caption { margin-top: 4px; text-align: center; font-size: 10px; color: var(--dsw-alias-label-secondary); }
@@ -3245,6 +3250,13 @@ function MuTimeline({ rows, t }) {
         h(
           'defs',
           null,
+          // theme-check:data-spectrum — see the used-bar rule.
+          h(
+            'linearGradient',
+            { id: 'loci-used-grad', x1: '0', y1: '0', x2: '0', y2: '1' },
+            h('stop', { offset: '0', stopColor: '#8b7cf0', stopOpacity: '0.95' }),
+            h('stop', { offset: '1', stopColor: '#5b48b8', stopOpacity: '0.9' }),
+          ),
           h(
             'linearGradient',
             { id: 'loci-window-grad', x1: '0', y1: '0', x2: '1', y2: '0' },
@@ -3283,7 +3295,7 @@ function MuTimeline({ rows, t }) {
             'g',
             {
               key: `trail-${index}`,
-              className: `loci-trail-bar${linkedIndex === index ? ' is-linked' : ''}`,
+              className: `loci-trail-bar${linkedIndex === index ? ' is-linked' : ''}${linkedIndex >= 0 && linkedIndex !== index ? ' is-dimmed' : ''}`,
               onMouseEnter: () => linkEmit(Number(row.mu), 'timeline'),
               onMouseLeave: () => linkEmit(null, 'timeline'),
             },
@@ -3343,6 +3355,15 @@ function MuTimeline({ rows, t }) {
         })(),
         h('line', { x1: 12, x2: width - 12, y1: 10 + plotH + 2, y2: 10 + plotH + 2, className: 'loci-trail-axis' }),
         linkedIndex >= 0
+          ? h('rect', {
+              x: (12 + linkedIndex * slotPx - slotPx / 2).toFixed(1),
+              y: 8,
+              width: Math.max(2, slotPx).toFixed(1),
+              height: plotH + 4,
+              className: 'loci-trail-band',
+            })
+          : null,
+        linkedIndex >= 0
           ? h('line', {
               x1: (12 + linkedIndex * slotPx + slotPx / 2).toFixed(1),
               x2: (12 + linkedIndex * slotPx + slotPx / 2).toFixed(1),
@@ -3353,7 +3374,7 @@ function MuTimeline({ rows, t }) {
           : null,
         // The clock keeps moving: the newest end breathes, so "now" is visibly alive even when nothing is being written.
         h('circle', {
-          cx: xFor(Math.max(0, total - 1)).toFixed(1),
+          cx: (width - 12).toFixed(1),
           cy: (10 + plotH + 2).toFixed(1),
           r: 2.4,
           className: 'loci-trail-live',
@@ -3491,6 +3512,22 @@ function MuTimeline({ rows, t }) {
         cancelled = true;
       };
     }, [peekId]);
+
+    // In fullscreen the pane is a floating aside; the click that dismisses it is any click that is neither inside it nor on the memory it
+    // describes. Without this it could only be closed by its own ×, which is the wrong model for a transient glance.
+    useEffect(() => {
+      if (peekId === null || typeof document === 'undefined') return undefined;
+      const onDown = (event) => {
+        const target = event.target;
+        if (target === null || typeof target.closest !== 'function') return;
+        if (target.closest('.loci-peek') !== null) return;
+        if (target.closest(`[data-memory-id="${peekId}"]`) !== null) return;
+        setPeekId(null);
+        setPeekAt(null);
+      };
+      document.addEventListener('pointerdown', onDown, true);
+      return () => document.removeEventListener('pointerdown', onDown, true);
+    }, [peekId]);
       const [dragging, setDragging] = useState(null);
       const hostRef = useRef(null);
 
@@ -3617,7 +3654,8 @@ function MuTimeline({ rows, t }) {
         h: height / camera.scale,
       };
 
-      const focusId = hover?.id ?? selected ?? null;
+      // A linked node lights the same ancestor path a hover does: one gesture, one picture.
+      const focusId = hover?.id ?? linkedId ?? selected ?? null;
       const byPointId = new Map(layout.points.map((point) => [point.id, point]));
       const focusChain = new Set();
       if (focusId !== null) {
@@ -3739,6 +3777,7 @@ function MuTimeline({ rows, t }) {
                 }),
                 h('circle', {
                   key: `leaf-${point.id}-${index}`,
+                  'data-memory-id': leaf.memory.id,
                   cx: leaf.x.toFixed(1),
                   cy: leaf.y.toFixed(1),
                   r: (2.6 + Math.min(4.2, Math.log2(1 + Number(leaf.memory.bytes ?? 0) / 260) * 1.5)).toFixed(1),

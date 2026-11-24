@@ -121,7 +121,8 @@ export function registerApiRoutes(ctx, deps) {
       // map of one room is not a map. The counts beside it stay scoped, because those describe what this
       // conversation can see.
       mu: store.muPositions({ scopeKeys: store.allScopeKeys() }),
-      muTrail: store.muTrail(20),
+      // How far back the axis can speak; see `clockHistory` in config.js.
+      muTrail: store.muTrail(config.clockHistory ?? 240),
     });
   });
 
