@@ -27,7 +27,7 @@ window.__ModuleLoader__.load({
      * The memory axis as a picture.
      *
      * A list answers "what is in memory"; it cannot answer "where is everything". This draws the same signed
-     * axis the store uses and puts every verified entry on it, so the shape of the whole store is visible at
+     * axis the store uses and puts every live entry on it, so the shape of the whole store is visible at
      * a glance: what is still arriving, what has settled, what is quietly sinking.
      *
      * Each visual property maps to something the store actually measured:
@@ -78,7 +78,7 @@ window.__ModuleLoader__.load({
      * The memory axis as a picture.
      *
      * A list answers "what is in memory"; it cannot answer "where is everything". This draws the same signed
-     * axis the store uses and puts every verified entry on it.
+     * axis the store uses and puts every live entry on it.
      *
      * **One symbol, one gradient.** Every entry is a four-point star; what changes between them is how much
      * life it has left, and that single number drives every optical property at once:
@@ -404,7 +404,7 @@ window.__ModuleLoader__.load({
      * The memory axis as a picture.
      *
      * A list answers "what is in memory"; it cannot answer "where is everything". This draws the same signed
-     * axis the store uses and puts every verified entry on it.
+     * axis the store uses and puts every live entry on it.
      *
      * | property | means |
      * |---|---|
@@ -507,7 +507,7 @@ window.__ModuleLoader__.load({
     const EN = {
       'meta.title': 'Loci memory palace',
       'meta.description':
-        'Layered long-term memory: the prompt holds a stable index, full text is one lookup away, and only verified facts are injected.',
+        'Layered long-term memory: full text is one lookup away, nothing enters the prompt unless the model asks, and a static index is opt-in.',
 
       'card.title': 'Memory',
       'card.moveRight': 'Move to the right side',
