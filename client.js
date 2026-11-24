@@ -3091,9 +3091,14 @@ function MuTimeline({ rows, t }) {
       // One pixel of pointer travel is one pixel of overview strip, so a grip follows the cursor. Scaling by the span instead made a
       // few pixels of movement shrink the window by whole steps ("mouse barely moved, the left edge flew").
       if (started.mode === 'pan') {
-        const perPixel = total / Math.max(1, width - 24);
+        // CSS pixels on screen are not SVG user units: the strip is width units wide but ect.width pixels. Without this ratio the
+        // pill travelled 1.67x the cursor. The grips already map through stepAt.
+        const view = host.current;
+        const rect = view !== null && typeof view.getBoundingClientRect === 'function' ? view.getBoundingClientRect() : null;
+        const perPixel = (total / Math.max(1, width - 24)) * (width / Math.max(1, rect === null ? width : rect.width));
         const delta = (next.clientX - started.x) * perPixel;
-        applyNow({ ...started.view, end: started.view.end - delta });
+        // The pill IS the window: dragging it right moves the window right (the chart underneath slides the other way, like a scrollbar thumb).
+        applyNow({ ...started.view, end: started.view.end + delta });
         clearTimeout(idleId.current);
         return;
       }
