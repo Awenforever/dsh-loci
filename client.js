@@ -478,6 +478,27 @@ window.__ModuleLoader__.load({
     // The card and the panel mount separately, so a request to open a specific tab has
     // to travel through module scope. The panel consumes it once, then clears it.
     let requestedTab;
+
+    // Board <-> clock axis: a hovered tree node names a moment (muNow - its youngest entry's age), a hovered bar names a moment too. One
+    // module-level bus is enough because both live in the same client bundle; it keeps them from having to share a parent's state.
+    const linkBus = { mu: null, source: null, listeners: new Set() };
+    function linkEmit(mu, origin) {
+      linkBus.mu = mu;
+      linkBus.source = origin;
+      for (const listener of [...linkBus.listeners]) {
+        try {
+          listener({ mu, source: origin });
+        } catch {
+          /* one listener's failure must not stop the other */
+        }
+      }
+    }
+    function linkSubscribe(listener) {
+      linkBus.listeners.add(listener);
+      return () => {
+        linkBus.listeners.delete(listener);
+      };
+    }
     // Which dock instance holds our card, and which client generation registered it. See the sidebar effect in `apply` for why the
     // generation matters: a disposer is keyed by card id, so an old teardown can otherwise delete a newer registration.
     let dockGeneration = 0;
@@ -1010,6 +1031,8 @@ body[data-ds-dark-theme] .loci-peek { box-shadow: 0 12px 40px rgba(0, 0, 0, .55)
 .loci-map-node:hover .loci-tree-node { stroke: var(--dsw-alias-label-primary); stroke-width: 1.4; }
 .loci-map-node .loci-tree-node { transition: stroke .16s ease, stroke-width .16s ease; }
 .loci-map-node.is-selected .loci-tree-node { stroke: var(--dsw-alias-brand-primary); stroke-width: 2; }
+/* The axis is pointing here: a warn ring, the same colour the axis uses for its own marks. */
+.loci-map-node .loci-tree-node.is-linked { stroke: var(--dsw-alias-state-warn-primary); stroke-width: 2; }
 .loci-map-node.is-selected .loci-map-halo { opacity: 1; }
 .loci-map-halo { opacity: 0; fill: var(--dsw-alias-brand-primary); transition: opacity .2s ease; pointer-events: none; }
 .loci-map-leaf { transition: r .16s ease, opacity .16s ease, stroke .16s ease; }
@@ -1118,7 +1141,9 @@ body[data-ds-dark-theme] .loci-peek { box-shadow: 0 12px 40px rgba(0, 0, 0, .55)
 .loci-trail-legend { display: inline-flex; align-items: center; gap: 5px; }
 .loci-trail-dot { display: inline-block; width: 7px; height: 7px; border-radius: 2px; }
 .loci-trail-dot.is-add { background: linear-gradient(90deg, var(--dsw-alias-state-warn-primary), var(--dsw-alias-state-success-primary)); }
-.loci-trail-dot.is-use { background: var(--dsw-alias-label-primary); opacity: .72; }
+/* theme-check:data-spectrum — same violet as the used bars, so the legend and the chart agree. */
+.loci-trail-dot.is-use { background: #6f5bd6; opacity: .95; }
+body[data-ds-dark-theme] .loci-trail-dot.is-use { background: #8b7cf0; }
 .loci-trail-peak { font-variant-numeric: tabular-nums; opacity: .8; }
 .loci-trail-host { position: relative; overflow: hidden; border-radius: 8px;
   /* The window continues past both sides; the artwork fades instead of being covered by a painted band. */
@@ -1129,7 +1154,7 @@ body[data-ds-dark-theme] .loci-peek { box-shadow: 0 12px 40px rgba(0, 0, 0, .55)
 /* One weight for all majors, one for all minors: the scale is a printed rule, not a set of hairlines with varying strength. */
 .loci-trail-tickmark { stroke: var(--dsw-alias-label-primary); stroke-width: 1; opacity: .9; shape-rendering: crispEdges; }
 .loci-trail-tickmark.is-major { stroke-width: 1.2; opacity: 1; }
-.loci-trail-axis { stroke: var(--dsw-alias-label-primary); stroke-width: 1.2; opacity: 1; }
+.loci-trail-axis { stroke: var(--dsw-alias-label-primary); stroke-width: .9; opacity: 1; }
 /* An inset groove with a light lip above it: the two lines together read as an engraved channel rather than a flat bar. */
 
 /* The bevel: a light line one pixel beside each major tick, so the mark looks cut into the rail. */
@@ -1154,10 +1179,18 @@ body[data-ds-dark-theme] .loci-peek { box-shadow: 0 12px 40px rgba(0, 0, 0, .55)
 .loci-trail-empty { font-size: 10px; color: var(--dsw-alias-label-secondary); padding: 6px 0; }
 .loci-trail-grid { stroke: var(--dsw-alias-border-l1); stroke-width: 1; stroke-dasharray: 2 4; }
 
+@keyframes loci-breath { 0%, 100% { opacity: .18; } 50% { opacity: .9; } }
+.loci-trail-bar.is-linked rect { stroke: var(--dsw-alias-state-warn-primary); stroke-width: 1; }
+.loci-trail-guide { stroke: var(--dsw-alias-state-warn-primary); stroke-width: 1; stroke-dasharray: 2 3; opacity: .75; }
+.loci-trail-live { fill: var(--dsw-alias-state-success-primary); animation: loci-breath 2.8s ease-in-out infinite;
+  pointer-events: none; }
 .loci-trail-tick { font-size: 8.5px; fill: var(--dsw-alias-label-primary); opacity: .78; font-variant-numeric: tabular-nums;
   letter-spacing: .01em; }
 .loci-trail-add { fill: var(--dsw-alias-state-warn-primary); opacity: .85; }
-.loci-trail-use { fill: var(--dsw-alias-label-primary); opacity: .72; }
+/* A deliberate clash with the amber→green sweep: violet reads as a different quantity without borrowing a state colour.
+   theme-check:data-spectrum — a fixed hue, outside the token set by design. */
+.loci-trail-use { fill: #6f5bd6; opacity: .9; }
+body[data-ds-dark-theme] .loci-trail-use { fill: #8b7cf0; opacity: .92; }
 /* Centred under the axis: the caption is the chart's summary, so it belongs to the chart, not to the left margin. */
 .loci-trail-caption { margin-top: 4px; text-align: center; font-size: 10px; color: var(--dsw-alias-label-secondary); }
 .loci-injection-row { display: flex; align-items: center; gap: 8px; font-size: 11px; line-height: 18px;
@@ -1935,7 +1968,7 @@ mark.loci-hit { background: var(--dsw-alias-state-warn-primary); color: var(--ds
                 // the unit is the label.
                 latestAge === null
                   ? null
-                  : h('span', { className: 'loci-card-age', title: t('card.ageHint') }, t('card.age').replace('{n}', String(Math.round(latestAge)))),
+                  : h('span', { className: 'loci-card-age', title: t('card.ageHint') }, t('card.age').replace('{n}', Number(latestAge).toFixed(1))),
 
               );
             })()
@@ -2179,7 +2212,7 @@ mark.loci-hit { background: var(--dsw-alias-state-warn-primary); color: var(--ds
                       item.scope ? h('span', null, item.scope) : null,
                       item.age === null || item.age === undefined
                         ? null
-                        : h('span', { className: 'loci-row-mu', title: t('panel.ageHint') }, t('panel.age').replace('{n}', String(Math.round(item.age)))),
+                        : h('span', { className: 'loci-row-mu', title: t('panel.ageHint') }, t('panel.age').replace('{n}', Number(item.age).toFixed(1))),
                       item.bytes === null || item.bytes === undefined
                         ? null
                         : h(
@@ -2962,6 +2995,8 @@ function MuTimeline({ rows, t }) {
   const defaultSpan = Math.min(12, Math.max(1, total));
   const initial = { end: total, span: defaultSpan };
   const [view, setView] = useState(initial);
+  const [linkedMu, setLinkedMu] = useState(null);
+  useEffect(() => linkSubscribe(({ mu, source: origin }) => setLinkedMu(origin === 'tree' ? mu : null)), []);
   // One persistent loop owns the motion. Wheel and drag only move the *target*; the loop follows it with a spring, so a burst of wheel
   // events or a fast drag reads as one damped glide instead of a series of restarted 260 ms tweens (that stutter was the complaint).
   const target = useRef({ ...initial });
@@ -2977,6 +3012,7 @@ function MuTimeline({ rows, t }) {
   const host = useRef(null);
   const drag = useRef(null);
   const idleId = useRef(0);
+  const durationRef = useRef(180);
 
   const clampView = (candidate) => {
     const span = Math.max(2, Math.min(total, candidate.span));
@@ -2986,7 +3022,8 @@ function MuTimeline({ rows, t }) {
   const easeOut = (k) => 1 - Math.pow(1 - k, 3);
 
   const loop = (now) => {
-    const duration = dragging.current ? 90 : 220;
+    // Short by design: a wheel notch or a snap should read as a click, not as a spring.
+    const duration = durationRef.current;
     const k = Math.min(1, (now - started.current) / duration);
     const eased = easeOut(k);
     shown.current = {
@@ -3034,6 +3071,17 @@ function MuTimeline({ rows, t }) {
     setView({ ...goal });
   };
 
+  // The tree points at a moment; if it is outside the shown window, glide there rather than highlighting something invisible.
+  useEffect(() => {
+    if (linkedMu === null) return;
+    const current = target.current;
+    const start = current.end - current.span;
+    if (linkedMu < start || linkedMu > current.end) {
+      durationRef.current = 220;
+      aimAt({ span: current.span, end: Math.min(total, linkedMu + current.span * 0.25) });
+    }
+  }, [linkedMu]);
+
   const aimAt = (next) => {
     const goal = clampView(next);
     detentDone.current = false;
@@ -3061,10 +3109,14 @@ function MuTimeline({ rows, t }) {
         const rect = node.getBoundingClientRect();
         const fraction = Math.max(0, Math.min(1, (event.clientX - rect.left) / Math.max(1, rect.width)));
         const anchor = target.current.end - target.current.span + target.current.span * fraction;
+        durationRef.current = 150;
         const span = Math.max(2, Math.min(total, event.deltaY > 0 ? target.current.span / 1.18 : target.current.span * 1.18));
         aimAt({ span, end: anchor + span * (1 - fraction) });
       } else {
-        aimAt({ ...target.current, end: target.current.end + (event.deltaY > 0 ? 0.35 : -0.35) });
+        // One notch, one step: the detent is the step itself.
+        durationRef.current = 150;
+        const stepped = Math.round(target.current.end) + (event.deltaY > 0 ? 1 : -1);
+        aimAt({ ...target.current, end: stepped });
       }
       scheduleReset();
     };
@@ -3119,6 +3171,9 @@ function MuTimeline({ rows, t }) {
       dragging.current = false;
       document.removeEventListener('pointermove', move);
       document.removeEventListener('pointerup', up);
+      // The click: land on a whole step when the hand lets go. Short, so it reads as a detent rather than a correction.
+      durationRef.current = 120;
+      aimAt({ end: Math.round(target.current.end), span: Math.round(target.current.span) });
       scheduleReset();
     };
     document.addEventListener('pointermove', move);
@@ -3133,6 +3188,13 @@ function MuTimeline({ rows, t }) {
   const startIndex = Math.max(0, end - span);
   const first = Math.max(0, Math.floor(startIndex));
   const slice = all.slice(first, Math.min(total, Math.ceil(end)));
+  const linkedIndex =
+    linkedMu === null
+      ? -1
+      : slice.reduce((best, row, index) => {
+          const distance = Math.abs(Number(row.mu) - linkedMu);
+          return best === null || distance < best.distance ? { index, distance } : best;
+        }, null)?.index ?? -1;
   const peak = Math.max(1, ...slice.map((row) => Number(row.add ?? 0) + Number(row.use ?? 0)));
   const width = 560;
   const height = 96;
@@ -3142,6 +3204,8 @@ function MuTimeline({ rows, t }) {
   // A little empty scale on both sides: the axis fades at its edges, and without the extra room the oldest/newest bar sits inside the fade.
   const PAD = 0.6;
   const xFor = (index) => 12 + ((index - startIndex + PAD) / (span + PAD * 2)) * (width - 24);
+  // One step in screen units, for the guide line that links the tree to a bar.
+  const slotPx = (width - 24) / span;
   const granted = slice.reduce((sum, row) => sum + Number(row.add ?? 0), 0);
   const spent = slice.reduce((sum, row) => sum + Number(row.use ?? 0), 0);
 
@@ -3217,7 +3281,12 @@ function MuTimeline({ rows, t }) {
           const useH = use === 0 ? 0 : Math.max(1.2, (use / peak) * plotH);
           return h(
             'g',
-            { key: `trail-${index}` },
+            {
+              key: `trail-${index}`,
+              className: `loci-trail-bar${linkedIndex === index ? ' is-linked' : ''}`,
+              onMouseEnter: () => linkEmit(Number(row.mu), 'timeline'),
+              onMouseLeave: () => linkEmit(null, 'timeline'),
+            },
             h('rect', { x: x.toFixed(1), y: (10 + plotH - addH).toFixed(1), width: barW.toFixed(1), height: addH.toFixed(1), rx: 2, fill: 'url(#loci-bar-sweep)' }),
             h('rect', { x: x.toFixed(1), y: (10 + plotH - addH - useH).toFixed(1), width: barW.toFixed(1), height: useH.toFixed(1), rx: 2, fill: 'url(#loci-bar-use)' }),
             h('title', null, `μ ${Number(row.mu).toFixed(1)} · ${row.reason} · +${add} new · +${use} use`),
@@ -3263,7 +3332,7 @@ function MuTimeline({ rows, t }) {
                     x1: subX.toFixed(1),
                     x2: subX.toFixed(1),
                     y1: 10 + plotH + 2,
-                    y2: (10 + plotH + (mid ? 5 : 3)).toFixed(1),
+                    y2: (10 + plotH + (mid ? 6 : 4)).toFixed(1),
                     className: mid ? 'loci-trail-subtick is-mid' : 'loci-trail-subtick',
                   }),
                 );
@@ -3273,6 +3342,22 @@ function MuTimeline({ rows, t }) {
           return marks;
         })(),
         h('line', { x1: 12, x2: width - 12, y1: 10 + plotH + 2, y2: 10 + plotH + 2, className: 'loci-trail-axis' }),
+        linkedIndex >= 0
+          ? h('line', {
+              x1: (12 + linkedIndex * slotPx + slotPx / 2).toFixed(1),
+              x2: (12 + linkedIndex * slotPx + slotPx / 2).toFixed(1),
+              y1: 10,
+              y2: 10 + plotH + 2,
+              className: 'loci-trail-guide',
+            })
+          : null,
+        // The clock keeps moving: the newest end breathes, so "now" is visibly alive even when nothing is being written.
+        h('circle', {
+          cx: xFor(Math.max(0, total - 1)).toFixed(1),
+          cy: (10 + plotH + 2).toFixed(1),
+          r: 2.4,
+          className: 'loci-trail-live',
+        }),
         // Overview: a rounded rail, the whole clock as hairlines, and the window as a pale draggable pill.
         h('rect', { x: 12, y: 10 + plotH + 25, width: width - 24, height: 10, rx: 5, className: 'loci-trail-overview-rail' }),
         ...all.map((row, index) => {
@@ -3320,7 +3405,20 @@ function MuTimeline({ rows, t }) {
   );
 }
 
-    function MemoryMap({ tree, t, onOpen }) {
+    function MemoryMap({ tree, t, onOpen, muNow }) {
+      // A node's moment: the youngest entry it contains. It is the only mapping the two views share honestly — the axis counts clock,
+      // the tree counts provenance, and an entry's birth is the point both can name.
+      const momentOf = (node) => {
+        const entries = Array.isArray(node?.memories) ? node.memories : [];
+        let youngest = null;
+        for (const entry of entries) {
+          const age = Number(entry?.age);
+          if (Number.isFinite(age) && (youngest === null || age < youngest)) youngest = age;
+        }
+        return youngest === null || !Number.isFinite(Number(muNow)) ? null : Number(muNow) - youngest;
+      };
+      const [linkedMu, setLinkedMu] = useState(null);
+      useEffect(() => linkSubscribe(({ mu, source: origin }) => setLinkedMu(origin === 'timeline' ? mu : null)), []);
       const layout = useMemo(() => treeLayout(tree), [tree]);
       // The window follows the drawing: full panel width, and only as tall as the crown needs. A fixed square was always wrong — it was
       // too tall for this crown (most of it below the fold) and too narrow once the crown widened.
@@ -3340,12 +3438,32 @@ function MuTimeline({ rows, t }) {
         // eslint-disable-next-line react-hooks/exhaustive-deps
       }, [fitKey]);
       const [hover, setHover] = useState(null);
+      // The node the clock axis is pointing at: nearest in clock time, not in the drawing, because the drawing is provenance.
+      const linkedId =
+        linkedMu === null
+          ? null
+          : layout === null
+            ? null
+            : (() => {
+                let best = null;
+                for (const point of layout.points) {
+                  const moment = momentOf(point.node);
+                  if (moment === null) continue;
+                  const distance = Math.abs(moment - linkedMu);
+                  if (best === null || distance < best.distance) best = { id: point.id, distance };
+                }
+                return best !== null && best.distance <= 1.5 ? best.id : null;
+              })();
+      // Pointing the tree at the axis is opt-in per surface: the card has no axis to talk to.
+      const linkListenEnabled = true;
       const [selected, setSelected] = useState(null);
     // Fullscreen belongs to the screen, not to the page: requestFullscreen on this shell, ESC leaves it, and the board keeps working while
     // it is up. Clicking a memory there opens a pane over the board instead of navigating away from the expanded view.
     const shellRef = useRef(null);
     const [fullscreen, setFullscreen] = useState(false);
     const [peekId, setPeekId] = useState(null);
+    // Where the pane should sit, in shell coordinates. Null keeps the CSS default (top-right) for a peek opened without a pointer.
+    const [peekAt, setPeekAt] = useState(null);
     const [peek, setPeek] = useState(null);
 
     useEffect(() => {
@@ -3632,11 +3750,26 @@ function MuTimeline({ rows, t }) {
                     // lights the whole provenance path rather than nothing. The hover card still describes the memory itself.
                     setHover({ kind: 'memory', memory: leaf.memory, ...toBoard(event), id: point.id });
                   },
-                  onMouseLeave: () => setHover(null),
+                  onMouseLeave: () => { setHover(null); if (linkListenEnabled) linkEmit(null, 'tree'); },
                   onClick: (event) => {
                     event?.stopPropagation?.();
-                    if (fullscreen) setPeekId(leaf.memory.id);
-                    else onOpen?.(leaf.memory.id);
+                    if (fullscreen) {
+                      // Near the memory, clamped inside the shell: a pane pinned to the top-right is a long trip from a node in the
+                      // bottom-right corner.
+                      const shell = shellRef.current;
+                      if (shell !== null && typeof shell.getBoundingClientRect === 'function' && event !== undefined && event !== null) {
+                        const box = shell.getBoundingClientRect();
+                        const paneW = Math.min(380, Math.max(260, box.width * 0.32));
+                        const paneH = Math.min(340, Math.max(220, box.height * 0.42));
+                        setPeekAt({
+                          left: Math.max(12, Math.min(box.width - paneW - 12, event.clientX - box.left + 18)),
+                          top: Math.max(52, Math.min(box.height - paneH - 12, event.clientY - box.top - 40)),
+                        });
+                      } else {
+                        setPeekAt(null);
+                      }
+                      setPeekId(leaf.memory.id);
+                    } else onOpen?.(leaf.memory.id);
                   },
                 }),
               ];
@@ -3669,12 +3802,16 @@ function MuTimeline({ rows, t }) {
                   cx: point.x.toFixed(1),
                   cy: point.y.toFixed(1),
                   r: (point.radius + (active ? 2.6 : 0)).toFixed(1),
-                  className: `loci-tree-node is-${point.node.kind ?? 'other'}${active ? ' is-active' : ''}`,
+                  className: `loci-tree-node is-${point.node.kind ?? 'other'}${active ? ' is-active' : ''}${linkedId === point.id ? ' is-linked' : ''}`,
                   onMouseEnter: (event) => {
                     const { px, py } = toBoard(event);
                     setHover({ kind: 'node', point, ...toBoard(event), id: point.id });
+                    if (linkListenEnabled) linkEmit(momentOf(point.node), 'tree');
                   },
-                  onMouseLeave: () => setHover(null),
+                  onMouseLeave: () => {
+                    setHover(null);
+                    if (linkListenEnabled) linkEmit(null, 'tree');
+                  },
                   onClick: (event) => {
                     event?.stopPropagation?.();
                     setSelected(selected === point.id ? null : point.id);
@@ -3860,14 +3997,22 @@ function MuTimeline({ rows, t }) {
           ? null
           : h(
               'aside',
-              { className: 'loci-peek', role: 'dialog', 'aria-label': peek?.title ?? t('panel.entry') },
+              {
+                className: 'loci-peek',
+                role: 'dialog',
+                'aria-label': peek?.title ?? t('panel.entry'),
+                style:
+                  peekAt === null
+                    ? undefined
+                    : { left: `${peekAt.left.toFixed(0)}px`, top: `${peekAt.top.toFixed(0)}px`, right: 'auto' },
+              },
               h(
                 'div',
                 { className: 'loci-peek-head' },
                 h('span', { className: 'loci-peek-title' }, peek?.title ?? peekId),
                 h(
                   'button',
-                  { type: 'button', className: 'loci-map-btn', onClick: () => setPeekId(null), title: t('panel.close') },
+                  { type: 'button', className: 'loci-map-btn', onClick: () => { setPeekId(null); setPeekAt(null); }, title: t('panel.close') },
                   '×',
                 ),
               ),
@@ -4108,7 +4253,7 @@ function MuTimeline({ rows, t }) {
                           ),
                           h('div', { className: 'loci-meta' }, t('panel.treeHint')),
                           spaceView === 'tree'
-                            ? h(MemoryMap, { tree: space.data.tree, t, onOpen })
+                            ? h(MemoryMap, { tree: space.data.tree, t, onOpen, muNow: data?.mu?.now ?? space.data.shape?.now })
                             : h('div', { className: 'loci-tree' }, ...treeRows(space.data.tree)),
                           spaceView === 'tree' ? h('div', { className: 'loci-map-hint' }, t('panel.mapHint')) : null,
                           h('div', { className: 'loci-section' }, t('panel.shape')),
