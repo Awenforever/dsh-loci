@@ -563,6 +563,24 @@ workspaces）里**没有命令注册服务**；客户端 slot 树里也**没有�
 - **拟态刻度尺**：轴下一条 3px 内凹槽 + 1px 亮唇（`groove` + `lip`），每个主刻度右侧 1px 处一条亮线形成**刻痕倒角**（`loci-ruler-bevel`），次刻度细而密、主刻度高而重；数字用等宽数字。
 - **玻璃滑块（放大镜）**：总览刻度按"到窗口中心的距离"变化——窗口正中最高最粗最实，向窗口边缘逐步变短变细变淡，窗口外恢复普通刻度（`height 3→11`、`strokeWidth .6→1.8`、`opacity .3→.85`）。
 
+### 3.15 侧栏卡与 dsh-panel-dock（2026-11-24）
+
+**现象**：dock 恢复后，用户真实窗口里没有 Memory 卡；对端 headless 探针却显示 `loci-memory/left@260` 正常。
+
+**根因**：`MemoryCard`（宿主槽位里的 fallback）用 `Boolean(window.__dshPanelDock)` 判断"是否交给 dock"。dock 存在但**注册丢了**（dock 重载 / HMR 竞态）时，fallback 让位、dock 无卡可画，两边同时空白。
+
+**0.6.7 的接口事实**（对端实测给出）：重复 id 是**替换**不抛错；`has(id)`/`panel(id)` 新增；`panel().effective` 是实际落位（`side` 只是偏好）；旧 disposer 按 id 删除，0.6.7 已改为身份守卫。
+
+**修法（`523e3e7`、`ff913a2`）**：
+- fallback 判据改为 `dock.has(CARD_ID)`，并订阅 `dock.subscribe` 实时同步；
+- 注册加 generation 守卫：teardown 只在自己的 generation 仍是 owner 时 dispose（HMR 时旧 teardown 不再删新注册）；
+- 每 2s 复查 + `subscribe` 到 `dispose` 立即补注册（`has(id) === false` 即重 define）；
+- DockedCard 的边框跟随 `panel().effective`。
+
+**验证**：一次性镜像装真实 `dsh-panel-dock 0.6.7`：`has('loci-memory'):true`、`.loci-card-root:1`、`panels:['loci-memory@left']`；对端在用户真实窗口（CDP 9222）读数一致，卡几何 `x=8 y=695 264x140`，`.loci-card-root` = 1。
+
+**客户端生效方式（2026-11-24 更正）**：`enable/disable` **不能**把新 client 载入当前页；客户端改动只能靠**重启 DSH**（或 dev HMR）。此前"关再开插件"的说法是错的。
+
 ## 4. 谱系树
 
 ### 4.1 表
