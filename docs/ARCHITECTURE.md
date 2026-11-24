@@ -599,6 +599,18 @@ workspaces）里**没有命令注册服务**；客户端 slot 树里也**没有�
 - **全屏状态**：点击时先翻转状态（乐观更新），再等 `requestFullscreen` 的 Promise 纠正；图标用 SVG 的「外扩/内收」箭头，标题与动作一致。
 - **卡片星标**：`starScale` 1.7 → 2.2（10px → 22px）。
 
+### 3.18 渲染开销的边界（2026-11-24）
+
+**测量方法**：面板打开、图表静止，对 `.loci-trail-host` 挂 5 秒 `MutationObserver`（subtree，监听 `style` 与 SVG 属性）。结果是
+**style=0 / attr=0 / child=0**。对端用同一 commit（`e855438`）在有交互（264 次 pointer、32 次 scroll）的窗口复测，同样 0/0/0，
+并撤回了此前"loci 占 1.8 万次失效"的归因——那次 trace 时面板并不在 DOM 里，属于旧版本 + 交互污染。
+
+**唯一真实存在的问题**：`.loci-trail-mini` 曾用内联 `style={{ strokeWidth, opacity }}`，任何重渲染都会写 20 次；现已改为 4 个 class
+分档（`is-0…is-3`），实测 `minisWithInlineStyle: 0`。**规则**：SVG 列表里按数据变化的描边/透明度一律走 class 分档，不写内联样式。
+
+**不是我们的部分**：trace 剩余的大头是 `#text/path/use` 的 "Added to layout"、`Size changed` 与宿主的 `:has()` 重求值（882 次），
+属于面板渲染面积与宿主选择器树导致的布局 churn，不是本插件的属性写入；面板/卡片不可见时组件已卸载，无后台 rAF 或写入。
+
 ## 4. 谱系树
 
 ### 4.1 表
