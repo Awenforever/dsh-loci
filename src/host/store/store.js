@@ -718,18 +718,11 @@ export class Store {
     const contentHash = createHash('sha256')
       .update(`${normalizeTitle(prepared.title)}\n${normalizeText(prepared.body)}`, 'utf8')
       .digest('hex');
-    // Trust is bound to the exact text that was verified. An edit keeps
-    // `verified` only when the new text is byte-identical to a revision of this
-    // entry that a human (or an evidence-checked write) already verified, and the
-    // entry has not moved to another scope. Anything else re-opens verification:
-    // the new revision lands as a candidate and waits for a human. A caller cannot
-    // opt out by supplying a quote, because a quote proves what the user said,
-    // not that it supports different words.
-    const sameScope = input.scopeKey === undefined || input.scopeKey === head.row.scope_key;
-    const keepsVerification = sameScope && this.#textWasVerified(id, contentHash);
-    const status =
-      input.status ??
-      (prepared.indexEcho || prepared.instructionLike ? 'active' : keepsVerification ? 'active' : 'active');
+    // v19 made `status` a lifecycle, not a trust grade: an edit supersedes the previous revision and the new one is active. There is no
+    // "candidate" to park and no human to wait for. (Until 2026-11-25 this spot carried a three-branch ternary whose every branch returned
+    // 'active', plus a `#textWasVerified` check whose result could not change the outcome — the trust model had already been deleted, the
+    // code just still described it.)
+    const status = input.status ?? 'active';
 
     const ord = withTransaction(this.db, () => {
       this.db
@@ -3058,28 +3051,6 @@ export class Store {
    */
   #resolveStatus() {
     return 'active';
-  }
-
-  /**
-   * Whether this exact text was ever verified for this entry.
-   *
-   * Comparison is against every revision, not just the head: reverting an edit
-   * back to previously verified wording must restore trust, because the text is
-   * literally the text a human confirmed. Anything stricter would make a
-   * correction one-way, which is how users learn to stop correcting.
-   * @param id - memory id.
-   * @param contentHash - hash of the candidate revision's title and body.
-   * @returns true when some revision with that hash carries a verification stamp.
-   */
-  #textWasVerified(id, contentHash) {
-    const row = this.db
-      .prepare(
-        `SELECT 1 AS hit FROM memory
-         WHERE id = ? AND content_hash = ? AND verified_at IS NOT NULL
-         LIMIT 1`,
-      )
-      .get(id, contentHash);
-    return row !== undefined;
   }
 
   /**

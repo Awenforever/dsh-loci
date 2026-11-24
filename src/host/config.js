@@ -87,21 +87,21 @@ export const DEFAULTS = Object.freeze({
   clockHistory: 240,
   /** Longest single index line (title is clipped to fit). */
   indexLineMaxChars: 120,
-  /** 'off' | 'session-start' — one bounded assist block on the first step. */
-  /**
+    /**
    * What the plugin puts into the prompt without being asked.
    *
-   * `index` — a static section, the same bytes every request until the store changes. This is the design's
-   *   "静态 section": it has to stay under the 400-token budget and stay byte-stable, because anything that changes
-   *   per turn invalidates the whole prefix cache.
-   * `slice` — the v1 behaviour: a per-turn retrieval injected as a synthetic user message from `agent/pre-step`.
-   *   **Removed from the default path.** Measured cost: the section changed on 90% of steps (median common prefix
-   *   34%), so the prefix cache was destroyed every turn; and the injected user message is also how sessions ended up
-   *   unloadable when it lacked an id.
-   * `off` — inject nothing at all. Tools only.
+   * `off` (the shipped default) — inject nothing. This is the v8 boundary: the model retrieves with
+   *   `loci_recall` when it needs memory, and an installed store puts nothing about it in a prompt unasked.
+   *   See CHANGELOG 8.0 "The plugin no longer injects anything" and docs/ARCHITECTURE.md ("不自动向提示词注入").
+   * `index` — opt-in: one static index section, byte-stable while the store is unchanged, mounted through
+   *   `ctx.systemPrompt.section`. It is a static listing, **not** per-question recall; retrieval stays a tool.
+   *   Turning it on reverses the default boundary, so it is configuration rather than behaviour.
    *
-   * Default is `index`: the model should not have to ask in order to know that memory exists, and a static list is
-   * the cheapest way to say it. `slice` remains reachable for comparison but nothing selects it by itself.
+   * `slice` is gone (v8): the per-turn retrieval that injected a synthetic user message measured a 90% step
+   *   change rate and destroyed the prompt prefix cache.
+   *
+   * (This comment previously claimed "Default is `index`"; the value below was already `off` and the
+   *  authoritative docs agree with the value, so the comment was the stale part.)
    */
   recallMode: 'off',
   /**
@@ -128,7 +128,10 @@ export const DEFAULTS = Object.freeze({
    */
   /** Byte ceiling for that assist block. */
   /** 'rules' | 'off' — deterministic durable-fact capture at turn end. */
-  /** Auto-verify a captured statement when its quote is found in the session. */
+  /**
+   * Unused since v8 removed automatic capture and the trust grades. Kept only so an existing profile's config row does not fail schema
+   * validation; nothing reads it. Do not describe it as a working setting.
+   */
   autoVerifyCaptured: true,
   /**
    * Trust a conversation-scoped memory without a person signing it off.

@@ -132,6 +132,9 @@ CREATE TABLE IF NOT EXISTS memory (
   evidence       TEXT NOT NULL DEFAULT '{}',
   source_session TEXT,
   source_event   INTEGER,
+  -- v19 removed the trust grades (verified / candidate / disputed); these two columns are what is left of that model.
+  -- The write path stamps them at creation for every active row, so today they record "this revision was written", not a human
+  -- verdict. Do not read them as trust; see CHANGELOG 8.0 "The trust grades are gone".
   verified_at    INTEGER,
   verified_by    TEXT,
   pinned         INTEGER NOT NULL DEFAULT 0,
