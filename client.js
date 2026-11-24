@@ -447,6 +447,10 @@ window.__ModuleLoader__.load({
     // The card and the panel mount separately, so a request to open a specific tab has
     // to travel through module scope. The panel consumes it once, then clears it.
     let requestedTab;
+    // Which dock instance holds our card, and which client generation registered it. See the sidebar effect in `apply` for why the
+    // generation matters: a disposer is keyed by card id, so an old teardown can otherwise delete a newer registration.
+    let dockGeneration = 0;
+    let dockRegistration = { dock: null, generation: 0, dispose: null };
 
     const EN = {
       'meta.title': 'Loci memory palace',
@@ -4362,21 +4366,30 @@ function MuTimeline({ rows, t }) {
       // panel-dock owns sidebar cards once it is loaded. The slot below stays registered as the fallback for a host without
       // the dock, and MemoryCard returns null when the dock is present, so exactly one of the two draws.
       //
-      // The dock publishes a global rather than a Cordis service, because client bundles resolve bare module ids only, so
-      // this polls. 250ms is the interval its own consumers use.
+      // The dock publishes a global rather than a Cordis service, so this polls. Two things made a one-shot registration wrong in a live
+      // window (a fresh page load hid both):
+      //   1. the dock can be replaced or reloaded (HMR, disable/enable), and a registration belongs to the old instance;
+      //   2. an effect teardown (HMR) disposing the id after the new instance defined it removes the *new* registration, because the
+      //      disposer is keyed by id and cannot tell generations apart.
+      // So: keep watching while alive, re-define when the dock instance changes, and only dispose when this generation is still the owner.
       ctx.effect(() => {
-        let dispose = null;
+        const generation = (dockGeneration += 1);
         let disposed = false;
         let timer = 0;
-        const register = () => {
+        const ensure = () => {
+          if (disposed) return;
           const dock = typeof window === 'undefined' ? null : window.__dshPanelDock;
           if (!dock || typeof dock.define !== 'function') {
-            timer = pollTimer(register, 250);
+            timer = pollTimer(ensure, 250);
             return;
           }
-          if (disposed) return;
+          if (dockRegistration.dock === dock && dockRegistration.generation === generation) {
+            // Same dock, our registration is current: keep watching for a replacement, but slowly.
+            timer = pollTimer(ensure, 2000);
+            return;
+          }
           try {
-            dispose = dock.define({
+            const dispose = dock.define({
               id: CARD_ID,
               title: t('card.title'),
               order: 10,
@@ -4388,14 +4401,19 @@ function MuTimeline({ rows, t }) {
               minWidth: 260,
               component: (props) => h(DockedCard, Object.assign({}, props, { t })),
             });
+            dockRegistration = { dock, generation, dispose };
           } catch (error) {
             console.error('dsh-loci: dock registration failed', error);
           }
+          timer = pollTimer(ensure, 2000);
         };
-        register();
+        ensure();
         return () => {
           disposed = true;
           if (timer) clearTimeout(timer);
+          if (dockRegistration.generation !== generation) return;
+          const dispose = dockRegistration.dispose;
+          dockRegistration = { dock: null, generation: 0, dispose: null };
           if (dispose) {
             try {
               dispose();
