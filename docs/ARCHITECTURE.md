@@ -720,18 +720,19 @@ user:local/device:58b18279-…/agent:dsh@0.2.2-rc.3/workspace:f73f1bcc…/sessio
 
 **归属结论：矩形归 panel-dock，但必须卡片显式 opt-in（`frame: true`，默认 false）。** 默认关是 panel-dock 侧的硬约束：用户要求 dock「不改卡片配色；阴影只允许按底色调颜色」，无条件接管等于替所有卡片改色。所以：dock 提供 `CardFrame`，卡片作者说"我要"才套。
 
-**契约（与 dock 对齐）**
-- 开启后 frame 提供：`background: var(--dsw-specific-sidebar-fill)`、`1px solid var(--dsw-alias-border-l1)`、`border-radius: 12px`、`padding: 10px 9px 8px`、按底色调的阴影；
-- frame 元素带 `data-panel-dock-frame`；卡片在 frame 内**不画自己的矩形**，避免"卡片里套卡片"和双内边距；
-- 可见矩形在两种模式下都是 **`.loci-card-root`**（docked 时是 DockedCard 的外层，standalone 时是 fallback），`.loci-card-body` 只是内容。
+**契约（dock 0.8.1 起，用户拍板的不变量）**
+- 所有注册卡片**默认**被包进 `[data-panel-dock-frame]`，矩形归 dock：`background: var(--dsw-specific-sidebar-fill)`（`rgb(249,250,251)`）、`1px var(--dsw-alias-border-l1)`、`border-radius: 12px`、`padding: 10px 9px 8px`、`box-shadow: 0 3px 12px rgba(0,0,0,.16)`；
+- dock 用 `!important` 把 frame 的**直接子元素**拉平（padding/margin/border/border-radius/background/box-shadow → 0）；
+- 卡片不写 `frame: false`（除非有特殊理由）；内层区块（表格、进度条、内嵌卡片）仍归卡片。
 
-**本插件的实现（2026-11-25 修正）**
-- 第一次的交权规则写错了元素：只清零 `.loci-card-body`，而实际画白底/圆角的是 `.loci-card-root` → 仍然是"框中框"（panel-dock 实测指出，并用 `[data-panel-dock-frame] > * { … !important }` 兜底）。
-- 现在：`.loci-card-root` 是唯一画 surface 的元素；`.loci-card-body` 只保留布局；frame 内的交权覆盖 root 与 hover：
-  `[data-panel-dock-frame] .loci-card-root, [data-panel-dock-frame] .loci-card-body { padding:0; margin:0; border:0; border-radius:0; background:transparent; box-shadow:none }`，并显式 `:hover { background: transparent }`。
-- `dock.define({ …, frame: true })` 已在 0.7.6 生效；实测 frame 内 root 为 `transparent / pad 0 / radius 0 / shadow none`，frame 为 `rgb(249,250,251)` + 10px padding + radius 12。
-- 无 frame 的旧 dock（0.6.x）：root 自绘 `--dsw-specific-sidebar-fill`，所以也不会再出现白卡；standalone fallback 同样如此。
-- panel-dock 0.7.6 另有 `> *` 的 `!important` 归零作为第二道保险；我们不依赖它，但两者同时成立。
+**可见矩形是 `.loci-card-root`，不是 `.loci-card-body`**（2026-11-25 修正过一次：先写错了 body，导致白底 root 继续画，成了框中框）。
+
+**本插件的实现**
+- `.loci-card-root` 是唯一可能画 surface 的元素；`.loci-card-body` 只保留布局。
+- frame 内交权（覆盖 root 与 hover）：`[data-panel-dock-frame] .loci-card-root, … .loci-card-body { padding:0; margin:0; border:0; border-radius:0; background:transparent; box-shadow:none }`、`:hover { background: transparent }`；
+- 没有 frame 的旧 dock / standalone fallback：root 自绘 `--dsw-specific-sidebar-fill` + `rgba(0,0,0,.16)` 阴影（与 0.8.1 的 frame 同值），所以旧环境也不会退回白卡；
+- `dock.define({ …, frame: true })` 保留显式 opt-in（0.8.1 默认即 true；不写 false）。0.6.7 的 `define()` 用 `Object.assign` 保存整条记录、忽略该键，旧版无副作用。
+- 实测 0.8.1 镜像：frame = `rgb(249,250,251)` + 10px padding + radius 12 + `rgba(0,0,0,.16)` 阴影，root = `transparent / pad 0 / margin 0 / border 0 / radius 0 / shadow none`，内容未被压坏（卡片 133px，头行与正文正常）。
 
 ## 5. 两个时钟
 

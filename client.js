@@ -775,7 +775,7 @@ body[data-ds-dark-theme] .loci-map-tip { box-shadow: 0 6px 20px rgba(0, 0, 0, 0.
 [data-panel-dock-frame] .loci-card-root,
 [data-panel-dock-frame] .loci-card-body { padding: 0; margin: 0; border: 0; border-radius: 0; background: transparent; box-shadow: none; }
 [data-panel-dock-frame] .loci-card-root:hover { background: transparent; }
-  box-shadow: 0 3px 12px rgba(15, 23, 42, 0.06); }
+  box-shadow: 0 3px 12px rgba(0, 0, 0, 0.16); }
 .loci-card-root.is-rail { flex: 0 0 auto; padding: 6px; align-items: center; justify-content: center; }
 .loci-card-head { display: flex; align-items: center; gap: 6px; min-width: 0; width: 100%; }
 .loci-card-side { display: inline-flex; align-items: center; justify-content: center; width: 18px; height: 18px; padding: 0; border: 0; border-radius: 4px; background: transparent; color: inherit; cursor: pointer; flex: 0 0 auto; }
