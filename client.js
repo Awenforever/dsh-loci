@@ -777,6 +777,8 @@ body[data-ds-dark-theme] .loci-map-tip { box-shadow: 0 6px 20px rgba(0, 0, 0, 0.
   background: var(--dsw-specific-sidebar-fill, var(--dsw-alias-bg-layer-1));
   box-shadow: 0 3px 12px rgba(15, 23, 42, 0.06); }
 body[data-ds-dark-theme] .loci-card-body { box-shadow: 0 3px 12px rgba(0, 0, 0, 0.45); }
+/* panel-dock 0.7.x owns the rectangle once it wraps us in CardFrame: drop the self-paint so there is no card inside a card. */
+[data-panel-dock-frame] .loci-card-body { padding: 0; border: 0; border-radius: 0; background: transparent; box-shadow: none; }
 .loci-card-root.is-docked { flex: 0 0 auto; order: 0; grid-column: auto; margin: 0;
   background: var(--dsw-specific-sidebar-fill, var(--dsw-alias-bg-layer-1));
   box-shadow: 0 3px 12px rgba(15, 23, 42, 0.06); }
@@ -4777,6 +4779,9 @@ function MuTimeline({ rows, t }) {
               // `1234 live · 3 kinds · 12 opened` on one line. 260 also sits under the left stack's own 264, so the sidebar
               // never clips the card. Above 280 the left stack cannot show the difference — the container cuts it first.
               minWidth: 260,
+              // panel-dock 0.7.x draws the rectangle when this is true (default false: the dock must not repaint somebody else's card).
+              // Until it ships, our own .loci-card-body surface is what the user sees; the handover rule below makes the switch automatic.
+              frame: true,
               component: (props) => h(DockedCard, Object.assign({}, props, { t })),
             });
             dockRegistration = { dock, generation, dispose };

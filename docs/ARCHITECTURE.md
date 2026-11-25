@@ -714,6 +714,23 @@ user:local/device:58b18279-…/agent:dsh@0.2.2-rc.3/workspace:f73f1bcc…/sessio
 
 ---
 
+### 3.25 侧栏卡片的矩形归谁管（2026-11-25，已与 panel-dock 商定）
+
+**现状（问题）**：dock 的 cell 只是运输盒（`dsh-panel-dock/client.js:609`："The card is the visible rectangle; the cell is only a transport box"），dock 只给 *errorCard* 画框（`client.js:1162-1173`）。于是每张卡各自画矩形：USTC 卡用 `--dsw-specific-sidebar-fill`，Memory 在 docked 模式只渲染 `loci-card-body`、没有 surface —— 露出宿主纯白，和兄弟卡片不一致。
+
+**归属结论：矩形归 panel-dock，但必须卡片显式 opt-in（`frame: true`，默认 false）。** 默认关是 panel-dock 侧的硬约束：用户要求 dock「不改卡片配色；阴影只允许按底色调颜色」，无条件接管等于替所有卡片改色。所以：dock 提供 `CardFrame`，卡片作者说"我要"才套。
+
+**契约（与 dock 对齐）**
+- 开启后 frame 提供：`background: var(--dsw-specific-sidebar-fill)`、`1px solid var(--dsw-alias-border-l1)`、`border-radius: 12px`、`padding: 10px 9px 8px`、按底色调的阴影；
+- frame 元素带 `data-panel-dock-frame`，卡片用 `[data-panel-dock-frame] .loci-card-body { padding: 0; border: 0; background: transparent; box-shadow: none }` 自动交权；
+- 卡片在 frame 内**不得**再画自己的底色，避免"卡片里套卡片"和双内边距。
+
+**本插件的实现**
+- `dock.define({ …, frame: true })`：panel-dock 0.6.7 的 `define()` 用 `Object.assign` 保存整条记录、不读该键，所以现在是无害的空操作；0.7.x 才生效。
+- 过渡期 `.loci-card-body` 自绘与 USTC 相同的 surface（实测 `rgb(249, 250, 251)`），保证当前截图一致；
+- 0.7.x 的 `data-panel-dock-frame` 一出现，上面的交权规则自动去掉自绘——不需要手动改代码，也不会出现双框；
+- 0.7.x 确认后删除过渡 CSS 前通知 panel-dock 会话（其要求）。
+
 ## 5. 两个时钟
 
 ### 5.1 μ：唯一时钟
