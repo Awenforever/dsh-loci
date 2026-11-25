@@ -3306,12 +3306,13 @@ function MuTimeline({ rows, t }) {
             },
             // Transparent, but it is the hit target: enter/leave belong to the pointer's relationship with this bar, not with whichever
             // painted rect it happens to be over.
+            // Transparent, but it is the hit target — and it is exactly the painted bar, not the step around it. Between two bars there
+            // is then genuinely nothing to point at, so the tree clears instead of holding the last node.
             h('rect', {
-              // The whole step is the target: the axis is a scrubber, so the nearest bar follows the pointer instead of only the ink.
-              x: (x + barW / 2 - stepPx / 2).toFixed(1),
-              y: 10,
-              width: stepPx.toFixed(1),
-              height: plotH,
+              x: x.toFixed(1),
+              y: (10 + plotH - Math.max(addH, useH, 1)).toFixed(1),
+              width: barW.toFixed(1),
+              height: Math.max(addH, useH, 1).toFixed(1),
               fill: 'transparent',
               pointerEvents: 'all',
               onMouseEnter: () => linkEmit(Number(row.mu), 'timeline'),
