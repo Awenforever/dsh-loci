@@ -722,14 +722,16 @@ user:local/device:58b18279-…/agent:dsh@0.2.2-rc.3/workspace:f73f1bcc…/sessio
 
 **契约（与 dock 对齐）**
 - 开启后 frame 提供：`background: var(--dsw-specific-sidebar-fill)`、`1px solid var(--dsw-alias-border-l1)`、`border-radius: 12px`、`padding: 10px 9px 8px`、按底色调的阴影；
-- frame 元素带 `data-panel-dock-frame`，卡片用 `[data-panel-dock-frame] .loci-card-body { padding: 0; border: 0; background: transparent; box-shadow: none }` 自动交权；
-- 卡片在 frame 内**不得**再画自己的底色，避免"卡片里套卡片"和双内边距。
+- frame 元素带 `data-panel-dock-frame`；卡片在 frame 内**不画自己的矩形**，避免"卡片里套卡片"和双内边距；
+- 可见矩形在两种模式下都是 **`.loci-card-root`**（docked 时是 DockedCard 的外层，standalone 时是 fallback），`.loci-card-body` 只是内容。
 
-**本插件的实现**
-- `dock.define({ …, frame: true })`：panel-dock 0.6.7 的 `define()` 用 `Object.assign` 保存整条记录、不读该键，所以现在是无害的空操作；0.7.x 才生效。
-- 过渡期 `.loci-card-body` 自绘与 USTC 相同的 surface（实测 `rgb(249, 250, 251)`），保证当前截图一致；
-- 0.7.x 的 `data-panel-dock-frame` 一出现，上面的交权规则自动去掉自绘——不需要手动改代码，也不会出现双框；
-- 0.7.x 确认后删除过渡 CSS 前通知 panel-dock 会话（其要求）。
+**本插件的实现（2026-11-25 修正）**
+- 第一次的交权规则写错了元素：只清零 `.loci-card-body`，而实际画白底/圆角的是 `.loci-card-root` → 仍然是"框中框"（panel-dock 实测指出，并用 `[data-panel-dock-frame] > * { … !important }` 兜底）。
+- 现在：`.loci-card-root` 是唯一画 surface 的元素；`.loci-card-body` 只保留布局；frame 内的交权覆盖 root 与 hover：
+  `[data-panel-dock-frame] .loci-card-root, [data-panel-dock-frame] .loci-card-body { padding:0; margin:0; border:0; border-radius:0; background:transparent; box-shadow:none }`，并显式 `:hover { background: transparent }`。
+- `dock.define({ …, frame: true })` 已在 0.7.6 生效；实测 frame 内 root 为 `transparent / pad 0 / radius 0 / shadow none`，frame 为 `rgb(249,250,251)` + 10px padding + radius 12。
+- 无 frame 的旧 dock（0.6.x）：root 自绘 `--dsw-specific-sidebar-fill`，所以也不会再出现白卡；standalone fallback 同样如此。
+- panel-dock 0.7.6 另有 `> *` 的 `!important` 归零作为第二道保险；我们不依赖它，但两者同时成立。
 
 ## 5. 两个时钟
 

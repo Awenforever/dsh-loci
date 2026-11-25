@@ -766,23 +766,16 @@ window.__ModuleLoader__.load({
 .loci-root { display: flex; flex-direction: column; height: 100%; min-height: 0; color: var(--dsw-alias-label-primary); font-size: 13px; line-height: 1.5; }
 /* Dark surfaces need their own shadow weight; the tokens handle every colour, these two carry depth. */
 body[data-ds-dark-theme] .loci-card-root { box-shadow: 0 3px 12px rgba(0, 0, 0, 0.45); }
-body[data-ds-dark-theme] .loci-card-root.is-docked { box-shadow: 0 3px 12px rgba(0, 0, 0, 0.45); }
 body[data-ds-dark-theme] .loci-map-tip { box-shadow: 0 6px 20px rgba(0, 0, 0, 0.6); }
-.loci-card-root { display: flex; flex-direction: column; gap: 5px; flex: 0 0 100%; order: 1; grid-column: 1 / -1; width: 100%; min-width: 0; box-sizing: border-box; margin: 0 0 6px; padding: 10px 9px 8px; border: 1px solid var(--dsw-alias-border-l1); border-radius: 12px; background: var(--dsw-alias-bg-layer-1); box-shadow: 0 3px 12px rgba(0, 0, 0, .16); cursor: pointer; text-align: left; font: inherit; color: var(--dsw-alias-label-primary); font-size: 11px; line-height: 1.3; font-variant-numeric: tabular-nums; }
-.loci-card-root:hover { background: var(--dsw-alias-bg-layer-2); }
-/* The docked body is the visible rectangle in the dock: give it the same surface as the sibling cards (sidebar tone + hairline +
-   radius). When panel-dock takes over the frame this rule goes away; see the coordination note in ARCHITECTURE §3.25. */
-.loci-card-body { display: flex; flex-direction: column; gap: 5px; width: 100%; min-width: 0; box-sizing: border-box;
-  padding: 10px 9px 8px; border: 1px solid var(--dsw-alias-border-l1); border-radius: 12px;
-  background: var(--dsw-specific-sidebar-fill, var(--dsw-alias-bg-layer-1));
+.loci-card-root { display: flex; flex-direction: column; gap: 5px; flex: 0 0 100%; order: 1; grid-column: 1 / -1; width: 100%; min-width: 0; box-sizing: border-box; margin: 0 0 6px; padding: 10px 9px 8px; border: 1px solid var(--dsw-alias-border-l1); border-radius: 12px; background: var(--dsw-specific-sidebar-fill, var(--dsw-alias-bg-layer-1)); box-shadow: 0 3px 12px rgba(0, 0, 0, .16); cursor: pointer; text-align: left; font: inherit; color: var(--dsw-alias-label-primary); font-size: 11px; line-height: 1.3; font-variant-numeric: tabular-nums; }
+.loci-card-root:hover { background: color-mix(in srgb, var(--dsw-specific-sidebar-fill, var(--dsw-alias-bg-layer-1)) 94%, var(--dsw-alias-label-primary)); }
+/* The body is content; the root is the rectangle. Nothing to paint here — a second surface would be a card inside a card. */
+.loci-card-body { display: flex; flex-direction: column; gap: 5px; width: 100%; min-width: 0; box-sizing: border-box; }
+/* panel-dock 0.7.x owns the rectangle once it wraps us in CardFrame: the root stops painting, and its hover must not paint either. */
+[data-panel-dock-frame] .loci-card-root,
+[data-panel-dock-frame] .loci-card-body { padding: 0; margin: 0; border: 0; border-radius: 0; background: transparent; box-shadow: none; }
+[data-panel-dock-frame] .loci-card-root:hover { background: transparent; }
   box-shadow: 0 3px 12px rgba(15, 23, 42, 0.06); }
-body[data-ds-dark-theme] .loci-card-body { box-shadow: 0 3px 12px rgba(0, 0, 0, 0.45); }
-/* panel-dock 0.7.x owns the rectangle once it wraps us in CardFrame: drop the self-paint so there is no card inside a card. */
-[data-panel-dock-frame] .loci-card-body { padding: 0; border: 0; border-radius: 0; background: transparent; box-shadow: none; }
-.loci-card-root.is-docked { flex: 0 0 auto; order: 0; grid-column: auto; margin: 0;
-  background: var(--dsw-specific-sidebar-fill, var(--dsw-alias-bg-layer-1));
-  box-shadow: 0 3px 12px rgba(15, 23, 42, 0.06); }
-.loci-card-root.is-docked:hover { background: var(--dsw-specific-sidebar-fill, var(--dsw-alias-bg-layer-1)); }
 .loci-card-root.is-rail { flex: 0 0 auto; padding: 6px; align-items: center; justify-content: center; }
 .loci-card-head { display: flex; align-items: center; gap: 6px; min-width: 0; width: 100%; }
 .loci-card-side { display: inline-flex; align-items: center; justify-content: center; width: 18px; height: 18px; padding: 0; border: 0; border-radius: 4px; background: transparent; color: inherit; cursor: pointer; flex: 0 0 auto; }
@@ -797,6 +790,7 @@ body[data-ds-dark-theme] .loci-card-body { box-shadow: 0 3px 12px rgba(0, 0, 0, 
 .loci-card-mark { display: flex; align-items: center; color: var(--dsw-alias-brand-primary); flex: 0 0 auto; }
 .loci-card-barline { display: flex; align-items: center; flex: 1 1 24px; min-width: 16px; margin-left: auto; }
 .loci-card-bar { position: relative; flex: 1 1 auto; min-width: 20px; height: 5px; border-radius: 999px; background: var(--dsw-alias-border-l1); box-shadow: inset 0 0 0 1px var(--dsw-alias-border-l1); overflow: hidden; }
+body[data-ds-dark-theme] .loci-card-bar { box-shadow: inset 0 0 0 1px var(--dsw-alias-border-l1); }
 .loci-card-bar-fill { position: relative; height: 100%; border-radius: 999px; background: var(--dsw-alias-brand-primary); min-width: 2px; }
 .loci-card-bar-fill.is-warn { background: var(--dsw-alias-state-warn-primary); }
 .loci-card-bar-label { font-size: 8.5px; color: var(--dsw-alias-label-secondary); white-space: nowrap; }
