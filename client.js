@@ -770,6 +770,13 @@ body[data-ds-dark-theme] .loci-card-root.is-docked { box-shadow: 0 3px 12px rgba
 body[data-ds-dark-theme] .loci-map-tip { box-shadow: 0 6px 20px rgba(0, 0, 0, 0.6); }
 .loci-card-root { display: flex; flex-direction: column; gap: 5px; flex: 0 0 100%; order: 1; grid-column: 1 / -1; width: 100%; min-width: 0; box-sizing: border-box; margin: 0 0 6px; padding: 10px 9px 8px; border: 1px solid var(--dsw-alias-border-l1); border-radius: 12px; background: var(--dsw-alias-bg-layer-1); box-shadow: 0 3px 12px rgba(0, 0, 0, .16); cursor: pointer; text-align: left; font: inherit; color: var(--dsw-alias-label-primary); font-size: 11px; line-height: 1.3; font-variant-numeric: tabular-nums; }
 .loci-card-root:hover { background: var(--dsw-alias-bg-layer-2); }
+/* The docked body is the visible rectangle in the dock: give it the same surface as the sibling cards (sidebar tone + hairline +
+   radius). When panel-dock takes over the frame this rule goes away; see the coordination note in ARCHITECTURE §3.25. */
+.loci-card-body { display: flex; flex-direction: column; gap: 5px; width: 100%; min-width: 0; box-sizing: border-box;
+  padding: 10px 9px 8px; border: 1px solid var(--dsw-alias-border-l1); border-radius: 12px;
+  background: var(--dsw-specific-sidebar-fill, var(--dsw-alias-bg-layer-1));
+  box-shadow: 0 3px 12px rgba(15, 23, 42, 0.06); }
+body[data-ds-dark-theme] .loci-card-body { box-shadow: 0 3px 12px rgba(0, 0, 0, 0.45); }
 .loci-card-root.is-docked { flex: 0 0 auto; order: 0; grid-column: auto; margin: 0;
   background: var(--dsw-specific-sidebar-fill, var(--dsw-alias-bg-layer-1));
   box-shadow: 0 3px 12px rgba(15, 23, 42, 0.06); }
