@@ -119,8 +119,8 @@ window.__ModuleLoader__.load({
       // Instead each star gets a small deterministic vertical offset derived from its id. Deterministic matters:
       // a random offset would make the picture rearrange itself on every refresh, and a memory that appears to
       // jump around cannot be watched over time.
-      const band = compact ? 16 : 64;
-      const centre = compact ? 18 : 50;
+      const band = compact ? 0 : 64;
+      const centre = compact ? 13 : 50;
       const jitter = (id) => {
         let hash = 0;
         const text = String(id);
@@ -282,7 +282,7 @@ window.__ModuleLoader__.load({
       const tick = (key, p, label) =>
         h('span', { key, className: 'loci-axis-tick', style: { left: at(p) + '%' } }, label);
 
-      const height = compact ? 34 : band + 46;
+      const height = compact ? 26 : band + 46;
       if (compact) {
         return h(
           'div',
