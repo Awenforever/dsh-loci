@@ -1187,7 +1187,11 @@ body[data-ds-dark-theme] .loci-trail-dot.is-use { background: #8b7cf0; }
 @keyframes loci-breath { 0%, 100% { opacity: .18; } 50% { opacity: .9; } }
 /* One guide at the exact moment, not a band over the nearest bar: the bar is an event, the moment is a position. */
 /* The tree points at a bar: the bar itself is the marker. */
-.loci-trail-bar.is-linked rect { stroke: var(--dsw-alias-state-warn-primary); stroke-width: 1.6; }
+/* The tree is pointing at one bar: that bar stays lit, the rest recede, so the link is legible at a glance. */
+.loci-trail-bar rect { transition: opacity .18s ease; }
+.loci-trail-bar.is-dimmed rect { opacity: .2; }
+.loci-trail-bar.is-linked rect { stroke: var(--dsw-alias-state-warn-primary); stroke-width: 2; }
+.loci-trail-bar.is-linked { filter: drop-shadow(0 0 2px var(--dsw-alias-state-warn-primary)); }
 .loci-trail-live { fill: var(--dsw-alias-state-success-primary); animation: loci-breath 2.8s ease-in-out infinite;
   pointer-events: none; }
 .loci-trail-tick { font-size: 8.5px; fill: var(--dsw-alias-label-primary); opacity: .78; font-variant-numeric: tabular-nums;
@@ -3351,7 +3355,7 @@ function MuTimeline({ rows, t }) {
             'g',
             {
               key: `trail-${index}`,
-              className: `loci-trail-bar${linkedIndex === first + index ? ' is-linked' : ''}`,
+              className: `loci-trail-bar${linkedIndex === first + index ? ' is-linked' : linkedIndex >= 0 ? ' is-dimmed' : ''}`,
             },
             h('rect', { x: x.toFixed(1), y: (10 + plotH - addH).toFixed(1), width: barW.toFixed(1), height: addH.toFixed(1), rx: 2, fill: 'url(#loci-bar-sweep)' }),
             h('rect', { className: 'loci-trail-use', x: x.toFixed(1), y: (10 + plotH - addH - useH).toFixed(1), width: barW.toFixed(1), height: useH.toFixed(1), rx: 2 }),
