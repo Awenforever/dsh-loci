@@ -2881,13 +2881,22 @@ export class Store {
   }
 
   /**
-   * Whether the FTS index covers every stored revision.
-   * @returns `{memory, fts, missing}`.
+   * Whether the FTS index covers exactly the stored revisions.
+   *
+   * `missing` counts memory rows with no FTS row; `orphans` counts FTS rows whose rowid is not a memory ord. The old version only
+   * looked at the two table counts, so 182 FTS rows against 63 memories reported `missing: 0` — the index was over-full, not healthy.
+   * @returns `{memory, fts, missing, orphans}`.
    */
   indexCoverage() {
     const memory = Number(this.db.prepare('SELECT COUNT(*) AS n FROM memory').get()?.n ?? 0);
     const fts = Number(this.db.prepare('SELECT COUNT(*) AS n FROM memory_fts').get()?.n ?? 0);
-    return { memory, fts, missing: Math.max(0, memory - fts) };
+    const missing = Number(
+      this.db.prepare('SELECT COUNT(*) AS n FROM memory WHERE ord NOT IN (SELECT rowid FROM memory_fts)').get()?.n ?? 0,
+    );
+    const orphans = Number(
+      this.db.prepare('SELECT COUNT(*) AS n FROM memory_fts WHERE rowid NOT IN (SELECT ord FROM memory)').get()?.n ?? 0,
+    );
+    return { memory, fts, missing, orphans };
   }
 
   /**
@@ -2939,7 +2948,8 @@ export class Store {
       summary.closedCandidates = Number(candidates.changes ?? 0);
     }
     const coverage = this.indexCoverage();
-    if (coverage.missing > 0) {
+    // Orphans count too: an over-full index is not healthy, and the next ord reuse would collide inside a write transaction.
+    if (coverage.missing > 0 || coverage.orphans > 0) {
       this.reindex();
       summary.reindexed = true;
       this.bumpIndexRev();
@@ -3318,7 +3328,11 @@ export class Store {
     // entry, so without this the entry becomes unfindable by exactly the query that used to work — the rewrite
     // would cost the store its discoverability, and nothing would report it.
     const text = `${row.title} ${row.body} ${(row.tags ?? []).join(' ')} ${(row.aliases ?? []).join(' ')}`;
-    this.db.prepare('INSERT INTO memory_fts (rowid, tokens) VALUES (?, ?)').run(ord, tokenStream(text));
+    // **OR REPLACE, because a rowid in this table may already exist without a memory row.** A WAL restored next to an older database
+    // (the 2026-11-26 incident) left 119 FTS rows pointing at ords that no longer existed; the next insert reused ord 64 and hit the
+    // primary key, rolling back the whole write. Replacing the stale row is the self-healing behaviour: the index is derived data, and
+    // `memory` is its source of truth.
+    this.db.prepare('INSERT OR REPLACE INTO memory_fts (rowid, tokens) VALUES (?, ?)').run(ord, tokenStream(text));
     const tokens = new Set(tokenize(text));
     const stat = this.db.prepare('INSERT INTO token_stat (token, df) VALUES (?, 1) ON CONFLICT(token) DO UPDATE SET df = df + 1');
     for (const token of tokens) stat.run(token);

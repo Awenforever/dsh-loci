@@ -83,9 +83,13 @@ export function runDoctor(options) {
         ),
   );
   checks.push(
-    health.coverage.missing === 0
+    health.coverage.missing === 0 && health.coverage.orphans === 0
       ? check('full-text index', 'ok', `${health.coverage.fts}/${health.coverage.memory} revisions indexed`)
-      : check('full-text index', 'warn', `${health.coverage.missing} revisions are not indexed; run reindex`),
+      : check(
+          'full-text index',
+          'warn',
+          `${health.coverage.missing} missing and ${health.coverage.orphans} orphan FTS row(s); run reindex`,
+        ),
   );
   checks.push(
     health.integrity === 'ok'

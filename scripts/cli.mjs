@@ -392,15 +392,17 @@ switch (command) {
       process.exitCode = 2;
       break;
     }
-    const status = flag('status') ?? 'verified';
-    if (!['verified', 'disputed', 'candidate'].includes(status)) {
-      console.error(`unknown status: ${status}; expected verified, disputed or candidate`);
+    // v19 made verification pin-only: the trust grades are gone, and "hold this entry steady" is the one verdict a person can pass.
+    // The old status argument is refused explicitly instead of silently doing something else.
+    if (flag('status') !== undefined) {
+      console.error('the trust grades were removed; verify pins an entry. Use --unpin to lift the pin.');
       process.exitCode = 2;
       break;
     }
+    const unpin = has('unpin');
     await withStore((store) => {
-      const result = store.setTrust(id, status, { actor: 'cli' });
-      emit(result, `${id} → ${status}`);
+      const result = store.setPinned(id, !unpin, 'cli');
+      emit(result, `${id} → ${unpin ? 'unpinned' : 'pinned'}`);
     });
     break;
   }

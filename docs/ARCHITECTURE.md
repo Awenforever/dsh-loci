@@ -749,6 +749,20 @@ user:local/device:58b18279-…/agent:dsh@0.2.2-rc.3/workspace:f73f1bcc…/sessio
 
 **实测**（live DB）：迁移到 v22 成功；一次 `loci_recall` 返回 3 条 → 3 条各 `hit=1`、`read_count=0`；审计追加一条 `recall`，`channels: ["lexical"]`。
 
+### 3.27 FTS 孤儿行导致写入全失败（2026-11-26 事故后修复）
+
+**现象**：`loci_record` 对任何输入返回裸 `constraint failed`。根因不是权限或输入：`memory_fts` 残留 119 条孤儿行（rowid 64–182），而 `memory` 的自增停在 63；下一次写入取 `ord=64`，`INSERT INTO memory_fts(rowid=64)` 主键冲突 → 整个写事务回滚。`~/.dsh/memory` 是 08:39 误删事故的幸存目录，`memory.db` 与 WAL 可能来自不同时刻，WAL 里较新的 FTS 页叠加到较早正本上。
+
+**代码修复**
+1. `#insertRevision` 的 FTS 写入改为 `INSERT OR REPLACE`：FTS 是派生数据，`memory` 才是事实源；写入时遇到同 rowid 的孤儿行应当替换它，而不是让整笔事务失败。
+2. `indexCoverage()` 不再只比较两张表的行数，而是分别计算 `missing`（有 memory 无 FTS）与 `orphans`（有 FTS 无 memory）。旧的 `missing = max(0, memory − fts)` 把 182 行对 63 行判成"健康"。
+3. `maintenance()` 在 `missing > 0 || orphans > 0` 时执行 `reindex()`；`doctor` 的 full-text index 检查在存在孤儿时给 warn 并提示 `reindex`。
+4. `scripts/cli.mjs verify` 从已删除的 `store.setTrust` 改为 pin-only（`store.setPinned`），`--unpin` 解除；旧的 `--status` 明确拒绝。
+
+**删除/合并的同步**：`purge` 会删对应 FTS 行；软删除与 merge **保留**历史 revision（FTS 行仍指向存在的 memory 行，不是孤儿）。因此孤儿只可能来自中断写入/恢复时的 WAL 混合，新代码会在写入时自愈，维护时重建。
+
+**线上修复**：执行 `cli.mjs reindex` → `reindexed 63 revisions · 4310 tokens`；清理后 `memory=63, fts=63, orphans=0, missing=0, integrity=ok`；在库副本上写探针成功（63→64，FTS 64，无孤儿），CLI `verify`/`--unpin` 在副本上实测 pin 1→0。
+
 ## 5. 两个时钟
 
 ### 5.1 μ：唯一时钟
