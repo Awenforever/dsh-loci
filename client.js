@@ -3008,6 +3008,17 @@ function MuTimeline({ rows, t }) {
   const [view, setView] = useState(initial);
   const [linkedMu, setLinkedMu] = useState(null);
   useEffect(() => linkSubscribe(({ mu, source: origin }) => setLinkedMu(origin === 'tree' ? mu : null)), []);
+  useEffect(() => {
+    if (typeof setTimeout !== 'function') return undefined;
+    if (linkedMu !== null) {
+      clearTimeout(idleId.current);
+      return undefined;
+    }
+    scheduleReset();
+    return undefined;
+    // scheduleReset is stable enough for this purpose: it reads refs, not render values.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [linkedMu]);
   // One persistent loop owns the motion. Wheel and drag only move the *target*; the loop follows it with a spring, so a burst of wheel
   // events or a fast drag reads as one damped glide instead of a series of restarted 260 ms tweens (that stutter was the complaint).
   const target = useRef({ ...initial });
@@ -3023,6 +3034,9 @@ function MuTimeline({ rows, t }) {
   const host = useRef(null);
   const drag = useRef(null);
   const idleId = useRef(0);
+  // Mirrors `linkedMu` for the reset timer: a hover is an interaction even though it does not move the window.
+  const linkedRef = useRef(null);
+  linkedRef.current = linkedMu;
   const durationRef = useRef(180);
 
   const clampView = (candidate) => {
@@ -3094,8 +3108,15 @@ function MuTimeline({ rows, t }) {
   const scheduleReset = () => {
     if (typeof setTimeout !== 'function') return;
     clearTimeout(idleId.current);
-    // Standing still means "show me now": back to the default window, gliding to the newest clock value.
-    idleId.current = setTimeout(() => aimAt({ end: total, span: defaultSpan }), 4200);
+    // Standing still means "show me now": back to the default window, gliding to the newest clock value. While the pointer is on a bar the
+    // user is *using* the axis, so the reset waits: otherwise it yanks the window out from under the link they are reading.
+    idleId.current = setTimeout(() => {
+      if (linkedRef.current !== null) {
+        scheduleReset();
+        return;
+      }
+      aimAt({ end: total, span: defaultSpan });
+    }, 4200);
   };
 
   // React's wheel is passive, and this one must prevent the page from scrolling while the axis moves.
@@ -3307,23 +3328,22 @@ function MuTimeline({ rows, t }) {
               key: `trail-${index}`,
               className: 'loci-trail-bar',
             },
-            // Transparent, but it is the hit target: enter/leave belong to the pointer's relationship with this bar, not with whichever
-            // painted rect it happens to be over.
-            // Transparent, but it is the hit target — and it is exactly the painted bar, not the step around it. Between two bars there
-            // is then genuinely nothing to point at, so the tree clears instead of holding the last node.
+            h('rect', { x: x.toFixed(1), y: (10 + plotH - addH).toFixed(1), width: barW.toFixed(1), height: addH.toFixed(1), rx: 2, fill: 'url(#loci-bar-sweep)' }),
+            h('rect', { className: 'loci-trail-use', x: x.toFixed(1), y: (10 + plotH - addH - useH).toFixed(1), width: barW.toFixed(1), height: useH.toFixed(1), rx: 2 }),
+            h('title', null, `μ ${Number(row.mu).toFixed(1)} · ${row.reason} · +${add} new · +${use} use`),
+            // The hit target is LAST, so it is above the painted rects: painted children would otherwise swallow the pointer and leave
+            // only the rounded corners exposed — the "small sliver near the edge" that made the link feel haunted. It covers the whole
+            // stack (written + used), so the tree follows the bar wherever the pointer is on it.
             h('rect', {
               x: x.toFixed(1),
-              y: (10 + plotH - Math.max(addH, useH, 1)).toFixed(1),
+              y: (10 + plotH - Math.max(addH + useH, 1)).toFixed(1),
               width: barW.toFixed(1),
-              height: Math.max(addH, useH, 1).toFixed(1),
+              height: Math.max(addH + useH, 1).toFixed(1),
               fill: 'transparent',
               pointerEvents: 'all',
               onMouseEnter: () => linkEmit(Number(row.mu), 'timeline'),
               onMouseLeave: () => linkEmit(null, 'timeline'),
             }),
-            h('rect', { x: x.toFixed(1), y: (10 + plotH - addH).toFixed(1), width: barW.toFixed(1), height: addH.toFixed(1), rx: 2, fill: 'url(#loci-bar-sweep)' }),
-            h('rect', { className: 'loci-trail-use', x: x.toFixed(1), y: (10 + plotH - addH - useH).toFixed(1), width: barW.toFixed(1), height: useH.toFixed(1), rx: 2 }),
-            h('title', null, `μ ${Number(row.mu).toFixed(1)} · ${row.reason} · +${add} new · +${use} use`),
           );
         }),
         // The ruler is drawn like a dial scale: an inset groove behind the ticks, a light lip on top of it, then two-tone ticks —
