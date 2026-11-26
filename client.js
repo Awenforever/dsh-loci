@@ -1186,12 +1186,8 @@ body[data-ds-dark-theme] .loci-trail-dot.is-use { background: #8b7cf0; }
 
 @keyframes loci-breath { 0%, 100% { opacity: .18; } 50% { opacity: .9; } }
 /* One guide at the exact moment, not a band over the nearest bar: the bar is an event, the moment is a position. */
-.loci-trail-guide { stroke: var(--dsw-alias-state-warn-primary); stroke-width: 1; stroke-dasharray: 2 3; opacity: .85; }
-.loci-trail-link-dot { fill: var(--dsw-alias-state-warn-primary); }
-.loci-trail-link-label { font-size: 8px; fill: var(--dsw-alias-state-warn-primary); font-variant-numeric: tabular-nums; }
-.loci-trail-link-arrow { fill: var(--dsw-alias-state-warn-primary); }
-.loci-trail-overview-guide { stroke: var(--dsw-alias-state-warn-primary); stroke-width: 1; opacity: .9; }
-.loci-trail-overview-dot { fill: var(--dsw-alias-state-warn-primary); }
+/* The tree points at a bar: the bar itself is the marker. */
+.loci-trail-bar.is-linked rect { stroke: var(--dsw-alias-state-warn-primary); stroke-width: 1.6; }
 .loci-trail-live { fill: var(--dsw-alias-state-success-primary); animation: loci-breath 2.8s ease-in-out infinite;
   pointer-events: none; }
 .loci-trail-tick { font-size: 8.5px; fill: var(--dsw-alias-label-primary); opacity: .78; font-variant-numeric: tabular-nums;
@@ -3037,6 +3033,8 @@ function MuTimeline({ rows, t }) {
   // Mirrors `linkedMu` for the reset timer: a hover is an interaction even though it does not move the window.
   const linkedRef = useRef(null);
   linkedRef.current = linkedMu;
+  // The idle reset also waits while the pointer is anywhere on the axis panel, not only on a bar.
+  const pointerOverRef = useRef(false);
   const durationRef = useRef(180);
 
   const clampView = (candidate) => {
@@ -3111,13 +3109,35 @@ function MuTimeline({ rows, t }) {
     // Standing still means "show me now": back to the default window, gliding to the newest clock value. While the pointer is on a bar the
     // user is *using* the axis, so the reset waits: otherwise it yanks the window out from under the link they are reading.
     idleId.current = setTimeout(() => {
-      if (linkedRef.current !== null) {
+      if (linkedRef.current !== null || pointerOverRef.current) {
         scheduleReset();
         return;
       }
       aimAt({ end: total, span: defaultSpan });
     }, 4200);
   };
+
+  // The tree points at an event: bring that bar into the window. The bar is the marker, so no separate guide is drawn.
+  useEffect(() => {
+    if (linkedMu === null || total === 0) return;
+    let best = -1;
+    let distance = Infinity;
+    for (let index = 0; index < all.length; index += 1) {
+      const next = Math.abs(Number(all[index].mu) - linkedMu);
+      if (next < distance) {
+        distance = next;
+        best = index;
+      }
+    }
+    if (best < 0 || distance > 1.5) return;
+    const current = shown.current;
+    const start = current.end - current.span;
+    if (best >= start + 0.5 && best <= current.end - 0.5) return;
+    // Direct, not a glide: the reader asked "where is this", not "show me a transition".
+    applyNow({ end: Math.max(current.span, Math.min(total, best + current.span / 2)), span: current.span });
+    // applyNow/all are render-scope; the trigger is the moment and the trail length.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [linkedMu, total]);
 
   // React's wheel is passive, and this one must prevent the page from scrolling while the axis moves.
   useEffect(() => {
@@ -3209,23 +3229,20 @@ function MuTimeline({ rows, t }) {
   const startIndex = Math.max(0, end - span);
   const first = Math.max(0, Math.floor(startIndex));
   const slice = all.slice(first, Math.min(total, Math.ceil(end)));
-  // Where a tree moment sits on this axis, as a fractional step index (interpolated between rows) — not "the nearest bar", which
-  // snapped old memories onto unrelated recent events.
-  const linkedPoint =
-    linkedMu === null || all.length === 0
-      ? null
-      : (() => {
-          const firstMu = Number(all[0].mu);
-          const lastMu = Number(all[all.length - 1].mu);
-          if (!Number.isFinite(firstMu) || !Number.isFinite(lastMu)) return null;
-          const clamped = Math.max(firstMu, Math.min(lastMu, linkedMu));
-          let index = 0;
-          while (index < all.length - 1 && Number(all[index + 1].mu) < clamped) index += 1;
-          const a = Number(all[index].mu);
-          const b = index < all.length - 1 ? Number(all[index + 1].mu) : a;
-          const fraction = b > a ? (clamped - a) / (b - a) : 0;
-          return { index: index + fraction, inside: linkedMu >= firstMu && linkedMu <= lastMu, mu: linkedMu, firstMu, lastMu };
-        })();
+  // The bar the tree is pointing at. Only when it is really the same moment (±1.5 μ): a nearest neighbour from another hour would be a lie.
+  const linkedIndex = (() => {
+    if (linkedMu === null || all.length === 0) return -1;
+    let best = -1;
+    let distance = Infinity;
+    for (let index = 0; index < all.length; index += 1) {
+      const next = Math.abs(Number(all[index].mu) - linkedMu);
+      if (next < distance) {
+        distance = next;
+        best = index;
+      }
+    }
+    return distance <= 1.5 ? best : -1;
+  })();
   const peak = Math.max(1, ...slice.map((row) => Number(row.add ?? 0) + Number(row.use ?? 0)));
   const width = 560;
   const height = 96;
@@ -3273,7 +3290,15 @@ function MuTimeline({ rows, t }) {
         className: 'loci-trail-host',
         ref: host,
         title: t('panel.trailHint'),
-        onMouseLeave: () => linkEmit(null, 'timeline'),
+        onMouseEnter: () => {
+          pointerOverRef.current = true;
+          clearTimeout(idleId.current);
+        },
+        onMouseLeave: () => {
+          pointerOverRef.current = false;
+          linkEmit(null, 'timeline');
+          scheduleReset();
+        },
       },
       h(
         'svg',
@@ -3326,7 +3351,7 @@ function MuTimeline({ rows, t }) {
             'g',
             {
               key: `trail-${index}`,
-              className: 'loci-trail-bar',
+              className: `loci-trail-bar${linkedIndex === first + index ? ' is-linked' : ''}`,
             },
             h('rect', { x: x.toFixed(1), y: (10 + plotH - addH).toFixed(1), width: barW.toFixed(1), height: addH.toFixed(1), rx: 2, fill: 'url(#loci-bar-sweep)' }),
             h('rect', { className: 'loci-trail-use', x: x.toFixed(1), y: (10 + plotH - addH - useH).toFixed(1), width: barW.toFixed(1), height: useH.toFixed(1), rx: 2 }),
@@ -3396,48 +3421,6 @@ function MuTimeline({ rows, t }) {
           return marks;
         })(),
         h('line', { x1: 12, x2: width - 12, y1: 10 + plotH + 2, y2: 10 + plotH + 2, className: 'loci-trail-axis' }),
-        linkedPoint !== null
-          ? (() => {
-              // If the moment is outside the shown window, do not yank the window (hovering must not move the ground under the reader):
-              // pin the guide to the nearer edge and point outward.
-              const rawX = xFor(linkedPoint.index);
-              const x = Math.max(12, Math.min(width - 12, rawX)).toFixed(1);
-              const before = rawX < 12;
-              const after = rawX > width - 12;
-              // The overview strip is the whole clock, so it can always show the moment even when the window cannot.
-              const overviewX =
-                linkedPoint.lastMu > linkedPoint.firstMu
-                  ? 12 + ((linkedPoint.mu - linkedPoint.firstMu) / (linkedPoint.lastMu - linkedPoint.firstMu)) * (width - 24)
-                  : width / 2;
-              const arrow = before
-                ? 'M 12 10 l 5 -4 l 0 8 z'
-                : after
-                  ? 'M ' + (width - 12) + ' 10 l -5 -4 l 0 8 z'
-                  : null;
-              return h(
-                'g',
-                { key: 'linked-guide' },
-                h('line', { x1: x, x2: x, y1: 13, y2: 10 + plotH + 2, className: 'loci-trail-guide' }),
-                h('circle', { cx: x, cy: 11, r: 2.4, className: 'loci-trail-link-dot' }),
-                arrow === null ? null : h('path', { d: arrow, className: 'loci-trail-link-arrow' }),
-                // The label sits below the top edge: at y=4 an 8px baseline was clipped by the viewBox.
-                h(
-                  'text',
-                  { x, y: 9, textAnchor: 'middle', className: 'loci-trail-link-label' },
-                  `${linkedPoint.mu.toFixed(1)} μ${before || after ? (before ? ' ←' : ' →') : ''}`,
-                ),
-                // The same moment on the overview rail: visible even when it is outside the window.
-                h('line', {
-                  x1: overviewX.toFixed(1),
-                  x2: overviewX.toFixed(1),
-                  y1: 10 + plotH + 23,
-                  y2: 10 + plotH + 37,
-                  className: 'loci-trail-overview-guide',
-                }),
-                h('circle', { cx: overviewX.toFixed(1), cy: 10 + plotH + 30, r: 2.1, className: 'loci-trail-overview-dot' }),
-              );
-            })()
-          : null,
         // The clock keeps moving: the newest end breathes, so "now" is visibly alive even when nothing is being written.
         end >= total - 0.5
           ? h('circle', {
