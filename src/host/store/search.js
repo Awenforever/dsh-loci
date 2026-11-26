@@ -674,6 +674,7 @@ export async function search(store, request) {
     returned: hits.length,
     tookMs,
     channels: result.channels,
+    hits: hits.map((hit) => hit.id),
   });
   return result;
 }
@@ -858,6 +859,7 @@ function listRecent(store, request, options) {
     returned: hits.length,
     tookMs: result.tookMs,
     channels: ['recent'],
+    hits: hits.map((hit) => hit.id),
   });
   return result;
 }

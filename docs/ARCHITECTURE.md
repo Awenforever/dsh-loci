@@ -734,6 +734,21 @@ user:local/device:58b18279-…/agent:dsh@0.2.2-rc.3/workspace:f73f1bcc…/sessio
 - `dock.define({ …, frame: true })` 保留显式 opt-in（0.8.1 默认即 true；不写 false）。0.6.7 的 `define()` 用 `Object.assign` 保存整条记录、忽略该键，旧版无副作用。
 - 实测 0.8.1 镜像：frame = `rgb(249,250,251)` + 10px padding + radius 12 + `rgba(0,0,0,.16)` 阴影，root = `transparent / pad 0 / margin 0 / border 0 / radius 0 / shadow none`，内容未被压坏（卡片 133px，头行与正文正常）。
 
+### 3.26 命中计数 `hit`（2026-11-26）
+
+**为什么单独一个计数器**：检索命中意味着"摘要被消费了"，但它既不是注入（只列了标题），也不是读取（打开了全文）。把命中并进 `used` 会让"摘要就够了"与"不得不打开全文"无法区分，而死重指标正建立在这个区分上。
+
+**schema v22**：`memory_usage.hit INTEGER NOT NULL DEFAULT 0`；迁移 21→22 用 `addColumnIfMissing`，旧行从 0 开始（不按 read 回填，避免编造活动）。迁移前 store 自动备份（实测 `backups/pre-v22-*.db`）。
+
+**写入**：`search.js` 把返回的 id 传给 `recordRecall`；`recordRecall` 去重后对每个 id 执行 `INSERT … ON CONFLICT(id) DO UPDATE SET hit = hit + 1`（`store.js`）。同一次检索里同一条重复返回只记 1 次。`hit` **不**推进 μ 时钟、不写 `read_count`、不写 `last_read_at`。
+
+**读取/展示**：
+- `usageReport()` 返回 `hit`；`muPositions()` 每条记忆带 `hit`；provenance 叶子的 rollup 带 `hit`；
+- 卡片底部在 `hit > 0` 时显示 `hit N×`（与 `used` 分开）；统计页的死重行显示 `injected · hit · opened` 三个数；树的叶节点悬浮提示显示 `used X× · hit Y×`；
+- 卡片优先读 `mu.entries` 上的计数（不受 usage 报告 scope/limit 影响），`usageReport` 仅作兜底。
+
+**实测**（live DB）：迁移到 v22 成功；一次 `loci_recall` 返回 3 条 → 3 条各 `hit=1`、`read_count=0`；审计追加一条 `recall`，`channels: ["lexical"]`。
+
 ## 5. 两个时钟
 
 ### 5.1 μ：唯一时钟

@@ -535,6 +535,8 @@ window.__ModuleLoader__.load({
       'card.wokenTip': 'μ since this entry was last injected into a prompt or read in full',
       'card.usedTip': 'How many times the full text was opened',
       'card.used': 'used {n}×',
+      'card.hitTip': 'Times this entry came back in a recall (the summary was consumed)',
+      'card.hit': 'hit {n}×',
       'card.ageHint': 'How much of the memory space this entry has lived through since it was written',
       'card.standing': 'always',
       'card.topical': 'topic',
@@ -690,6 +692,7 @@ window.__ModuleLoader__.load({
       'panel.deadWeight': 'Injected but never opened',
       'panel.injected': 'injected',
       'panel.opened': 'opened',
+      'panel.hit': 'hit',
       'panel.store': 'Store',
       // The signed axis replaced the four distance bands. "fresh" stopped meaning anything once the
       // entrance became a place rather than a small distance, so the labels describe regions of the axis.
@@ -716,7 +719,7 @@ window.__ModuleLoader__.load({
       'panel.fit': 'Fit',
       'panel.mapHint': 'Drag to move the board · scroll to zoom · hover for details · click a node to list what it holds, a dot to open the entry',
       'panel.nodeMeta': '{kind} · {count} memories',
-      'panel.leafMeta': '{class} · {region} · {age} μ old · used {used}×',
+      'panel.leafMeta': '{class} · {region} · {age} μ old · used {used}× · hit {hit}×',
       'panel.leafSize': '{bytes}B of {allowed}B allowed {verdict}',
       'panel.overSoft': '· over',
       'panel.overHard': '· over the hard line',
@@ -1806,7 +1809,20 @@ mark.loci-hit { background: var(--dsw-alias-state-warn-primary); color: var(--ds
       const latestBytes = latestEntry !== undefined && Number.isFinite(Number(latestEntry.bytes)) ? Number(latestEntry.bytes) : null;
       const latestBudget = latestEntry?.budget ?? null;
       const latestUsageRow = usage.find((row) => row.id === top?.id);
-      const latestUsed = latestUsageRow === undefined ? null : Number(latestUsageRow.reads ?? 0);
+      // The entry itself carries the counters (`mu.entries`), and they are not subject to the usage report's scope/limit: trusting only
+      // the report hid the latest entry's numbers whenever it fell outside the page. The report stays as the fallback.
+      const latestUsed =
+        latestEntry !== undefined && Number.isFinite(Number(latestEntry.reads))
+          ? Number(latestEntry.reads)
+          : latestUsageRow === undefined
+            ? null
+            : Number(latestUsageRow.reads ?? 0);
+      const latestHit =
+        latestEntry !== undefined && Number.isFinite(Number(latestEntry.hit))
+          ? Number(latestEntry.hit)
+          : latestUsageRow === undefined
+            ? null
+            : Number(latestUsageRow.hit ?? 0);
 
       const dotClass = stats.error !== undefined ? 'is-error' : withheld > 0 ? 'is-warn' : '';
       const stamp = data === undefined ? '' : stampOf(data.generatedAt ?? Date.now());
@@ -1974,6 +1990,12 @@ mark.loci-hit { background: var(--dsw-alias-state-warn-primary); color: var(--ds
                 latestUsed === null
                   ? null
                   : h('span', { title: t('card.usedTip') }, t('card.used').replace('{n}', String(latestUsed))),
+                latestHit === null || latestHit === 0
+                  ? null
+                  : h('span', { className: 'loci-card-sep', 'aria-hidden': true }, '·'),
+                latestHit === null || latestHit === 0
+                  ? null
+                  : h('span', { title: t('card.hitTip') }, t('card.hit').replace('{n}', String(latestHit))),
                 h('span', { className: 'loci-card-foot-grow' }),
                 // The age sits with the other two numbers about the same entry, at the end of the line, and without the word "old":
                 // the unit is the label.
@@ -4179,7 +4201,8 @@ function MuTimeline({ rows, t }) {
                       .replace('{class}', hover.memory.class)
                       .replace('{region}', hover.memory.region)
                       .replace('{age}', hover.memory.age === null ? '—' : hover.memory.age.toFixed(1))
-                      .replace('{used}', String(Number(hover.memory.injections ?? 0) + Number(hover.memory.reads ?? 0)))),
+                      .replace('{used}', String(Number(hover.memory.injections ?? 0) + Number(hover.memory.reads ?? 0)))
+                      .replace('{hit}', String(Number(hover.memory.hit ?? 0)))),
                     h('div', { key: 'id', className: 'loci-map-tip-id' }, hover.memory.id),
                   ]
                 : [
@@ -4434,7 +4457,7 @@ function MuTimeline({ rows, t }) {
                             'div',
                             { className: 'loci-main' },
                             h('div', { className: 'loci-name' }, row.title),
-                            h('div', { className: 'loci-meta' }, `${row.injections}×${t('panel.injected')} · 0×${t('panel.opened')}`),
+                            h('div', { className: 'loci-meta' }, `${row.injections}×${t('panel.injected')} · ${row.hit ?? 0}×${t('panel.hit')} · 0×${t('panel.opened')}`),
                           ),
                         ),
                       ),

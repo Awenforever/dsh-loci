@@ -1276,15 +1276,16 @@ export class Store {
     // together for the same queries — so adding their counts would charge one occasion twice. Max answers the
     // question the number is actually used for: how many separate occasions did this knowledge come up.
     const usageOf = (id) =>
-      this.db.prepare('SELECT inject_count, read_count FROM memory_usage WHERE id = ?').get(id) ?? {
+      this.db.prepare('SELECT inject_count, read_count, hit FROM memory_usage WHERE id = ?').get(id) ?? {
         inject_count: 0,
         read_count: 0,
+        hit: 0,
       };
     const usages = [targetId, ...sourceIds].map(usageOf);
     this.db
       .prepare(
         `UPDATE memory_usage
-            SET inject_count = ?, read_count = ?,
+            SET inject_count = ?, read_count = ?, hit = ?,
                 last_injected_at = (SELECT MAX(last_injected_at) FROM memory_usage WHERE id IN (${[targetId, ...sourceIds].map(() => '?').join(',')})),
                 last_read_at     = (SELECT MAX(last_read_at)     FROM memory_usage WHERE id IN (${[targetId, ...sourceIds].map(() => '?').join(',')}))
           WHERE id = ?`,
@@ -1292,6 +1293,7 @@ export class Store {
       .run(
         usages.reduce((most, row) => Math.max(most, Number(row.inject_count ?? 0)), 0),
         usages.reduce((most, row) => Math.max(most, Number(row.read_count ?? 0)), 0),
+        usages.reduce((most, row) => Math.max(most, Number(row.hit ?? 0)), 0),
         // The most recent sighting of any parent: the merged entry was last needed when any of its parts was.
         targetId,
         ...sourceIds,
@@ -2424,6 +2426,7 @@ export class Store {
           sinceActive: entry.sinceActive,
           injections: entry.injections,
           reads: entry.reads,
+          hit: entry.hit,
           bytes: entry.bytes,
           pinned: entry.pinned,
           // The session title travels with the leaf so a session node can be named from data rather than from a guess.
@@ -2570,7 +2573,7 @@ export class Store {
     const rows = this.db
       .prepare(
         `SELECT m.id, m.title, m.class, m.scope_key AS scopeKey, m.source_session_title, m.pinned, u.p_base, u.mu_base, u.mu_active,
-                COALESCE(u.inject_count, 0) AS injections, COALESCE(u.read_count, 0) AS reads,
+                COALESCE(u.inject_count, 0) AS injections, COALESCE(u.read_count, 0) AS reads, COALESCE(u.hit, 0) AS hit,
                 LENGTH(CAST(COALESCE(m.body, '') AS BLOB)) AS bytes, m.mu_born
            FROM memory m
            JOIN memory_head h ON h.ord = m.ord
@@ -2600,6 +2603,7 @@ export class Store {
         // is pulsing: a recall writes `mu_base`, so μ elapsed since then is "how long ago it was woken".
         pinned: Number(row.pinned) === 1,
         injections: Number(row.injections),
+        hit: Number(row.hit ?? 0),
         sinceRecall: row.mu_base === null || row.mu_base === undefined ? null : Math.max(0, now - Number(row.mu_base)),
         // μ lived since the entry was written. This is the age; `p` is a position, and a recall moves the position without
         // making the entry younger.
@@ -2653,6 +2657,7 @@ export class Store {
         `SELECT m.id, m.class, m.title, h.status,
                 COALESCE(u.inject_count, 0) AS injections,
                 COALESCE(u.read_count, 0) AS reads,
+                COALESCE(u.hit, 0) AS hit,
                 u.last_injected_at, u.last_read_at
          FROM memory m
          JOIN memory_head h ON h.ord = m.ord
@@ -2668,6 +2673,7 @@ export class Store {
       status: row.status,
       injections: Number(row.injections),
       reads: Number(row.reads),
+      hit: Number(row.hit),
       lastInjectedAt: row.last_injected_at === null ? null : Number(row.last_injected_at),
       lastReadAt: row.last_read_at === null ? null : Number(row.last_read_at),
     }));
@@ -2687,6 +2693,22 @@ export class Store {
       tookMs: row.tookMs,
       channels: row.channels,
     });
+    // A hit is a use at summary depth: the entry came back and the caller saw it. Deliberately not a read — "the summary was enough"
+    // and "the full text had to be opened" are the two answers the dead-weight question needs.
+    const ids = Array.isArray(row.hits)
+      ? [...new Set(row.hits.filter((id) => typeof id === 'string' && id.length > 0))]
+      : [];
+    if (ids.length === 0) return;
+    try {
+      const bump = this.db.prepare(
+        'INSERT INTO memory_usage (id, hit) VALUES (?, 1) ON CONFLICT(id) DO UPDATE SET hit = hit + 1',
+      );
+      withTransaction(this.db, () => {
+        for (const id of ids) bump.run(id);
+      });
+    } catch (error) {
+      this.log?.warn?.('loci: could not record recall hits (' + String(error?.message ?? error) + ')');
+    }
   }
 
   /** The audit ring, for the panel and stats. */

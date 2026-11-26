@@ -611,6 +611,18 @@ export const SHIPPED_MIGRATIONS = [
       addColumnIfMissing(db, 'memory_usage', 'mu_active', 'REAL');
     },
   },
+  {
+    from: 21,
+    to: 22,
+    /**
+     * Count recall hits. A hit means the summary was returned and consumed; it is neither an injection (the entry was only listed) nor
+     * a read (the full text was opened). Existing rows start at 0: the column records future hits only, and back-filling it from
+     * reads would invent activity that never happened.
+     */
+    up(db) {
+      addColumnIfMissing(db, 'memory_usage', 'hit', 'INTEGER NOT NULL DEFAULT 0');
+    },
+  },
 ];
 
 /**

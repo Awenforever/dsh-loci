@@ -8,7 +8,7 @@
  */
 
 /** Schema version this build writes and expects. */
-export const SCHEMA_VERSION = 21;
+export const SCHEMA_VERSION = 22;
 
 /**
  * DDL for the v2 per-entry usage table.
@@ -57,6 +57,9 @@ export const MEMORY_USAGE_DDL = `
 CREATE TABLE IF NOT EXISTS memory_usage (
   id               TEXT PRIMARY KEY,
   inject_count     INTEGER NOT NULL DEFAULT 0,
+  -- v22: times an entry was returned by a recall (the summary was consumed). Separate from read_count (the full text was opened):
+  -- "the summary was enough" and "I had to open it" are different answers, and the dead-weight question needs both.
+  hit              INTEGER NOT NULL DEFAULT 0,
   read_count       INTEGER NOT NULL DEFAULT 0,
   last_injected_at INTEGER,
   last_read_at     INTEGER,
