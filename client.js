@@ -770,7 +770,7 @@ window.__ModuleLoader__.load({
 /* Dark surfaces need their own shadow weight; the tokens handle every colour, these two carry depth. */
 body[data-ds-dark-theme] .loci-card-root { box-shadow: 0 3px 12px rgba(0, 0, 0, 0.45); }
 body[data-ds-dark-theme] .loci-map-tip { box-shadow: 0 6px 20px rgba(0, 0, 0, 0.6); }
-.loci-card-root { display: flex; flex-direction: column; gap: 5px; flex: 0 0 100%; order: 1; grid-column: 1 / -1; width: 100%; min-width: 0; box-sizing: border-box; margin: 0 0 6px; padding: 10px 9px 8px; border: 1px solid var(--dsw-alias-border-l1); border-radius: 12px; background: var(--dsw-specific-sidebar-fill, var(--dsw-alias-bg-layer-1)); box-shadow: 0 3px 12px rgba(0, 0, 0, .16); cursor: pointer; text-align: left; font: inherit; color: var(--dsw-alias-label-primary); font-size: 11px; line-height: 1.3; font-variant-numeric: tabular-nums; }
+.loci-card-root { display: flex; flex-direction: column; gap: 5px; flex: 0 0 100%; order: 1; grid-column: 1 / -1; width: 100%; min-width: 0; box-sizing: border-box; margin: 0 0 6px; padding: 10px 9px 8px; border: 1px solid var(--dsw-alias-border-l1); border-radius: 12px; background: var(--dsw-specific-sidebar-fill, var(--dsw-alias-bg-layer-1)); box-shadow: 0 3px 12px rgba(0, 0, 0, 0.16); }
 .loci-card-root:hover { background: color-mix(in srgb, var(--dsw-specific-sidebar-fill, var(--dsw-alias-bg-layer-1)) 94%, var(--dsw-alias-label-primary)); }
 /* The body is content; the root is the rectangle. Nothing to paint here — a second surface would be a card inside a card. */
 .loci-card-body { display: flex; flex-direction: column; gap: 5px; width: 100%; min-width: 0; box-sizing: border-box; }
@@ -778,7 +778,6 @@ body[data-ds-dark-theme] .loci-map-tip { box-shadow: 0 6px 20px rgba(0, 0, 0, 0.
 [data-panel-dock-frame] .loci-card-root,
 [data-panel-dock-frame] .loci-card-body { padding: 0; margin: 0; border: 0; border-radius: 0; background: transparent; box-shadow: none; }
 [data-panel-dock-frame] .loci-card-root:hover { background: transparent; }
-  box-shadow: 0 3px 12px rgba(0, 0, 0, 0.16); }
 .loci-card-root.is-rail { flex: 0 0 auto; padding: 6px; align-items: center; justify-content: center; }
 .loci-card-head { display: flex; align-items: center; gap: 6px; min-width: 0; width: 100%; }
 .loci-card-side { display: inline-flex; align-items: center; justify-content: center; width: 18px; height: 18px; padding: 0; border: 0; border-radius: 4px; background: transparent; color: inherit; cursor: pointer; flex: 0 0 auto; }
