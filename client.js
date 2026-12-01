@@ -775,15 +775,16 @@ window.__ModuleLoader__.load({
 /* The body is content; the root is the rectangle. Nothing to paint here — a second surface would be a card inside a card. */
 .loci-card-body { display: flex; flex-direction: column; gap: 5px; width: 100%; min-width: 0; box-sizing: border-box; }
 /* panel-dock 0.7.x owns the rectangle once it wraps us in CardFrame: the root stops painting, and its hover must not paint either. */
-[data-panel-dock-frame] .loci-card-root,
+[data-panel-dock-frame] .loci-card-root { padding: 0; margin: 0; border: 0; border-radius: 0; background: transparent; box-shadow: none; gap: 0; }
 [data-panel-dock-frame] .loci-card-body { padding: 0; margin: 0; border: 0; border-radius: 0; background: transparent; box-shadow: none; }
+[data-panel-dock-frame] .loci-card-head { margin-bottom: var(--pd-header-bottom, 6px); }
 [data-panel-dock-frame] .loci-card-root:hover { background: transparent; }
 .loci-card-root.is-rail { flex: 0 0 auto; padding: 6px; align-items: center; justify-content: center; }
-.loci-card-head { display: flex; align-items: center; gap: 6px; min-width: 0; width: 100%; }
-.loci-card-side { display: inline-flex; align-items: center; justify-content: center; width: 18px; height: 18px; padding: 0; border: 0; border-radius: 4px; background: transparent; color: inherit; cursor: pointer; flex: 0 0 auto; }
+.loci-card-head { display: flex; align-items: center; gap: var(--pd-header-gap, 6px); min-width: 0; width: 100%; }
+.loci-card-side { display: inline-flex; align-items: center; justify-content: center; width: var(--pd-header-mark, 14px); height: var(--pd-header-mark, 14px); padding: 0; border: 0; border-radius: 4px; background: transparent; color: inherit; cursor: pointer; flex: 0 0 auto; }
 .loci-card-side:hover { background: var(--dsw-alias-bg-layer-2); }
-.loci-card-title { font-size: 13px; font-weight: 700; letter-spacing: -.01em; white-space: nowrap; }
-.loci-card-ver { flex: 0 0 auto; margin: 0; padding: 0; border: 0; background: transparent; color: var(--pd-card-muted, var(--dsw-alias-label-secondary)); font-size: 9px; line-height: 1.2; font-family: inherit; font-variant-numeric: tabular-nums; cursor: pointer; white-space: nowrap; }
+.loci-card-title { font-size: var(--pd-header-title-size, 13px); font-weight: var(--pd-header-title-weight, 700); line-height: 1.2; letter-spacing: -.01em; white-space: nowrap; }
+.loci-card-ver { flex: 0 0 auto; margin: 0; padding: 0; border: 0; background: transparent; color: var(--pd-card-muted, var(--dsw-alias-label-secondary)); display: inline-flex; align-items: center; justify-content: flex-end; gap: var(--pd-header-actions-gap, 5px); font-size: var(--pd-header-version-size, 9px); line-height: 1.2; font-family: inherit; font-variant-numeric: tabular-nums; cursor: pointer; white-space: nowrap; }
 .loci-card-ver:hover { color: var(--pd-card-fg, var(--dsw-alias-label-primary)); }
 .loci-card-dot { width: 5px; height: 5px; border-radius: 50%; background: var(--pd-card-accent, var(--dsw-alias-brand-primary)); flex: 0 0 auto; }
 .loci-card-dot.is-warn { background: var(--pd-card-warn, var(--dsw-alias-state-warn-primary)); }

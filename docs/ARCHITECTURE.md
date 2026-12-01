@@ -765,7 +765,7 @@ user:local/device:58b18279-…/agent:dsh@0.2.2-rc.3/workspace:f73f1bcc…/sessio
 
 ### 3.28 卡片主题：dock 变量 + host fallback（2026-12-01）
 
-**契约**（panel-dock 1.0.34）：dock 拥有卡片外层表面与主题判定，在 `:root` 与 `[data-panel-dock-frame]` 上同时提供 `data-pd-theme="light|dark"` 和 `--pd-card-*`；语义色也归 dock。卡片只画内部内容，根节点不自绘表面（dock flatten），但 padding/margin 保留。
+**契约**（panel-dock 1.0.35）：dock 拥有卡片外层表面与主题判定，在 `:root` 与 `[data-panel-dock-frame]` 上同时提供 `data-pd-theme="light|dark"` 和 `--pd-card-*`；语义色也归 dock。**frame 是唯一的外框内边距提供者**（`10px 9px 8px`），frame 内的卡片根节点强制 `padding:0 / margin:0 / gap:0`；内部块的 padding 不受影响。头部标准由 `--pd-header-*` 发布。
 
 **改绑**（`client.js`）：
 - 语义/文字 token 全部改成 `var(--pd-card-x, var(--dsw-alias-y))`：fg/muted/accent/success/warn/danger/idle/border；面板与卡片共用同一套，dock 不在时回落 host token。
@@ -774,7 +774,9 @@ user:local/device:58b18279-…/agent:dsh@0.2.2-rc.3/workspace:f73f1bcc…/sessio
 - 浮层（`.loci-map-tip`/`.loci-peek`）的阴影用 `--pd-card-shadow`，因为它们在 frame 外。
 - 深色覆盖从 `body[data-ds-dark-theme]` 改为 `[data-pd-theme="dark"]`；host 深色仅在**没有** `data-pd-theme` 时兜底：`:root:not([data-pd-theme]) body[data-ds-dark-theme] …`。used 紫色固定谱系保留，`[data-pd-theme="light"]` 强制回渐变。
 
-**验证**：镜像（dock 1.0.27，尚未装 1.0.34）在卡片父节点注入 dark 变量后，标题 `rgb(240,240,242)`、统计 `rgb(160,160,168)`、预算 track `rgba(255,255,255,.14)`，均随变量变化；dock 不在时回落 host token。另修复了 `.loci-card-root` 声明块被行级编辑切断的问题。
+**头部标准**（`--pd-header-*`）：`gap 6px`、图标盒 `14px`、标题 `13px/700/1.2`、版本 `9px/1.2`（不单独设 px 行高）、动作区间距 `5px`、头部下边距 `6px`。frame 内 root 的 `gap` 置 0，由 `.loci-card-head` 的 `margin-bottom: var(--pd-header-bottom)` 提供这 6px；实际值：frame padding `10 9 8`、root `0`、head margin `6`、图标盒 `14×14`、标题 `13/700/15.6px`、版本 `9/10.8px`。
+
+**验证**：dock 1.0.35 镜像实测 light/dark 变量与 `data-pd-theme` 均在，标题/统计/track 随变量变化；header 尺寸如上。另修复了 `.loci-card-root` 声明块被行级编辑切断的问题。
 
 ## 5. 两个时钟
 
