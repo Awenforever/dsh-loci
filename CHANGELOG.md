@@ -29,6 +29,10 @@ stands?" rather than by trusting the list. No behaviour change to injection, rec
 - **The archived list was silently capped at 200 rows.** `/api/loci/archived` returned one fixed page, so anything
   older than the 200 most recently archived was invisible with no indication of a cut. It is paged like the main
   list, with `offset` and `hasMore`.
+- **`loci_answer_eval` could never be run.** It is the only place the "memory improves answers" claim can be
+  measured, because it needs the Host's model route and no child process can reach that — and it was defined and
+  then left out of the registered tool list. `answerEval: true` now registers it for a session; the default stays off
+  so no turn pays for a diagnostic schema.
 
 ### Tests
 
@@ -38,6 +42,7 @@ stands?" rather than by trusting the list. No behaviour change to injection, rec
   absent, and the level counter.
 - `test/unit/audit-maintenance.test.mjs` — a `maintenance` line can name ids removed out of band, and its free text is
   still capped.
+- `test/unit/tool-registration.test.mjs` — the default five tools, and `answerEval: true` adding the sixth.
 
 ## [8.1.0] — 2026-12-14
 

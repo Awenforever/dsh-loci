@@ -839,10 +839,11 @@ export function createTools(deps) {
 
   // The four entry points plus `get`, which reads one entry and its history by id — something recall cannot do.
   //
-  // `stats` and `answerEval` stay defined but are not registered: they are diagnostics, and a model doing a task does
-  // not need them. The panel reaches stats over HTTP and the CLI reaches both directly, so the only thing removing them
-  // from this list changes is what the model is charged for on every turn.
-  return [recall, record, get, revise, graduate];
+  // `stats` and `answerEval` are diagnostics and are not registered by default: a model doing a task does not need
+  // them, and every tool in the list is charged to every turn. `stats` is reached over HTTP by the panel. `answerEval`
+  // is not — it needs the Host's model route, which no child process can see, so leaving it unregistered made the one
+  // measurement the product claim rests on unreachable (`answerEval: true` opts into it for a session).
+  return config?.answerEval === true ? [recall, record, get, revise, graduate, answerEval] : [recall, record, get, revise, graduate];
 }
 
 /**

@@ -271,6 +271,17 @@ export const DEFAULTS = Object.freeze({
   updateCheck: false,
   /** Registry used by that check; point it at a mirror when npmjs.org is slow. */
   updateRegistry: 'https://registry.npmjs.org',
+  /**
+   * Register `loci_answer_eval` for the model.
+   *
+   * Off by default: it is a measurement tool, it spends six model calls per run, and a
+   * model doing a task should not be carrying that schema on every turn. It is the only
+   * place the "memory improves answers" claim can be measured, though — the Host's model
+   * route is not reachable from a child process, so the CLI cannot run it — and leaving
+   * it permanently unregistered made the claim unmeasurable in practice. Turning it on
+   * is a config edit; turn it back off when the measurement is done.
+   */
+  answerEval: false,
   /** 'error' | 'info' | 'debug'. */
 });
 
