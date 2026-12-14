@@ -52,10 +52,18 @@ for (const locale of ['en']) {
 }
 
 // 5. The client half must be a module-loader bundle whose id matches the package.
-const client = read('client.js');
+//
+// Strip comments before looking for static imports: the comment that explains
+// "a client module cannot import its own package.json" is itself a line the
+// naive regex reads as an import. Block comments are removed anywhere; a
+// line comment is removed only when it starts a line, so `https://` inside a
+// string is untouched.
+const client = read('client.js')
+  .replace(/\/\*[\s\S]*?\*\//g, '')
+  .replace(/^\s*\/\/.*$/gm, '');
 if (!client.includes('__ModuleLoader__.load')) problems.push('client.js does not register a module-loader factory');
 if (!client.includes(`id: '${manifest.name}'`)) problems.push(`client.js registers an id other than ${manifest.name}`);
-if (/\bimport\s+[^('"]/.test(client.replace(/\/\*[\s\S]*?\*\//g, ''))) problems.push('client.js must not use static imports; the shell provides React');
+if (/\bimport\s+[^('"]/.test(client)) problems.push('client.js must not use static imports; the shell provides React');
 
 // 6. Patch sanity: exactly one row, addressed by the package name.
 const patch = read('cordis.patch.yml');

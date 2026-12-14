@@ -34,7 +34,7 @@
 
 | 项 | 现在 |
 |---|---|
-| 版本 | **8.0.0**，schema v20 |
+| 版本 | **8.1.0**，schema v22 |
 | 发布 | **未发布到 npm**，仓库内可用 |
 | 真实模型端到端 | **尚未验证**：工具会注册、路由会挂载，但还没有真实模型在真实会话里调过它们 |
 | 触发面 | 当前是 `AGENTS.md` 协议块，**已知不够可靠**；将改为 system prompt 具名段（见架构 §9、§18.1.1） |
@@ -56,11 +56,12 @@ dsh plugin --profile <profile> add dsh-loci
 ```powershell
 npm pack --quiet
 $env:DSH_HOME = "$env:TEMP\loci-test"
-dsh plugin --profile web add <path>\dsh-loci-8.0.0.tgz
+dsh plugin --profile web add <path>\dsh-loci-8.1.0.tgz
 dsh --profile web --dump-config      # 应出现 - id: dsh-loci
 ```
 
-**要求**：DSH `>=0.2.2-rc.1 <0.3.0-0`、Node `>=24.9.0`（Harness 自带）。
+**要求**：DSH `>=0.2.2-rc.1 <0.4.0-0`、Node `>=24.9.0`（Harness 自带；DSH 0.3 本身要求 Node
+`^24.22.3 || >=26.13.1`）。
 **无服务、无原生模块、无 build 步骤**。
 
 ---
@@ -185,8 +186,9 @@ exports/           导出包与导入投放
 |---|---|---|
 | 0.2.2-rc.1 | 24.13 | 完整验证（安装、激活、写入、跨会话召回、面板） |
 | 0.2.2-rc.1 | 22 / 24 | Linux（WSL2 Ubuntu 24.04）通过 |
-| 0.2.2-rc.3 | 24.21 | API 面验证 5/5（`scripts/compat-probe.mjs`），非启动测试 |
-| **0.2.2-rc.5** | 24.13 | **本机 API 面验证 5/5（2026-11-21）** —— 仍是 probe，不是启动测试 |
+| 0.2.2-rc.3 | 24.21 | API 面验证（`scripts/compat-probe.mjs`），非启动测试 |
+| **0.2.2-rc.5** | 24.13 | **本机 asar 实测 API 面 9/9（2026-12-14）** —— 仍是 probe，不是启动测试 |
+| **0.3.0-rc.1** | 24.24 | **完整验证（2026-12-14，`valentines` 隔离 profile）**：激活、协议块、schema v22、面板 API 4/4、client 五页 + dock frame、真实回合的 section 注入与 `loci_recall` 调用 |
 
 **按特性降级，不是按死亡降级**：缺 `connection` 服务 → 没有面板 API（工具照常）；
 缺 `commands` → 没有 `/loci`；没有向量端点 → 词法检索。只有 `systemPrompt.section` 与

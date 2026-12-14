@@ -42,6 +42,11 @@ if (typeof spec === 'string' && spec.startsWith('link:')) {
 }
 
 // 2. Resolved package.
+//
+// The expected version is the checkout's own manifest, not a literal. This check
+// used to pin "8.0.0" and therefore failed on every release by construction; a
+// number repeated in two places is the defect, not the report.
+const expectedVersion = JSON.parse(readFileSync(join(repo, 'package.json'), 'utf8')).version;
 const installed = join(profile, 'node_modules', 'dsh-loci');
 if (!existsSync(installed)) {
   fail('installed package', `${installed} does not exist`);
@@ -57,8 +62,8 @@ if (!existsSync(installed)) {
     fail('installed package', 'no package.json through the link');
   } else {
     const pkg = JSON.parse(readFileSync(pkgPath, 'utf8'));
-    if (pkg.version === '8.0.0') pass('installed version', `${pkg.version} via ${real ?? 'link'}`);
-    else fail('installed version', `${pkg.version}, expected 8.0.0`);
+    if (pkg.version === expectedVersion) pass('installed version', `${pkg.version} via ${real ?? 'link'}`);
+    else fail('installed version', `${pkg.version}, expected ${expectedVersion}`);
     if (real !== null && real.toLowerCase() !== repo.toLowerCase()) {
       warn('resolved path', `${real} differs from the checkout ${repo}`);
     }
@@ -173,7 +178,7 @@ if (!existsSync(installed)) {
     const expected = ['loci_get', 'loci_graduate', 'loci_recall', 'loci_record', 'loci_revise'];
     const missing = expected.filter((n) => !names.includes(n));
     const extra = names.filter((n) => !expected.includes(n));
-    if (missing.length === 0 && extra.length === 0) pass('apply() registers 8.0.0 tools', names.slice().sort().join(', '));
+    if (missing.length === 0 && extra.length === 0) pass('apply() registers the documented tools', names.slice().sort().join(', '));
     else fail('apply() tools', `missing ${missing.join(',') || 'none'} · unexpected ${extra.join(',') || 'none'}`);
   } catch (error) {
     fail('apply()', String(error?.message ?? error).slice(0, 160));

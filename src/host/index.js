@@ -27,8 +27,18 @@ import { registerCommands } from './commands.js';
 import { runDoctor } from './doctor.js';
 import { stripInjected } from './inject/fence.js';
 
-/** Version stamped into the database and diagnostics. */
-export const VERSION = '8.0.0';
+/**
+ * Version stamped into the database, the audit lines and the panel badge.
+ *
+ * Read from the shipped manifest rather than written here a second time. A
+ * literal beside it drifted exactly once — `package.json` said 8.1.0 while this
+ * constant still said 8.0.0, and the only visible symptom was a card badge and a
+ * `plugin_version` row that disagreed with what was installed. A number that
+ * must equal another number has one home.
+ */
+export const VERSION = JSON.parse(
+  readFileSync(new URL('../../package.json', import.meta.url), 'utf8'),
+).version;
 
 /** Optional collaborators; without them the plugin still serves tools. */
 export const inject = ['systemPrompt', 'tools'];

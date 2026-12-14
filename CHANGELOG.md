@@ -4,6 +4,41 @@ All notable changes to this project are documented here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/); the project follows
 [Semantic Versioning](https://semver.org/spec/v2.0.0.html) from 1.0.0.
 
+## [8.1.0] — 2026-12-14
+
+**DSH 0.3.0-rc.1 is verified, not assumed.** The 0.3 line changes the host underneath this plugin — Cordis 4.2,
+Node `^24.22.3`, the session event dispatcher moved to `dsh-session-store`, additive `PromptSection` fields, React 19
+in the Web client — and the plugin runs there without a Host-side code change. That claim was measured on an isolated
+0.3 instance, not inferred from a changelog.
+
+### Compatibility
+
+- `engines.dsh` is now `>=0.2.2-rc.1 <0.4.0-0`. 0.3.0-rc.1 was installed into an isolated profile on `valentines`
+  (Windows 11, Node 24.24.0) and accepted: activation, the `AGENTS.md` protocol block, schema v22, the panel API, the
+  client half with five panel pages, a real turn's section injection, and a `loci_recall` tool call.
+- `dshReleases` records 0.3.0-rc.1 with its evidence row.
+- What was **not** verified is written down rather than implied: see `docs/COMPATIBILITY.md#030-rc1`.
+
+### Compatibility probe
+
+- `scripts/compat-probe.mjs` accepts `--dir <install root>` for npm installations (the 0.3 layout) and still reads the
+  desktop `app.asar`; it normalizes quote style so one needle covers built bundles and sources.
+- The checks now name the nine surfaces the code actually uses — sections, tools, session events, commands,
+  connection, `sessionTitle`, `agentDefaultModel`, `llm.stream`, and the client module scanner. The old `turn/end`
+  check described capture/extraction, which 8.0.0 removed.
+
+### Fixed
+
+- One injection counted a pinned rule twice: the rule renders in the rules block and again in the index, the section
+  reported both occurrences, and `recordInjection` counted and audited each one. The counters now dedupe the ids
+  before advancing the clock, so `inject_count` and the audit line mean *entries*, once.
+- `scripts/check-manifest.mjs` no longer reads the comment "a client module cannot import its own package.json" as a
+  static import; line comments are stripped before the scan.
+- The plugin version had two homes and they drifted: `package.json` said 8.1.0 while the `VERSION` constant still said
+  8.0.0, so the sidebar badge and every `plugin_version` row named a build that was not installed. `VERSION` is now
+  read from the shipped manifest, a test pins them equal, and `scripts/lab/preflight.mjs` compares the installed
+  version against the checkout's manifest instead of a literal that had to be edited on every release.
+
 ## [8.0.0] — 2026-11-19
 
 **The model decides what it remembers.** This release replaces the three v1 assumptions underneath everything: that the

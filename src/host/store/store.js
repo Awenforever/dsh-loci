@@ -2110,7 +2110,15 @@ export class Store {
     // Per-entry counters, so "which line earns its bytes" stays answerable after the
     // aggregate rows rotate out. A listed entry never fetched by id is the dead
     // weight this product exists to find.
-    if (Array.isArray(row.ids) && row.ids.length > 0) {
+    //
+    // One entry may be rendered twice — a pinned rule appears in the rules block and
+    // again in the index list — and the section reports both occurrences so a reader
+    // can see where each line came from. Counting is different: that is one entry
+    // injected once. Without this dedupe a single request advanced the clock twice
+    // for the rule and wrote `inject_count + 2`, which is exactly the kind of number
+    // the per-entry counters exist to make trustworthy.
+    const injectedIds = Array.isArray(row.ids) ? [...new Set(row.ids.filter((id) => typeof id === 'string' && id.length > 0))] : [];
+    if (injectedIds.length > 0) {
       const bump = this.db.prepare(
         // mu_active is the use stamp: it moves only when the entry is actually used, which is what makes "never used"
          // distinguishable from "written a minute ago". mu_base cannot serve — creation writes it too.
@@ -2125,8 +2133,8 @@ export class Store {
       const now = this.now();
       withTransaction(this.db, () => {
         // The clock advances because activity happened; that part is unchanged.
-        const mu = this.#advanceMu({ use: row.ids.length, reason: 'inject', now });
-        for (const id of row.ids) {
+        const mu = this.#advanceMu({ use: injectedIds.length, reason: 'inject', now });
+        for (const id of injectedIds) {
           // **Recall moves the entry right along the axis; it does not reset it to zero.**
           //
           // The old code set `mu_touched = now`, which in a `p = now - touched` model meant "distance 0".
@@ -2149,8 +2157,9 @@ export class Store {
       hidden: row.hidden,
       source,
       // The ids are what makes the line answerable. Without them an audit record says
-      // "3 entries were injected" and nothing about which three.
-      ids: Array.isArray(row.ids) ? row.ids : undefined,
+      // "3 entries were injected" and nothing about which three. Unique, because the
+      // line means entries: a rule rendered in two blocks is still one entry.
+      ids: injectedIds.length > 0 ? injectedIds : undefined,
       // Which store state produced this. Together with `ts` and the ids it is enough to
       // replay the decision and confirm the snapshot, which is what R3 means by
       // reproducible — recording only the outcome would make the claim unfalsifiable.

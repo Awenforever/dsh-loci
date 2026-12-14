@@ -18,31 +18,41 @@
 | 0.2.2-rc.1 (host) | **24.22.3** | Ubuntu 24.04 (WSL2) | **verified** — manifest gate, 38/38 tests, coverage 82.93%, benchmark p95 5.28 ms at 2k | `scripts/run-linux-ci.sh` (fetches Node 24, runs the same commands as CI) |
 | 0.2.2-rc.1 (host) | 22.23.0 | Ubuntu 24.04 (WSL2) | **verified** — same suite × 3 consecutive runs | recorded in `docs/ACCEPTANCE.md` §6 |
 | 0.2.2-rc.1 | 24 | Ubuntu (GitHub Actions) | the identical step list runs in `.github/workflows/ci.yml`; the host is not published, so Actions has not run it | `.github/workflows/ci.yml` |
-| 0.2.2-rc.3 | 24.21.0 | Windows 11 | API surface verified 5/5 (probe), not a boot test | `scripts/compat-probe.mjs` |
-| **0.2.2-rc.5** | 24.13.0 | Windows 11 | **API surface verified 5/5**（2026-11-21，本机实跑）；仍是 probe，不是启动测试 | `scripts/compat-probe.mjs --asar <install>/resources/app.asar` |
+| 0.2.2-rc.3 | 24.21.0 | Windows 11 | API surface verified (probe), not a boot test | `scripts/compat-probe.mjs` |
+| **0.2.2-rc.5** | 24.13.0 | Windows 11 | **API surface verified 9/9**（2026-12-14，本机 asar 实跑）；仍是 probe，不是启动测试 | `node scripts/compat-probe.mjs --asar <install>/resources/app.asar` |
+| **0.3.0-rc.1** | **24.24.0** | Windows 11 | **verified** — 隔离 profile（`valentines`）：激活、协议块、schema v22、面板 API 4/4、client 半边五页 + dock frame、真实回合的 section 注入与 `loci_recall` 调用 | `docs/COMPATIBILITY.md#030-rc1` |
 | other 0.2.x | — | — | not verified | — |
 
 ### What "API surface verified" does and does not mean
 
 A range in `engines.dsh` is a promise nobody tested. `scripts/compat-probe.mjs`
-reads the **installed** host package out of the shipped `app.asar` and asserts that
-every Host API this plugin touches is still present in the shape it expects:
+reads the **installed** host package — out of a shipped `app.asar`, or out of a plain
+npm install with `--dir <install root>` — and asserts that every Host API this plugin
+touches is still present in the shape it expects:
 
 ```text
 host      : 0.2.2-rc.5
-[ok  ] systemPrompt sections        interpolate: false, order, section(
-[ok  ] tools service + register     super(ctx, "tools"), register(
-[ok  ] session turn/end event       "turn/end"
+[ok  ] systemPrompt sections      interpolate, order, section(
+[ok  ] tools service + register   super(ctx, "tools"), register(
+[ok  ] session events             "session/event", "user/message"
 [ok  ] commands service + register  super(ctx, "commands"), register(
-[ok  ] connection service           super(ctx, "connection")
-5/5 checks passed
+[ok  ] connection service         super(ctx, "connection"), fetch
+[ok  ] sessionTitle service       super(ctx, "sessionTitle"), get(session
+[ok  ] agentDefaultModel          "agentDefaultModel", currentSelection(
+[ok  ] llm stream                 super(ctx, "llm"), stream(options
+[ok  ] client module scanner      dsh.client, immediately
+9/9 checks passed
 ```
 
 It catches a renamed service, a changed section contract, or a moved event — the
 failures that would otherwise show up as "the plugin silently stopped injecting" on
 a version we never booted. It does **not** prove activation, tool registration at
-runtime, or injection on a live session; those still require a real host, and rc.3
-has not had one in this repository yet.
+runtime, or injection on a live session; those still require a real host.
+
+The `--dir` form exists because the 0.3 line ships as ordinary npm packages rather
+than inside `app.asar`; it lets an unreleased host be checked without replacing the
+desktop install. Built bundles quote with `"` and sources with `'`, so the probe
+normalizes the former to the latter before matching; one needle covers both.
 
 The plugin also records the host version it meets: `DSH_INSTALL_DIR` is read at
 activation, the value lands in `meta.host_version`, and `loci doctor` prints
@@ -74,7 +84,8 @@ the only claim.
 
 ## API surface relied on
 
-Every entry below was read out of the installed 0.2.2-rc.1 build.
+Every entry below was read out of the installed 0.2.2-rc.1 build and re-checked against 0.3.0-rc.1; the
+0.3 differences are additive unless the last column says otherwise.
 
 | API | File:line | If it changes |
 |---|---|---|
@@ -115,6 +126,44 @@ compiled in. No native module, no build step, no post-install script.
 The browser bundle uses only `require('react')` from the shell's module table and
 `fetch` against the same origin. No `@deepseek-ai/dsh-client-ui-*` import: those
 packages change without notice and a plain-JS plugin has no type check to catch it.
+
+## 0.3.0-rc.1
+
+The 0.3 line is a real host change: Cordis moves from 4.1.0 to 4.2.0, Node's floor rises to
+`^24.22.3 || >=26.13.1`, the session event dispatcher moves from `dsh-session` into
+`dsh-session-store`, `PromptSection` gains `replacement`/`retirement`, and the Web client runs
+React 19 with extra DOM wrappers around slot output. None of those removes a surface this plugin
+uses, so the release needs **no Host-side code change** — but only because each claim below was
+measured rather than inferred.
+
+### What was verified (2026-12-14, `valentines`, Windows 11, Node 24.24.0)
+
+| Surface | Evidence |
+|---|---|
+| API surface | `node scripts/compat-probe.mjs --dir <npm install>` → `9/9 checks passed` on 0.3.0-rc.1; the same probe on the 0.2.2-rc.5 asar → `9/9` |
+| Activation | isolated `DSH_HOME`, profile `loci030`: the plugin writes its `AGENTS.md` protocol block and `meta.host_version = 0.3.0-rc.1`, `plugin_version = 8.1.0`, `schema_version = 22` |
+| Deployment | the installed copy was compared with the release tarball file by file: `77 files, 0 missing, 0 mismatch`, then loaded |
+| Panel API | `/api/loci/{stats,knowledge,activity,version}` → `200` from the page context (`stats` 20,788 B over 9 entries) |
+| Client half | real Web UI in headless Edge: sidebar card (`Memory v8.1.0`) inside a `data-panel-dock-frame`, five panel pages (Feed / Index / Search / Archive / Stats) |
+| Dock theme | `documentElement.dataset.pdTheme = "dark"`, `--pd-card-bg = #26282b`, dock frame present; screenshots in `.shots/030/` |
+| Section injection | a real headless turn (`dsh --profile locihead`) with `recallMode: index`: the model request carried the `<loci-context source="dsh-loci" …>` block (1,029 B, 9 entries); `audit.jsonl` recorded `inject {bytes: 1029, listed: 9, ids: 9 unique}` |
+| Tools | the same request advertised the five tools; the mock model called `loci_recall`, the host executed it (`audit recall {total: 9, returned: 9}`) and the turn closed with the tool result |
+
+### What was NOT verified
+
+- **Linux/macOS on 0.3** — only Windows 11 was available; the 0.2.x Linux claim stands as it was.
+- **A real model provider on 0.3** — the acceptance turn used a loopback OpenAI-compatible mock, so the `llm`
+  route, tool-call transport and stream parsing were exercised, but provider authentication and quotas were not.
+- **The 0.3 desktop app** — both `invictus` and `valentines` still run desktop 0.2.2-rc.5; the 0.3 test is a
+  `dsh web` instance from the npm package, not an upgraded desktop.
+- **`dsh-panel-dock` on 0.3** — 1.0.45 still declares `engines.dsh <0.3.0-0`. The UI run used a test-only
+  `compatibility.json` exemption in the isolated profile to observe the dock contract; that is evidence for this
+  plugin's card inside the dock, not a compatibility claim for the dock itself.
+
+### Node
+
+0.3 requires `^24.22.3 || >=26.13.1`; the acceptance run used Node 24.24.0. The plugin's own `engines.node`
+stays `>=24.9.0` because `node:sqlite` is the only runtime feature it needs and 0.2.2 hosts ship that floor.
 
 ## Upgrading from 0.0.x
 

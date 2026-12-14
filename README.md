@@ -35,7 +35,7 @@ content — it owns shape, lineage, and the physics of the space.
 
 | | Now |
 |---|---|
-| Version | **8.0.0**, schema v20 |
+| Version | **8.1.0**, schema v22 |
 | Distribution | **Not published to npm**; available from the repository |
 | Real model, end to end | **Not verified** — the tools register and the routes mount, but no real model has ever called them in a real session |
 | Trigger surface | Currently an `AGENTS.md` protocol block, **known not to be reliable enough**; moving to a named system-prompt section (architecture §9, §18.1.1) |
@@ -58,11 +58,12 @@ From a local tarball:
 ```powershell
 npm pack --quiet
 $env:DSH_HOME = "$env:TEMP\loci-test"
-dsh plugin --profile web add <path>\dsh-loci-8.0.0.tgz
+dsh plugin --profile web add <path>\dsh-loci-8.1.0.tgz
 dsh --profile web --dump-config      # should list - id: dsh-loci
 ```
 
-**Requirements**: DSH `>=0.2.2-rc.1 <0.3.0-0`, Node `>=24.9.0` (the Harness ships it).
+**Requirements**: DSH `>=0.2.2-rc.1 <0.4.0-0`, Node `>=24.9.0` (the Harness ships it; DSH 0.3 itself requires Node
+`^24.22.3 || >=26.13.1`).
 **No service, no native module, no build step.**
 
 ---
@@ -190,8 +191,9 @@ Another agent, or another Harness, can read the same store read-only:
 |---|---|---|
 | 0.2.2-rc.1 | 24.13 | Fully verified (install, activate, write, cross-session recall, panel) |
 | 0.2.2-rc.1 | 22 / 24 | Passes on Linux (WSL2 Ubuntu 24.04) |
-| 0.2.2-rc.3 | 24.21 | API surface verified 5/5 (`scripts/compat-probe.mjs`), not a boot test |
-| **0.2.2-rc.5** | 24.13 | **API surface verified 5/5 on this machine (2026-11-21)** — still a probe, not a boot test |
+| 0.2.2-rc.3 | 24.21 | API surface verified (`scripts/compat-probe.mjs`), not a boot test |
+| **0.2.2-rc.5** | 24.13 | **API surface verified 9/9 on this machine (2026-12-14)** — a probe, not a boot test |
+| **0.3.0-rc.1** | 24.24 | **Fully verified (2026-12-14, isolated profile on `valentines`)**: activation, protocol block, schema v22, panel API 4/4 routes, client half + five panel pages + dock frame, section injection and a `loci_recall` tool call in a real turn |
 
 **It degrades by feature, not by death**: no `connection` service means no panel API (the tools still work); no `commands`
 means no `/loci`; no embedding endpoint means lexical retrieval. Only `systemPrompt.section` and `tools.register` are hard
