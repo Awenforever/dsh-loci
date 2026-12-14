@@ -14,6 +14,7 @@ import { detectInstructionLike, renderSafe } from './inject/sanitize.js';
 import { compareVersions } from './update.js';
 import { describeAxis } from './store/axis.js';
 import { PROTOCOL_BODY } from './protocol.js';
+import { MAX_ROOT_DEPTH, findProjectRootInfo, pathDepth } from './scope.js';
 
 /** One check result. */
 /**
@@ -264,6 +265,44 @@ export function runDoctor(options) {
     checks.push(check('data directory', 'ok', paths.root));
   } catch (error) {
     checks.push(check('data directory', 'fail', String(error?.message ?? error)));
+  }
+
+  // Scope identity: the worst failure mode here is silent. A directory deep enough that
+  // the `.git` walk gives up collapses `project` onto `workspace`; nothing errors, the
+  // panel still renders, and entries simply stop being shared across the project. The row
+  // names the last session's cwd and what that cwd resolved to, so the collapse is visible
+  // in the one place someone looks when memory "went quiet".
+  try {
+    const last = store.db
+      .prepare('SELECT cwd, scope_key FROM request_stat WHERE cwd IS NOT NULL ORDER BY ts DESC LIMIT 1')
+      .get();
+    if (last === undefined || last === null) {
+      checks.push(check('scope identity', 'ok', 'no session has recorded a working directory yet'));
+    } else {
+      const info = findProjectRootInfo(last.cwd);
+      const distance = pathDepth(last.cwd) - pathDepth(info.root);
+      checks.push(
+        info.found
+          ? check(
+              'scope identity',
+              'ok',
+              `${last.cwd} resolves to project ${info.root} (${distance} level${distance === 1 ? '' : 's'} up)`,
+            )
+          : info.truncated
+            ? check(
+                'scope identity',
+                'warn',
+                `the .git walk stopped after ${MAX_ROOT_DEPTH} levels above ${last.cwd} without finding a root; if one exists higher up, project scope is silently collapsing onto workspace here`,
+              )
+            : check(
+                'scope identity',
+                'warn',
+                `no .git within ${MAX_ROOT_DEPTH} levels of ${last.cwd}; project scope collapses onto workspace here, so entries are not shared by project`,
+              ),
+      );
+    }
+  } catch (error) {
+    checks.push(check('scope identity', 'warn', `could not read: ${String(error?.message ?? error)}`));
   }
 
   try {

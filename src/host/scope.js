@@ -15,7 +15,17 @@ import { basename, dirname, join, resolve } from 'node:path';
 export const SCOPE_KINDS = Object.freeze(['session', 'workspace', 'project', 'global']);
 
 /** How far up the tree the project-root search walks. */
-const MAX_ROOT_DEPTH = 12;
+export const MAX_ROOT_DEPTH = 12;
+
+/**
+ * Count the path separators in a canonical path, so two paths can be compared by depth.
+ * Used only for a human sentence in `doctor` ("3 levels up"), never for a decision.
+ * @param path - canonical absolute path.
+ * @returns the number of levels below the root.
+ */
+export function pathDepth(path) {
+  return String(path ?? '').split(/[\\/]+/).filter((part) => part.length > 0).length;
+}
 
 /** Cache of directory -> canonical path, so hot tool calls do not stat. */
 const realpathCache = new Map();
@@ -60,8 +70,15 @@ export function findProjectRoot(cwd) {
 
 /**
  * Find the project root and say whether a `.git` entry was actually found.
+ *
+ * The walk stops at {@link MAX_ROOT_DEPTH} ancestors rather than at the filesystem root:
+ * a working directory can sit under a network share whose top is far away, and walking
+ * to it on every hot tool call costs a stat per level. The cap is reported through
+ * `truncated` instead of being silent, because a truncated walk looks exactly like "this
+ * directory is not in a repository" — and that collapses `project` onto `workspace`.
+ *
  * @param cwd - session working directory.
- * @returns `{root, found}`.
+ * @returns `{root, found, truncated}`.
  */
 export function findProjectRootInfo(cwd) {
   const start = canonicalDir(cwd);
@@ -70,15 +87,19 @@ export function findProjectRootInfo(cwd) {
   let current = start;
   for (let depth = 0; depth < MAX_ROOT_DEPTH; depth += 1) {
     if (existsSync(join(current, '.git'))) {
-      const answer = { root: current, found: true };
+      const answer = { root: current, found: true, truncated: false };
       projectRootCache.set(start, answer);
       return answer;
     }
     const parent = dirname(current);
-    if (parent === current) break;
+    if (parent === current) {
+      const answer = { root: start, found: false, truncated: false };
+      projectRootCache.set(start, answer);
+      return answer;
+    }
     current = parent;
   }
-  const answer = { root: start, found: false };
+  const answer = { root: start, found: false, truncated: true };
   projectRootCache.set(start, answer);
   return answer;
 }

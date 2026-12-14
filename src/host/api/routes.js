@@ -414,7 +414,14 @@ export function registerApiRoutes(ctx, deps) {
 
   // Archive is the third answer beside keep and delete: the memory is still true, and the person does not want it
   // turning up. The panel needs both halves — the list of what is shelved, and the switch to put something back.
-  route('/api/loci/archived', ['GET'], async () => json(store.archivedEntries({ limit: 200 })));
+  // The list is paged like the main one: a fixed 200-row ceiling silently hid everything older than the 200 most
+  // recently archived, and a person reviewing what they shelved has no way to know a cut happened.
+  route('/api/loci/archived', ['GET'], async (request) => {
+    const url = new URL(request.url ?? '/', 'http://localhost');
+    const offset = Math.max(0, Number(url.searchParams.get('offset') ?? 0) || 0);
+    const result = store.archivedEntries({ limit: PANEL_PAGE, offset });
+    return json({ ...result, offset, limit: PANEL_PAGE, hasMore: offset + result.entries.length < result.total });
+  });
 
   route('/api/loci/archive', ['POST'], async (request) => {
     const parsed = await readJson(request);

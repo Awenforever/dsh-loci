@@ -4,6 +4,41 @@ All notable changes to this project are documented here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/); the project follows
 [Semantic Versioning](https://semver.org/spec/v2.0.0.html) from 1.0.0.
 
+## [8.1.1] — 2026-12-14
+
+Five diagnostics that reported wrongly, found by asking each residual "is this still true of the code as it
+stands?" rather than by trusting the list. No behaviour change to injection, recall or storage.
+
+### Fixed
+
+- **`doctor` reported an entry as a near-duplicate of itself.** Two rows of one entry (an older revision beside
+  its head) both entered the candidate buckets, and nothing compared ids, so five of the seven reported groups
+  were `m_x ≈ m_x`. Self-pairs and same-id pairs are now skipped; the two genuinely distinct pairs in the same
+  store survived the fix and are the only groups reported.
+- **The desktop recorded no host version at all.** `detectHostVersion()` relied on `DSH_INSTALL_DIR` or module
+  resolution, and the packaged Desktop supplies neither — the Host lives at `resources/app.asar/dsh`, which can be
+  read but not resolved from a profile. `doctor` therefore printed "host: not recorded yet" on a Desktop that was
+  demonstrably running the plugin. A `resources/app.asar` fallback now reads it (measured on DSH 0.3.0-rc.1).
+- **`hostLineOf()` called every 0.3 host "other-line".** The supported lines were a literal `0.2` while
+  `engines.dsh` already admitted 0.3, so the activation log labelled a supported host as a different line. The
+  range is now read from the shipped manifest.
+- **`doctor` could not see a truncated project-root walk.** `findProjectRoot` stops after 12 ancestors, and a
+  directory deeper than that looked exactly like one outside any repository: `project` collapsed onto `workspace`,
+  entries stopped being shared, and nothing said why. The walk now reports `truncated`, and `doctor` has a
+  `scope identity` row that names the last session's cwd and what it resolved to.
+- **The archived list was silently capped at 200 rows.** `/api/loci/archived` returned one fixed page, so anything
+  older than the 200 most recently archived was invisible with no indication of a cut. It is paged like the main
+  list, with `offset` and `hasMore`.
+
+### Tests
+
+- `test/unit/host-version.test.mjs` — the resources fallback, precedence, an unreadable tree, and the manifest-derived
+  line check.
+- `test/unit/scope-depth.test.mjs` — a root at the leaf, a root above the cap reported as `truncated` rather than
+  absent, and the level counter.
+- `test/unit/audit-maintenance.test.mjs` — a `maintenance` line can name ids removed out of band, and its free text is
+  still capped.
+
 ## [8.1.0] — 2026-12-14
 
 **DSH 0.3.0-rc.1 is verified, not assumed.** The 0.3 line changes the host underneath this plugin — Cordis 4.2,

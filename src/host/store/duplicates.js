@@ -118,11 +118,18 @@ export function findDuplicateGroups(store, options = {}) {
       for (let j = i + 1; j < indexes.length; j += 1) {
         const left = indexes[i];
         const right = indexes[j];
+        // A title that repeats the same 4-character window ("哈哈哈哈", "非常非常")
+        // pushes one index into a bucket several times; without this guard the pair
+        // (n, n) survives and `doctor` reports an entry as a near-duplicate of itself.
+        if (left === right) continue;
         const key = left < right ? `${left}:${right}` : `${right}:${left}`;
         if (compared.has(key)) continue;
         compared.add(key);
         const a = rows[left];
         const b = rows[right];
+        // Two rows of one entry (an older revision beside its head) are the same fact,
+        // not a restatement of it; only distinct entries are worth a person's look.
+        if (a.id === b.id) continue;
         // The title carries the claim; the body only breaks ties.
         const score = Math.max(similarity(a.title, b.title), 0.9 * similarity(`${a.title}\n${a.body}`, `${b.title}\n${b.body}`));
         if (score < threshold) continue;
