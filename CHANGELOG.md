@@ -4,6 +4,17 @@ All notable changes to this project are documented here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/); the project follows
 [Semantic Versioning](https://semver.org/spec/v2.0.0.html) from 1.0.0.
 
+## [8.1.3] — 2026-12-16
+
+One thing the archive tab could not answer in place.
+
+### Added
+
+- **Archived entries show their quoted evidence inline.** The archive tab could list an entry and restore it,
+  but "why was this ever trusted" was one click away in the detail view. Each archived row now has an
+  `Evidence` control that expands the entry's recorded quote (or says none was recorded) and its source
+  reference right in the list. Closed residual R37.
+
 ## [8.1.2] — 2026-12-15
 
 ### Fixed

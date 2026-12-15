@@ -1328,3 +1328,66 @@ test('the feed pairs each size with its allowance, and the card draws the bar', 
     restore();
   }
 });
+
+test('the archive tab expands an entry\'s quoted evidence in place', async () => {
+  // R37: an archived entry could be listed and restored, and its evidence was only reachable by
+  // leaving the list for the detail view. The Evidence control must show the quote in the row.
+  OVERRIDES.unshift([
+    /\/archived/,
+    () => ({
+      entries: [
+        {
+          id: 'm_9',
+          title: 'archived rule',
+          kind: 'episode',
+          class: 'boundary',
+          archivedAt: 1_700_000_000_000,
+          evidence: { quote: 'the quoted observation behind the rule' },
+          sourceRef: 's_1',
+        },
+      ],
+      total: 1,
+    }),
+  ]);
+  const { renderer, registrations, restore } = await mountClient({ dock: null });
+  try {
+    const panel = registrations.find((entry) => entry.slot === 'main');
+    const props = { t: (key) => key };
+    const render = async () => {
+      renderer.reset();
+      const tree = renderer.render(panel.component, props);
+      await renderer.runEffects();
+      return tree;
+    };
+    await render();
+    let tree = await render();
+
+    const tab = collect(tree, (node) => {
+      const kids = Array.isArray(node.children) ? node.children : [node.children];
+      return kids.some((child) => child === 'panel.archive') && typeof node.props?.onClick === 'function';
+    })[0];
+    assert.ok(tab, 'the archive tab control must be reachable');
+    tab.props.onClick();
+    await render();
+    tree = await render();
+
+    const toggle = collect(tree, (node) => {
+      const kids = Array.isArray(node.children) ? node.children : [node.children];
+      return kids.some((child) => child === 'panel.evidence') && typeof node.props?.onClick === 'function';
+    })[0];
+    assert.ok(toggle, 'the Evidence control must be on the archived row');
+
+    tree = await render();
+    const evidence = collect(tree, (node) => node.props?.className === 'loci-evidence')[0];
+    assert.equal(evidence, undefined, 'nothing is expanded before the click');
+
+    toggle.props.onClick();
+    tree = await render();
+    const quote = collect(tree, (node) => node.props?.className === 'loci-evidence')[0];
+    assert.ok(quote, 'the evidence block appears in place after the click');
+    assert.match(String(quote.children?.[0] ?? ''), /the quoted observation behind the rule/);
+  } finally {
+    OVERRIDES.length = 0;
+    restore();
+  }
+});

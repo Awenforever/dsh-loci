@@ -662,6 +662,7 @@ window.__ModuleLoader__.load({
       'panel.back': 'Back',
       'panel.history': 'History',
       'panel.evidence': 'Evidence',
+      'panel.noEvidence': 'No quoted evidence was recorded with this entry.',
       'panel.source': 'Source',
       'panel.lesson': 'Lesson',
       'panel.lesson.pattern': 'pattern',
@@ -1254,6 +1255,8 @@ mark.loci-hit { background: var(--pd-card-warn, var(--dsw-alias-state-warn-prima
 .loci-archive-when { flex: 0 0 58px; font-size: 9.5px; line-height: 1.9; color: var(--pd-card-muted, var(--dsw-alias-label-secondary));
   font-variant-numeric: tabular-nums; }
 .loci-archive-row:hover { background: var(--dsw-alias-bg-layer-2); border-radius: 6px; }
+.loci-archive-evidence { margin: 0 0 8px 58px; padding: 4px 0 4px 2px; font-size: 12px; }
+.loci-archive-evidence .loci-id { display: block; margin-top: 4px; }
 .loci-feed-time { flex: 0 0 38px; font-size: 9.5px; line-height: 1.9; color: var(--pd-card-muted, var(--dsw-alias-label-secondary));
   font-variant-numeric: tabular-nums; }
 .loci-feed-row:hover { background: var(--dsw-alias-bg-layer-2); border-radius: 6px; }
@@ -2770,6 +2773,9 @@ mark.loci-hit { background: var(--pd-card-warn, var(--dsw-alias-state-warn-prima
       const [failed, setFailed] = useState(undefined);
       // Which row is asking "are you sure": a state change deserves one deliberate second click.
       const [confirming, setConfirming] = useState(undefined);
+      // Which row is showing its quoted evidence in place: "why was this trusted" should be
+      // answerable without leaving the list for the detail view.
+      const [expanded, setExpanded] = useState(undefined);
       const act = async (path, body, id) => {
         setBusy(id);
         setFailed(undefined);
@@ -2784,36 +2790,63 @@ mark.loci-hit { background: var(--pd-card-warn, var(--dsw-alias-state-warn-prima
           setBusy(undefined);
         }
       };
-      const row = (item, actions) =>
-        h(
-          'div',
-          { key: item.id, className: 'loci-row loci-archive-row' },
-          h(
-            'span',
-            { className: 'loci-archive-when' },
-            item.archivedAt ? new Date(item.archivedAt).toLocaleDateString() : '—',
-          ),
+      const row = (item, actions) => {
+        const open = expanded === item.id;
+        const quote = item.evidence?.quote;
+        return h(
+          React.Fragment,
+          { key: item.id },
           h(
             'div',
-            { className: 'loci-main' },
-            h('div', { className: 'loci-name' }, item.title),
+            { className: 'loci-row loci-archive-row' },
+            h(
+              'span',
+              { className: 'loci-archive-when' },
+              item.archivedAt ? new Date(item.archivedAt).toLocaleDateString() : '—',
+            ),
             h(
               'div',
-              { className: 'loci-meta' },
-              // Same guard as the feed row: an absent `kind` must not become the word "undefined".
-              item.kind ? h('span', { className: 'loci-row-class' }, t(`kind.${item.kind}`)) : null,
-              item.class ? h('span', { className: 'loci-row-class' }, item.class) : null,
-              item.pinned ? h('span', null, '★') : null,
-              item.scope ? h('span', null, item.scope) : null,
+              { className: 'loci-main' },
+              h('div', { className: 'loci-name' }, item.title),
+              h(
+                'div',
+                { className: 'loci-meta' },
+                // Same guard as the feed row: an absent `kind` must not become the word "undefined".
+                item.kind ? h('span', { className: 'loci-row-class' }, t(`kind.${item.kind}`)) : null,
+                item.class ? h('span', { className: 'loci-row-class' }, item.class) : null,
+                item.pinned ? h('span', null, '★') : null,
+                item.scope ? h('span', null, item.scope) : null,
+              ),
+            ),
+            h(
+              'div',
+              { className: 'loci-actions' },
+              h(
+                'button',
+                {
+                  type: 'button',
+                  className: 'loci-btn',
+                  'aria-expanded': open,
+                  onClick: () => setExpanded(open ? undefined : item.id),
+                },
+                t('panel.evidence'),
+              ),
+              ...actions,
+              h('button', { type: 'button', className: 'loci-btn', onClick: () => onOpen?.(item.id) }, t('panel.open')),
             ),
           ),
-          h(
-            'div',
-            { className: 'loci-actions' },
-            ...actions,
-            h('button', { type: 'button', className: 'loci-btn', onClick: () => onOpen?.(item.id) }, t('panel.open')),
-          ),
+          open
+            ? h(
+                'div',
+                { className: 'loci-archive-evidence' },
+                quote
+                  ? h('div', { className: 'loci-evidence' }, quote)
+                  : h('div', { className: 'loci-muted' }, t('panel.noEvidence')),
+                item.sourceRef ? h('code', { className: 'loci-id' }, item.sourceRef) : null,
+              )
+            : null,
         );
+      };
       const block = (title, state, empty, actions) =>
         h(
           'div',
