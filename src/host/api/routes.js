@@ -15,6 +15,7 @@ import { exportMarkdown, importMarkdown } from '../store/export.js';
 import { renderIndexBody } from '../inject/index-section.js';
 import { buildActivity, buildKnowledge } from '../store/activity.js';
 import { importPeer } from '../store/importers.js';
+import { PANEL_DOCK_SPEC, PANEL_DOCK_VERSION, needsInstall, panelDockModulesDir, readInstalledVersion } from '../panel-dock.js';
 
 /** Refuse request bodies above this size. */
 export const MAX_BODY_BYTES = 256 * 1024;
@@ -518,6 +519,69 @@ export function registerApiRoutes(ctx, deps) {
   // The settings page needs the *effective* values, including defaults, not the
   // raw row from the profile (which usually has none of these keys).
   route('/api/loci/config', ['GET'], async () => json({ config: { ...config } }));
+
+  // Companion discovery: the fallback card offers to install dsh-panel-dock. This route
+  // is the only place an install can be triggered from, and it runs only when the person
+  // presses the dialog's button — nothing installs silently. The target is pinned to an
+  // exact release and a newer installed copy is never downgraded.
+  route('/api/loci/install-panel-dock', ['POST'], async (request) => {
+    const parsed = await readJson(request);
+    if (parsed.error !== undefined) return parsed.error;
+    let pluginManager;
+    try {
+      pluginManager = ctx.get('pluginManager');
+    } catch {
+      pluginManager = undefined;
+    }
+    if (pluginManager === undefined || typeof pluginManager.installBundle !== 'function') {
+      return json(
+        {
+          ok: false,
+          code: 'PANEL_DOCK_INSTALL_UNAVAILABLE',
+          message: 'No plugin manager is available in this profile; install dsh-panel-dock manually (Settings → Plugins → Install bundle → dsh-panel-dock).',
+          spec: PANEL_DOCK_SPEC,
+        },
+        409,
+      );
+    }
+    const installedVersion = readInstalledVersion(panelDockModulesDir());
+    if (!needsInstall(installedVersion)) {
+      log?.info?.(`loci: panel-dock already installed (${installedVersion}); nothing to do`);
+      return json({
+        ok: true,
+        spec: PANEL_DOCK_SPEC,
+        installedVersion,
+        targetVersion: PANEL_DOCK_VERSION,
+        application: 'up-to-date',
+        reload: false,
+      });
+    }
+    let install;
+    try {
+      install = await pluginManager.installBundle(PANEL_DOCK_SPEC, { enabled: true, saveExact: true });
+    } catch (error) {
+      return json(
+        { ok: false, code: 'PANEL_DOCK_INSTALL_FAILED', message: String(error?.message ?? error), spec: PANEL_DOCK_SPEC },
+        502,
+      );
+    }
+    const applied = install?.ok !== false && install?.application !== 'failed';
+    log?.info?.(
+      `loci: panel-dock install spec=${PANEL_DOCK_SPEC} application=${install?.application ?? 'unknown'} ok=${applied}`,
+    );
+    return json(
+      {
+        ok: applied,
+        spec: PANEL_DOCK_SPEC,
+        installedVersion,
+        targetVersion: PANEL_DOCK_VERSION,
+        application: install?.application ?? (applied ? 'applied' : 'failed'),
+        message: install?.error?.message ?? install?.message ?? install?.error?.code,
+        reload: applied,
+      },
+      applied ? 200 : 502,
+    );
+  });
 
   return () => {
     for (const dispose of disposers) dispose();

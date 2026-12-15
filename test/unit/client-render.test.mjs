@@ -1329,7 +1329,99 @@ test('the feed pairs each size with its allowance, and the card draws the bar', 
   }
 });
 
-test('the archive tab expands an entry\'s quoted evidence in place', async () => {
+test('the fallback card offers dsh-panel-dock only while the dock is absent', async () => {
+  const pass = { t: (key) => key, wide: true, openPanel: () => {} };
+  const renderCard = async (renderer, card) => {
+    renderer.reset();
+    renderer.render(card.component, pass);
+    await renderer.runEffects();
+    renderer.reset();
+    return renderer.render(card.component, pass);
+  };
+
+  // No dock at all: the quiet hint is shown.
+  let mounted = await mountClient({});
+  try {
+    const card = mounted.registrations.find((entry) => entry.slot === 'sidebar.footer.action');
+    assert.ok(card, 'the sidebar card must be registered');
+    const tree = await renderCard(mounted.renderer, card);
+    const hint = collect(tree, (node) => node.props?.className === 'loci-card-dock-hint')[0];
+    assert.ok(hint, 'the fallback shows the companion hint when no dock is present');
+  } finally {
+    mounted.restore();
+  }
+
+  // A dock exists but does not hold this card (e.g. mid-reload): fallback draws, no hint.
+  mounted = await mountClient({ dock: { has: () => false } });
+  try {
+    const card = mounted.registrations.find((entry) => entry.slot === 'sidebar.footer.action');
+    const tree = await renderCard(mounted.renderer, card);
+    assert.ok(tree, 'the fallback still draws while the dock does not hold the card');
+    const hint = collect(tree, (node) => node.props?.className === 'loci-card-dock-hint')[0];
+    assert.equal(hint, undefined, 'the hint must not flash while a dock exists');
+  } finally {
+    mounted.restore();
+  }
+
+  // The dock holds the card: the fallback draws nothing.
+  mounted = await mountClient({ dock: { has: () => true } });
+  try {
+    const card = mounted.registrations.find((entry) => entry.slot === 'sidebar.footer.action');
+    const tree = await renderCard(mounted.renderer, card);
+    assert.ok(tree === null || tree === undefined, 'nothing is drawn while the dock holds the card');
+  } finally {
+    mounted.restore();
+  }
+});
+
+test('the dock hint opens a dialog, and only its install button calls the host route', async () => {
+  const mounted = await mountClient({});
+  const originalFetch = globalThis.fetch;
+  const posts = [];
+  try {
+    const card = mounted.registrations.find((entry) => entry.slot === 'sidebar.footer.action');
+    const pass = { t: (key) => key, wide: true, openPanel: () => {} };
+    const render = async () => {
+      mounted.renderer.reset();
+      mounted.renderer.render(card.component, pass);
+      await mounted.renderer.runEffects();
+      mounted.renderer.reset();
+      return mounted.renderer.render(card.component, pass);
+    };
+    globalThis.fetch = (url, options) => {
+      if (String(url).includes('/install-panel-dock')) {
+        posts.push({ url: String(url), method: options?.method });
+        return Promise.resolve({ ok: true, status: 200, json: async () => ({ ok: true, application: 'applied' }) });
+      }
+      return originalFetch(url, options);
+    };
+
+    let tree = await render();
+    const hint = collect(tree, (node) => node.props?.className === 'loci-card-dock-hint')[0];
+    assert.ok(hint, 'the hint must be there to click');
+    assert.equal(posts.length, 0, 'rendering the card installs nothing');
+
+    hint.props.onClick({ stopPropagation: () => {} });
+    tree = await render();
+    assert.ok(collect(tree, (node) => node.props?.className === 'loci-dock-dialog')[0], 'the dialog opens');
+    assert.equal(posts.length, 0, 'opening the dialog installs nothing');
+
+    const install = collect(tree, (node) => node.props?.className === 'loci-dock-btn is-primary')[0];
+    assert.ok(install, 'the dialog has a primary install button');
+    await install.props.onClick();
+    assert.equal(posts.length, 1, 'the button is what triggers the host route');
+    assert.equal(posts[0].method, 'POST');
+    assert.match(posts[0].url, /\/api\/loci\/install-panel-dock$/);
+
+    tree = await render();
+    assert.ok(collect(tree, (node) => node.props?.className === 'loci-dock-ok')[0], 'a successful install is reported in the dialog');
+  } finally {
+    globalThis.fetch = originalFetch;
+    mounted.restore();
+  }
+});
+
+test("the archive tab expands an entry's quoted evidence in place", async () => {
   // R37: an archived entry could be listed and restored, and its evidence was only reachable by
   // leaving the list for the detail view. The Evidence control must show the quote in the row.
   OVERRIDES.unshift([

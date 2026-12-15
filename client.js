@@ -551,6 +551,20 @@ window.__ModuleLoader__.load({
       'card.checking': 'Checking…',
       'card.unknown': 'Version check unavailable',
       'card.unpublished': 'Not on npm yet',
+      // Companion discovery: shown only while dsh-panel-dock is absent (not while it is
+      // merely mid-reload). The dialog is the only place an install can start.
+      'card.dockHint': 'Better with dsh-panel-dock →',
+      'card.dockTitle': 'Dock Memory beside the conversation',
+      'card.dockBody':
+        'dsh-panel-dock gives plugin cards a column on the right side of the conversation: it remembers which side each card sits on, and draws one shared frame around them. Nothing here needs configuring.',
+      'card.dockStrong': 'This card keeps working without it, in the left sidebar. Installing is optional.',
+      'card.dockManual': 'Manual install: Settings → Plugins → Install bundle → dsh-panel-dock',
+      'card.dockReadme': 'Read the docs',
+      'card.dockCancel': 'Not now',
+      'card.dockInstall': 'Install dsh-panel-dock',
+      'card.dockInstalling': 'Installing…',
+      'card.dockInstalled': 'Installed. The card will move into the dock.',
+      'card.dockFailed': 'Install failed',
 
       'prose.agreed': 'we agreed ',
       'prose.lesson': 'lesson — ',
@@ -846,6 +860,22 @@ window.__ModuleLoader__.load({
 .loci-card-chip.is-quiet { border-color: transparent; padding: 0 2px; }
 .loci-card-hint-action { align-self: flex-start; margin: 0; padding: 2px 6px; border: 1px solid var(--pd-card-border, var(--dsw-alias-border-l1)); border-radius: 6px; background: var(--dsw-alias-bg-layer-2); color: var(--pd-card-fg, var(--dsw-alias-label-primary)); font: inherit; font-size: 9px; line-height: 1.2; cursor: pointer; text-align: left; }
 .loci-card-hint-action:hover { border-color: var(--pd-card-accent, var(--dsw-alias-brand-primary)); color: var(--pd-card-accent, var(--dsw-alias-brand-primary)); }
+.loci-card-dock-hint { align-self: flex-start; margin: 2px 0 0; padding: 0; border: 0; background: transparent; color: var(--dsw-alias-link, var(--pd-card-accent, var(--dsw-alias-brand-primary))); font: inherit; font-size: 9.5px; line-height: 1.4; cursor: pointer; text-align: left; }
+.loci-card-dock-hint:hover { text-decoration: underline; }
+.loci-dock-backdrop { position: fixed; inset: 0; z-index: 1000; display: flex; align-items: center; justify-content: center; padding: 20px; background: color-mix(in srgb, var(--dsw-alias-label-primary) 34%, transparent); }
+.loci-dock-dialog { width: 100%; max-width: 420px; padding: 16px 16px 13px; border: 1px solid var(--dsw-alias-border-l1); border-radius: 12px; background: var(--dsw-alias-bg-layer-1); color: var(--dsw-alias-label-primary); box-shadow: 0 12px 40px rgba(0, 0, 0, 0.28); display: flex; flex-direction: column; gap: 10px; }
+.loci-dock-title { font-size: 13px; font-weight: 700; letter-spacing: -0.01em; }
+.loci-dock-text { font-size: 11.5px; line-height: 1.5; color: var(--dsw-alias-label-secondary); }
+.loci-dock-quote { font-size: 11.5px; line-height: 1.5; padding: 7px 9px; border-radius: 8px; background: var(--dsw-alias-bg-module-platform); color: var(--dsw-alias-label-primary); }
+.loci-dock-manual { font-size: 10.5px; line-height: 1.45; color: var(--dsw-alias-label-secondary); }
+.loci-dock-actions { display: flex; align-items: center; justify-content: flex-end; gap: 8px; margin-top: 2px; }
+.loci-dock-link { margin-right: auto; font-size: 10.5px; color: var(--dsw-alias-link, var(--dsw-alias-brand-primary)); }
+.loci-dock-btn { font: inherit; font-size: 11.5px; padding: 5px 10px; border-radius: 7px; border: 1px solid var(--dsw-alias-border-l1); background: transparent; color: var(--dsw-alias-label-primary); cursor: pointer; }
+.loci-dock-btn.is-primary { border-color: var(--dsw-alias-link, var(--dsw-alias-brand-primary)); background: var(--dsw-alias-link, var(--dsw-alias-brand-primary)); color: var(--dsw-alias-bg-layer-1); }
+.loci-dock-btn:disabled { opacity: 0.6; cursor: default; }
+.loci-dock-error { font-size: 11px; color: var(--dsw-alias-state-error-primary); word-break: break-word; }
+:root:not([data-pd-theme]) body[data-ds-dark-theme] .loci-dock-dialog { box-shadow: 0 12px 40px rgba(0, 0, 0, .55); }
+.loci-dock-ok { font-size: 11px; color: var(--dsw-alias-state-success-primary); }
 .loci-dot { width: 6px; height: 6px; border-radius: 50%; background: var(--pd-card-accent, var(--dsw-alias-brand-primary)); flex: 0 0 auto; }
 
 /* ---------------------------------------------------------------- the memory axis
@@ -1751,6 +1781,10 @@ mark.loci-hit { background: var(--pd-card-warn, var(--dsw-alias-state-warn-prima
       const update = useJson('/update');
       const [checking, setChecking] = useState(false);
       const [fresh, setFresh] = useState(undefined);
+      // Companion discovery: `discover` is true only while dsh-panel-dock is genuinely
+      // absent (not while it is merely mid-reload without holding this card).
+      const discover = props?.discover === true;
+      const [dockDialog, setDockDialog] = useState(false);
 
       const check = useCallback(async () => {
         setChecking(true);
@@ -2027,6 +2061,106 @@ mark.loci-hit { background: var(--pd-card-warn, var(--dsw-alias-state-warn-prima
               `${t('card.withheld')} ${withheld} →`,
             )
           : null,
+        discover
+          ? h(
+              'button',
+              {
+                type: 'button',
+                className: 'loci-card-dock-hint',
+                title: t('card.dockTitle'),
+                onClick: (event) => {
+                  event.stopPropagation();
+                  setDockDialog(true);
+                },
+              },
+              t('card.dockHint'),
+            )
+          : null,
+        dockDialog ? h(DockInstallDialog, { t, onClose: () => setDockDialog(false) }) : null,
+      );
+    }
+
+    /**
+     * The install dialog behind the fallback card's hint line.
+     *
+     * Nothing is installed until the person presses the primary button, and the button
+     * only calls the Host route that pins dsh-panel-dock to an exact release. Without a
+     * plugin manager the route answers 409 and this shows the manual path instead.
+     */
+    function DockInstallDialog(props) {
+      const t = props?.t ?? ((key) => key);
+      const [busy, setBusy] = useState(false);
+      const [error, setError] = useState(undefined);
+      const [done, setDone] = useState(false);
+      useEffect(() => {
+        const hasEvents = typeof window !== 'undefined' && typeof window.addEventListener === 'function';
+        if (!hasEvents) return undefined;
+        const onKey = (event) => {
+          if (event.key === 'Escape' && !busy) props?.onClose?.();
+        };
+        window.addEventListener('keydown', onKey);
+        return () => window.removeEventListener('keydown', onKey);
+      }, [busy]);
+      const install = async () => {
+        if (busy || done) return;
+        setBusy(true);
+        setError(undefined);
+        try {
+          const response = await fetch(`${API}/install-panel-dock`, {
+            method: 'POST',
+            credentials: 'same-origin',
+            headers: { 'content-type': 'application/json' },
+            body: JSON.stringify({}),
+          });
+          const body = await response.json().catch(() => ({}));
+          if (!response.ok || body.ok === false) throw new Error(body.message ?? body.error ?? `HTTP ${response.status}`);
+          setDone(true);
+        } catch (failure) {
+          setError(String(failure?.message ?? failure));
+        } finally {
+          setBusy(false);
+        }
+      };
+      return h(
+        'div',
+        {
+          className: 'loci-dock-backdrop',
+          role: 'dialog',
+          'aria-modal': 'true',
+          'aria-label': t('card.dockTitle'),
+          onClick: (event) => {
+            if (event.target === event.currentTarget && !busy) props?.onClose?.();
+          },
+        },
+        h(
+          'div',
+          { className: 'loci-dock-dialog' },
+          h('div', { className: 'loci-dock-title' }, t('card.dockTitle')),
+          h('div', { className: 'loci-dock-text' }, t('card.dockBody')),
+          h('div', { className: 'loci-dock-quote' }, t('card.dockStrong')),
+          done ? h('div', { className: 'loci-dock-ok' }, t('card.dockInstalled')) : null,
+          error !== undefined ? h('div', { className: 'loci-dock-error' }, `${t('card.dockFailed')}: ${error}`) : null,
+          h('div', { className: 'loci-dock-manual' }, t('card.dockManual')),
+          h(
+            'div',
+            { className: 'loci-dock-actions' },
+            h(
+              'a',
+              { className: 'loci-dock-link', href: 'https://github.com/Awenforever/dsh-panel-dock#readme', target: '_blank', rel: 'noreferrer' },
+              t('card.dockReadme'),
+            ),
+            h(
+              'button',
+              { type: 'button', className: 'loci-dock-btn', disabled: busy || done, onClick: () => props?.onClose?.() },
+              t('card.dockCancel'),
+            ),
+            h(
+              'button',
+              { type: 'button', className: 'loci-dock-btn is-primary', disabled: busy || done, onClick: install },
+              busy ? t('card.dockInstalling') : t('card.dockInstall'),
+            ),
+          ),
+        ),
       );
     }
     /**
@@ -2050,7 +2184,12 @@ mark.loci-hit { background: var(--pd-card-warn, var(--dsw-alias-state-warn-prima
         if (!dock) return false;
         return typeof dock.has === 'function' ? Boolean(dock.has(CARD_ID)) : true;
       };
-      const [docked, setDocked] = useState(() => holds(readDock()));
+      // `absent` (no dock object at all) is what the companion hint keys on: a dock that
+      // exists but is mid-reload is not absent, so the hint must not flash there.
+      const [dockState, setDockState] = useState(() => {
+        const initial = readDock();
+        return { docked: holds(initial), absent: !initial };
+      });
       useEffect(() => {
         let disposed = false;
         let subscribed = null;
@@ -2071,7 +2210,7 @@ mark.loci-hit { background: var(--pd-card-warn, var(--dsw-alias-state-warn-prima
             }
           }
           const next = holds(dock);
-          setDocked(next);
+          setDockState({ docked: next, absent: !dock });
           timer = setTimeout(sync, next ? 2000 : 250);
         };
         sync();
@@ -2092,8 +2231,8 @@ mark.loci-hit { background: var(--pd-card-warn, var(--dsw-alias-state-warn-prima
           }
         };
       }, []);
-      if (docked) return null;
-      return h(MemoryBody, Object.assign({}, props, { placement: 'left', chrome: 'own' }));
+      if (dockState.docked) return null;
+      return h(MemoryBody, Object.assign({}, props, { placement: 'left', chrome: 'own', discover: dockState.absent }));
     }
 
     /**

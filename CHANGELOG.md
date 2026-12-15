@@ -4,6 +4,32 @@ All notable changes to this project are documented here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/); the project follows
 [Semantic Versioning](https://semver.org/spec/v2.0.0.html) from 1.0.0.
 
+## [8.2.0] — 2026-12-16
+
+Companion discovery: when `dsh-panel-dock` is not installed, the card now says so and offers to install it —
+and nothing installs without a click.
+
+### Added
+
+- **Fallback hint + install dialog.** While the dock is absent, the left-sidebar fallback card shows a quiet
+  `Better with dsh-panel-dock →` line. Clicking it opens a short explanation of what the dock gives (a right-hand
+  column beside the conversation, remembered left/right placement, one shared frame; no configuration) with a
+  primary **Install dsh-panel-dock** button, the manual path (Settings → Plugins → Install bundle →
+  `dsh-panel-dock`) and a README link. The hint is keyed on the dock being genuinely absent — a dock that exists
+  but is mid-reload without holding the card does not flash it, and once the dock holds the card the hint
+  disappears with the fallback.
+- **Host route `POST /api/loci/install-panel-dock`.** The only thing that installs: it calls
+  `pluginManager.installBundle('dsh-panel-dock@1.0.62', { enabled: true, saveExact: true })`, pinned, and
+  **never downgrades** a newer installed copy; without a plugin manager it answers 409 with the manual path.
+  The client sends no spec of its own. `src/host/panel-dock.js` holds the pin, the comparison rule and the
+  installed-version lookup; `test/unit/panel-dock.test.mjs` covers helpers and the route (409, pinned install,
+  never-downgrade, up-to-date, failures, non-JSON body).
+- **Metadata and docs name the companion.** `package.json` description and `locale/en.json` `meta.description`
+  gained the pairing sentence; `README.md` / `README.zh.md` gained a "Pairs with dsh-panel-dock" section and an
+  **Agent note** (suggest the install, never install silently). No `locale/zh.json`: the companion proposal
+  suggested one, but this repository's invariant is that the plugin ships English only
+  (`test/unit/english-only.test.mjs`), so the Chinese README section is documentation, not shipped UI locale.
+
 ## [8.1.3] — 2026-12-16
 
 One thing the archive tab could not answer in place.
