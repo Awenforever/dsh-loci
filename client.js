@@ -2037,14 +2037,57 @@ mark.loci-hit { background: var(--pd-card-warn, var(--dsw-alias-state-warn-prima
       // The fallback draws unless the dock holds *this* card. Testing "the dock exists" was wrong: a dock can be present with our
       // registration missing (HMR, a dock reload), and then the dock has nothing to draw and this slot drew nothing either — the card
       // vanished from both surfaces. `has(id)` is the question that matters (panel-dock 0.6.7+).
-      const dock = typeof window === 'undefined' ? null : window.__dshPanelDock;
-      const holds = () => (dock && typeof dock.has === 'function' ? Boolean(dock.has(CARD_ID)) : Boolean(dock));
-      const [docked, setDocked] = useState(holds);
+      //
+      // The dock global is read inside the effect, never captured from the render closure. Capturing it once latched a null dock
+      // forever when this card first mounted during a reload gap (the dock's global is deleted in its apply cleanup and set again by
+      // the next instance), so the fallback stayed drawn beside the dock's own copy. Re-read it on every sync and listen for the
+      // dock's ready/gone events; the timer is only a backstop for an older dock without those events.
+      const readDock = () => (typeof window === 'undefined' ? null : window.__dshPanelDock);
+      const holds = (dock) => {
+        if (!dock) return false;
+        return typeof dock.has === 'function' ? Boolean(dock.has(CARD_ID)) : true;
+      };
+      const [docked, setDocked] = useState(() => holds(readDock()));
       useEffect(() => {
-        if (!dock || typeof dock.subscribe !== 'function' || typeof dock.has !== 'function') return undefined;
-        const sync = () => setDocked(holds());
+        let disposed = false;
+        let subscribed = null;
+        let unsubscribe = null;
+        let timer = 0;
+        const sync = () => {
+          if (disposed) return;
+          clearTimeout(timer);
+          const dock = readDock();
+          if (dock !== subscribed) {
+            if (unsubscribe) {
+              try { unsubscribe(); } catch { /* the dock may already be gone */ }
+              unsubscribe = null;
+            }
+            subscribed = dock;
+            if (dock && typeof dock.subscribe === 'function') {
+              try { unsubscribe = dock.subscribe(sync); } catch { unsubscribe = null; }
+            }
+          }
+          const next = holds(dock);
+          setDocked(next);
+          timer = setTimeout(sync, next ? 2000 : 250);
+        };
         sync();
-        return dock.subscribe(sync);
+        const hasEvents = typeof window !== 'undefined' && typeof window.addEventListener === 'function';
+        if (hasEvents) {
+          window.addEventListener('dsh-panel-dock-ready', sync);
+          window.addEventListener('dsh-panel-dock-gone', sync);
+        }
+        return () => {
+          disposed = true;
+          clearTimeout(timer);
+          if (hasEvents) {
+            window.removeEventListener('dsh-panel-dock-ready', sync);
+            window.removeEventListener('dsh-panel-dock-gone', sync);
+          }
+          if (unsubscribe) {
+            try { unsubscribe(); } catch { /* the dock may already be gone */ }
+          }
+        };
       }, []);
       if (docked) return null;
       return h(MemoryBody, Object.assign({}, props, { placement: 'left', chrome: 'own' }));

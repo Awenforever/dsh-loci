@@ -4,6 +4,16 @@ All notable changes to this project are documented here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/); the project follows
 [Semantic Versioning](https://semver.org/spec/v2.0.0.html) from 1.0.0.
 
+## [8.1.2] — 2026-12-15
+
+### Fixed
+
+- **The Memory fallback card could stay drawn beside the docked card.** `MemoryCard` read `window.__dshPanelDock` once at mount
+  and kept that value in its effect closure. If the card first mounted during a panel-dock reload (its global is briefly deleted
+  and set again), the captured dock stayed `null`, the effect never subscribed, and the left-sidebar fallback stayed visible next
+  to the dock's own copy for good. The dock is now re-read on every sync, the card listens for `dsh-panel-dock-ready` /
+  `dsh-panel-dock-gone`, and the fallback returns as soon as the dock no longer holds the card.
+
 ## [8.1.1] — 2026-12-14
 
 Five diagnostics that reported wrongly, found by asking each residual "is this still true of the code as it
