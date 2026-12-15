@@ -4,6 +4,16 @@ All notable changes to this project are documented here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/); the project follows
 [Semantic Versioning](https://semver.org/spec/v2.0.0.html) from 1.0.0.
 
+## [8.2.1] — 2026-12-16
+
+### Fixed
+
+- **`answerEval: true` never registered `loci_answer_eval`.** The gate read `config?.answerEval` but the plugin
+  passes `config` as a reader function (`(key) => value`), so the property check was always false and a real
+  headless run showed the model could not see the tool. The gate now calls the reader when it is a function; the
+  unit test passes the reader shape the plugin actually uses (it had passed an object, which is why the bug got
+  through). Found while running the R38 measurement.
+
 ## [8.2.0] — 2026-12-16
 
 Companion discovery: when `dsh-panel-dock` is not installed, the card now says so and offers to install it —

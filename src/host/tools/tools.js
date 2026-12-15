@@ -843,7 +843,10 @@ export function createTools(deps) {
   // them, and every tool in the list is charged to every turn. `stats` is reached over HTTP by the panel. `answerEval`
   // is not — it needs the Host's model route, which no child process can see, so leaving it unregistered made the one
   // measurement the product claim rests on unreachable (`answerEval: true` opts into it for a session).
-  return config?.answerEval === true ? [recall, record, get, revise, graduate, answerEval] : [recall, record, get, revise, graduate];
+  // `config` is the plugin's reader (a function), not a plain object: a property check on it was always false and the
+  // tool was never registered even with `answerEval: true`. Accept both shapes so a unit test can still pass an object.
+  const answerEvalOn = typeof config === 'function' ? config('answerEval') === true : config?.answerEval === true;
+  return answerEvalOn ? [recall, record, get, revise, graduate, answerEval] : [recall, record, get, revise, graduate];
 }
 
 /**
