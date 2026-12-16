@@ -225,6 +225,12 @@ async function mountClient(options = {}) {
   globalThis.fetch = (url) => fakeFetch(url);
 
   const plugin = factory((specifier) => {
+    // The real shell module table supplies `react` and `react-dom` (dsh-panel-dock already uses `react-dom.createPortal`). A
+    // test that wants the portal path passes its own stand-in; everything else behaves as a shell without react-dom.
+    if (specifier === 'react-dom') {
+      if (options.reactDom) return options.reactDom;
+      throw new Error('react-dom is not supplied in this test mount');
+    }
     assert.equal(specifier, 'react', 'the shell module table only supplies react');
     return renderer.react;
   });
@@ -1482,4 +1488,227 @@ test("the archive tab expands an entry's quoted evidence in place", async () => 
     OVERRIDES.length = 0;
     restore();
   }
+});
+
+/**
+ * A minimal DOM for the no-dock fallback stack. Shape follows rc.2's sidebar: the footer area is a flex column holding
+ * the action row (which holds the `sidebar.footer.action` slot) and then the user footer row. An element is "present"
+ * for a selector only while it is attached, so removing the stack hides it from querySelector too.
+ */
+function fakeHostDom(options = {}) {
+  const make = (tag) => {
+    const el = {
+      tagName: tag.toUpperCase(),
+      attributes: {},
+      style: {},
+      children: [],
+      parentElement: null,
+      get childElementCount() { return this.children.length; },
+      get lastElementChild() { return this.children[this.children.length - 1] ?? null; },
+      setAttribute(name, value) { this.attributes[name] = String(value); },
+      getAttribute(name) { return name in this.attributes ? this.attributes[name] : null; },
+      hasAttribute(name) { return name in this.attributes; },
+      appendChild(child) { return this.insertBefore(child, null); },
+      insertBefore(child, ref) {
+        if (child.parentElement) child.remove();
+        const at = ref === null || ref === undefined ? this.children.length : this.children.indexOf(ref);
+        if (at < 0) throw new Error('reference node is not a child');
+        this.children.splice(at, 0, child);
+        child.parentElement = this;
+        return child;
+      },
+      remove() {
+        const parent = this.parentElement;
+        if (!parent) return;
+        const at = parent.children.indexOf(this);
+        if (at >= 0) parent.children.splice(at, 1);
+        this.parentElement = null;
+      },
+    };
+    return el;
+  };
+  const doc = { created: [], hidden: false, addEventListener() {}, removeEventListener() {} };
+  const area = make('div'); area.className = 'wtg9ga_footArea';
+  const actions = make('div'); actions.className = 'wtg9ga_footerActions';
+  const slot = make('div'); slot.setAttribute('data-slot', 'sidebar.footer.action');
+  const settings = make('div'); settings.className = 'wtg9ga_settingsArea';
+  area.appendChild(actions);
+  actions.appendChild(slot);
+  area.appendChild(settings);
+  doc.area = area; doc.actions = actions; doc.slot = slot; doc.settings = settings;
+  doc._stack = null;
+  doc._dockElement = options.dockElement ? make('style') : null;
+  if (doc._dockElement) area.appendChild(doc._dockElement);
+  doc.createElement = (tag) => { const el = make(tag); doc.created.push(el); return el; };
+  doc.querySelector = (selector) => {
+    if (selector === '[data-dsh-card-stack]') {
+      if (doc._stack && doc._stack.parentElement) return doc._stack;
+      const born = doc.created.find((el) => el.hasAttribute('data-dsh-card-stack') && el.parentElement);
+      return born ?? null;
+    }
+    if (selector === '[data-slot="sidebar.footer.action"]') return doc.slot.parentElement ? doc.slot : null;
+    if (selector === '[data-dsh-panel-dock]') return doc._dockElement && doc._dockElement.parentElement !== null ? doc._dockElement : null;
+    return null;
+  };
+  /** An already-created stack (another plugin arrived first). It is not counted in `doc.created`. */
+  doc.addExistingStack = () => {
+    const stack = make('div');
+    stack.setAttribute('data-dsh-card-stack', 'sidebar-footer-stack');
+    stack.style.cssText = 'display:flex;flex-direction:column;gap:8px;width:100%;min-width:0;box-sizing:border-box;';
+    area.insertBefore(stack, settings);
+    doc._stack = stack;
+    return stack;
+  };
+  return doc;
+}
+
+/** A react-dom stand-in whose createPortal records the call and returns a walkable marker. */
+function fakeReactDom() {
+  const calls = [];
+  return {
+    calls,
+    reactDom: { createPortal(node, container) { calls.push({ node, container }); return { __portal: true, container, node }; } },
+  };
+}
+
+const CARD_PROPS = { t: (key) => key, wide: true, openPanel: () => {} };
+
+test('no dock element: the fallback card portals into the shared stack above the user footer', async () => {
+  const doc = fakeHostDom();
+  const previousDocument = globalThis.document;
+  globalThis.document = doc;
+  const { calls, reactDom } = fakeReactDom();
+  const mounted = await mountClient({ reactDom });
+  try {
+    const card = mounted.registrations.find((entry) => entry.slot === 'sidebar.footer.action');
+    const tree = mounted.renderer.render(card.component, CARD_PROPS);
+    assert.equal(tree.__portal, true, 'without a dock the card must be rendered through a portal');
+    assert.equal(calls.length, 1, 'one portal call, into the shared stack');
+    const stack = tree.container;
+    assert.equal(stack, calls[0].container);
+    assert.equal(stack.getAttribute('data-dsh-card-stack'), 'sidebar-footer-stack', 'the agreed stack attribute and value');
+    assert.deepEqual(
+      doc.area.children.map((child) => child.className || child.getAttribute('data-dsh-card-stack')),
+      ['wtg9ga_footerActions', 'sidebar-footer-stack', 'wtg9ga_settingsArea'],
+      'the stack is inserted into the footer area, just above the user footer row',
+    );
+    assert.equal(
+      stack.style.cssText,
+      'display:flex;flex-direction:column;gap:8px;width:100%;min-width:0;box-sizing:border-box;',
+      'the container carries the agreed flex column style inline, whoever arrives next',
+    );
+    assert.equal(doc.created.length, 1, 'exactly one stack element is created');
+    assert.equal(tree.node.props.className, 'loci-card-root', 'the portaled child is the normal Memory card root');
+  } finally {
+    mounted.restore();
+    globalThis.document = previousDocument;
+  }
+});
+
+test('no dock element: a stack created by another plugin is found and reused, not duplicated', async () => {
+  const doc = fakeHostDom();
+  const existing = doc.addExistingStack();
+  const previousDocument = globalThis.document;
+  globalThis.document = doc;
+  const { reactDom, calls } = fakeReactDom();
+  const mounted = await mountClient({ reactDom });
+  try {
+    const card = mounted.registrations.find((entry) => entry.slot === 'sidebar.footer.action');
+    const tree = mounted.renderer.render(card.component, CARD_PROPS);
+    assert.equal(tree.__portal, true);
+    assert.equal(tree.container, existing, 'the pre-existing stack is used');
+    assert.equal(calls[0].container, existing);
+    assert.equal(doc.created.length, 0, 'no second stack element is created');
+    assert.equal(doc.area.children.filter((child) => child.hasAttribute('data-dsh-card-stack')).length, 1);
+  } finally {
+    mounted.restore();
+    globalThis.document = previousDocument;
+  }
+});
+
+test('a dock element present keeps the legacy inline fallback; a dock that holds the card draws nothing', async () => {
+  const previousDocument = globalThis.document;
+  let doc = fakeHostDom({ dockElement: true });
+  globalThis.document = doc;
+  let { reactDom, calls } = fakeReactDom();
+  let mounted = await mountClient({ reactDom });
+  try {
+    const card = mounted.registrations.find((entry) => entry.slot === 'sidebar.footer.action');
+    const tree = mounted.renderer.render(card.component, CARD_PROPS);
+    assert.notEqual(tree.__portal, true, 'with a dock element in the page the card stays inline');
+    assert.equal(tree.props.className, 'loci-card-root');
+    assert.equal(calls.length, 0, 'nothing is portaled into a stack while the dock element exists');
+    assert.equal(doc.created.length, 0, 'no stack is created while the dock element exists');
+  } finally {
+    mounted.restore();
+  }
+
+  doc = fakeHostDom();
+  globalThis.document = doc;
+  ({ reactDom, calls } = fakeReactDom());
+  mounted = await mountClient({ reactDom, dock: { has: () => true } });
+  try {
+    const card = mounted.registrations.find((entry) => entry.slot === 'sidebar.footer.action');
+    const tree = mounted.renderer.render(card.component, CARD_PROPS);
+    assert.equal(tree, null, 'the dock holds the card: the fallback draws nothing');
+    assert.equal(calls.length, 0);
+    assert.equal(doc.created.length, 0, 'no stack is created while the dock is in charge');
+  } finally {
+    mounted.restore();
+    globalThis.document = previousDocument;
+  }
+});
+
+test('without react-dom the fallback stays inline (degradation), and an emptied stack is removed on cleanup', async () => {
+  const previousDocument = globalThis.document;
+  globalThis.document = fakeHostDom();
+  try {
+    // Shell without react-dom: the card renders inline where the slot put it; no stack element is created.
+    let mounted = await mountClient({});
+    let card = mounted.registrations.find((entry) => entry.slot === 'sidebar.footer.action');
+    let tree = mounted.renderer.render(card.component, CARD_PROPS);
+    assert.notEqual(tree.__portal, true);
+    assert.equal(tree.props.className, 'loci-card-root');
+    assert.equal(globalThis.document.created.length, 0, 'no portal available means no stack is created');
+    mounted.restore();
+
+    // With react-dom: after the card leaves the stack, an empty stack is removed; a stack still holding another card is kept.
+    const doc = fakeHostDom();
+    globalThis.document = doc;
+    const { reactDom } = fakeReactDom();
+    mounted = await mountClient({ reactDom });
+    try {
+      card = mounted.registrations.find((entry) => entry.slot === 'sidebar.footer.action');
+      tree = mounted.renderer.render(card.component, CARD_PROPS);
+      const stack = tree.container;
+      assert.equal(stack.parentElement, doc.area);
+      // The stand-in portal does not attach DOM children, so the stack looks empty to cleanup.
+      mounted.renderer.runEffects();
+      assert.equal(stack.parentElement, null, 'an empty stack is removed by the effect cleanup');
+      assert.equal(doc.area.children.some((child) => child.hasAttribute('data-dsh-card-stack')), false);
+
+      // A stack another card still occupies is left alone.
+      mounted.renderer.render(card.component, CARD_PROPS);
+      const again = doc.created.find((el) => el.hasAttribute('data-dsh-card-stack') && el.parentElement);
+      assert.ok(again, 'a fresh stack is created for the next mount');
+      again.appendChild({ tagName: 'DIV', children: [], parentElement: null, remove() {} });
+      mounted.renderer.runEffects();
+      assert.equal(again.parentElement, doc.area, 'a non-empty stack is kept');
+    } finally {
+      mounted.restore();
+    }
+  } finally {
+    globalThis.document = previousDocument;
+  }
+});
+
+test('the stack CSS gives the card full width and the agreed order 10', async () => {
+  const { readFileSync } = await import('node:fs');
+  const client = readFileSync(new URL('../../client.js', import.meta.url), 'utf8');
+  assert.match(client, /\[data-dsh-card-stack\]\s*\{[^}]*display:\s*flex[^}]*flex-direction:\s*column[^}]*gap:\s*8px[^}]*width:\s*100%/, 'stack container is a full-width flex column with an 8px gap');
+  const child = client.match(/\[data-dsh-card-stack\]\s*>\s*\.loci-card-root\s*\{([^}]*)\}/);
+  assert.ok(child, 'cards inside the stack get a rule of their own');
+  assert.match(child[1], /width:\s*100%/, 'full width of the stack');
+  assert.match(child[1], /margin:\s*0(?:;|\s)/, 'no outer margin inside the stack');
+  assert.match(child[1], /order:\s*10(?:;|\s)/, 'order 10: loci before codex-advisor (20) and ustc-quota (30)');
 });

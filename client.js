@@ -795,6 +795,12 @@ window.__ModuleLoader__.load({
 [data-panel-dock-frame] .loci-card-head { margin-bottom: var(--pd-header-bottom, 6px); }
 [data-panel-dock-frame] .loci-card-root:hover { background: transparent; }
 .loci-card-root.is-rail { flex: 0 0 auto; padding: 6px; align-items: center; justify-content: center; }
+/* No dsh-panel-dock: the sidebar cards share one vertical stack at the bottom of the left sidebar, above the user footer.
+   The first plugin to arrive creates [data-dsh-card-stack="sidebar-footer-stack"]; the rest append themselves. Order is by
+   agreement: loci(Memory) 10 → codex-advisor 20 → ustc-quota 30. */
+[data-dsh-card-stack] { display: flex; flex-direction: column; flex-wrap: nowrap; gap: 8px; width: 100%; min-width: 0; box-sizing: border-box; }
+[data-dsh-card-stack]:empty { display: none !important; }
+[data-dsh-card-stack] > .loci-card-root { flex: 0 0 auto; width: 100%; min-width: 0; margin: 0; order: 10; grid-column: auto; }
 .loci-card-head { display: flex; align-items: center; gap: var(--pd-header-gap, 6px); min-width: 0; width: 100%; }
 .loci-card-side { display: inline-flex; align-items: center; justify-content: center; width: var(--pd-header-mark, 14px); height: var(--pd-header-mark, 14px); padding: 0; border: 0; border-radius: 4px; background: transparent; color: inherit; cursor: pointer; flex: 0 0 auto; }
 .loci-card-side:hover { background: var(--dsw-alias-bg-layer-2); }
@@ -2164,9 +2170,84 @@ mark.loci-hit { background: var(--pd-card-warn, var(--dsw-alias-state-warn-prima
       );
     }
     /**
+     * The shared fallback stack — what draws when dsh-panel-dock is not installed at all.
+     *
+     * Without the dock every sidebar card was a direct flex item of the footer's `flex-direction: row` action row, so two
+     * or more cards squeezed each other (measured on rc.2: a 264px card beside a 20px sliver of the next). The three card
+     * plugins agreed on one vertical container, `[data-dsh-card-stack="sidebar-footer-stack"]`, in the left sidebar above
+     * the user footer: whoever arrives first creates it, later ones find it and append. Attribute, inline container style,
+     * anchor and insertion position follow dsh-ustc-quota 3.25.x so either plugin can be the first one.
+     */
+    const CARD_STACK_SELECTOR = '[data-dsh-card-stack]';
+    const SIDEBAR_FOOTER_SLOT = '[data-slot="sidebar.footer.action"]';
+    const DOCK_ELEMENT_SELECTOR = '[data-dsh-panel-dock]';
+    let cardPortal; // undefined = not looked up yet; null = this shell has no react-dom portal; function = usable
+    function cardStackHost() {
+      if (typeof document === 'undefined') return null;
+      try {
+        const existing = typeof document.querySelector === 'function' ? document.querySelector(CARD_STACK_SELECTOR) : null;
+        if (existing) return existing;
+        // Same anchor as dsh-ustc-quota: climb from the footer-action slot to the footer area (the parent that also holds the
+        // user footer row) and insert just before that last child; if the structure is different, append to the action row.
+        const slot = typeof document.querySelector === 'function' ? document.querySelector(SIDEBAR_FOOTER_SLOT) : null;
+        let area = null;
+        if (slot && slot.parentElement) {
+          const actions = slot.parentElement;
+          const parent = actions.parentElement;
+          area = parent && parent.children && parent.children.length >= 2 ? parent : actions;
+        }
+        if (!area || typeof area.appendChild !== 'function') return null;
+        const stack = document.createElement('div');
+        stack.setAttribute('data-dsh-card-stack', 'sidebar-footer-stack');
+        stack.style.cssText = 'display:flex;flex-direction:column;gap:8px;width:100%;min-width:0;box-sizing:border-box;';
+        if (area.children && area.children.length >= 2 && typeof area.insertBefore === 'function') area.insertBefore(stack, area.lastElementChild);
+        else area.appendChild(stack);
+        return stack;
+      } catch {
+        return null;
+      }
+    }
+    /** Only a host without the dock element joins the stack; a dock that is merely mid-reload keeps the legacy inline fallback. */
+    function dockElementPresent() {
+      try {
+        return typeof document !== 'undefined' && typeof document.querySelector === 'function' && Boolean(document.querySelector(DOCK_ELEMENT_SELECTOR));
+      } catch {
+        return false;
+      }
+    }
+    function cardPortalFactory() {
+      if (cardPortal === undefined) {
+        try {
+          const reactDom = require('react-dom');
+          cardPortal = reactDom && typeof reactDom.createPortal === 'function' ? reactDom.createPortal : null;
+        } catch {
+          cardPortal = null;
+        }
+      }
+      return cardPortal;
+    }
+    function intoCardStack(node) {
+      if (dockElementPresent()) return node;
+      const createPortal = cardPortalFactory();
+      if (!createPortal) return node; // a shell without react-dom's portal keeps the legacy inline fallback
+      const container = cardStackHost();
+      if (!container) return node; // no DOM (unit renderer) or no sidebar anchor: draw inline as before
+      return createPortal(node, container);
+    }
+    function releaseCardStack(container) {
+      try {
+        if (!container || typeof container.remove !== 'function') return;
+        if (container.childElementCount !== 0) return; // another card is still in the stack: it is shared, not ours to remove
+        if (typeof document !== 'undefined' && typeof document.querySelector === 'function' && document.querySelector(CARD_STACK_SELECTOR) === container) container.remove();
+      } catch {
+        /* best effort: an empty stack is also hidden by the :empty rule */
+      }
+    }
+
+    /**
      * The host-slot fallback.
      *
-     * Returns null once panel-dock is present, because the dock renders the same body through `DockedCard`. Leaving both
+     * Returns null once panel-dock holds the card, because the dock renders the same body through `DockedCard`. Leaving both
      * registered is deliberate — the slot is what a host without the dock falls back to — but only one may draw, or the
      * sidebar shows the card twice.
      */
@@ -2231,8 +2312,25 @@ mark.loci-hit { background: var(--pd-card-warn, var(--dsw-alias-state-warn-prima
           }
         };
       }, []);
+      // Fallback stack membership: while the dock does not hold this card AND there is no dock element in the page, we live
+      // in the shared vertical stack. This effect runs after every render on purpose — the dock element can appear before
+      // its global or registration does, and the sync above already re-renders at least every 250ms while undocked, so the
+      // decision is re-made on each tick. Cleanup runs before the next setup and on unmount, after React has removed the
+      // portal's children; an empty stack (and only an empty one) is removed then.
+      useEffect(() => {
+        if (!dockState.docked && !dockElementPresent() && cardPortalFactory()) cardStackHost(); // first arriver creates the stack; a later arriver keeps it
+        return () => {
+          let container = null;
+          try {
+            container = typeof document !== 'undefined' && typeof document.querySelector === 'function' ? document.querySelector(CARD_STACK_SELECTOR) : null;
+          } catch {
+            container = null;
+          }
+          releaseCardStack(container);
+        };
+      });
       if (dockState.docked) return null;
-      return h(MemoryBody, Object.assign({}, props, { placement: 'left', chrome: 'own', discover: dockState.absent }));
+      return intoCardStack(h(MemoryBody, Object.assign({}, props, { placement: 'left', chrome: 'own', discover: dockState.absent })));
     }
 
     /**

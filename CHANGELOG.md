@@ -4,6 +4,23 @@ All notable changes to this project are documented here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/); the project follows
 [Semantic Versioning](https://semver.org/spec/v2.0.0.html) from 1.0.0.
 
+## [8.3.0] — 2026-12-16
+
+### Added
+
+- **No-dock fallback stacks vertically in the shared card stack.** Without `dsh-panel-dock` the sidebar cards were all
+  flex items of the footer's `flex-direction: row` action row, so a second card got squeezed to a ~20px sliver beside the
+  first. The fallback now renders through `react-dom`'s `createPortal` into one shared container,
+  `[data-dsh-card-stack="sidebar-footer-stack"]`, inserted in the left sidebar's footer area just above the user footer
+  row. Whoever arrives first creates it (same attribute, inline style and anchor as `dsh-ustc-quota` 3.25.x); later
+  plugins find it and append. The container is `display:flex; flex-direction:column; gap:8px; width:100%`, its cards
+  are `width:100%`, `margin:0` with CSS order **10** (loci/Memory → codex-advisor 20 → ustc-quota 30).
+  A present `[data-dsh-panel-dock]` element keeps the legacy inline fallback, and once the dock holds the card the
+  fallback draws nothing (the existing docked path is untouched). A shell without `react-dom.createPortal` degrades to
+  the inline fallback. An emptied stack created by this plugin is removed on cleanup; a stack other cards still occupy
+  is left alone. Unit tests cover portal target/anchor/style, reuse of an existing stack, the dock-present inline path,
+  the no-react-dom degradation and the CSS rule.
+
 ## [8.2.1] — 2026-12-16
 
 ### Fixed
