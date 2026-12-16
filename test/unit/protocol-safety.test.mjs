@@ -81,8 +81,12 @@ test('removing the block is also backed up and atomic', () => {
 
   assert.equal(readFileSync(file, 'utf8'), original, 'removal must still restore the original bytes');
   const backups = readdirSync(scratchOf(file)).filter((name) => name.startsWith('AGENTS.md.bak-'));
-  // Two writes, two backups — the install and the removal are equally undoable.
+  // Two writes, two backups — the install and the removal are equally undoable. On a fast filesystem both writes can
+  // share one millisecond; the names must still differ and neither copy may overwrite the other (CI Linux caught this).
   assert.ok(backups.length >= 2, `expected a backup per write, saw ${backups.length}`);
+  const backupContents = backups.map((name) => readFileSync(join(scratchOf(file), name), 'utf8'));
+  assert.ok(backupContents.some((text) => text === original), 'one backup holds the bytes from before the install');
+  assert.ok(backupContents.some((text) => text.includes(PROTOCOL_END)), 'one backup holds the bytes from before the removal');
   assert.ok(withBlock.includes(PROTOCOL_END));
 });
 

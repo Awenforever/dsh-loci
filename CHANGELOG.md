@@ -4,6 +4,19 @@ All notable changes to this project are documented here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/); the project follows
 [Semantic Versioning](https://semver.org/spec/v2.0.0.html) from 1.0.0.
 
+## [8.4.1] — 2026-12-17
+
+### Fixed
+
+- **A governance-file backup could be overwritten by the next write in the same millisecond.** `writeGovernanceFile`
+  named its backup `AGENTS.md.bak-<ISO timestamp>` and used `copyFileSync`, which truncates an existing destination.
+  Installing and then removing the protocol block on a fast filesystem (GitHub's Linux runner) landed both writes in
+  one millisecond, so the first backup was silently lost — CI's `protocol-safety` test saw one backup instead of two
+  (`expected a backup per write, saw 1`). The backup is now created with `COPYFILE_EXCL` and, on `EEXIST`, a numeric
+  suffix (`…-1`, `…-2`, …), so every write keeps its own copy and a concurrent writer cannot clobber it either. The
+  test now also checks the contents: one backup holds the original bytes and one holds the installed block.
+  (v8.4.0 was tagged first; its release run failed at this test before the publish step, so 8.4.0 was never on npm.)
+
 ## [8.4.0] — 2026-12-16
 
 Fallback card polish from user feedback on a no-dock host (old 0.2.x UI): a card face that does not depend on the

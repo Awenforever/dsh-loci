@@ -21,7 +21,7 @@
  * @module dsh-loci/host/protocol
  */
 
-import { copyFileSync, existsSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
+import { constants as fsConstants, copyFileSync, existsSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
 
 /** Bump when the block's text changes; an installed block with a different version is replaced, not merged. */
 export const PROTOCOL_VERSION = 2;
@@ -142,8 +142,20 @@ function writeGovernanceFile(file, next, original) {
     );
   }
 
-  const stamp = new Date().toISOString().replace(/[:.]/g, '-');
-  copyFileSync(file, `${file}.bak-${stamp}`);
+  // Two writes can land in the same millisecond (a fast POSIX filesystem, unlike the slower NTFS where this was first
+  // tested). `copyFileSync` truncates an existing destination, so a timestamp-only name silently lost the first
+  // backup. COPYFILE_EXCL makes the create atomic, and a suffix keeps every backup of that millisecond.
+  const base = `${file}.bak-${new Date().toISOString().replace(/[:.]/g, '-')}`;
+  let backup = base;
+  for (let suffix = 1; ; suffix += 1) {
+    try {
+      copyFileSync(file, backup, fsConstants.COPYFILE_EXCL);
+      break;
+    } catch (error) {
+      if (error?.code !== 'EEXIST') throw error;
+      backup = `${base}-${suffix}`;
+    }
+  }
 
   const temporary = `${file}.tmp-${process.pid}`;
   writeFileSync(temporary, next, 'utf8');
