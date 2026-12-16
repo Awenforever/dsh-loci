@@ -553,7 +553,9 @@ window.__ModuleLoader__.load({
       'card.unpublished': 'Not on npm yet',
       // Companion discovery: shown only while dsh-panel-dock is absent (not while it is
       // merely mid-reload). The dialog is the only place an install can start.
-      'card.dockHint': 'Better with dsh-panel-dock →',
+      'card.dockHint': "Better with dsh-panel-dock — or click the card's top-left logo to install →",
+      'card.dockDismiss': 'Dismiss this hint',
+      'card.dockLogoTitle': 'Install dsh-panel-dock',
       'card.dockTitle': 'Dock Memory beside the conversation',
       'card.dockBody':
         'dsh-panel-dock gives plugin cards a column on the right side of the conversation: it remembers which side each card sits on, and draws one shared frame around them. Nothing here needs configuring.',
@@ -783,10 +785,13 @@ window.__ModuleLoader__.load({
     const CSS = `
 .loci-root { display: flex; flex-direction: column; height: 100%; min-height: 0; color: var(--pd-card-fg, var(--dsw-alias-label-primary)); font-size: 13px; line-height: 1.5; }
 /* Dark surfaces need their own shadow weight; the tokens handle every colour, these two carry depth. */
+/* theme-check:fallback-surface — without the dock a card must keep a card face even on hosts that do not publish the alias tokens, or whose sidebar fill equals the sidebar background (old 0.2.x UI, user report 2026-12-16). A fixed light #fff and a dark-body #232324 pair; --pd-card-bg from the dock, when present, still wins. */
+.loci-card-root { --loci-card-surface: #fff; --loci-card-line: rgba(15, 23, 42, 0.10); }
+:root:not([data-pd-theme]) body[data-ds-dark-theme] .loci-card-root { --loci-card-surface: #232324; --loci-card-line: rgba(255, 255, 255, 0.12); }
 :root:not([data-pd-theme]) body[data-ds-dark-theme] .loci-card-root { box-shadow: 0 3px 12px rgba(0, 0, 0, 0.45); }
 :root:not([data-pd-theme]) body[data-ds-dark-theme] .loci-map-tip { box-shadow: 0 6px 20px rgba(0, 0, 0, 0.6); }
-.loci-card-root { color: var(--pd-card-fg, var(--dsw-alias-label-primary)); display: flex; flex-direction: column; gap: 5px; flex: 0 0 100%; order: 1; grid-column: 1 / -1; width: 100%; min-width: 0; box-sizing: border-box; margin: 0 0 6px; padding: 10px 9px 8px; border: 1px solid var(--pd-card-border, var(--dsw-alias-border-l1)); border-radius: 12px; background: var(--pd-card-bg, var(--dsw-specific-sidebar-fill, var(--dsw-alias-bg-layer-1))); box-shadow: var(--pd-card-shadow, 0 3px 12px rgba(0, 0, 0, 0.16)); }
-.loci-card-root:hover { background: color-mix(in srgb, var(--pd-card-bg, var(--dsw-specific-sidebar-fill, var(--dsw-alias-bg-layer-1))) 94%, var(--pd-card-fg, var(--pd-card-fg, var(--dsw-alias-label-primary)))); }
+.loci-card-root { color: var(--pd-card-fg, var(--dsw-alias-label-primary)); display: flex; flex-direction: column; gap: 5px; flex: 0 0 100%; order: 1; grid-column: 1 / -1; width: 100%; min-width: 0; box-sizing: border-box; margin: 0 0 6px; padding: 10px 9px 8px; border: 1px solid var(--pd-card-border, var(--dsw-alias-border-l1)); border-radius: 12px; background: var(--pd-card-bg, var(--loci-card-surface)); border-color: var(--pd-card-border, var(--dsw-alias-border-l1, var(--loci-card-line))); box-shadow: var(--pd-card-shadow, 0 3px 12px rgba(0, 0, 0, 0.16)); }
+.loci-card-root:hover { background: color-mix(in srgb, var(--pd-card-bg, var(--loci-card-surface)) 94%, var(--pd-card-fg, var(--dsw-alias-label-primary, currentColor))); }
 /* The body is content; the root is the rectangle. Nothing to paint here — a second surface would be a card inside a card. */
 .loci-card-body { display: flex; flex-direction: column; gap: 5px; width: 100%; min-width: 0; box-sizing: border-box; }
 /* panel-dock 0.7.x owns the rectangle once it wraps us in CardFrame: the root stops painting, and its hover must not paint either. */
@@ -812,6 +817,8 @@ window.__ModuleLoader__.load({
 .loci-card-dot.is-error { background: var(--pd-card-danger, var(--dsw-alias-state-error-primary)); }
 .loci-card-meta { flex: 1 1 auto; min-width: 0; font-size: 8.5px; color: var(--pd-card-muted, var(--dsw-alias-label-secondary)); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; text-align: right; }
 .loci-card-mark { display: flex; align-items: center; color: var(--pd-card-accent, var(--dsw-alias-brand-primary)); flex: 0 0 auto; }
+button.loci-card-mark { margin: 0; padding: 1px; border: 0; border-radius: 4px; background: transparent; font: inherit; line-height: 0; cursor: pointer; }
+button.loci-card-mark:hover, button.loci-card-mark:focus-visible { background: var(--dsw-alias-bg-layer-2, transparent); }
 .loci-card-barline { display: flex; align-items: center; flex: 1 1 24px; min-width: 16px; margin-left: auto; }
 .loci-card-bar { position: relative; flex: 1 1 auto; min-width: 20px; height: 5px; border-radius: 999px; background: var(--pd-card-track, var(--pd-card-border, var(--dsw-alias-border-l1))); box-shadow: inset 0 0 0 1px var(--pd-card-track, var(--pd-card-border, var(--dsw-alias-border-l1))); overflow: hidden; }
 .loci-card-bar-fill { position: relative; height: 100%; border-radius: 999px; background: var(--pd-card-accent, var(--dsw-alias-brand-primary)); min-width: 2px; }
@@ -866,8 +873,11 @@ window.__ModuleLoader__.load({
 .loci-card-chip.is-quiet { border-color: transparent; padding: 0 2px; }
 .loci-card-hint-action { align-self: flex-start; margin: 0; padding: 2px 6px; border: 1px solid var(--pd-card-border, var(--dsw-alias-border-l1)); border-radius: 6px; background: var(--dsw-alias-bg-layer-2); color: var(--pd-card-fg, var(--dsw-alias-label-primary)); font: inherit; font-size: 9px; line-height: 1.2; cursor: pointer; text-align: left; }
 .loci-card-hint-action:hover { border-color: var(--pd-card-accent, var(--dsw-alias-brand-primary)); color: var(--pd-card-accent, var(--dsw-alias-brand-primary)); }
-.loci-card-dock-hint { align-self: flex-start; margin: 2px 0 0; padding: 0; border: 0; background: transparent; color: var(--dsw-alias-link, var(--pd-card-accent, var(--dsw-alias-brand-primary))); font: inherit; font-size: 9.5px; line-height: 1.4; cursor: pointer; text-align: left; }
+.loci-card-dock-row { display: flex; align-items: flex-start; gap: 4px; margin: 2px 0 0; min-width: 0; }
+.loci-card-dock-hint { flex: 1 1 auto; min-width: 0; margin: 0; padding: 0; border: 0; background: transparent; color: var(--dsw-alias-link, var(--pd-card-accent, var(--dsw-alias-brand-primary))); font: inherit; font-size: 9.5px; line-height: 1.4; cursor: pointer; text-align: left; }
 .loci-card-dock-hint:hover { text-decoration: underline; }
+.loci-card-dock-close { flex: 0 0 auto; display: inline-flex; align-items: center; justify-content: center; width: 14px; height: 14px; margin: 0; padding: 0; border: 0; border-radius: 4px; background: transparent; color: var(--dsw-alias-label-secondary, var(--pd-card-muted, inherit)); font: inherit; font-size: 11px; line-height: 1; cursor: pointer; }
+.loci-card-dock-close:hover { background: var(--dsw-alias-bg-layer-2, transparent); color: var(--dsw-alias-label-primary, inherit); }
 .loci-dock-backdrop { position: fixed; inset: 0; z-index: 1000; display: flex; align-items: center; justify-content: center; padding: 20px; background: color-mix(in srgb, var(--dsw-alias-label-primary) 34%, transparent); }
 .loci-dock-dialog { width: 100%; max-width: 420px; padding: 16px 16px 13px; border: 1px solid var(--dsw-alias-border-l1); border-radius: 12px; background: var(--dsw-alias-bg-layer-1); color: var(--dsw-alias-label-primary); box-shadow: 0 12px 40px rgba(0, 0, 0, 0.28); display: flex; flex-direction: column; gap: 10px; }
 .loci-dock-title { font-size: 13px; font-weight: 700; letter-spacing: -0.01em; }
@@ -1768,6 +1778,25 @@ mark.loci-hit { background: var(--pd-card-warn, var(--dsw-alias-state-warn-prima
       );
     }
 
+    // The hint stays dismissed for the card version it was dismissed on; a new version may show it once again.
+    const DOCK_HINT_STORE_KEY = 'dsh-loci.dockHint.dismissed';
+    function readDismissedHintVersion() {
+      try {
+        return typeof localStorage !== 'undefined' && typeof localStorage.getItem === 'function' ? localStorage.getItem(DOCK_HINT_STORE_KEY) : null;
+      } catch {
+        return null; // storage blocked: the dismissal only lasts for this mount
+      }
+    }
+    function rememberDismissedHint(version) {
+      try {
+        if (typeof localStorage !== 'undefined' && typeof localStorage.setItem === 'function' && typeof version === 'string' && version.length > 0) {
+          localStorage.setItem(DOCK_HINT_STORE_KEY, version);
+        }
+      } catch {
+        /* storage blocked: the dismissal only lasts for this mount */
+      }
+    }
+
     function MemoryBody(props) {
       const t = props?.t ?? ((key) => key);
       const wide = props?.wide !== false;
@@ -1791,6 +1820,9 @@ mark.loci-hit { background: var(--pd-card-warn, var(--dsw-alias-state-warn-prima
       // absent (not while it is merely mid-reload without holding this card).
       const discover = props?.discover === true;
       const [dockDialog, setDockDialog] = useState(false);
+      // Dismissed for this mount (no storage), or for good on this card version (localStorage holds that version).
+      const [hintClosed, setHintClosed] = useState(false);
+      const dismissedHintVersion = readDismissedHintVersion();
 
       const check = useCallback(async () => {
         setChecking(true);
@@ -1871,6 +1903,15 @@ mark.loci-hit { background: var(--pd-card-warn, var(--dsw-alias-state-warn-prima
 
       const dotClass = stats.error !== undefined ? 'is-error' : withheld > 0 ? 'is-warn' : '';
       const stamp = data === undefined ? '' : stampOf(data.generatedAt ?? Date.now());
+      // The card's own version as the Host reports it: the update endpoint first, the stats stamp as a backstop.
+      const cardVersion =
+        typeof update.data?.version === 'string'
+          ? update.data.version
+          : typeof data?.pluginVersion === 'string'
+            ? data.pluginVersion
+            : null;
+      // Dismissed on this version → hidden; a different (newer) version shows it once again. Unknown version: shown until closed.
+      const dockHintVisible = discover && !hintClosed && (cardVersion === null || dismissedHintVersion !== cardVersion);
 
       return h(
         'div',
@@ -1895,7 +1936,23 @@ mark.loci-hit { background: var(--pd-card-warn, var(--dsw-alias-state-warn-prima
           : h(
           'div',
           { className: 'loci-card-head' },
-          h('span', { className: 'loci-card-mark', 'aria-hidden': true }, h(LociMark, { size: 14 })),
+          discover
+            ? h(
+                'button',
+                {
+                  type: 'button',
+                  className: 'loci-card-mark is-action',
+                  title: t('card.dockLogoTitle'),
+                  'aria-label': t('card.dockLogoTitle'),
+                  onClick: (event) => {
+                    event.stopPropagation();
+                    setDockDialog(true);
+                  },
+                  onKeyDown: (event) => event.stopPropagation(),
+                },
+                h(LociMark, { size: 14 }),
+              )
+            : h('span', { className: 'loci-card-mark', 'aria-hidden': true }, h(LociMark, { size: 14 })),
           h('span', { className: 'loci-card-title' }, t('card.title')),
           h(VersionLabel, { t, update: fresh ?? update.data, onCheck: check, checking }),
         // Only when there is something to say: amber for pending or disputed, red for an error. The
@@ -2067,19 +2124,38 @@ mark.loci-hit { background: var(--pd-card-warn, var(--dsw-alias-state-warn-prima
               `${t('card.withheld')} ${withheld} →`,
             )
           : null,
-        discover
+        discover && dockHintVisible
           ? h(
-              'button',
-              {
-                type: 'button',
-                className: 'loci-card-dock-hint',
-                title: t('card.dockTitle'),
-                onClick: (event) => {
-                  event.stopPropagation();
-                  setDockDialog(true);
+              'div',
+              { className: 'loci-card-dock-row' },
+              h(
+                'button',
+                {
+                  type: 'button',
+                  className: 'loci-card-dock-hint',
+                  title: t('card.dockTitle'),
+                  onClick: (event) => {
+                    event.stopPropagation();
+                    setDockDialog(true);
+                  },
                 },
-              },
-              t('card.dockHint'),
+                t('card.dockHint'),
+              ),
+              h(
+                'button',
+                {
+                  type: 'button',
+                  className: 'loci-card-dock-close',
+                  title: t('card.dockDismiss'),
+                  'aria-label': t('card.dockDismiss'),
+                  onClick: (event) => {
+                    event.stopPropagation();
+                    setHintClosed(true);
+                    rememberDismissedHint(cardVersion);
+                  },
+                },
+                '×',
+              ),
             )
           : null,
         dockDialog ? h(DockInstallDialog, { t, onClose: () => setDockDialog(false) }) : null,

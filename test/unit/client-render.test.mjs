@@ -1712,3 +1712,113 @@ test('the stack CSS gives the card full width and the agreed order 10', async ()
   assert.match(child[1], /margin:\s*0(?:;|\s)/, 'no outer margin inside the stack');
   assert.match(child[1], /order:\s*10(?:;|\s)/, 'order 10: loci before codex-advisor (20) and ustc-quota (30)');
 });
+
+test('the dock hint can be dismissed, and stays dismissed for that card version only', async () => {
+  const store = new Map();
+  const previousStorage = globalThis.localStorage;
+  globalThis.localStorage = {
+    getItem: (key) => (store.has(key) ? store.get(key) : null),
+    setItem: (key, value) => { store.set(key, String(value)); },
+  };
+  const pass = { t: (key) => key, wide: true, openPanel: () => {} };
+  const byClass = (tree, name) => collect(tree, (node) => String(node.props?.className ?? '').split(/\s+/).includes(name));
+  try {
+    let mounted = await mountClient({});
+    let card = mounted.registrations.find((entry) => entry.slot === 'sidebar.footer.action');
+    const render = async () => {
+      mounted.renderer.reset();
+      mounted.renderer.render(card.component, pass);
+      await mounted.renderer.runEffects();
+      mounted.renderer.reset();
+      return mounted.renderer.render(card.component, pass);
+    };
+    let tree = await render();
+    assert.equal(byClass(tree, 'loci-card-dock-hint').length, 1, 'the hint is shown first');
+    const close = byClass(tree, 'loci-card-dock-close')[0];
+    assert.ok(close, 'the hint row carries a close control');
+    assert.equal(close.props['aria-label'], 'card.dockDismiss', 'the close control is labelled');
+    let stopped = false;
+    close.props.onClick({ stopPropagation: () => { stopped = true; } });
+    assert.equal(stopped, true, 'closing the hint does not open the Memory panel underneath');
+    tree = await render();
+    assert.equal(byClass(tree, 'loci-card-dock-hint').length, 0, 'the hint is gone after closing');
+    assert.equal(byClass(tree, 'loci-dock-dialog').length, 0, 'closing the hint never opens the install dialog');
+    assert.ok(byClass(tree, 'loci-card-root').length === 1, 'the card itself stays');
+    assert.equal(store.get('dsh-loci.dockHint.dismissed'), '8.0.0', 'the card version the hint was dismissed on is remembered');
+    mounted.restore();
+
+    // A fresh mount on the same version: the hint stays closed.
+    mounted = await mountClient({});
+    card = mounted.registrations.find((entry) => entry.slot === 'sidebar.footer.action');
+    tree = await render();
+    assert.equal(byClass(tree, 'loci-card-dock-hint').length, 0, 'a remount on the same version keeps the hint closed');
+    mounted.restore();
+
+    // A new card version: it may show the hint once again.
+    store.set('dsh-loci.dockHint.dismissed', '7.2.1');
+    mounted = await mountClient({});
+    card = mounted.registrations.find((entry) => entry.slot === 'sidebar.footer.action');
+    tree = await render();
+    assert.equal(byClass(tree, 'loci-card-dock-hint').length, 1, 'a different (newer) card version shows the hint again');
+    mounted.restore();
+  } finally {
+    globalThis.localStorage = previousStorage;
+  }
+});
+
+test('while the dock is absent the top-left logo opens the install dialog, not the Memory panel', async () => {
+  const pass = { t: (key) => key, wide: true, openPanel: () => { opened += 1; } };
+  let opened = 0;
+  const mounted = await mountClient({});
+  try {
+    const card = mounted.registrations.find((entry) => entry.slot === 'sidebar.footer.action');
+    const render = async () => {
+      mounted.renderer.reset();
+      mounted.renderer.render(card.component, pass);
+      await mounted.renderer.runEffects();
+      mounted.renderer.reset();
+      return mounted.renderer.render(card.component, pass);
+    };
+    let tree = await render();
+    const mark = collect(tree, (node) => node.type === 'button' && String(node.props?.className ?? '').split(/\s+/).includes('loci-card-mark'))[0];
+    assert.ok(mark, 'the fallback mark is a button while the dock is absent');
+    assert.equal(mark.props['aria-label'], 'card.dockLogoTitle');
+    assert.equal(typeof mark.props.onKeyDown, 'function', 'the key handler is stopped from bubbling to the card');
+    let stopped = false;
+    mark.props.onClick({ stopPropagation: () => { stopped = true; } });
+    assert.equal(stopped, true, 'clicking the logo does not trigger the card root (which opens the Memory panel)');
+    assert.equal(opened, 0);
+    tree = await render();
+    assert.equal(collect(tree, (node) => node.props?.className === 'loci-dock-dialog').length, 1, 'the logo opens the same install dialog');
+    assert.equal(collect(tree, (node) => node.props?.className === 'loci-dock-btn is-primary').length, 1, 'the dialog still offers the install button');
+  } finally {
+    mounted.restore();
+  }
+});
+
+test('the hint copy names the top-left logo, and a dock-present fallback keeps a non-clickable mark', async () => {
+  const { readFileSync } = await import('node:fs');
+  const client = readFileSync(new URL('../../client.js', import.meta.url), 'utf8');
+  assert.match(client, /'card\.dockHint':\s*"Better with dsh-panel-dock — or click the card's top-left logo to install →"/, 'the English hint tells where to click');
+  assert.match(client, /'card\.dockDismiss':\s*'Dismiss this hint'/);
+
+  const mounted = await mountClient({ dock: { has: () => false } });
+  try {
+    const card = mounted.registrations.find((entry) => entry.slot === 'sidebar.footer.action');
+    const tree = mounted.renderer.render(card.component, { t: (key) => key, wide: true, openPanel: () => {} });
+    assert.equal(collect(tree, (node) => node.type === 'button' && String(node.props?.className ?? '').split(/\s+/).includes('loci-card-mark')).length, 0, 'a dock that exists (mid-reload) leaves the mark a plain span');
+    assert.equal(collect(tree, (node) => node.props?.className === 'loci-card-dock-hint').length, 0, 'and no hint');
+  } finally {
+    mounted.restore();
+  }
+});
+
+test('the fallback card paints a deterministic surface: light and dark variables, token-overridable', async () => {
+  const { readFileSync } = await import('node:fs');
+  const client = readFileSync(new URL('../../client.js', import.meta.url), 'utf8');
+  assert.match(client, /\.loci-card-root\s*\{\s*--loci-card-surface:\s*#fff;/, 'light default surface is white');
+  assert.match(client, /body\[data-ds-dark-theme\]\s+\.loci-card-root\s*\{\s*--loci-card-surface:\s*#[0-9a-fA-F]{6};/, 'dark surfaces get their own body');
+  const rootRule = client.match(/^\.loci-card-root \{ color:.*$/m)?.[0] ?? '';
+  assert.match(rootRule, /background:\s*var\(--pd-card-bg,\s*var\(--loci-card-surface\)\)/, 'the surface no longer depends on --dsw-specific-sidebar-fill');
+  assert.match(rootRule, /border-color:\s*var\(--pd-card-border,/, 'border keeps using the dock border when present');
+});

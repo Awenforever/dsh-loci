@@ -4,6 +4,33 @@ All notable changes to this project are documented here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/); the project follows
 [Semantic Versioning](https://semver.org/spec/v2.0.0.html) from 1.0.0.
 
+## [8.4.0] — 2026-12-16
+
+Fallback card polish from user feedback on a no-dock host (old 0.2.x UI): a card face that does not depend on the
+host's sidebar tokens, a hint that can be put away, and a top-left logo that actually installs the dock.
+
+### Added
+
+- **Deterministic fallback surface.** Without the dock the card's background was
+  `var(--pd-card-bg, var(--dsw-specific-sidebar-fill, var(--dsw-alias-bg-layer-1)))`; on a host that does not publish
+  those tokens, or whose sidebar fill equals the sidebar background, no card face was painted and the Memory card
+  looked like plain text under the sidebar. `.loci-card-root` now resolves `var(--pd-card-bg, var(--loci-card-surface))`
+  with a fixed light `#fff` and a dark-body (`body[data-ds-dark-theme]`) `#232324`, plus the same deterministic pair
+  for the border (`--loci-card-line`). `--pd-card-bg` from the dock still wins, and `[data-panel-dock-frame]` still
+  paints the dock's own rectangle. The theme-token test gained a local `theme-check:fallback-surface` exemption and a
+  companion assertion that a literal fallback surface always has a dark-body counterpart.
+- **Hint close control + versioned dismissal.** The companion hint now sits in a row with a `×` close button
+  (`aria-label` "Dismiss this hint"). Closing it only hides the hint (it opens neither the Memory panel nor the
+  install dialog) and remembers the card version in `localStorage['dsh-loci.dockHint.dismissed']`; the same version
+  stays dismissed across remounts, a different (newer) card version shows the hint once again. Storage failures
+  degrade to a dismissal for the current mount. Hint copy: "Better with dsh-panel-dock — or click the card's
+  top-left logo to install →". Shipping UI stays English only (`english-only` invariant); the Chinese README carries
+  the Chinese explanation.
+- **Top-left logo opens the install dialog while the dock is absent.** In the fallback with `discover` true the mark is
+  a real `<button>` (title/aria-label "Install dsh-panel-dock") that stops click and keydown propagation and opens
+  the same `DockInstallDialog` as the hint; with a dock present (even mid-reload without holding the card) the mark
+  stays the plain non-interactive `<span>` it was.
+
 ## [8.3.0] — 2026-12-16
 
 ### Added
