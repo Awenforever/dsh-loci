@@ -4,6 +4,21 @@ All notable changes to this project are documented here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/); the project follows
 [Semantic Versioning](https://semver.org/spec/v2.0.0.html) from 1.0.0.
 
+## [8.4.2] — 2026-12-17
+
+CI main (`ci.yml`) fixes: two failures that had been red on GitHub runners while the tag-triggered release gate passed.
+
+### Fixed
+
+- **`dsh-loci doctor --home <fresh home>` crashed with `database does not exist`.** A read-only doctor now checks
+  whether the database file exists before opening a store: when it does not, the CLI passes `store: null` and
+  `runDoctor` answers `loci doctor: ok — no store yet — fresh home` with one `[ok] database: not created yet` row.
+  It creates neither the memory directory nor a database, and exits 0. `test/unit/cli-doctor.test.mjs` runs the real
+  CLI against empty homes (plain and `--json`) and asserts the directory stays untouched.
+- **`scope-depth.test.mjs` failed on the Windows runner (`RUNNER~1` vs `runneradmin`).** `tmpdir()` can return the
+  8.3 short spelling while `findProjectRootInfo` canonicalizes with `realpathSync.native`; the test now compares
+  against `canonicalDir(leaf)`, which is the contract the product actually promises.
+
 ## [8.4.1] — 2026-12-17
 
 ### Fixed

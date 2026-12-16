@@ -104,6 +104,9 @@ function emit(value, text) {
 
 /** Open the store for a command that needs it, and close it after the work settles. */
 async function withStore(fn, options = {}) {
+  // Read-only diagnostics on a fresh home: there is no database to open, and asking must not create or migrate one.
+  // `runDoctor` understands `store: null` and reports "fresh home — nothing to check" instead of throwing ENOENT.
+  if (options.readOnly === true && !existsSync(paths.db)) return fn(null);
   ensureMemoryRoot(memoryRoot);
   // Read-only unless the caller is actually changing something.
   //

@@ -3,7 +3,7 @@ import { mkdirSync, mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test } from 'node:test';
-import { MAX_ROOT_DEPTH, findProjectRootInfo, pathDepth } from '../../src/host/scope.js';
+import { MAX_ROOT_DEPTH, canonicalDir, findProjectRootInfo, pathDepth } from '../../src/host/scope.js';
 
 /**
  * The project-root walk must not lie when it gives up.
@@ -33,7 +33,10 @@ test('a repository at the leaf is found without reporting truncation', (t) => {
   const info = findProjectRootInfo(leaf);
   assert.equal(info.found, true);
   assert.equal(info.truncated, false);
-  assert.equal(info.root, leaf);
+  // Compare against the canonical leaf, not the spelling `tmpdir()` returned: on a Windows runner `tmpdir()`
+  // may use the 8.3 short name (`RUNNER~1`) while `realpathSync.native` resolves it to the long one (`runneradmin`).
+  // Canonicalization is the contract; the spelling is not.
+  assert.equal(info.root, canonicalDir(leaf));
 });
 
 test('a repository above the cap is reported as truncated, not as absent', (t) => {
@@ -42,7 +45,7 @@ test('a repository above the cap is reported as truncated, not as absent', (t) =
   const info = findProjectRootInfo(leaf);
   assert.equal(info.found, false);
   assert.equal(info.truncated, true, 'the walk stopped early and must say so');
-  assert.equal(info.root, leaf);
+  assert.equal(info.root, canonicalDir(leaf));
 });
 
 test('a directory with no repository anywhere stops at the filesystem root without claiming truncation', () => {

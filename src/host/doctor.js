@@ -58,6 +58,17 @@ export function runDoctor(options) {
   const { store, paths, config, engines } = options;
   const checks = [];
 
+  // A fresh home has no database yet. Doctor is read-only and must never create or migrate one just to ask
+  // "is this store healthy", so the CLI passes `store: null` when the file is absent and this answers plainly:
+  // there is nothing to check, and that is not a failure. (The tarball smoke test in CI runs doctor on an empty home.)
+  if (store === null || store === undefined) {
+    return {
+      status: 'ok',
+      checks: [check('database', 'ok', `not created yet (${paths.db}) — fresh home, nothing to check`)],
+      summary: 'no store yet — fresh home',
+    };
+  }
+
   const health = (() => {
     try {
       return store.health();
