@@ -18,6 +18,9 @@ CI main (`ci.yml`) fixes: two failures that had been red on GitHub runners while
 - **`scope-depth.test.mjs` failed on the Windows runner (`RUNNER~1` vs `runneradmin`).** `tmpdir()` can return the
   8.3 short spelling while `findProjectRootInfo` canonicalizes with `realpathSync.native`; the test now compares
   against `canonicalDir(leaf)`, which is the contract the product actually promises.
+- **`ci.yml`'s host API surface step died with `DSH_ASAR: unbound variable` on a stock runner.** The step runs under
+  `set -u` and expanded `"$DSH_ASAR"` without a default; it is now `"${DSH_ASAR:-}"`, so the documented "no Host
+  install here → skipped loudly" path actually runs.
 
 ## [8.4.1] — 2026-12-17
 

@@ -78,7 +78,8 @@ jobs:
         run: |
           set -euo pipefail
           archive=""
-          for candidate in "$DSH_ASAR" "/opt/deepseek-harness/resources/app.asar" "$HOME/.local/share/deepseek-harness/resources/app.asar"; do
+          # `set -u` makes an unset DSH_ASAR fatal on a stock runner; treat "unset" as "no archive here".
+          for candidate in "${DSH_ASAR:-}" "/opt/deepseek-harness/resources/app.asar" "$HOME/.local/share/deepseek-harness/resources/app.asar"; do
             if [ -n "$candidate" ] && [ -f "$candidate" ]; then archive="$candidate"; break; fi
           done
           if [ -z "$archive" ]; then
