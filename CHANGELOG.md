@@ -6,6 +6,15 @@ All notable changes to this project are documented here. The format follows
 
 ## [8.4.2] — 2026-12-17
 
+### Documentation
+
+- **Compatibility matrix updated (README.md / README.zh.md).** Adds `0.3.0-rc.2` (real desktops and isolated hosts,
+  including TokenWorks 0.3.2: no-dock stack, fallback surface, hint and logo dialog) and `0.3.0-rc.3` — verified on a
+  real TokenWorks 0.3.3 desktop (`ustc-wjh`, 2026-12-17, dsh-loci 8.4.1 from npm, Node 24.22.3): activation, docked
+  Memory card, position toggle right→left→right, five-tab Memory panel, six panel API routes 200, schema v22, no dsh-loci
+  error/warning in the host log. A real write/recall turn was not re-run on rc.3 (tool surface unchanged from rc.2).
+
+
 CI main (`ci.yml`) fixes: two failures that had been red on GitHub runners while the tag-triggered release gate passed.
 
 ### Fixed

@@ -203,6 +203,8 @@ exports/           导出包与导入投放
 | 0.2.2-rc.3 | 24.21 | API 面验证（`scripts/compat-probe.mjs`），非启动测试 |
 | **0.2.2-rc.5** | 24.13 | **本机 asar 实测 API 面 9/9（2026-12-14）** —— 仍是 probe，不是启动测试 |
 | **0.3.0-rc.1** | 24.24 | **完整验证（2026-12-14，`valentines` 隔离 profile）**：激活、协议块、schema v22、面板 API 4/4、client 五页 + dock frame、真实回合的 section 注入与 `loci_recall` 调用 |
+| **0.3.0-rc.2** | 24.x | **已验证（2026-12-16/17，真桌面 + 隔离宿主）**：激活、面板 API、停靠的 Memory 卡与右侧栏共存（`invictus`）；无 dock 三卡纵向栈、fallback 白卡面、按卡片版本记忆的可关闭提示、左上角 logo 安装弹窗（`ustc-wjh` TokenWorks 0.3.2，dsh-loci 8.3.0/8.4.0）；隔离 rc.2 headless 上真实调用 `loci_answer_eval`，隔离 rc.2 web 上工具热注册实证 |
+| **0.3.0-rc.3** | 24.22.3 | **已在真桌面验证（2026-12-17，`ustc-wjh` TokenWorks 0.3.3，npm 安装的 dsh-loci 8.4.1）**：激活；Memory 卡停靠在 dock（右侧，`Memory v8.4.1`，`Nothing saved yet`）；位置切换右→左→右；Memory 面板五页（`Feed Index Search Archive Stats`）+ Refresh；六条面板 API 路由全部 200（`version`、`stats`、`knowledge`、`config`、`update`、`preview`），schema v22；宿主日志无 dsh-loci 错误或警告（只有已豁免的 `image-gen` 配置警告）。未在 rc.3 上重跑真实写入/召回回合（工具面与 rc.2 相同）。8.4.2 客户端与 8.4.1 相同，只改 doctor/CI |
 
 **按特性降级，不是按死亡降级**：缺 `connection` 服务 → 没有面板 API（工具照常）；
 缺 `commands` → 没有 `/loci`；没有向量端点 → 词法检索。只有 `systemPrompt.section` 与
