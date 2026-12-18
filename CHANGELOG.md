@@ -4,6 +4,18 @@ All notable changes to this project are documented here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/); the project follows
 [Semantic Versioning](https://semver.org/spec/v2.0.0.html) from 1.0.0.
 
+## [Unreleased]
+
+### Documentation
+
+- **Status synced to the real Phase 2 position (2026-12-19).** `README.md` / `README.zh.md` Status table was still
+  showing 8.1.0 / not published / real model unverified / AGENTS.md trigger — all obsolete. It now states 8.4.2 on npm
+  `latest`, DSH 0.3.0-rc.4 verification, Prompt Registry trigger surface, and development stage **Phase 2** with the
+  §18.4 pilot measurement still open. `docs/ARCHITECTURE.md` title/version and §18.1 phase diagram updated, plus a dated
+  2026-12-19 snapshot: 221 live entries, conservative config unchanged, pilot `2026-11-21` batch unlabelled (4 items),
+  fresh 200-item batch collected to `pilot/2026-12-19/` (0 machine positives) awaiting the two blind labelling rounds;
+  `budget:report` entrance over-rate 5% FAIL, habitat/compression PENDING. No code changed.
+
 ## [8.4.2] — 2026-12-19
 
 ### Documentation

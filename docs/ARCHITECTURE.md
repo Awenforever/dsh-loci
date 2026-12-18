@@ -1,4 +1,4 @@
-# dsh-loci 架构（8.1.0 · schema v22）
+# dsh-loci 架构（8.4.2 · schema v22）
 
 > **这份文件的目的是让设计活过写它的人。**
 >
@@ -1674,14 +1674,14 @@ npm test                                   # 401 条，必须全绿
 node scripts/check-coverage.mjs            # ≥80% 行 / 55% 分支 / 70% 函数
 node scripts/check-manifest.mjs            # package.json 与 dsh 块
 node scripts/diag/readiness.mjs            # 门禁 11 项
-npm pack --quiet                           # 产出 dsh-loci-8.0.0.tgz
+npm pack --quiet                           # 产出 dsh-loci-8.4.2.tgz
 ```
 
 安装进某个 profile（**只在测试 profile 里做**）：
 
 ```powershell
 $env:DSH_HOME = "$env:TEMP\loci-test"
-dsh plugin --profile web add <path>\dsh-loci-8.0.0.tgz
+dsh plugin --profile web add <path>\dsh-loci-8.4.2.tgz
 dsh --profile web --dump-config        # 应出现 - id: dsh-loci
 dsh --profile web --no-open --port N   # 启动，打印 URL
 ```
@@ -1886,9 +1886,9 @@ dsh --profile web --no-open --port N   # 启动，打印 URL
 ### 18.1 四个阶段
 
 ```
-Phase 1  核心记忆功能全量上线，进入内测          ← 已达成 2026-11-21
+Phase 1  核心记忆功能全量上线，进入内测          ← 功能门槛已达成 2026-11-21（§18.4 试点测量未结）
             ↓
-Phase 2  内测 = 真实使用。配置保守，出错不会造成重大损害。   ← 当前
+Phase 2  内测 = 真实使用。配置保守，出错不会造成重大损害。   ← 当前（2026-11-21 起）
          期间持续收集各 residual 需要的数据。
             ↓
 Phase 3  谁的数据先够，谁先开分支做研发。
@@ -1913,6 +1913,20 @@ Phase 4  全部 residual 完成 → 正式版，功能标准开放
 **踩到的坑（环境层，不是产品层）**：工作区根 `default-workspace/package.json` 是 **0 字节**（无效 JSON，自 11-16 起），
 `plugin_manager` 的 pnpm 一读即崩（`ERR_PNPM_JSON_PARSE`），插件装不上。备份后写为 `{"private":true}`。
 **空文件损坏没有门禁**，同类问题会复发——已记入 residual。
+
+**2026-12-19 现状快照（同日只读核对）**
+
+| 项 | 现状 |
+|---|---|
+| 版本 / 分发 | **8.4.2** 已发布 npm `latest`（tag `v8.4.2`，OIDC provenance）；DSH 0.3.0-rc.4 真桌面与隔离宿主验收通过 |
+| 运行配置 | 仍守 §18.2 的保守姿态：`recallMode: 'off'`、`vectorMode: 'off'`、`allowHardDelete: false`、`muRetireAfter: 0` |
+| 真实使用数据 | 首条写入 2026-11-21 11:41:42；2026-12-19 02:29 +0800 时 **221 条 live**（episode 114 / boundary 55 / procedure 52），flag drift 0，schema v22 |
+| Phase 1 功能门槛 | 全过：触发面接 Prompt Registry、`loci_revise` `[该复查]`、扣留可见性与 `includeQuarantined`、真实模型端到端、compat-probe rc.4 9/9 |
+| Phase 1 测量门槛（§18.4 试点） | **未结**：`pilot/2026-11-21` 批次只收了 4 条、A/B 表 0 标注、`score.json` 各指标为 null；2026-12-19 已用真实库重新 `collect` **200 条**（0 机器阳性，`pilot/2026-12-19/`），两轮盲标、`score`、`report` 待做 |
+| Phase 3 分支 | 均未开工（§18.3）。`budget:report`：entrance 超建议值 12/221（5%）→ FAIL；habitat 无条目录 → PENDING；预算触发压缩 0 次 → PENDING |
+
+> 说明：§18.4 的试点测量从 2026-11-21 起欠账——功能门槛已过并不等于测量门槛已过。在试点五项退出条件全部满足前，
+> **不得开始 1w 条规模化采集**，Phase 3 各分支也不开工。本表的「当前」指 Phase 2 内测与数据积累仍在进行。
 
 ### 18.1.1 Phase 1 的阻塞门槛：触发面必须可靠
 

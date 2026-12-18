@@ -33,15 +33,20 @@ content — it owns shape, lineage, and the physics of the space.
 
 ## Status (the honest version)
 
+_As of 2026-12-19 (Asia/Shanghai)._
+
 | | Now |
 |---|---|
-| Version | **8.1.0**, schema v22 |
-| Distribution | **Not published to npm**; available from the repository |
-| Real model, end to end | **Not verified** — the tools register and the routes mount, but no real model has ever called them in a real session |
-| Trigger surface | Currently an `AGENTS.md` protocol block, **known not to be reliable enough**; moving to a named system-prompt section (architecture §9, §18.1.1) |
+| Version | **8.4.2**, schema v22 |
+| Distribution | **Published on npm as `latest`** — tag `v8.4.2`, OIDC provenance; also installable from the repository |
+| DSH compatibility | **Verified against DSH 0.3.0-rc.4** — official desktop install and isolated host: docked Memory card, real `loci_record`/`loci_recall` turns, no-dock three-card fallback, five Memory tabs + Refresh, dock side toggle; `engines.dsh` `>=0.2.2-rc.1 <0.4.0-0` |
+| Real model, end to end | **Verified** — in an isolated profile whose prompt named no tools, a real model recorded a constraint on its own (2026-11-21); on rc.4 a real `loci_record` → `loci_recall` round trip returned the written entry (2026-12-18) |
+| Trigger surface | **Named system-prompt section** delivered through `dsh-prompt-registry` (`loci-rules`); the `AGENTS.md` protocol block is only the fallback when the registry entry is absent |
+| Development stage | **Phase 2 — internal use / real-data accumulation** (architecture §18). Conservative defaults: `recallMode: 'off'` (no memory content injected), `vectorMode: 'off'`, hard delete off, retirement off |
 
-**It is waiting on one thing**: a reliable trigger surface. Until that lands there is no internal test — because the "real
-usage" collected before it would not represent the product.
+**Where it stands**: Phase 1's functional gates passed on 2026-11-21 and Phase 2 has been collecting real usage since then
+(221 live entries on 2026-12-19 02:29 +0800). The **§18.4 pilot measurement is still open** — it is the gate for
+large-scale (10k) collection and for starting the Phase 3 branches.
 
 ---
 
@@ -58,7 +63,7 @@ From a local tarball:
 ```powershell
 npm pack --quiet
 $env:DSH_HOME = "$env:TEMP\loci-test"
-dsh plugin --profile web add <path>\dsh-loci-8.1.0.tgz
+dsh plugin --profile web add <path>\dsh-loci-8.4.2.tgz
 dsh --profile web --dump-config      # should list - id: dsh-loci
 ```
 
