@@ -1334,6 +1334,22 @@ test('the feed pairs each size with its allowance, and the card draws the bar', 
     const statsLine = byClass('loci-card-stats')[0];
     assert.ok(statsLine, 'the counts line is drawn');
     assert.ok(!textOf(statsLine).includes('card.woken'), 'a never-used entry does not claim woken 0μ');
+
+    // The compact star is drawn inside an inset plot: its 22px box plus pulse glow used to poke out of the card at
+    // the right end and turn the host's docked session panel into a horizontal scroller. The gutter is half the symbol
+    // (5 * starScale) + 6px for the glow/drop-shadow; the star and the track both live inside it.
+    const axis = byClass('loci-axis-compact')[0];
+    assert.ok(axis, 'the card draws the compact axis');
+    const plot = byClass('loci-axis-plot')[0];
+    assert.ok(plot, 'the compact axis has an inset plot');
+    assert.equal(plot.props.style.left, '17px', '22px star (starScale 2.2) reserves 11px half + 6px glow gutter');
+    assert.equal(plot.props.style.right, '17px');
+    const sym = byClass('loci-sym')[0];
+    assert.ok(sym, 'the latest entry has a star');
+    assert.equal(collect(plot, (node) => node === sym).length, 1, 'the star is laid out relative to the inset plot, not the full card');
+    const track = byClass('loci-axis-track')[0];
+    assert.ok(collect(plot, (node) => node === track).length === 1, 'the track shares the star plot horizontal bounds');
+    assert.equal(String(sym.props.style.width), '22px', 'the visible star keeps its full size');
   } finally {
     OVERRIDES.length = 0;
     restore();

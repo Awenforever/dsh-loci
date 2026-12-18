@@ -134,10 +134,17 @@ window.__ModuleLoader__.load({
       const furthestLeft = placed.reduce((low, entry) => Math.min(low, Number(entry.p)), 0);
       const left = Math.min(-0.6 * R, furthestLeft * 1.05);
       const span = Math.max(1e-6, R - left);
-      // One mapping for the card and the panel: the same memory must sit at the same place in both pictures. The compact
-      // axis is not inset, so nothing has to be subtracted in one place and not the other; the star may overflow the track's
-      // end by half its width, which the card's padding absorbs.
+      // One mapping for the card and the panel: the same memory must sit at the same place in both pictures. `at()` stays
+      // 0..100 because the compact axis draws its track and symbols inside an inset plot (see `compactInset` below); the
+      // full panel axis is an SVG that already keeps its marks inside its viewBox.
       const at = (p) => ((Number(p) - left) / span) * 100;
+
+      // The compact card draws one large star at the latest memory's position, with `translate(-50%, -50%)`: half of it
+      // lies on either side of the computed left. At p = R that used to put the right half of the 22px star (plus its glow
+      // and pulse drop-shadow) outside the card, which pushed the host's docked session panel into a horizontal scrollbar
+      // (seen on invictus rc.4, panel-dock 1.2.1 style B). Keep a gutter of half the symbol + the 5px pulse shadow + 1px
+      // for the SVG glow path on each side; the track and stars live inside this plot, so nothing escapes the content box.
+      const compactInset = compact ? Math.ceil(5 * starScale + 6) : 0;
 
       // **A field, not a histogram.**
       //
@@ -260,7 +267,7 @@ window.__ModuleLoader__.load({
         );
         const vitality = vitalityOf(lead, R);
         const standing = group.entries.some((entry) => entry.pinned === true);
-        const size = compact ? 10 : 13;
+        const size = (compact ? 10 : 13) * starScale;
         const pulse = group.entries.some((entry) => {
           const since = entry.sinceRecall;
           return since !== null && since !== undefined && Number(since) <= PULSE_WINDOW;
@@ -318,8 +325,12 @@ window.__ModuleLoader__.load({
           'div',
           { className: 'loci-axis loci-axis-compact', style: { height: height + 'px' } },
           ...bands,
-          h('div', { className: 'loci-axis-track', style: { top: centre + 'px' } }),
-          ...clusters.map((group) => (group.entries.length === 1 ? star(group.entries[0]) : clusterSymbol(group))),
+          h(
+            'div',
+            { className: 'loci-axis-plot', style: { left: compactInset + 'px', right: compactInset + 'px' } },
+            h('div', { className: 'loci-axis-track', style: { top: centre + 'px' } }),
+            ...clusters.map((group) => (group.entries.length === 1 ? star(group.entries[0]) : clusterSymbol(group))),
+          ),
         );
       }
 
@@ -1024,8 +1035,11 @@ button.loci-card-mark:hover, button.loci-card-mark:focus-visible { background: v
 .loci-axis-tick { position: absolute; bottom: 0; font-size: 10px; color: var(--pd-card-muted, var(--dsw-alias-label-secondary));
   transform: translateX(-50%); pointer-events: none; white-space: nowrap; }
 
-/* The card miniature shows one entry — the latest — on a track as substantial as the budget bar beside it. */
+/* The card miniature shows one entry — the latest — on a track as substantial as the budget bar beside it. The plot is
+   inset horizontally by the compactInset inline style so the star's half-width, SVG glow and pulse drop-shadow cannot
+   leave the card's content box and create a horizontal scrollbar in a docked session panel. */
 .loci-axis-compact { margin: 0; }
+.loci-axis-compact .loci-axis-plot { position: absolute; top: 0; bottom: 0; }
 .loci-axis-compact .loci-axis-track { height: 3px; opacity: .34; }
 
 .loci-bar { display: flex; align-items: center; gap: 12px; padding: 18px max(24px, calc((100% - 960px) / 2)) 10px; }

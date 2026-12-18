@@ -56,6 +56,20 @@ CI main (`ci.yml`) fixes: two failures that had been red on GitHub runners while
   By design, the card still reports the **conversation-scoped** readable set (tooltip: "Memories this conversation can
   read right now"), not the global store total, orders "Latest" by last-used μ rather than write time, and polls every
   30 s only while `document.hidden` is false (refreshing once on becoming visible). Those are not the bug fixed here.
+- **Compact Memory-card star poked out of the card and made a docked session panel scroll horizontally.** The card's
+  `.loci-axis-compact` drew its star with `translate(-50%,-50%)` directly on a full-width track; at `p = R` the 22px
+  star (`starScale: 2.2`) plus its SVG glow sat at the track's right end and extended past the card content box. In
+  panel-dock 1.2.1 style B (`overflow-x: auto` session panel, invictus rc.4, 2560×1392 dpr 1.5) the 6px frame padding
+  absorbed only part of it and the host panel showed a horizontal scrollbar. The compact axis now renders its track and
+  symbols inside `.loci-axis-plot`, inset left/right by `Math.ceil(5 * starScale + 6)` px — 17px for the card's 22px
+  star: half the symbol (11px) + a 5px pulse drop-shadow allowance + 1px for the SVG glow path. The plot is positioned
+  `absolute; top: 0; bottom: 0`, `at(p)%` stays relative to the inset plot, and `clusterSymbol` now also honours
+  `starScale`. The full-panel SVG axis is unchanged. Live after HMR on invictus (B style, `dsh-multiview-agent-0018`):
+  `aside.clientWidth/scrollWidth` 353/353, panel-dock section 344/344, all three cells 344/344 (loci-memory was
+  344/349 before), frame 344/344, card root 332/332 (was 332/343), axis 332/332; plot `left/right: 17px` x=2216.33
+  w=298.33; pulse star x=2503.67 w=22 right=2525.67, 6px inside the root right edge (2531.67); glow path right
+  2526.70, also inside. UI restored to the new session afterwards; no panel-dock changes.
+  `test/unit/client-render.test.mjs` asserts the 17px plot inset and that track + full-size star live inside it.
 - **Dock-install dialog clicks bubbled to the card root, so closing the dialog opened the Memory panel.** The dialog is
   rendered inside the fallback card root, which is itself a button that opens the Memory panel. Pressing "Not now", the
   primary button, or clicking the backdrop therefore also opened the Memory panel underneath (seen on the rc.4 desktop
