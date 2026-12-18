@@ -13,11 +13,13 @@ All notable changes to this project are documented here. The format follows
   real TokenWorks 0.3.3 desktop (`ustc-wjh`, 2026-12-17, dsh-loci 8.4.1 from npm, Node 24.22.3): activation, docked
   Memory card, position toggle right→left→right, five-tab Memory panel, six panel API routes 200, schema v22, no dsh-loci
   error/warning in the host log. A real write/recall turn was not re-run on rc.3 (tool surface unchanged from rc.2).
-- **`0.3.0-rc.4` row added as API-surface + isolated-web-host verified (2026-12-18).** Against the official npm
-  `@deepseek-ai/dsh@0.3.0-rc.4`: `compat-probe --dir` 9/9; an isolated `dsh web` boot with dsh-loci 8.4.2 rendered
-  the no-dock shared stack (`[data-dsh-card-stack="sidebar-footer-stack"]`, card 264×99, white surface), the hint
-  and logo install dialog worked, `/api/loci/version` reported 8.4.2 and five routes returned 200 with schema v22.
-  The boot used local Node 24.13.0 (the rc.4 package declares `^24.22.3`); real-desktop verification pending.
+- **`0.3.0-rc.4` row upgraded to real-desktop verified (2026-12-18).** `valentines`, official install 0.3.0-rc.4
+  (Electron 44.11.5, bundled Node 24.22.3), isolated profile with dsh-loci 8.4.2 and panel-dock 1.2.1: Memory card
+  visible in the dock (`loci-memory@left`); first load + 6× `Page.reload` all gave `loci:true, docked:"panel-dock",
+  stack:false` with 0 plugin define warnings / 0 errors; stderr only the exempt `image-gen` config warning and one
+  host connection warning. A write/recall interaction and the no-dock fallback were not exercised on the rc.4
+  desktop (the no-dock stack/surface/hint/logo were verified separately in an isolated rc.4 web boot on local
+  Node 24.13.0, plus `compat-probe --dir` 9/9 on the official npm package).
 
 
 CI main (`ci.yml`) fixes: two failures that had been red on GitHub runners while the tag-triggered release gate passed.
