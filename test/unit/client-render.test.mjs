@@ -1329,6 +1329,11 @@ test('the feed pairs each size with its allowance, and the card draws the bar', 
     assert.ok(age, 'the age is on the counts line');
     assert.match(String(age.children), /μ$/, 'and carries the unit without the word "old"');
     assert.ok(!String(age.children).includes('old'), 'the word "old" is gone');
+    // This entry has never been used (`sinceActive: null`). Number(null) is 0, so the old finite check
+    // printed "woken 0μ" — claiming it had just been woken when it never had.
+    const statsLine = byClass('loci-card-stats')[0];
+    assert.ok(statsLine, 'the counts line is drawn');
+    assert.ok(!textOf(statsLine).includes('card.woken'), 'a never-used entry does not claim woken 0μ');
   } finally {
     OVERRIDES.length = 0;
     restore();

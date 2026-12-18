@@ -23,6 +23,36 @@ window.__ModuleLoader__.load({
     const h = React.createElement;
     const { useCallback, useEffect, useMemo, useRef, useState } = React;
 
+    // The client uiSession service's `current` binding source: the conversation shown in the main view.
+    // Set in apply(ctx); read by the card and Stats tab so their numbers follow the session the user is
+    // looking at, not whichever concurrent session most recently assembled a prompt on the Host.
+    let uiSessionSource = null;
+    function uiSessionIdNow() {
+      try {
+        const binding = uiSessionSource !== null && typeof uiSessionSource.getSnapshot === 'function' ? uiSessionSource.getSnapshot() : undefined;
+        const key = binding?.key;
+        return typeof key === 'string' && key.length > 0 ? key : undefined;
+      } catch {
+        return undefined;
+      }
+    }
+    /** React hook over `uiSession.current`: changes when the main-view conversation changes. */
+    function useUiSessionId() {
+      const [id, setId] = useState(uiSessionIdNow);
+      useEffect(() => {
+        const source = uiSessionSource;
+        if (source === null || typeof source.subscribe !== 'function') return undefined;
+        const sync = () => setId(uiSessionIdNow());
+        sync();
+        return source.subscribe(sync);
+      }, []);
+      return uiSessionSource === null ? undefined : id ?? uiSessionIdNow();
+    }
+    /** A session-scoped API path suffix; empty when no session is in the main view (tests, fresh shell). */
+    function sessionQuery(sessionId, separator) {
+      return typeof sessionId === 'string' && sessionId.length > 0 ? `${separator}session=${encodeURIComponent(sessionId)}` : '';
+    }
+
     /**
      * The memory axis as a picture.
      *
@@ -1810,8 +1840,9 @@ mark.loci-hit { background: var(--pd-card-warn, var(--dsw-alias-state-warn-prima
       // strip at all. The earlier version showed one prose sentence and no numbers, which
       // read as bare text inside the sidebar rather than as a card — and the audit's own
       // "no dashboard" objection was about refusing to interrupt, not about hiding data.
-      const stats = useJson('/stats', { intervalMs: 30_000 });
-      const knowledge = useJson('/knowledge?limit=1', { intervalMs: 30_000 });
+      const sessionId = useUiSessionId();
+      const stats = useJson(`/stats${sessionQuery(sessionId, '?')}`, { intervalMs: 30_000 });
+      const knowledge = useJson(`/knowledge?limit=1${sessionQuery(sessionId, '&')}`, { intervalMs: 30_000 });
       const config = useJson('/config');
       const update = useJson('/update');
       const [checking, setChecking] = useState(false);
@@ -1871,15 +1902,20 @@ mark.loci-hit { background: var(--pd-card-warn, var(--dsw-alias-state-warn-prima
 
       // Resolved once, so the header line and the miniature below cannot describe different entries.
       const latestEntry = (data?.mu?.entries ?? []).find((entry) => entry.id === top?.id);
-      // Age, from the store's own birth stamp — not `p`, which a recall rewinds.
-      const latestAge = latestEntry !== undefined && Number.isFinite(Number(latestEntry.age)) ? Number(latestEntry.age) : null;
+      // Age, from the store's own birth stamp — not `p`, which a recall rewinds. `null` means "not recorded /
+      // never used"; Number(null) is 0, so a null check must come before Number.isFinite or the card invents
+      // "0.0μ" / "woken 0μ" for a value that does not exist.
+      const latestAge =
+        latestEntry !== undefined && latestEntry.age !== null && latestEntry.age !== undefined && Number.isFinite(Number(latestEntry.age))
+          ? Number(latestEntry.age)
+          : null;
       // Where this memory is on its way: the region is the model's own name for it, and it answers "how close is this to being
       // compressed" without a second picture.
       const latestRegion = latestEntry?.region ?? null;
       // μ since the entry was last used — injected into a prompt or read in full — or null when it never was. This is stamped
       // separately from the axis anchor precisely so it cannot be confused with the age of a freshly written entry.
       const latestWoken =
-        latestEntry !== undefined && Number.isFinite(Number(latestEntry.sinceActive))
+        latestEntry !== undefined && latestEntry.sinceActive !== null && latestEntry.sinceActive !== undefined && Number.isFinite(Number(latestEntry.sinceActive))
           ? Math.round(Number(latestEntry.sinceActive))
           : null;
       // The latest memory's size and allowance, for the card's bar: bytes against the hard line, with the suggestion marked.
@@ -4681,7 +4717,8 @@ function MuTimeline({ rows, t }) {
 
     function StatsTab({ t, onOpen }) {
       const [spaceView, setSpaceView] = useState('tree');
-      const { data, error, loading, reload } = useJson('/stats', { intervalMs: 15_000 });
+      const sessionId = useUiSessionId();
+      const { data, error, loading, reload } = useJson(`/stats${sessionQuery(sessionId, '?')}`, { intervalMs: 15_000 });
       // The two pictures are read together and refreshed with the stats, so one interval covers both.
       const space = useJson('/space', { intervalMs: 15_000 });
       if (loading && data === undefined) return h('div', { className: 'loci-muted' }, t('panel.loading'));
@@ -5156,6 +5193,14 @@ function MuTimeline({ rows, t }) {
     }
 
     function apply(ctx) {
+      // Optional service: older Hosts may not expose `uiSession`; the card then falls back to the Host's
+      // active-conversation read set instead of refusing to load.
+      try {
+        const uiSession = typeof ctx.get === 'function' ? ctx.get('uiSession') : ctx.uiSession;
+        uiSessionSource = uiSession?.current ?? null;
+      } catch {
+        uiSessionSource = null;
+      }
       ctx.effect(() => ctx.locale.register(NS, { en: EN }), 'dsh-loci: locale dictionaries');
       const bind = ctx.locale.bind(NS);
       const t = tOf(bind);

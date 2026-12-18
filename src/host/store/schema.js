@@ -377,6 +377,15 @@ export const META_KEYS = Object.freeze({
   muNow: 'mu_now',
   /** The Harness version this store has been used with, recorded at activation. */
   hostVersion: 'host_version',
+  /**
+   * The conversation whose prompt was assembled last: `{ sessionId, scopeKey, scopeKeys, cwd }`.
+   *
+   * Surfaces with no session handle (the sidebar card, the Memory panel, the boundary selector) use this to
+   * describe "this conversation". It must not be derived only from `request_stat`: that table only receives a
+   * row when a memory section is actually injected, so turning injection `off` froze the card's scope at the
+   * last day injection ran. Kept in `meta` so it costs no schema version.
+   */
+  activeConversation: 'active_conversation',
 });
 
 /**

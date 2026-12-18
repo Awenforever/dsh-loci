@@ -60,6 +60,46 @@ test('the knowledge route answers when a caller supplies a cwd', async (t) => {
   assert.equal(scoped.status, 200);
 });
 
+test('stats and knowledge follow the session the UI names, not whichever concurrent session assembled last', async (t) => {
+  const { store, scopes, home } = openTestStore(t);
+  store.write({ ...workspaceFields(scopes), class: 'boundary', trustSource: 'user', title: 'this conversation only', body: '只在当前会话可见。' });
+  // Another concurrent session (e.g. an agent in a different workspace) assembled a prompt last.
+  store.noteActiveConversation({
+    sessionId: 'session-other',
+    scopeKey: 'workspace:other',
+    scopeKeys: ['session:session-other', 'workspace:other', 'project:other', 'global:'],
+    cwd: 'C:/other',
+  });
+  const config = effectiveConfig({});
+  const routes = new Map();
+  const ctx = {
+    get: (name) =>
+      name === 'connection'
+        ? { fetch: { register: ({ path, fetch }) => (routes.set(path, fetch), () => routes.delete(path)) } }
+        : undefined,
+  };
+  registerApiRoutes(ctx, {
+    store,
+    paths: store.paths,
+    config,
+    log: undefined,
+    updates: undefined,
+    version: '8.4.2',
+    sessionCwd: (id) => (id === 'session-view' ? home : id === 'session-other' ? 'C:/other' : undefined),
+  });
+  const stats = await routes.get('/api/loci/stats')(new Request('http://local/api/loci/stats?session=session-view'));
+  assert.equal(stats.status, 200);
+  assert.equal((await stats.json()).heads, 1, 'the card shows the read set of the session in the main view');
+  const knowledge = await routes.get('/api/loci/knowledge')(new Request('http://local/api/loci/knowledge?session=session-view&limit=4'));
+  assert.equal(knowledge.status, 200);
+  const items = (await knowledge.json()).items;
+  assert.equal(items.length, 1);
+  assert.equal(items[0].title, 'this conversation only');
+  // Without an explicit session the legacy fallback still describes the last assembled conversation.
+  const fallback = await (await routes.get('/api/loci/stats')(new Request('http://local/api/loci/stats'))).json();
+  assert.equal(fallback.heads, 0);
+});
+
 // 2. An empty key list is not "the whole store".
 
 test('an explicit empty scope set answers nothing, not everything', (t) => {

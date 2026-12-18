@@ -262,6 +262,21 @@ export function createIndexSection(options) {
     const context = resolveContext(assembly);
     if (context === undefined) return '';
 
+    // Remember which conversation this prompt belongs to, even when no memory section is injected below. The card
+    // and panel have no session handle; before this they derived the scope from the newest `request_stat` row, which
+    // only exists while injection is on — turning `recallMode: 'off'` froze every number and the shown memory at the
+    // last day injection ran. Recording the context here is independent of whether a section is rendered.
+    try {
+      store.noteActiveConversation?.({
+        sessionId: context.sessionId,
+        scopeKey: context.scopeKey,
+        scopeKeys: context.scopeKeys,
+        cwd: context.cwd,
+      });
+    } catch {
+      /* best effort: never fail a prompt assembly for a card readout */
+    }
+
     // Off means off. Without this branch `off` fell through to the index renderer and injected a different section
     // instead — a switch that turns one thing off and another on is worse than having no switch.
     if (config('recallMode') === 'off') return '';

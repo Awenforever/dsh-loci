@@ -30,6 +30,32 @@ CI main (`ci.yml`) fixes: two failures that had been red on GitHub runners while
 ### Fixed
 
 
+- **Sidebar card and Memory panel showed an old or another conversation's numbers and memory.** On the live invictus
+  desktop (DSH 0.3.0-rc.4, `recallMode: 'off'`), the card showed `102 live` and old memory `未登记会话禁止直接写 CollabCenter
+  共享工作树`, while the store held 216 live entries including that day's new memories. Two causes, both fixed:
+  1. **Frozen active scope when injection was off.** `store.activeSession()` / `activeScopeKeys()` read the newest
+     `request_stat` row with `source = 'section'` — written only when a memory section is actually injected. With
+     injection off no row was written since 2026-11-18, so every scoped count, the shown memory and the scope labels
+     described that old conversation. `createIndexSection.render` now records the assembled conversation
+     (`sessionId`, `scopeKey`, exact `scopeKeys`, `cwd`) in the `meta` key `active_conversation` on every top-level
+     prompt assembly, including before the `recallMode: 'off'` early return; `activeScopeKeys()` / `activeSession()`
+     prefer that record and fall back to `request_stat` for older stores (no injection row fabricated, schema stays
+     v22, no memory content in the marker).
+  2. **Following the last prompt assembly across concurrent sessions.** With several sessions active, whichever one
+     most recently assembled a prompt overwrote the scope the card described. The client now reads the main-view
+     conversation from `ctx.uiSession.current` and sends `?session=<id>` to `/api/loci/stats` and
+     `/api/loci/knowledge` (card and Stats tab); the Host resolves that session's read set from its current working
+     directory (live `sessions` / `workingDirectory`, falling back to the persisted session header) and
+     `sessionDescendants`. Without the parameter the old fallback stays for older clients and tests.
+  Also, `sinceActive: null` (never used) and `age: null` were coerced by `Number(...)` to 0 before the finite check, so
+  the card printed `woken 0μ` / `0.0μ` for values that did not exist; both are null-checked now and omitted. Tests:
+  `test/unit/injection-mode.test.mjs` (off renders nothing, writes no injection row, still remembers the conversation),
+  `test/unit/write-scope.test.mjs` (recorded conversation wins over an older injection row),
+  `test/unit/scope-semantics.test.mjs` (stats/knowledge follow the explicit session, not the last active one),
+  `test/unit/client-render.test.mjs` (a never-used entry does not claim `woken 0μ`).
+  By design, the card still reports the **conversation-scoped** readable set (tooltip: "Memories this conversation can
+  read right now"), not the global store total, orders "Latest" by last-used μ rather than write time, and polls every
+  30 s only while `document.hidden` is false (refreshing once on becoming visible). Those are not the bug fixed here.
 - **Dock-install dialog clicks bubbled to the card root, so closing the dialog opened the Memory panel.** The dialog is
   rendered inside the fallback card root, which is itself a button that opens the Memory panel. Pressing "Not now", the
   primary button, or clicking the backdrop therefore also opened the Memory panel underneath (seen on the rc.4 desktop

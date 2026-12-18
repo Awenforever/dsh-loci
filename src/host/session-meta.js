@@ -78,6 +78,9 @@ export function createSessionMetaReader(sessionsRoot) {
               : null,
           origin: header.origin ?? null,
           delegationDepth: Number.isFinite(header.delegationDepth) ? Number(header.delegationDepth) : 0,
+          // The directory the session was created in: lets a panel route resolve the read set for the
+          // session the user is viewing even when that session is not currently assembling a prompt.
+          cwd: typeof header.cwd === 'string' && header.cwd.length > 0 ? header.cwd : null,
         };
       }
     } catch {

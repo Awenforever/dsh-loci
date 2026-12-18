@@ -448,6 +448,20 @@ export function apply(ctx, rawConfig = {}) {
             // A session node with no snapshot title (a parent that recorded nothing) still has a title in its own log.
             sessionTitle: (sessionId) => readSessionTitle(sessionId) ?? undefined,
             sessionDescendants: sessionNeighbourhood,
+            // The sidebar card and panel pass the session currently in the main view. Resolve its
+            // working directory from the live session (current directory may have changed) or the
+            // persisted header, so the read set follows what the user is looking at instead of
+            // whichever concurrent session last assembled a prompt.
+            sessionCwd: (sessionId) => {
+              try {
+                const live = typeof ctx.get === 'function' ? ctx.get('sessions')?.get?.(sessionId) : undefined;
+                const current = live === undefined ? undefined : typeof ctx.get === 'function' ? ctx.get('workingDirectory')?.get?.(live) : undefined;
+                const cwd = typeof current === 'string' && current.length > 0 ? current : typeof live?.header?.cwd === 'string' ? live.header.cwd : readSessionMeta(sessionId)?.cwd;
+                return typeof cwd === 'string' && cwd.length > 0 ? cwd : undefined;
+              } catch {
+                return undefined;
+              }
+            },
           }),
         'loci: panel api',
       ),

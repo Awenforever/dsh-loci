@@ -116,3 +116,27 @@ test('the active session is recoverable for surfaces with no session handle', (t
   assert.equal(active.sessionId, 'session-active');
   assert.equal(active.cwd, 'C:/work/project', 'the directory must round-trip, since the key is a hash');
 });
+
+test('the recorded active conversation wins over an older injection row', (t) => {
+  const { store } = openTestStore(t);
+  store.recordInjection({
+    sessionId: 'session-old',
+    scopeKey: 'workspace:old',
+    cwd: 'C:/work/old',
+    bytes: 10,
+    listed: 1,
+    hidden: 0,
+    ts: Date.now() - 1000,
+  });
+  const scopeKeys = ['session:session-new', 'workspace:new', 'project:new', 'global:'];
+  store.noteActiveConversation({ sessionId: 'session-new', scopeKey: 'workspace:new', scopeKeys, cwd: 'C:/work/new' });
+  assert.deepEqual(store.activeScopeKeys(), scopeKeys, 'the readout follows the latest assembled conversation, not a stale injection');
+  const active = store.activeSession();
+  assert.equal(active.sessionId, 'session-new');
+  assert.equal(active.scopeKey, 'workspace:new');
+  assert.equal(active.cwd, 'C:/work/new');
+  // The marker lives in meta, not request_stat: it must not masquerade as an injection or change the schema version.
+  const rows = store.db.prepare('SELECT COUNT(*) AS n FROM request_stat').get();
+  assert.equal(Number(rows.n), 1, 'recording the conversation writes no request_stat row');
+  assert.equal(store.stats().schemaVersion, 22, 'a meta key does not change the schema version');
+});

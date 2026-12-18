@@ -97,11 +97,36 @@ export function registerApiRoutes(ctx, deps) {
     disposers.push(dispose);
   };
 
+  // The read set for a conversation the UI names explicitly. The card and panel pass the session in the
+  // main view (`?session=`); without that, concurrent sessions overwrite whichever one last assembled a
+  // prompt and the card describes the wrong conversation. `?cwd=` is supported for preview parity.
+  const readSetFor = ({ cwd, sessionId } = {}) => {
+    const effectiveCwd =
+      typeof cwd === 'string' && cwd.length > 0
+        ? cwd
+        : typeof sessionId === 'string' && sessionId.length > 0 && typeof deps.sessionCwd === 'function'
+          ? deps.sessionCwd(sessionId)
+          : undefined;
+    const resolved = resolveScopes({
+      cwd: effectiveCwd,
+      sessionId,
+      sessionIds: typeof sessionId === 'string' && sessionId.length > 0 && typeof sessionDescendants === 'function' ? sessionDescendants(sessionId) : undefined,
+    });
+    return readScopeKeys(resolved, { includeGlobal: config.includeGlobal !== false });
+  };
+
   route('/api/loci/stats', ['GET'], async (request) => {
-    // `?all=1` keeps the admin view. The default is the scope the agent is actually
-    // reading, because this route feeds the sidebar card, which describes one conversation.
+    // `?all=1` keeps the admin view. `?session=<id>` describes the conversation the user is viewing (the card
+    // and panel pass it); without it the route falls back to the last assembled conversation so older clients
+    // and tests keep working.
     const url = new URL(request.url);
-    const scopeKeys = url.searchParams.get('all') === '1' ? store.allScopeKeys() : store.activeScopeKeys();
+    const sessionParam = url.searchParams.get('session');
+    const scopeKeys =
+      url.searchParams.get('all') === '1'
+        ? store.allScopeKeys()
+        : typeof sessionParam === 'string' && sessionParam.length > 0
+          ? readSetFor({ sessionId: sessionParam })
+          : store.activeScopeKeys();
     return json({
       ...store.stats({ scopeKeys }),
       pluginVersion: deps.version ?? '0.0.0',
@@ -273,7 +298,7 @@ export function registerApiRoutes(ctx, deps) {
         ? store.allScopeKeys()
         : cwd === undefined && sessionId === undefined
           ? store.activeScopeKeys()
-          : readScopeKeys(resolveScopes({ cwd, sessionId }), { includeGlobal: config.includeGlobal !== false });
+          : readSetFor({ cwd, sessionId });
     return json(buildKnowledge(store, { limit, scopeKeys }));
   });
 

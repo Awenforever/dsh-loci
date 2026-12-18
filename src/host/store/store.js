@@ -1717,7 +1717,43 @@ export class Store {
     };
   }
 
+  /**
+   * Remember the conversation whose prompt is being assembled, for surfaces that have no session handle.
+   *
+   * Written on every top-level prompt assembly, including when `recallMode` is `off` (where no injection row is
+   * recorded). Only the four facts the card/panel need are stored; no memory content and no credentials.
+   */
+  noteActiveConversation(row) {
+    try {
+      if (row === null || typeof row !== 'object' || typeof row.sessionId !== 'string' || row.sessionId.length === 0) return;
+      const payload = JSON.stringify({
+        sessionId: row.sessionId,
+        scopeKey: typeof row.scopeKey === 'string' ? row.scopeKey : null,
+        scopeKeys: Array.isArray(row.scopeKeys) ? row.scopeKeys.filter((key) => typeof key === 'string') : [],
+        cwd: typeof row.cwd === 'string' ? row.cwd : null,
+      });
+      if (readMeta(this.db, META_KEYS.activeConversation) === payload) return;
+      writeMeta(this.db, META_KEYS.activeConversation, payload);
+    } catch {
+      /* remembering the active conversation is best effort; it must never fail a prompt assembly */
+    }
+  }
+
+  #activeConversation() {
+    const raw = readMeta(this.db, META_KEYS.activeConversation);
+    if (typeof raw !== 'string' || raw.length === 0) return undefined;
+    try {
+      const parsed = JSON.parse(raw);
+      if (parsed === null || typeof parsed !== 'object' || typeof parsed.sessionId !== 'string' || parsed.sessionId.length === 0) return undefined;
+      return parsed;
+    } catch {
+      return undefined;
+    }
+  }
+
   activeScopeKeys() {
+    const active = this.#activeConversation();
+    if (active !== undefined && Array.isArray(active.scopeKeys) && active.scopeKeys.length > 0) return active.scopeKeys;
     const row = this.db
       .prepare(
         `SELECT session_id, scope_key FROM request_stat
@@ -1749,6 +1785,14 @@ export class Store {
    * @returns `{sessionId, scopeKey}`, or `undefined` before the first assembly.
    */
   activeSession() {
+    const active = this.#activeConversation();
+    if (active !== undefined) {
+      return {
+        sessionId: active.sessionId,
+        scopeKey: typeof active.scopeKey === 'string' ? active.scopeKey : null,
+        cwd: typeof active.cwd === 'string' ? active.cwd : undefined,
+      };
+    }
     const row = this.db
       .prepare(
         `SELECT session_id, scope_key, cwd FROM request_stat

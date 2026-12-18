@@ -51,6 +51,37 @@ test('off injects nothing at all', (t) => {
   assert.equal(text, '', 'off must mean no section, not a different section');
 });
 
+test('off still remembers the active conversation, without recording an injection', (t) => {
+  // The sidebar card and panel have no session handle. They used to read the newest request_stat row for the
+  // active conversation — but `off` writes no such row, so with injection off the card froze on the last day
+  // injection ran (measured on the live store: 30 days and an old scope behind). The context must be recorded
+  // independently of the section being rendered.
+  const opened = openTestStore(t);
+  const store = opened.store;
+  const scopeKeys = ['session:session-off', opened.scopes.workspace, opened.scopes.workspace.replace(/^workspace:/, 'project:'), 'global:'];
+  const section = createIndexSection({
+    store,
+    config: (key) => ({ recallMode: 'off', includeGlobal: true })[key],
+    log: undefined,
+    resolveContext: () => ({
+      sessionId: 'session-off',
+      scopeKey: opened.scopes.workspace,
+      cwd: opened.home,
+      scopeKeys,
+      scopeLabel: 'workspace:test',
+      lastUserText: undefined,
+    }),
+  });
+  const text = typeof section.text === 'function' ? section.text(assembly) : section.text;
+  assert.equal(text, '', 'off must still inject nothing');
+  assert.deepEqual(store.recentInjections(5), [], 'off must not fabricate an injection row');
+  const active = store.activeSession();
+  assert.equal(active?.sessionId, 'session-off');
+  assert.equal(active?.scopeKey, opened.scopes.workspace);
+  assert.equal(active?.cwd, opened.home);
+  assert.deepEqual(store.activeScopeKeys(), scopeKeys, 'the card must describe this conversation even with injection off');
+});
+
 test('index mode renders the same bytes twice while the store is unchanged', (t) => {
   const section = sectionFor(t, {
     recallMode: 'index',
