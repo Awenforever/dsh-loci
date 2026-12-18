@@ -13,18 +13,29 @@ All notable changes to this project are documented here. The format follows
   real TokenWorks 0.3.3 desktop (`ustc-wjh`, 2026-12-17, dsh-loci 8.4.1 from npm, Node 24.22.3): activation, docked
   Memory card, position toggle right→left→right, five-tab Memory panel, six panel API routes 200, schema v22, no dsh-loci
   error/warning in the host log. A real write/recall turn was not re-run on rc.3 (tool surface unchanged from rc.2).
-- **`0.3.0-rc.4` row upgraded to real-desktop verified (2026-12-18).** `valentines`, official install 0.3.0-rc.4
-  (Electron 44.11.5, bundled Node 24.22.3), isolated profile with dsh-loci 8.4.2 and panel-dock 1.2.1: Memory card
-  visible in the dock (`loci-memory@left`); first load + 6× `Page.reload` all gave `loci:true, docked:"panel-dock",
-  stack:false` with 0 plugin define warnings / 0 errors; stderr only the exempt `image-gen` config warning and one
-  host connection warning. A write/recall interaction and the no-dock fallback were not exercised on the rc.4
-  desktop (the no-dock stack/surface/hint/logo were verified separately in an isolated rc.4 web boot on local
-  Node 24.13.0, plus `compat-probe --dir` 9/9 on the official npm package).
+- **`0.3.0-rc.4`: real-desktop dock path, real write/recall, and no-dock fallback verified (2026-12-18).** On `valentines`
+  with the official 0.3.0-rc.4 install (Electron 44.11.5, bundled Node 24.22.3), isolated `combo` profile with dsh-loci
+  8.4.2 + panel-dock 1.2.1: Memory card in the dock (`loci-memory@left`); first load + 6× `Page.reload` all gave
+  `loci:true, docked:"panel-dock", stack:false`, 0 plugin define warnings / 0 errors. A new session then asked the model
+  to call `loci_record` (saved boundary `m_01MA3ZF0JBA4A4PP739H`, 107 B; card showed `1 live · 1 kinds`) and `loci_recall`
+  returned that entry with its title and constraint text. A second isolated profile (`lodock`, same bundles minus
+  `dsh-panel-dock`) verified the rc.4 no-dock fallback: shared stack 264×525; Memory/Codex/quota at CSS orders 10/20/30,
+  8 px apart, no overlap; dark surface rgb(35,35,36) (`#232324`); hint and logo dialog present; "Not now"/Escape closed the
+  dialog without opening the Memory panel (after the bubbling fix below). Also `compat-probe --dir` 9/9 on the official
+  npm package and an isolated web boot with local Node 24.13.0 for the light no-dock surface.
 
 
 CI main (`ci.yml`) fixes: two failures that had been red on GitHub runners while the tag-triggered release gate passed.
 
 ### Fixed
+
+
+- **Dock-install dialog clicks bubbled to the card root, so closing the dialog opened the Memory panel.** The dialog is
+  rendered inside the fallback card root, which is itself a button that opens the Memory panel. Pressing "Not now", the
+  primary button, or clicking the backdrop therefore also opened the Memory panel underneath (seen on the rc.4 desktop
+  fallback). The dialog backdrop now stops click propagation (a blank-backdrop click still closes it) and stops
+  Enter/Space from reaching the root key handler, while Escape still reaches the window listener that closes the dialog.
+  `test/unit/client-render.test.mjs` asserts the propagation stop and that Escape is not stopped.
 
 - **`dsh-loci doctor --home <fresh home>` crashed with `database does not exist`.** A read-only doctor now checks
   whether the database file exists before opening a store: when it does not, the CLI passes `store: null` and

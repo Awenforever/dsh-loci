@@ -1412,6 +1412,21 @@ test('the dock hint opens a dialog, and only its install button calls the host r
     assert.ok(collect(tree, (node) => node.props?.className === 'loci-dock-dialog')[0], 'the dialog opens');
     assert.equal(posts.length, 0, 'opening the dialog installs nothing');
 
+    // The dialog lives inside the card root, which is a button that opens the Memory panel. A click anywhere inside
+    // the dialog (Not now, Install, the backdrop) or Enter/Space on a dialog button must not reach that root handler.
+    // Seen on the rc.4 desktop fallback: pressing "Not now" opened the Memory panel underneath.
+    const backdrop = collect(tree, (node) => node.props?.className === 'loci-dock-backdrop')[0];
+    assert.ok(backdrop, 'the dialog is wrapped in its backdrop');
+    let clickStopped = false;
+    backdrop.props.onClick({ target: {}, currentTarget: {}, stopPropagation: () => { clickStopped = true; } });
+    assert.equal(clickStopped, true, 'a click inside the dialog never bubbles to the card root');
+    let enterStopped = false;
+    backdrop.props.onKeyDown({ key: 'Enter', stopPropagation: () => { enterStopped = true; } });
+    assert.equal(enterStopped, true, 'Enter inside the dialog never bubbles to the card root key handler');
+    let escapeStopped = false;
+    backdrop.props.onKeyDown({ key: 'Escape', stopPropagation: () => { escapeStopped = true; } });
+    assert.equal(escapeStopped, false, 'Escape still reaches the window listener that closes the dialog');
+
     const install = collect(tree, (node) => node.props?.className === 'loci-dock-btn is-primary')[0];
     assert.ok(install, 'the dialog has a primary install button');
     await install.props.onClick();

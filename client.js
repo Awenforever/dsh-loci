@@ -2210,8 +2210,18 @@ mark.loci-hit { background: var(--pd-card-warn, var(--dsw-alias-state-warn-prima
           role: 'dialog',
           'aria-modal': 'true',
           'aria-label': t('card.dockTitle'),
+          // The dialog is rendered inside the card root (`loci-card-root`), which is itself a button that opens the
+          // Memory panel. Without stopping propagation here, closing the dialog ("Not now"), pressing the primary
+          // button or clicking the backdrop also opened the Memory panel underneath — seen on the rc.4 desktop
+          // fallback. Stop every click; only a blank-backdrop click closes.
           onClick: (event) => {
+            event.stopPropagation();
             if (event.target === event.currentTarget && !busy) props?.onClose?.();
+          },
+          // Keep Enter/Space inside the dialog from reaching the card root's key handler. Escape still bubbles to the
+          // window-level listener above, which closes the dialog.
+          onKeyDown: (event) => {
+            if (event.key !== 'Escape') event.stopPropagation();
           },
         },
         h(
