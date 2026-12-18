@@ -13,6 +13,11 @@ All notable changes to this project are documented here. The format follows
   real TokenWorks 0.3.3 desktop (`ustc-wjh`, 2026-12-17, dsh-loci 8.4.1 from npm, Node 24.22.3): activation, docked
   Memory card, position toggle right→left→right, five-tab Memory panel, six panel API routes 200, schema v22, no dsh-loci
   error/warning in the host log. A real write/recall turn was not re-run on rc.3 (tool surface unchanged from rc.2).
+- **`0.3.0-rc.4` row added as API-surface + isolated-web-host verified (2026-12-18).** Against the official npm
+  `@deepseek-ai/dsh@0.3.0-rc.4`: `compat-probe --dir` 9/9; an isolated `dsh web` boot with dsh-loci 8.4.2 rendered
+  the no-dock shared stack (`[data-dsh-card-stack="sidebar-footer-stack"]`, card 264×99, white surface), the hint
+  and logo install dialog worked, `/api/loci/version` reported 8.4.2 and five routes returned 200 with schema v22.
+  The boot used local Node 24.13.0 (the rc.4 package declares `^24.22.3`); real-desktop verification pending.
 
 
 CI main (`ci.yml`) fixes: two failures that had been red on GitHub runners while the tag-triggered release gate passed.
