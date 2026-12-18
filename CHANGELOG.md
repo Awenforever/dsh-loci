@@ -4,7 +4,7 @@ All notable changes to this project are documented here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/); the project follows
 [Semantic Versioning](https://semver.org/spec/v2.0.0.html) from 1.0.0.
 
-## [8.4.2] — 2026-12-17
+## [8.4.2] — 2026-12-19
 
 ### Documentation
 
@@ -56,6 +56,11 @@ CI main (`ci.yml`) fixes: two failures that had been red on GitHub runners while
   By design, the card still reports the **conversation-scoped** readable set (tooltip: "Memories this conversation can
   read right now"), not the global store total, orders "Latest" by last-used μ rather than write time, and polls every
   30 s only while `document.hidden` is false (refreshing once on becoming visible). Those are not the bug fixed here.
+- **`/api/loci/scope` now accepts an explicit session.** `?session=<id>` on GET/POST (or `sessionId` in the POST body)
+  reads and stores the memory boundary for that conversation, resolving its directory through the same `sessionCwd`
+  resolver (live session / persisted header) and its descendants; without the parameter it keeps the last-active
+  fallback. `test/unit/scope-semantics.test.mjs` covers GET, POST query, POST body, and that a concurrent session keeps
+  its own boundary.
 - **Compact Memory-card star poked out of the card and made a docked session panel scroll horizontally.** The card's
   `.loci-axis-compact` drew its star with `translate(-50%,-50%)` directly on a full-width track; at `p = R` the 22px
   star (`starScale: 2.2`) plus its SVG glow sat at the track's right end and extended past the card content box. In

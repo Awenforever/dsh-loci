@@ -100,6 +100,63 @@ test('stats and knowledge follow the session the UI names, not whichever concurr
   assert.equal(fallback.heads, 0);
 });
 
+test('the scope route reads and writes the explicitly named session, not the last active one', async (t) => {
+  const { store, home } = openTestStore(t);
+  store.noteActiveConversation({
+    sessionId: 'session-other',
+    scopeKey: 'workspace:other',
+    scopeKeys: ['session:session-other', 'workspace:other', 'global:'],
+    cwd: 'C:/other',
+  });
+  const routes = new Map();
+  const ctx = {
+    get: (name) =>
+      name === 'connection'
+        ? { fetch: { register: ({ path, fetch }) => (routes.set(path, fetch), () => routes.delete(path)) } }
+        : undefined,
+  };
+  registerApiRoutes(ctx, {
+    store,
+    paths: store.paths,
+    config: effectiveConfig({}),
+    log: undefined,
+    updates: undefined,
+    version: '8.4.2',
+    sessionCwd: (id) => (id === 'session-view' ? home : id === 'session-other' ? 'C:/other' : undefined),
+  });
+  const handler = routes.get('/api/loci/scope');
+  const get = await handler(new Request('http://local/api/loci/scope?session=session-view'));
+  assert.equal(get.status, 200);
+  const viewed = await get.json();
+  assert.equal(viewed.sessionId, 'session-view');
+  assert.equal(viewed.directoryKnown, true, 'the named session resolves its own cwd');
+  assert.notEqual(viewed.sessionId, 'session-other');
+  // POST (query form) stores the choice against session-view, not the last active session-other.
+  const post = await handler(
+    new Request('http://local/api/loci/scope?session=session-view', {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ mode: 'workspace' }),
+    }),
+  );
+  assert.equal(post.status, 200);
+  const saved = await post.json();
+  assert.equal(saved.sessionId, 'session-view');
+  assert.equal(saved.override, 'workspace');
+  assert.equal(store.getSessionScope('session-view'), 'workspace');
+  assert.equal(store.getSessionScope('session-other'), undefined, 'a concurrent session keeps its own boundary');
+  // POST (body form) is accepted too.
+  const postBody = await handler(
+    new Request('http://local/api/loci/scope', {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ sessionId: 'session-view', mode: 'auto' }),
+    }),
+  );
+  assert.equal(postBody.status, 200);
+  assert.equal((await postBody.json()).override, null);
+});
+
 // 2. An empty key list is not "the whole store".
 
 test('an explicit empty scope set answers nothing, not everything', (t) => {

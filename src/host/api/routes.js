@@ -154,15 +154,24 @@ export function registerApiRoutes(ctx, deps) {
 
   // The memory boundary of the conversation the panel is describing.
   //
-  // The panel is global chrome with no session id of its own, so it acts on whichever
-  // conversation the Host last assembled a prompt for (the same signal the sidebar card uses).
-  // GET returns the choice in force and where it actually lands; POST stores it.
+  // `?session=<id>` names the main-view conversation explicitly (newer UI passes it); without it the route
+  // falls back to whichever conversation the Host last assembled a prompt for. GET returns the choice in
+  // force and where it actually lands; POST stores it for that conversation.
   route('/api/loci/scope', ['GET', 'POST'], async (request) => {
     // One registration handling both verbs on purpose: `connection.fetch.register` is keyed by
     // path, so registering the same path twice would be at best redundant and at worst a
     // duplicate-registration error at load time.
+    const targetSession = (explicit) => {
+      const url = new URL(request.url);
+      const requested = url.searchParams.get('session') ?? (typeof explicit === 'string' && explicit.length > 0 ? explicit : undefined);
+      if (typeof requested === 'string' && requested.length > 0) {
+        const cwd = typeof deps.sessionCwd === 'function' ? deps.sessionCwd(requested) : undefined;
+        return { sessionId: requested, cwd };
+      }
+      return store.activeSession();
+    };
     if (request.method !== 'POST') {
-      const active = store.activeSession();
+      const active = targetSession();
       const sessionId = active?.sessionId;
       const scopes = resolveScopes({
     sessionId,
@@ -197,7 +206,7 @@ export function registerApiRoutes(ctx, deps) {
     const parsed = await readJson(request);
     if (parsed.error !== undefined) return parsed.error;
     const body = parsed.value;
-    const active = store.activeSession();
+    const active = targetSession(body.sessionId);
     if (active === undefined) return json({ error: 'no active conversation yet' }, 409);
     const mode = body.mode;
     if (mode !== undefined && mode !== 'auto' && !SCOPE_KINDS.includes(mode)) {
