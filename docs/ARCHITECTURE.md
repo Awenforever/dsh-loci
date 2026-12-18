@@ -1922,7 +1922,7 @@ Phase 4  全部 residual 完成 → 正式版，功能标准开放
 | 运行配置 | 仍守 §18.2 的保守姿态：`recallMode: 'off'`、`vectorMode: 'off'`、`allowHardDelete: false`、`muRetireAfter: 0` |
 | 真实使用数据 | 首条写入 2026-11-21 11:41:42；2026-12-19 02:29 +0800 时 **221 条 live**（episode 114 / boundary 55 / procedure 52），flag drift 0，schema v22 |
 | Phase 1 功能门槛 | 全过：触发面接 Prompt Registry、`loci_revise` `[该复查]`、扣留可见性与 `includeQuarantined`、真实模型端到端、compat-probe rc.4 9/9 |
-| Phase 1 测量门槛（§18.4 试点） | **未结**：`pilot/2026-11-21` 批次只收了 4 条、A/B 表 0 标注、`score.json` 各指标为 null；2026-12-19 已用真实库重新 `collect` **200 条**（0 机器阳性，`pilot/2026-12-19/`），两轮盲标、`score`、`report` 待做 |
+| Phase 1 测量门槛（§18.4 试点） | **未结**：`pilot/2026-11-21` 批次只收了 4 条、A/B 表 0 标注、`score.json` 各指标为 null；2026-12-19 已用真实库重新 `collect` **200 条**（0 机器阳性，`pilot/2026-12-19/`）；同日 02:54 / 02:58 由 agent-0020（LLM，经用户授权）做完两轮**预标注**：A/B 各 200/200 条全判 `0`；`score.json`：agreement 100%、**κ n/a**（无方差）、prevalence 0.0%（95% CI 0.0–1.9%）、confusion tp0/fp0/fn0/tn200、**precision n/a · recall n/a（分母 0）**；`pilot.mjs report` 原始输出 3 PASS（标注无分歧、流行率可测、负样本≥20）/ 1 UNKNOWN（κ）/ 1 FAIL（指标算得出来，分母 0），但**同一模型两轮不是人工真值，五项退出条件不能算通过**；人工两轮盲标复核仍待做（空白表 `pilot/2026-12-19-human/`） |
 | Phase 3 分支 | 均未开工（§18.3）。`budget:report`：entrance 超建议值 12/221（5%）→ FAIL；habitat 无条目录 → PENDING；预算触发压缩 0 次 → PENDING |
 
 > 说明：§18.4 的试点测量从 2026-11-21 起欠账——功能门槛已过并不等于测量门槛已过。在试点五项退出条件全部满足前，

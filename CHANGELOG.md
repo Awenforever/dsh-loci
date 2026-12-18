@@ -15,6 +15,13 @@ All notable changes to this project are documented here. The format follows
   2026-12-19 snapshot: 221 live entries, conservative config unchanged, pilot `2026-11-21` batch unlabelled (4 items),
   fresh 200-item batch collected to `pilot/2026-12-19/` (0 machine positives) awaiting the two blind labelling rounds;
   `budget:report` entrance over-rate 5% FAIL, habitat/compression PENDING. No code changed.
+- **2026-12-19 pilot batch pre-annotated (LLM only, not human ground truth).** User authorised agent-0020 to run a
+  first two-round LLM pre-annotation on the 200-item batch. Both passes labelled all 200 excerpts `0` (no
+  prompt-style instruction to the model); agreement 100% but κ is `n/a` (no label variance), prevalence 0.0%
+  (95% CI 0.0–1.9%), and precision/recall are `n/a` because 0 items were machine-positive and 0 human-positive
+  (`tp 0 / fp 0 / fn 0 / tn 200`). `pilot.mjs report` prints PASS / UNKNOWN / PASS / PASS / FAIL (3 PASS, 1 UNKNOWN, 1 FAIL) — **not a gate pass**:
+  the report was banner-marked as pre-annotation only; human blind labelling on the same 200 items remains open
+  (blank sheets in `pilot/2026-12-19-human/`; both pilot directories are gitignored).
 
 ## [8.4.2] — 2026-12-19
 
