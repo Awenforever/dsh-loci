@@ -75,6 +75,12 @@ CI main (`ci.yml`) fixes: two failures that had been red on GitHub runners while
   w=298.33; pulse star x=2503.67 w=22 right=2525.67, 6px inside the root right edge (2531.67); glow path right
   2526.70, also inside. UI restored to the new session afterwards; no panel-dock changes.
   `test/unit/client-render.test.mjs` asserts the 17px plot inset and that track + full-size star live inside it.
+- **rc.4 residual checks closed (2026-12-19).** On an isolated DSH 0.3.0-rc.4 host with panel-dock 1.2.2 and the final
+  8.4.2 code: style A has no horizontal overflow (`aside` 293/293, all cells 264/264, frame/root/axis 262/262, 244/244,
+  244/244; pulse star right 256 inside root 262); the card side switch toggles `loci-memory` left→right→left
+  (frame `[8,608,264,124]` → `[1255,168,300,122]` → `[8,608,264,124]`); the Memory panel opens with Feed / Index /
+  Search / Archive / Stats all rendering with 0 errors, and Refresh keeps the seeded row. Combined with the invictus
+  live checks above (style B overflow gone, session-scoped card, docked interaction), all rc.4 residuals are closed.
 - **Dock-install dialog clicks bubbled to the card root, so closing the dialog opened the Memory panel.** The dialog is
   rendered inside the fallback card root, which is itself a button that opens the Memory panel. Pressing "Not now", the
   primary button, or clicking the backdrop therefore also opened the Memory panel underneath (seen on the rc.4 desktop
