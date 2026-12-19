@@ -1000,7 +1000,9 @@ function renderRecall(value) {
       if (Array.isArray(entry.steps) && entry.steps.length > 0) {
         entry.steps.forEach((step, index) => lines.push(`    ${index + 1}. ${step}`));
       }
-      if (entry.verifyCmd) lines.push(`    verify: ${entry.verifyCmd}`);
+      // verifyCmd is stored and rendered, never executed (RFC §8.2). Say so explicitly so a reader cannot mistake
+      // "a command exists" for "it was re-run and passed".
+      if (entry.verifyCmd) lines.push(`    verify (not run yet): ${entry.verifyCmd}`);
       // Where it came from. Rendered because it is the part a reader uses to judge applicability: an entry from
       // another project, another device or another session is not noise to be filtered out, it is information that
       // may or may not apply — and only this line lets the reader tell which.

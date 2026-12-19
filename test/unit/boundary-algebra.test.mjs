@@ -111,3 +111,24 @@ test('boundary operations refuse non-boundaries and unknown ops', (t) => {
   assert.throws(() => applyBoundaryOperation(store, 'relax', { id: episode.id, reason: 'x' }), /only applies to boundaries/);
   assert.throws(() => applyBoundaryOperation(store, 'unknown', { reason: 'x' }), /unknown boundary operation/);
 });
+
+test('a multi-step operation is atomic: a later invalid child rolls back an earlier created one', (t) => {
+  const { store, scopes } = openTestStore(t);
+  const parent = boundary(store, scopes, { title: 'transactional parent', constraint: 'must not do two risky things' });
+  const before = store.list({ scopeKeys: [scopes.workspace], statuses: ['active'], kinds: ['boundary'] }).total;
+  assert.throws(
+    () =>
+      applyBoundaryOperation(store, 'split', {
+        id: parent.id,
+        children: [
+          { title: 'valid first child', body: 'first body', constraint: 'must not do risky thing one', strength: 'hard' },
+          { title: '', body: 'second body', constraint: 'must not do risky thing two' },
+        ],
+        reason: 'second child is invalid on purpose',
+      }),
+    /title/,
+  );
+  const after = store.list({ scopeKeys: [scopes.workspace], statuses: ['active'], kinds: ['boundary'] }).total;
+  assert.equal(after, before, 'the valid first child must not survive a failed split');
+  assert.equal(store.get(parent.id).entry.archivedAt ?? null, null, 'the parent must not be archived by a failed split');
+});

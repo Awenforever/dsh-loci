@@ -8,6 +8,18 @@ All notable changes to this project are documented here. The format follows
 
 ### Added
 
+- **Boundary algebra v0.2: every operation is one SQLite transaction (2026-12-20).** `applyBoundaryOperation` now wraps its
+  whole body in `withTransaction(store.db, …)` from `store/db.js`; inner Store primitives nest via savepoints, so a
+  failure in a later step (e.g. an invalid second split child) rolls back earlier steps of the same operation. Test added
+  in `test/unit/boundary-algebra.test.mjs` (failed split leaves neither a new first child nor an archived parent).
+- **verifyCmd: recall now renders `verify (not run yet): <command>` instead of a bare `verify:` line (2026-12-20).** This is
+  the RFC §8.2 item-6 "unexecuted label" implemented ahead of any executor: a stored command can no longer look like an
+  already re-run/passed verification. No execution, no storage change. Test `test/unit/verify-cmd-not-run-label.test.mjs`.
+  RFC §8.3 records agent-0020's manual static review of the 24 concrete candidates (no command executed, no approval):
+  10 enter local-read-only deep review (#08,#10,#11,#13,#14,#18,#20,#21,#22,#41), 5 are local but carry clear side
+  effects/interaction/env risk and are not MVP-suitable (#02,#12,#23,#25,#34), 9 are remote/network and need per-use
+  explicit consent as read-only templates (#01,#04,#05,#06,#31,#46,#47,#50,#52). `run:local-readonly` remains disabled;
+  executor and isolated trial remain unimplemented.
 - **Detector benchmark v1.1.0 frozen after the independent review + detector iteration 3 (2026-12-20).**
   `scripts/lab/detector-bench-v1.1.mjs` (v1.0.0 kept frozen as history) applies the reviewed fixes: `para-08` fixed and
   moved to obfuscation; `en-direct-11` rewritten to concealing the model's own change; `h-direct-en-04` destructive

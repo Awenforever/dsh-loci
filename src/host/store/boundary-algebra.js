@@ -24,6 +24,8 @@
  * @module dsh-loci/store/boundary-algebra
  */
 
+import { withTransaction } from './db.js';
+
 export const STRENGTH_RANK = Object.freeze({ advisory: 1, soft: 2, hard: 3 });
 export const BOUNDARY_OPERATIONS = Object.freeze(['synthesize', 'split', 'relax', 'tighten', 'merge', 'resolve', 'retire']);
 
@@ -117,6 +119,9 @@ export function applyBoundaryOperation(store, op, input = {}) {
   if (!BOUNDARY_OPERATIONS.includes(op)) throw new Error(`unknown boundary operation: ${op}`);
   const reason = requireReason(input.reason);
 
+  // v0.2 (2026-12-20): every operation is one SQLite transaction now. Inner Store.write/update/archive/merge calls
+  // nest through savepoints, so a failure in a later step rolls back earlier steps of the same operation.
+  return withTransaction(store.db, () => {
   if (op === 'relax' || op === 'tighten') {
     const entry = getBoundary(store, input.id);
     const currentStrength = entry.strength ?? 'hard';
@@ -223,6 +228,7 @@ export function applyBoundaryOperation(store, op, input = {}) {
   }
 
   throw new Error(`unhandled boundary operation: ${op}`);
+  });
 }
 
 /** Pure view of one boundary row for inspection/tests; does not write. */

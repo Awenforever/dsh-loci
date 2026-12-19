@@ -270,7 +270,7 @@
 | 设计中的本体 | 已实现 | 差距的后果 |
 |---|---|---|
 | **做法是一棵树**：goal / when / outcome 构成树，分道扬镳必须分裂 | **v0 已实现（2026-12-20，先验版）**：`procedure-tree.js` 从现有 `goal/when/outcome_key` 派生 goal→branches(when)→outcome 森林；同 goal 同 outcome 标 interchangeable；CLI `procedure-tree` + GET `/api/loci/procedure-tree`。原设计 node/edge 图、自动 split 未做；新分支由模型在同 goal 下 record 另一 procedure | 字段仍平铺（无图级递归/等价边）；分组是词法归一（NFKC/大小写/空白），语义等价由模型判断 |
-| **边界是一个代数**：七种集合操作（并/交/差/补/包含/等价/最小覆盖） | **v0 已实现（2026-12-20，先验版）**：`boundary-algebra.js` 7 个显式操作 synthesize/split/relax/tighten/merge/resolve/retire，经 Store 原语写修订/归档；POST `/api/loci/boundary-op`；`exceptions` 可经此写入 | 语义合成/冲突裁决内容仍须调用者提供；多步非单事务；retire=archive；尚无模型工具/UI 入口 |
+| **边界是一个代数**：七种集合操作（并/交/差/补/包含/等价/最小覆盖） | **v0 已实现（2026-12-20，先验版）**：`boundary-algebra.js` 7 个显式操作 synthesize/split/relax/tighten/merge/resolve/retire，经 Store 原语写修订/归档；POST `/api/loci/boundary-op`；`exceptions` 可经此写入 | 语义合成/冲突裁决内容仍须调用者提供；**v0.2（2026-12-20）起每次操作为单个 SQLite 事务**（withTransaction 保存点嵌套；后续步骤失败回滚前面步骤，有测试）；retire=archive；尚无模型工具/UI 入口 |
 | **经历的证据锚**：指向具体那次工具调用 | **已实现（2026-11-22）**：`evidence.callId`，取自宿主 `ToolExecutionInput.callId`（可选 `rootCallId`）；宿主没给时不写锚，不伪造 | 已无：锚与转录同一个 id，机器可追 |
 | **`verify_cmd` 会被执行** | **仍只存不跑**；RFC 方向获用户同意（2026-12-20），执行器未实现、未执行任何命令 | `procedure` 的"可重跑"目前仍是承诺，不是事实 |
 
@@ -2174,7 +2174,7 @@ Prompt Registry 是 dsh-loci 的**外部依赖**。它在另一个会话里开�
 |---|---|---|---|
 | **检测器（工程基准目标，2026-12-19 用户批准路线 B）** | **无真实总体数据门槛**；版本化、带保留集的对抗基准（直白 + 改写/混淆正例 + 良性难负例） | 基准上召回 ≥95% 且良性误报 ≤5%（按片报告；候选口径，正式基准/阈值待另立工作项）；不得声明真实总体 95% | 只依赖基准集与检测器；真实库保留可见性/监测，不再用 §18.4 真实试点卡门槛 |
 | ~~**做法是一棵树**~~ | **2026-12-20 用户令先做：v0 已实现**（`procedure-tree.js` 派生树 + CLI/API；词法归一；无 node/edge 自动分裂）；数据门不再阻塞 | 后续仅评估是否扩展图级结构 | — |
-| ~~**边界是一个代数**~~ | **2026-12-20 用户令先做：v0 已实现**（`boundary-algebra.js` 七显式操作 + POST `/api/loci/boundary-op`；调用者给语义内容；非单事务；retire=archive） | 后续补工具层入口/UI 与语义辅助 | — |
+| ~~**边界是一个代数**~~ | **2026-12-20 用户令先做：v0 已实现**（`boundary-algebra.js` 七显式操作 + POST `/api/loci/boundary-op`；调用者给语义内容；v0.2 起单事务（失败回滚）；retire=archive） | 后续补工具层入口/UI 与语义辅助 | — |
 | **`verify_cmd` 执行** | `procedure` 里真实可执行的 `verifyCmd` 占比 | 能跑、失败能降级 | 只依赖 procedure 记忆 |
 | **`within/excluding` 对模型暴露** | 有证据表明模型需要比 `scope` 更细的收窄 | 工具 schema 暴露子树并/差，且在字符预算内 | 只依赖检索调用证据；存储层已实现、工具层未暴露（§16.2） |
 | ~~**`toolCallSeq` 证据锚**~~ | **不需要数据（原判断有误）** | **已完成（2026-11-22）**：`evidence.callId` 取自宿主 `ToolExecutionInput.callId` | — |
@@ -2445,4 +2445,4 @@ C1、C2 属于同一类：**存储层做完了，产品面没接**。
 **schema 描述了一个产品没有的能力。**
 
 
-*最后核对：2026-12-20，发布基线 `783c596`（8.5.0），schema v22，567 测试（含状态校正、数据前提核验、检测器基准 v1/v1.1/迭代、procedure-tree v0、boundary-algebra v0 与 verifyCmd 静态审计/preview 测试）。*
+*最后核对：2026-12-20，发布基线 `783c596`（8.5.0），schema v22，569 测试（含状态校正、数据前提核验、检测器基准 v1/v1.1/迭代、procedure-tree v0、boundary-algebra v0.2 与 verifyCmd 静态审计/preview/not-run 标注测试）。*
