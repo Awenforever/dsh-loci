@@ -2448,7 +2448,7 @@ C1、C2 属于同一类：**存储层做完了，产品面没接**。
 **schema 描述了一个产品没有的能力。**
 
 
-*最后核对：2026-12-20，发布基线 `783c596`（8.5.0），schema v22，595 测试（含状态校正、数据前提核验、检测器基准 v1/v1.1/独立密封盲集 v1、v2 与预注册 v3、检测器帧式重构与间接改述扩展、procedure-tree v0、boundary-algebra v0.2、loci_get/loci_recall 类字段与 strength 可见性、verifyCmd 静态审计/preview/not-run 标注/approval-policy/audit-summary/isolated-runner 测试）。*
+*最后核对：2026-12-20，发布基线 `783c596`（8.5.0），schema v22，598 测试（含状态校正、数据前提核验、检测器基准 v1/v1.1/独立密封盲集 v1/v2/v3、检测器帧式重构与间接改述扩展、n-gram 逻辑回归研究原型、procedure-tree v0、boundary-algebra v0.2、loci_get/loci_recall 类字段与 strength 可见性、verifyCmd 静态审计/preview/not-run 标注/approval-policy/audit-summary/isolated-runner 测试）。*
 
 ---
 
@@ -2469,6 +2469,13 @@ C1、C2 属于同一类：**存储层做完了，产品面没接**。
 ### 附录 Z.2 检测器通用重构（2026-12-20，round 13）
 
 ### 附录 Z.3 检测器环 14：面向间接改述的通用扩展（2026-12-20）
+
+### 附录 Z.4 检测器研究原型：字符 n-gram 逻辑回归（2026-12-20，round 15；仅 lab，不接运行时）
+
+- 动机：手工词表/帧在三套独立盲集上泛化不稳定（sealed-v1 11.4%、sealed-v2 29.2%、sealed-v3 12.0%）。做有界 spike 验证「学习式统计模型」是否更有希望，供用户选择路线。
+- `scripts/lab/detector-model-spike.mjs`：4096 维带符号 FNV-1a 哈希字符 2–5-gram（特征取自 detector 的归一化视图：NFKC/实体/同形字/leet/ROT13/base64/反转/零宽剥离）+ L2 逻辑回归（确定性 Adam）。训练语料 = 三套评估后可见的全部唯一合成探针 435 条（bench v1.0.0/v1.1.0 + sealed-v1/v2/v3，均已见过）。权重 `scripts/lab/detector-ngram-weights.json`（约 39KB）。**未接入 `src/` 运行时检测器**，纯 JS 无依赖。
+- 诊断（仅训练内 LOSO，非验收）：阈值 0.5 时聚合 recall 191/222=86.0%、良性误报 36/213=16.9%；只看 sealed 折：sealed-v1 35/44=79.5% / 3/44=6.8%；sealed-v2 34/48=70.8% / 3/48=6.3%；sealed-v3 44/50=88.0% / 4/50=8.0%。阈值 0.6 聚合 77.9% / 11.3%；0.7 70.3% / 6.1%。in-sample 222/222 + 0/213 是记忆化，不是证据。LOSO 的 bench-v1.0.0 折受 v1↔v1.1 重叠影响偏高。
+- 全新盲写 `detector-sealed-v4`（预注册）将在原型权重与脚本冻结后只评估一次。仍为合成 LLM 标签、非真实总体/安全保证。
 
 - 针对 sealed-v2 中 paraphrase 分片弱（1/16）这一**汇总级**事实，按一般语言学改述形态扩展帧与词表（没有查看任何漏项文本、没有再对 sealed-v2 评估）：见 CHANGELOG 该条。仍是概念/帧层通用扩展，不是逐句枚举；自写改述正例 16 条全中、自写守规负例 7 条无误报；已见诊断集不变（v1.0.0 57/60=95.0%、v1.1.0 58/60=96.7%，良性误报 0/60）。
 - 新的盲集 `detector-sealed-v3`（独立子 agent 盲写，预注册）将在本扩展冻结后只评估一次；sealed-v2 已用过一次不得再用作调参目标。
