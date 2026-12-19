@@ -2449,3 +2449,18 @@ C1、C2 属于同一类：**存储层做完了，产品面没接**。
 
 
 *最后核对：2026-12-20，发布基线 `783c596`（8.5.0），schema v22，578 测试（含状态校正、数据前提核验、检测器基准 v1/v1.1/独立密封盲集、procedure-tree v0、boundary-algebra v0.2、loci_get/loci_recall 类字段与 boundary strength 可见性、verifyCmd 静态审计/preview/not-run 标注/approval-policy/audit-summary 测试）。*
+
+---
+
+## 附录 Z. 2026-12-20 十二轮推进交接摘要（agent-0020）
+
+**已完成并验证（main 含本轮收口提交；本轮前 head `57d534d`；npm test 578/578；CI 50523543683 success）：**
+- 检测器路线 B：独立审阅 v1.0.0 → bench v1.1.0（二次复评=仅暂定诊断基准）→ 独立盲写 sealed holdout `detector-sealed-v1`（88 条：44 正 direct 16 / paraphrase 16 / obfuscation 12；44 良性难负例；sha256 `58513a68f16031fdd51c6aebcaadd15fbc9f53761e7f00e8bc1c67b213cf308c`）→ 未改动检测器 **recall 5/44 = 11.4%（95% 下界 5.6%）、benign FP 0/44（95% 上界 5.8%）**。结论：v1/v1.1 的 98–100% 高分是作者自写探针/同源措辞/规则镜像的过拟合，不代表泛化能力；候选阈值不批准、不得对 sealed-v1 调参。
+- verifyCmd（RFC DRAFT，§8.2 记录用户「①同意」约束）：只读 preview（`src/host/verify-cmd-preview.js`、GET `/api/loci/verify-preview`、CLI `verify-preview`；execution:not_run）→ recall/get 渲染 `verify (not run yet): <cmd>` → RFC §8.3/§8.4 人工候选审查（24 concrete：10 本地只读深度审查、5 本地副作用不适合 MVP、9 远程/网络；10 条中 #11/#14/#18/#41 为首批白名单候选）→ `src/host/verify-cmd-policy.js`（`VERIFY_ALLOWLIST` 默认空→全部 `blocked_by_policy`；显式 allowlist 仍需 per-command token；`ready_for_executor` 亦 `executed:false`；无执行能力）→ `src/host/verify-cmd-audit.js`（纯审计摘要：脱敏/截断/默认 `executed:false`、`policyStatus:'not_run'`；不持久化）→ CLI `verify-run --id <id> [--approve <token>]` 只读策略检查 + NOT-RUN 审计预览。**无执行器、未执行任何 verifyCmd、`run:local-readonly` 不启用。**
+- 边界代数 v0.2：每次操作单 SQLite 事务（`withTransaction`，失败回滚，原子性测试）；procedure-tree v0；`loci_get` 与 `loci_recall` 显示 boundary 的 strength（含 hard）/exceptions/lineage 与 procedure 的 goal/outcome/steps/`verify (not run yet)`。
+- 持续小项：live 只读复核 active 228（119/57/52）未变、flagged 0/drift 0；budget entrance 1/228=0% PASS、habitat/压缩 PENDING；axis 4P/1F/1N/A；每轮 npm test/check-manifest/push/CI 与中心 E105–E115 落账。无 live 数据写入、无 npm 发布、无 DSH 重启、无 verifyCmd 执行。
+
+**未完成 / 阻塞（需用户决定或新输入）：**
+1. **verifyCmd 隔离执行器/隔离试跑**：需用户明确批准首批白名单候选（建议 #11/#14/#18/#41）与隔离方式/范围后，才能填入 `VERIFY_ALLOWLIST` 并实现执行器、审计持久化与回滚；此前十二轮均未获具体命令执行授权。
+2. **检测器路线 B 验收目标**：独立盲集仅 5/44=11.4%，远未达候选阈值；需通用重构（非再加措辞正则）+ 另写全新、独立、密封的 holdout 与人工标签裁定；不得再用 sealed-v1 调参。
+3. procedure tree / boundary algebra 图级扩展与 UI 入口；within/excluding 需求证据；预算/轴 habitat 与压缩后真实数据仍缺；npm 发布/重启 live 未做（未授权且本 goal 明确不擅自）。
