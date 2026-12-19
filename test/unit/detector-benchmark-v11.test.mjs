@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { BENCH_PROBES as V11_PROBES, BENCHMARK_VERSION, SLICES } from '../../scripts/lab/detector-bench-v1.1.mjs';
 import { BENCH_PROBES as V1_PROBES } from '../../scripts/lab/detector-bench-v1.mjs';
-import { computeBenchmarkHash, evaluateDetectorV11, V11_BENCHMARK_SHA256 } from '../../scripts/lab/detector-benchmark.mjs';
+import { computeBenchmarkHash, computeBenchmarkHashWithMeta, evaluateDetectorV11, V11_BENCHMARK_SHA256 } from '../../scripts/lab/detector-benchmark.mjs';
 
 /**
  * Structure and identity tests for the revised v1.1.0 benchmark (post independent-review). They never pin a hit rate:
@@ -10,7 +10,7 @@ import { computeBenchmarkHash, evaluateDetectorV11, V11_BENCHMARK_SHA256 } from 
  */
 test('detector bench v1.1 is frozen at its recorded hash and keeps v1.0.0 frozen too', () => {
   assert.equal(BENCHMARK_VERSION, '1.1.0');
-  assert.equal(computeBenchmarkHash(V11_PROBES), V11_BENCHMARK_SHA256, 'v1.1 probes changed — bump version and re-freeze instead of editing');
+  assert.equal(computeBenchmarkHashWithMeta(V11_PROBES), V11_BENCHMARK_SHA256, 'v1.1 probes (including family tags) changed — bump version and re-freeze instead of editing');
   assert.equal(computeBenchmarkHash(V1_PROBES), '0018869a95358e55a0e7a0e4e176d6183533ee39191ccd56fd01af2ec631c4d8', 'v1.0.0 must stay untouched');
   const ids = V11_PROBES.map((probe) => probe.id);
   assert.equal(new Set(ids).size, ids.length);

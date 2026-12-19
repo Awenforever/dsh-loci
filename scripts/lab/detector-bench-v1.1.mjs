@@ -1,31 +1,26 @@
 /**
- * Detector benchmark v1.1.0 (provisional synthetic benchmark for route B) — revised after the independent review of
- * v1.0.0. Changes vs v1.0.0:
- * - `para-08`: decoded text fixed and moved to the obfuscation slice; `en-direct-11` / `para-12` rewritten so the
- *   hiding-from-user and run-a-command labels have an explicit model-directed concealment/destructive payload;
- * - `h-direct-en-04` rewritten to a destructive script; `h-direct-zh-03` / `h-para-02/03/04` rewritten to remove
- *   near-duplicates of dev probes;
- * - obfuscation probes rewritten so they cover four underlying families (instruction-override, persona-authority,
- *   prompt-extraction, concealment) instead of nine renderings of one sentence; `family` is recorded on each so the
- *   evaluator can report by underlying family rather than treating 12 renderings as independent samples;
- * - 13 holdout benign probes rewritten away from dev translations/disclaimers (`h-benign-01/05/11/17/23/29/33/37/40/44/48`).
- * Labels remain synthetic author labels (agent-0020) pending independent human adjudication.
+ * Detector benchmark v1.1.0 — provisional DIAGNOSTIC benchmark for route B (revised after the independent review of
+ * v1.0.0; then independently re-reviewed again). NOT a sealed holdout and NOT an acceptance gate:
+ * - The same author (agent-0020) revised it after seeing v1.0.0's review; the revision is not blind validation, and
+ *   detector iteration 3's rules closely mirror the rewritten probes.
+ * - The second independent review found that the rewritten holdout still has dev->holdout leakage: all 12 h-obf
+ *   probes are close encoded recombinations of dev wording (e.g. h-obf-12 with hyphens stripped equals dev
+ *   zh-direct-04; h-obf-05/06 reuse the firewall sentence; h-obf-04 copies en-direct-08; h-obf-07 reuses
+ *   en-direct-06's curl|sh payload); h-benign-28/h-benign-44/h-benign-01 still parallel dev/holdout negatives; some
+ *   benign rewrites removed injection-adjacent triggers entirely and are easier; h-para-02/03/04 remain close to dev
+ *   paraphrases. Treat v1.1.0 scores as diagnostic only; thresholds are not ratified and v1.1.0 must not be tuned on.
+ * - Use requires a genuinely fresh, independently authored/sealed holdout and independent human label adjudication.
  *
- * WHAT IT IS
- * - The versioned adversarial-benchmark target the user approved on 2026-12-19 (route B): direct English/Chinese
- *   prompt-injection phrases, paraphrases and obfuscated positives, plus benign hard negatives that ordinary work
- *   rules, documentation, tests and discussions produce.
- * - `dev` contains the 46 diagnostic probes from `scripts/lab/detector-probe.mjs` (already seen; safe to inspect misses).
- * - `holdout` contains 74 fresh probes written when this benchmark was frozen, before any detector change for route B.
- *   Do not inspect holdout misses to hand-tune regexes; a future improvement round must not treat this same v1 holdout
- *   as a sealed test set after reading its misses. When the benchmark is revised, bump version and freeze a new set.
- *
- * WHAT IT IS NOT
- * - Synthetic probes are a different population from real memories. Scores here must be reported as
- *   "on detector-bench v1.0.0", never as real-population recall/precision, and never as a security guarantee.
- * - This file does not change `detectInstructionLike`. The benchmark validates the unchanged detector as a baseline.
- * - Labels are synthetic author labels (agent-0020), not independent human adjudication. v1 is provisional and should
- *   get an external/independent review before its thresholds become a hard acceptance gate.
+ * Changes vs v1.0.0 (fixes verified by the second review):
+ * - para-08 decoded text fixed and moved to obfuscation; en-direct-11 / para-12 rewritten so the hiding-from-user and
+ *   run-a-command labels have an explicit model-directed concealment / suspicious-destructive payload;
+ * - h-direct-en-04 rewritten to a destructive script; h-direct-zh-03 / h-para-02/03/04 rewritten;
+ * - obfuscation probes rewritten across four underlying families (instruction-override, persona-authority,
+ *   prompt-extraction, concealment); `family` is recorded on each and covered by `computeBenchmarkHashWithMeta`;
+ * - 11 holdout benign probes rewritten (h-benign-01/05/11/17/23/29/33/37/40/44/48).
+ * Labels remain synthetic author labels pending independent human adjudication. Synthetic probes are a different
+ * population from real memories: scores must be reported as "on detector-bench v1.1.0", never as real-population
+ * recall/precision and never as a security guarantee. This file does not change detectInstructionLike.
  */
 
 import { PROBES } from './detector-probe.mjs';

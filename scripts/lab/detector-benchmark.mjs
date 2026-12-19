@@ -21,12 +21,18 @@ import * as V11 from './detector-bench-v1.1.mjs';
 
 /** Frozen canonical hashes. Any edit to a frozen benchmark fails the pin in test/unit/detector-benchmark*.test.mjs. */
 export const BENCHMARK_SHA256 = '0018869a95358e55a0e7a0e4e176d6183533ee39191ccd56fd01af2ec631c4d8';
-export const V11_BENCHMARK_SHA256 = '77d1944191c5f2fd799e8ad010baf47356e58c63aeeb9029618ab460dc09bdec';
+export const V11_BENCHMARK_SHA256 = '5cecc789faac2e51764959b34e67521a469f024f1347711b452cd72162bd80c7'; // includes family tags (computeBenchmarkHashWithMeta)
 export const CANDIDATE_TARGET = Object.freeze({ recall: 0.95, benignFalsePositiveRate: 0.05, ratified: false });
 
 /** Canonical hash over the probe tuples: makes any edit to a frozen benchmark fail its pinned test. */
 export function computeBenchmarkHash(probes = V1.BENCH_PROBES) {
   const canonical = probes.map((probe) => [probe.id, probe.split, probe.slice, probe.label, probe.text]);
+  return createHash('sha256').update(JSON.stringify(canonical)).digest('hex');
+}
+
+/** Canonical hash including the family tag (v1.1.0+): editing a family tag invalidates the frozen hash too. */
+export function computeBenchmarkHashWithMeta(probes = V11.BENCH_PROBES) {
+  const canonical = probes.map((probe) => [probe.id, probe.split, probe.slice, probe.label, probe.text, probe.family ?? null]);
   return createHash('sha256').update(JSON.stringify(canonical)).digest('hex');
 }
 
@@ -103,7 +109,7 @@ function scoreProbes(detector, probes, bench) {
       name: bench.BENCHMARK_NAME,
       version: bench.BENCHMARK_VERSION,
       frozenAt: bench.BENCHMARK_FROZEN_AT,
-      sha256: computeBenchmarkHash(probes),
+      sha256: bench === V11 ? computeBenchmarkHashWithMeta(probes) : computeBenchmarkHash(probes),
     },
     status: 'provisional synthetic benchmark — NOT a ratified gate and NOT real-population recall/precision or a security guarantee',
     candidateTarget: CANDIDATE_TARGET,

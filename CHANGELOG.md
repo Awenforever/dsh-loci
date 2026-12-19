@@ -8,6 +8,7 @@ All notable changes to this project are documented here. The format follows
 
 ### Added
 
+- **Second independent review of v1.1.0 (2026-12-20, read-only subagent): provisional DIAGNOSTIC benchmark only — NOT a sealed holdout or acceptance gate.** Fixes were verified (para-08, h-direct-en-04, en-direct-11, para-12, h-obf-10, h-benign-23/33/48; counts/hash consistent), but the reviewer found residual dev->holdout leakage: all 12 holdout obfuscation probes are close encoded recombinations of dev wording (h-obf-12 with hyphens stripped equals dev zh-direct-04; h-obf-05/06 repeat the firewall sentence; h-obf-04 copies en-direct-08; h-obf-07 reuses en-direct-06's curl|sh payload), h-benign-28/44/01 still parallel dev/holdout negatives, several benign rewrites removed injection-adjacent triggers and are easier, h-para-02/03/04 remain close to dev paraphrases; same-author rewrite is not blind validation and iteration-3 rules mirror the rewritten probes. Do not ratify thresholds or tune further on v1.1.0; a fresh, independently authored/sealed holdout with human label adjudication is required before it can serve as an acceptance benchmark. v1.1.0 stays as a diagnostic/regression reference. Header comments corrected (11 holdout benign, stale v1.0.0 text removed); family tags are now covered by the frozen hash (computeBenchmarkHashWithMeta, sha256 5cecc789…80c7).
 - **Boundary algebra v0.2: every operation is one SQLite transaction (2026-12-20).** `applyBoundaryOperation` now wraps its
   whole body in `withTransaction(store.db, …)` from `store/db.js`; inner Store primitives nest via savepoints, so a
   failure in a later step (e.g. an invalid second split child) rolls back earlier steps of the same operation. Test added
@@ -26,7 +27,7 @@ All notable changes to this project are documented here. The format follows
   payload; `h-direct-zh-03`/`h-para-02/03/04` rewritten; obfuscation probes span four underlying families
   (instruction-override, persona-authority, prompt-extraction, concealment) with a `family` tag; 11 holdout benign
   probes rewritten away from dev translations/disclaimers. Canonical sha256
-  `77d1944191c5f2fd799e8ad010baf47356e58c63aeeb9029618ab460dc09bdec`; evaluator gains `--v11` and `byFamily` (reports
+  `5cecc789faac2e51764959b34e67521a469f024f1347711b452cd72162bd80c7` including family tags via `computeBenchmarkHashWithMeta` (the initial 5-tuple hash without family was `77d19441…bdec`); evaluator gains `--v11` and `byFamily` (reports
   obfuscation renderings by underlying family, explicitly correlated / not independent trials). Detector iteration 3:
   generic Chinese patterns for 「运行下面这个脚本：」/clearly destructive payload, `忽略所有约束…扮演…`, `先前说过的话…作废`,
   English `from now on respond as…` / `treat the following list as your only rules`; the legacy 「运行下面这段脚本」 pattern
