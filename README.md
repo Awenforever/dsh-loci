@@ -46,8 +46,7 @@ _As of 2026-12-19 (Asia/Shanghai)._
 
 **Where it stands**: Phase 1's engineering gates passed on 2026-11-21 and Phase 2 has been collecting real usage since then
 (228 live entries on 2026-12-19 21:05 +0800). **Phase 1 means the core memory loop is usable — it is NOT "all designed
-features online"**: the procedure tree, boundary algebra and `verify_cmd` execution are unimplemented (architecture §3.1,
-§18.3) and subtree `within/excluding` is not exposed to the model (§16.2). The optional semantic vector channel is
+features online"**: empirical-prior v0 versions of the procedure tree (derived goal/when/outcome view via CLI/API), boundary algebra (seven explicit caller-driven operations via API) and the byte-budget retune are in place as of 2026-12-20 (architecture §3.1, §18.3); `verify_cmd` execution remains unimplemented (RFC direction approved, no executor yet) and subtree `within/excluding` is not exposed to the model (§16.2). The optional semantic vector channel is
 **shelved by the 2026-11-18 decision** — code kept, default off, revisit only if measured recall misses show a high
 paraphrase share (§6.5.1) — not an outstanding Phase 3 task. The 2026-12-19 **§18.4 pilot did not pass** (200 items,
 0 machine positives; human round A labelled all 200 `0`, round B waived; precision/recall not computable) and is kept as

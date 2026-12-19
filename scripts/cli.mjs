@@ -35,6 +35,7 @@ import { importPeer } from '../src/host/store/importers.js';
 import { migrate, newestBackup, restoreDatabaseFile } from '../src/host/store/migrate.js';
 import { search } from '../src/host/store/search.js';
 import { Store } from '../src/host/store/store.js';
+import { readProcedureForest, formatProcedureForest } from '../src/host/store/procedure-tree.js';
 import { formatDate } from '../src/host/inject/index-section.js';
 
 // One source of truth for the version: the manifest that actually ships.
@@ -58,6 +59,7 @@ const COMMANDS = new Set([
   'doctor',
   'journal',
   'stats',
+  'procedure-tree',
   'search',
   'review',
   'exempt',
@@ -182,6 +184,11 @@ switch (command) {
         `injection   ${result.lastInjection === null ? 'none yet' : `${result.lastInjection.bytes} bytes (${result.lastInjection.listed} listed, ${result.lastInjection.hidden} hidden)`}`,
       );
     }
+    break;
+  }
+  case 'procedure-tree': {
+    const forest = await withStore((store) => readProcedureForest(store.db), { readOnly: true });
+    emit(forest, formatProcedureForest(forest));
     break;
   }
   case 'journal': {

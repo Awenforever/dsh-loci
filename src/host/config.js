@@ -66,14 +66,16 @@ export const DEFAULTS = Object.freeze({
    * runs in the background at activation and every few hours. A person never has to ask for it.
    */
   sessionTitleBackfill: true,
-  budgetAnchorBytes: 1400,
-  budgetFloorBytes: 650,
+  // Empirical prior v0 (2026-12-20), fitted to the 228 live entries observed on 2026-12-19. See budget.js for why
+  // the raw-fit floors were raised; these are explicitly provisional configuration, not calibrated constants.
+  budgetAnchorBytes: 1850,
+  budgetFloorBytes: 400,
   /** Floors per class: a boundary is a sentence, a procedure carries steps and a verify command. */
-  budgetFloorBoundary: 400,
-  budgetFloorEpisode: 650,
-  budgetFloorProcedure: 750,
+  budgetFloorBoundary: 300,
+  budgetFloorEpisode: 400,
+  budgetFloorProcedure: 500,
   budgetHardRatio: 4 / 3,
-  budgetDecay: 260,
+  budgetDecay: 349,
   /** Most index lines rendered, independent of the byte budget. */
   indexMaxEntries: 200,
   /**

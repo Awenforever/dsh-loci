@@ -1,0 +1,240 @@
+/**
+ * Boundary algebra — empirical-prior first version (v0, 2026-12-20).
+ *
+ * The original MEMORY-V2 design named seven operations over boundaries:
+ * synthesize, split, relax, tighten, merge (de-duplicate), resolve conflict, retire.
+ * v0 makes them explicit model/user-driven operations over the existing `boundary` rows and Store primitives:
+ * content (new title/body/constraint) always comes from the caller (content ownership stays with the model/user);
+ * this module only records the structural move and provenance.
+ *
+ * Scope is deliberately explicit and small:
+ * - `relax` / `tighten`: write a new revision with a weaker/stronger strength and wider/narrower exceptions.
+ *   Evidence is carried from the current revision (we do not silently drop support).
+ * - `merge`: reuse Store.merge for a redundant boundary (target survives, sources are superseded).
+ * - `synthesize`: caller supplies the new combined boundary; it is created with `lineage.synthesizedFrom`, sources archived.
+ * - `split`: caller supplies the child boundaries; they are created with `lineage.splitFrom`, parent archived.
+ * - `resolve`: caller names the surviving boundary; the others are archived. Optional new title/body/constraint/strength/
+ *   exceptions are written to the survivor as a revision first.
+ * - `retire`: archive the boundary (reversible; not a hard delete).
+ *
+ * v0 approximations, stated rather than hidden: `retire` uses archive (there is no separate retired status);
+ * multi-entry operations are sequential, not one SQLite transaction; semantic equivalence/containment of natural-language
+ * constraints is NOT computed here. Every operation requires a non-empty `reason`.
+ *
+ * @module dsh-loci/store/boundary-algebra
+ */
+
+export const STRENGTH_RANK = Object.freeze({ advisory: 1, soft: 2, hard: 3 });
+export const BOUNDARY_OPERATIONS = Object.freeze(['synthesize', 'split', 'relax', 'tighten', 'merge', 'resolve', 'retire']);
+
+function requireReason(reason) {
+  const text = typeof reason === 'string' ? reason.trim() : '';
+  if (!text) throw new Error('boundary operation requires a non-empty reason');
+  return text.slice(0, 400);
+}
+
+function getBoundary(store, id) {
+  if (typeof id !== 'string' || id.length === 0) throw new Error('boundary id is required');
+  const entry = store.get(id).entry;
+  if (entry.class !== 'boundary') throw new Error(`${id} is ${entry.class ?? 'not a boundary'}; boundary algebra only applies to boundaries`);
+  if (entry.status !== 'active') throw new Error(`${id} is not active`);
+  return entry;
+}
+
+function requireStrength(value, fallback) {
+  if (value === undefined) return fallback;
+  if (!(value in STRENGTH_RANK)) throw new Error('strength must be hard, soft or advisory');
+  return value;
+}
+
+function normalizeExceptions(list) {
+  if (!Array.isArray(list)) throw new Error('exceptions must be an array of strings');
+  const values = list.map((item) => String(item).trim()).filter(Boolean);
+  return [...new Set(values)];
+}
+
+function requireConstraint(value) {
+  const text = typeof value === 'string' ? value.trim() : '';
+  if (!text) throw new Error('constraint must not be empty');
+  if (text.length > 300) throw new Error('constraint must be at most 300 characters');
+  return text;
+}
+
+function evidenceQuote(entry) {
+  return entry.evidence && typeof entry.evidence === 'object' ? entry.evidence : { quote: String(entry.evidence ?? '') };
+}
+
+function revisionPatch(entry, patch, lineageExtra, reason) {
+  return {
+    title: patch.title ?? entry.title,
+    body: patch.body ?? entry.body,
+    whenCondition: patch.constraint ?? entry.whenCondition,
+    strength: patch.strength ?? entry.strength,
+    exceptions: patch.exceptions ?? (Array.isArray(entry.exceptions) ? entry.exceptions : []),
+    evidence: patch.evidence ?? evidenceQuote(entry),
+    change: 'claim',
+    lineage: { ...lineageExtra, operation: 'boundary-algebra' },
+    revisionReason: reason,
+  };
+}
+
+function writeChild(store, parent, child, lineage, reason) {
+  const title = typeof child?.title === 'string' ? child.title.trim() : '';
+  const body = typeof child?.body === 'string' ? child.body.trim() : '';
+  if (!title || !body) throw new Error('each new boundary needs a non-empty title and body');
+  const constraint = requireConstraint(child.constraint ?? child.when);
+  const strength = requireStrength(child.strength, parent.strength ?? 'hard');
+  const exceptions = child.exceptions === undefined ? [] : normalizeExceptions(child.exceptions);
+  const evidence = child.evidence ?? evidenceQuote(parent);
+  const result = store.write({
+    class: 'boundary',
+    scope: parent.scope,
+    scopeKey: parent.scopeKey,
+    scopeLabel: parent.scopeLabel,
+    title,
+    body,
+    whenCondition: constraint,
+    strength,
+    exceptions,
+    evidence,
+    trustSource: 'tool',
+    status: 'active',
+    sourceSession: parent.sourceSession ?? null,
+    sourceSessionTitle: parent.sourceSessionTitle ?? null,
+    hitSessions: Array.isArray(parent.hitSessions) ? parent.hitSessions : [],
+    lineage,
+  });
+  return result.entry;
+}
+
+/**
+ * Apply one boundary operation. All content is caller-supplied; this returns `{op, ...}` with created/updated/archived ids.
+ * @param store - a writable Store.
+ * @param op - one of BOUNDARY_OPERATIONS.
+ * @param input - operation-specific payload; `reason` is required for every operation.
+ */
+export function applyBoundaryOperation(store, op, input = {}) {
+  if (!BOUNDARY_OPERATIONS.includes(op)) throw new Error(`unknown boundary operation: ${op}`);
+  const reason = requireReason(input.reason);
+
+  if (op === 'relax' || op === 'tighten') {
+    const entry = getBoundary(store, input.id);
+    const currentStrength = entry.strength ?? 'hard';
+    const currentExceptions = Array.isArray(entry.exceptions) ? entry.exceptions : [];
+    let strength = requireStrength(input.strength, currentStrength);
+    let exceptions = input.exceptions !== undefined ? normalizeExceptions(input.exceptions) : currentExceptions;
+    if (op === 'relax') {
+      if (STRENGTH_RANK[strength] > STRENGTH_RANK[currentStrength]) throw new Error('relax cannot raise strength; use tighten');
+      if (input.addExceptions !== undefined) exceptions = normalizeExceptions([...exceptions, ...normalizeExceptions(input.addExceptions)]);
+    } else {
+      if (STRENGTH_RANK[strength] < STRENGTH_RANK[currentStrength]) throw new Error('tighten cannot lower strength; use relax');
+      if (input.removeExceptions !== undefined) {
+        const remove = new Set(normalizeExceptions(input.removeExceptions));
+        exceptions = exceptions.filter((item) => !remove.has(item));
+      }
+    }
+    const constraint = input.constraint === undefined ? entry.whenCondition : requireConstraint(input.constraint);
+    const title = input.title === undefined ? entry.title : String(input.title).trim();
+    const body = input.body === undefined ? entry.body : String(input.body).trim();
+    if (!title || !body) throw new Error('boundary title and body must not be empty');
+    const changed =
+      strength !== currentStrength ||
+      JSON.stringify(exceptions) !== JSON.stringify(currentExceptions) ||
+      constraint !== entry.whenCondition ||
+      title !== entry.title ||
+      body !== entry.body;
+    if (!changed) throw new Error(`${op} made no change to ${entry.id}`);
+    const updated = store.update(entry.id, {
+      ...revisionPatch(entry, { title, body, constraint, strength, exceptions }, { derivedFromBoundary: entry.id }, `${op}: ${reason}`),
+      expectedRevision: entry.revision,
+    });
+    return { op, id: entry.id, entry: updated.entry ?? updated, archived: [] };
+  }
+
+  if (op === 'retire') {
+    const entry = getBoundary(store, input.id);
+    const archived = store.archive(entry.id, true, { actor: 'tool', reason: `retire: ${reason}` });
+    return { op, id: entry.id, entry: archived, archived: [entry.id] };
+  }
+
+  if (op === 'merge') {
+    const target = getBoundary(store, input.targetId);
+    const sourceIds = Array.isArray(input.sourceIds) ? [...new Set(input.sourceIds)] : [];
+    if (sourceIds.length === 0) throw new Error('merge requires sourceIds');
+    for (const id of sourceIds) getBoundary(store, id);
+    const result = store.merge({
+      targetId: target.id,
+      sourceIds,
+      reason: `merge: ${reason}`,
+      title: input.title,
+      body: input.body,
+      strength: input.strength,
+      exceptions: input.exceptions,
+    });
+    return { op, id: target.id, entry: result.entry, archived: result.merged ?? sourceIds };
+  }
+
+  if (op === 'synthesize') {
+    const sourceIds = Array.isArray(input.sourceIds) ? [...new Set(input.sourceIds)] : [];
+    if (sourceIds.length < 2) throw new Error('synthesize requires at least two sourceIds');
+    const sources = sourceIds.map((id) => getBoundary(store, id));
+    const created = writeChild(store, sources[0], input.boundary ?? input, { operation: 'synthesize', synthesizedFrom: sourceIds }, `synthesize: ${reason}`);
+    for (const source of sources) store.archive(source.id, true, { actor: 'tool', reason: `synthesized into ${created.id}: ${reason}` });
+    return { op, id: created.id, entry: created, archived: sourceIds };
+  }
+
+  if (op === 'split') {
+    const parent = getBoundary(store, input.id);
+    const children = Array.isArray(input.children) ? input.children : [];
+    if (children.length < 2) throw new Error('split requires at least two children');
+    const created = children.map((child) =>
+      writeChild(store, parent, child, { operation: 'split', splitFrom: parent.id }, `split from ${parent.id}: ${reason}`),
+    );
+    store.archive(parent.id, true, { actor: 'tool', reason: `split into ${created.map((c) => c.id).join(', ')}: ${reason}` });
+    return { op, id: parent.id, created: created.map((entry) => entry.id), entries: created, archived: [parent.id] };
+  }
+
+  if (op === 'resolve') {
+    const winner = getBoundary(store, input.winnerId);
+    const loserIds = Array.isArray(input.loserIds) ? [...new Set(input.loserIds)] : [];
+    if (loserIds.length === 0) throw new Error('resolve requires loserIds');
+    for (const id of loserIds) {
+      if (id === winner.id) throw new Error('winner cannot also be a loser');
+      getBoundary(store, id);
+    }
+    let entry = winner;
+    const patchKeys = ['title', 'body', 'constraint', 'strength', 'exceptions'];
+    if (patchKeys.some((key) => input[key] !== undefined)) {
+      const patch = {};
+      for (const key of patchKeys) if (input[key] !== undefined) patch[key] = input[key];
+      if (patch.constraint !== undefined) patch.constraint = requireConstraint(patch.constraint);
+      if (patch.strength !== undefined) patch.strength = requireStrength(patch.strength, winner.strength);
+      if (patch.exceptions !== undefined) patch.exceptions = normalizeExceptions(patch.exceptions);
+      if (patch.title !== undefined && !String(patch.title).trim()) throw new Error('title must not be empty');
+      if (patch.body !== undefined && !String(patch.body).trim()) throw new Error('body must not be empty');
+      const updated = store.update(winner.id, {
+        ...revisionPatch(winner, patch, { resolvedConflictWith: loserIds }, `resolve: ${reason}`),
+        expectedRevision: winner.revision,
+      });
+      entry = updated.entry ?? updated;
+    }
+    for (const id of loserIds) store.archive(id, true, { actor: 'tool', reason: `resolved in favour of ${winner.id}: ${reason}` });
+    return { op, id: winner.id, entry, archived: loserIds };
+  }
+
+  throw new Error(`unhandled boundary operation: ${op}`);
+}
+
+/** Pure view of one boundary row for inspection/tests; does not write. */
+export function boundaryView(entry) {
+  return {
+    id: entry.id,
+    revision: entry.revision ?? null,
+    title: entry.title ?? '',
+    constraint: entry.whenCondition ?? null,
+    strength: entry.strength ?? 'hard',
+    exceptions: Array.isArray(entry.exceptions) ? entry.exceptions : [],
+    lineage: entry.lineage && typeof entry.lineage === 'object' ? entry.lineage : {},
+    archived: entry.archivedAt !== undefined && entry.archivedAt !== null,
+  };
+}

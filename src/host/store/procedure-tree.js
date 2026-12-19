@@ -1,0 +1,153 @@
+/**
+ * Procedure tree — empirical-prior first version (v0, 2026-12-20).
+ *
+ * The storage already carries the four coordinates of a procedure: `goal`, optional `when`, ordered `steps`, and an
+ * observable `outcomeKey`. This module turns those rows into the tree they already describe:
+ *
+ *   goal
+ *     ├─ branch A: when → steps → outcomeKey
+ *     └─ branch B: when → steps → outcomeKey
+ *
+ * Branches under one goal are the places where a procedure split ("分道扬镳": same goal, different condition/route).
+ * Two branches under the same goal sharing the same normalized outcome are interchangeable alternatives
+ * ("殊途同归"): if one stops working, the other reaches the same observable end state.
+ *
+ * What this v0 does NOT do: it does not invent branch relationships, rewrite procedures, or auto-split a row. The
+ * model records another procedure under the same goal with its own `when`/`steps`/`outcomeKey`; this module only
+ * presents the resulting tree deterministically. Grouping is a provisional lexical normalization (NFKC, trim,
+ * collapse whitespace, lowercase) — semantic equivalence is the model's judgement, not this module's.
+ *
+ * @module dsh-loci/store/procedure-tree
+ */
+
+/** Lexical normalization for tree grouping. Deliberately conservative: no stemming or synonyms. */
+export function normalizeTreeKey(value) {
+  return String(value ?? '')
+    .normalize('NFKC')
+    .replace(/\s+/g, ' ')
+    .trim()
+    .toLowerCase();
+}
+
+function parseSteps(value) {
+  if (Array.isArray(value)) return value.map((step) => String(step));
+  if (typeof value !== 'string' || value.trim() === '') return [];
+  try {
+    const parsed = JSON.parse(value);
+    return Array.isArray(parsed) ? parsed.map((step) => String(step)) : [];
+  } catch {
+    return [];
+  }
+}
+
+/**
+ * Build a deterministic forest from procedure rows (plain objects as returned by Store.get / SQL).
+ * Unknown/missing goal is kept under an explicit placeholder root rather than dropped.
+ */
+export function buildProcedureForest(entries) {
+  const roots = new Map();
+  let procedureCount = 0;
+  const ordered = [...(entries ?? [])].sort((a, b) => String(a.id).localeCompare(String(b.id)));
+  for (const row of ordered) {
+    procedureCount += 1;
+    const goal = row.goal === null || row.goal === undefined ? '' : String(row.goal).trim();
+    const goalKey = normalizeTreeKey(goal) || '(missing goal)';
+    if (!roots.has(goalKey)) {
+      roots.set(goalKey, { goal: goal || '(missing goal)', goalKey, branches: [], outcomeIndex: new Map() });
+    }
+    const root = roots.get(goalKey);
+    const outcome = row.outcomeKey ?? row.outcome_key ?? null;
+    const outcomeKeyNorm = normalizeTreeKey(outcome);
+    const branch = {
+      id: row.id,
+      revision: row.revision ?? null,
+      title: row.title ?? '',
+      when: row.whenCondition ?? row.when_condition ?? null,
+      outcomeKey: outcome === '' ? null : outcome,
+      outcomeKeyNorm: outcomeKeyNorm || null,
+      steps: parseSteps(row.steps),
+      verifyCmd: row.verifyCmd ?? row.verify_cmd ?? null,
+      verifyState: 'not_run',
+      scopeKey: row.scopeKey ?? row.scope_key ?? null,
+    };
+    root.branches.push(branch);
+    if (outcomeKeyNorm) {
+      if (!root.outcomeIndex.has(outcomeKeyNorm)) {
+        root.outcomeIndex.set(outcomeKeyNorm, { outcomeKey: outcome, outcomeKeyNorm, procedureIds: [] });
+      }
+      root.outcomeIndex.get(outcomeKeyNorm).procedureIds.push(row.id);
+    }
+  }
+
+  const forest = [];
+  let multiBranchGoalCount = 0;
+  let interchangeableGroupCount = 0;
+  let interchangeableProcedureCount = 0;
+  for (const root of roots.values()) {
+    root.branches.sort((a, b) => String(a.when ?? '').localeCompare(String(b.when ?? ''), 'en') || String(a.id).localeCompare(String(b.id)));
+    const outcomes = [...root.outcomeIndex.values()].map((group) => {
+      const interchangeable = group.procedureIds.length > 1;
+      if (interchangeable) {
+        interchangeableGroupCount += 1;
+        interchangeableProcedureCount += group.procedureIds.length;
+      }
+      return { outcomeKey: group.outcomeKey, outcomeKeyNorm: group.outcomeKeyNorm, procedureIds: group.procedureIds, interchangeable };
+    });
+    outcomes.sort((a, b) => a.outcomeKeyNorm.localeCompare(b.outcomeKeyNorm));
+    if (root.branches.length > 1) multiBranchGoalCount += 1;
+    forest.push({
+      goal: root.goal,
+      goalKey: root.goalKey,
+      multiBranch: root.branches.length > 1,
+      branches: root.branches,
+      outcomes,
+    });
+  }
+  forest.sort((a, b) => a.goalKey.localeCompare(b.goalKey));
+  return {
+    version: 1,
+    procedureCount,
+    goalCount: forest.length,
+    multiBranchGoalCount,
+    interchangeableGroupCount,
+    interchangeableProcedureCount,
+    roots: forest,
+  };
+}
+
+/** Read active procedures from a Store's SQLite handle and build the forest; read-only. */
+export function readProcedureForest(db, options = {}) {
+  const scopeKeys = Array.isArray(options.scopeKeys) && options.scopeKeys.length > 0 ? options.scopeKeys : null;
+  const scopeClause = scopeKeys ? ` AND m.scope_key IN (${scopeKeys.map(() => '?').join(', ')})` : '';
+  const rows = db
+    .prepare(
+      `SELECT m.id, m.revision, m.title, m.goal, m.when_condition, m.outcome_key, m.steps, m.verify_cmd,
+              m.scope_key
+       FROM memory m
+       WHERE m.class = 'procedure' AND m.status = 'active' AND m.valid_to IS NULL${scopeClause}
+       ORDER BY m.ord ASC`,
+    )
+    .all(...(scopeKeys ?? []));
+  return buildProcedureForest(rows);
+}
+
+/** Human-readable outline for CLI/tests; never mutates. */
+export function formatProcedureForest(forest) {
+  const lines = [];
+  lines.push(
+    `procedures ${forest.procedureCount} · goals ${forest.goalCount} · multi-branch goals ${forest.multiBranchGoalCount} · interchangeable groups ${forest.interchangeableGroupCount}`,
+  );
+  for (const root of forest.roots) {
+    lines.push(`goal: ${root.goal}${root.multiBranch ? `  (${root.branches.length} branches)` : ''}`);
+    for (const branch of root.branches) {
+      const when = branch.when ? branch.when : '(unconditional)';
+      lines.push(`  ├─ ${branch.id} rev ${branch.revision ?? '?'} · when: ${when} · outcome: ${branch.outcomeKey ?? '(none)'} · verify: not run`);
+      lines.push(`  │   ${branch.title}`);
+      if (branch.steps.length > 0) lines.push(`  │   steps: ${branch.steps.length} · ${branch.steps.map((s) => s.slice(0, 60)).join(' → ').slice(0, 240)}`);
+    }
+    for (const group of root.outcomes) {
+      if (group.interchangeable) lines.push(`  ⇄ interchangeable outcome "${group.outcomeKey}": ${group.procedureIds.join(', ')}`);
+    }
+  }
+  return lines.join('\n');
+}

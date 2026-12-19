@@ -14,6 +14,8 @@ import { search } from '../store/search.js';
 import { exportMarkdown, importMarkdown } from '../store/export.js';
 import { renderIndexBody } from '../inject/index-section.js';
 import { buildActivity, buildKnowledge } from '../store/activity.js';
+import { readProcedureForest } from '../store/procedure-tree.js';
+import { applyBoundaryOperation, BOUNDARY_OPERATIONS, boundaryView } from '../store/boundary-algebra.js';
 import { importPeer } from '../store/importers.js';
 import { PANEL_DOCK_SPEC, PANEL_DOCK_VERSION, needsInstall, panelDockModulesDir, readInstalledVersion } from '../panel-dock.js';
 
@@ -285,6 +287,15 @@ export function registerApiRoutes(ctx, deps) {
     return json({ tree, shape: store.spaceShape(), generatedAt: Date.now() });
   });
 
+  // Empirical-prior v0 procedure tree: a read-only grouping of active procedures by goal, with branches and
+  // interchangeable outcomes. Every procedure keeps its existing row; no schema or write path changes here.
+  route('/api/loci/procedure-tree', ['GET'], async (request) => {
+    const url = new URL(request.url);
+    const scope = url.searchParams.get('scope') ?? undefined;
+    const scopeKeys = adminScopeKeys(store, scope);
+    return json({ forest: readProcedureForest(store.db, { scopeKeys }), generatedAt: Date.now() });
+  });
+
   route('/api/loci/activity', ['GET'], async (request) => {
     const url = new URL(request.url);
     const limit = Math.max(1, Math.min(200, Number(url.searchParams.get('limit') ?? 40)));
@@ -496,6 +507,25 @@ export function registerApiRoutes(ctx, deps) {
       return json({ entry: result.entry, merged: result.merged, revision: result.revision });
     } catch (error) {
       return json({ error: String(error?.message ?? error) }, 400);
+    }
+  });
+
+  // Empirical-prior boundary algebra v0: explicit caller-driven operations over boundary rows. The payload is
+  // passed straight to the Store primitives; semantic content (new constraints/bodies) is always caller-supplied.
+  route('/api/loci/boundary-op', ['POST'], async (request) => {
+    const parsed = await readJson(request);
+    if (parsed.error) return parsed.error;
+    const { op, ...input } = parsed.value;
+    if (!BOUNDARY_OPERATIONS.includes(op)) return json({ error: `op must be one of ${BOUNDARY_OPERATIONS.join(', ')}` }, 400);
+    try {
+      const result = applyBoundaryOperation(store, op, input);
+      return json({
+        ...result,
+        entry: result.entry ? boundaryView(result.entry) : undefined,
+        entries: Array.isArray(result.entries) ? result.entries.map(boundaryView) : undefined,
+      });
+    } catch (error) {
+      return json({ error: error?.message ?? String(error) }, 400);
     }
   });
 

@@ -23,28 +23,32 @@
  *
  * Units are **UTF-8 bytes**: a CJK character costs 3, so a budget in characters would mean three different sizes for one number.
  *
- * **Uncalibrated.** The defaults are fitted to 29 live memories (boundary median 550 B, episode 920, procedure 888, max 1241) so that
- * the entrance does not accuse a new memory and the habitat still exerts real pressure. They are configuration, not constants, and
- * `scripts/lab/budget-report.mjs` is how they are meant to be re-fitted.
+ * **Empirical prior v0 (2026-12-20).** The defaults are now fitted to the 228 live memories observed on 2026-12-19
+ * (max body 1850 B; report-proposed anchor 1850, decay 349). The raw data fit proposed floors 150/150/100 B, which
+ * would let compression hollow out a procedure; this first prior deliberately raises the floors to 300 (boundary),
+ * 400 (episode) and 500 (procedure) until compression-use data exists. This is an explicit provisional choice, not a
+ * calibrated truth: the default at the entrance is 1850 B and the decay is 349 μ, and `scripts/lab/budget-report.mjs`
+ * remains how it is re-fitted. Revisit once budget-triggered compressions exist.
  */
 
 /** Defaults, in one place so the tools, the panel and the docs cannot disagree. */
 export const BUDGET_DEFAULTS = Object.freeze({
-  /** Room at the entrance. 1400 B is just above the largest memory measured on this machine (1241 B), so nothing is born over budget. */
-  anchorBytes: 1400,
-  /** How fast the allowance decays between the entrance and the habitat, in μ. 260 puts the habitat near the observed median. */
-  decay: 260,
+  /** Room at the entrance. 1850 B is the rounded-up largest body in the 228-entry 2026-12-19 live store. */
+  anchorBytes: 1850,
+  /** How fast the allowance decays between the entrance and the habitat, in μ. 349 is the 2026-12-19 report proposal. */
+  decay: 349,
   /** `hard = suggested × hardRatio`. */
   hardRatio: 4 / 3,
   /** The floor for a class without its own entry. */
-  floorBytes: 650,
+  floorBytes: 400,
   /**
    * Floors per class, in bytes.
    *
-   * A boundary is one sentence and is measured as such (minimum 268 B on this machine). A procedure carries steps and a verify command
-   * (minimum 683 B), so holding it to the boundary's floor would force it to lose the thing that makes it re-runnable.
+   * Empirical-prior-v0 floors (2026-12-20): boundary 300, episode 400, procedure 500. The raw data fit was
+   * 150/150/100; those were deliberately raised so compression cannot hollow out a procedure or a one-sentence rule
+   * before we have measured whether compressed memories stay useful. Configuration, not constants.
    */
-  floorByClass: Object.freeze({ boundary: 400, episode: 650, procedure: 750 }),
+  floorByClass: Object.freeze({ boundary: 300, episode: 400, procedure: 500 }),
 });
 
 /** The floor that applies to one class. */

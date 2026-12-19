@@ -8,6 +8,44 @@ All notable changes to this project are documented here. The format follows
 
 ### Added
 
+- **Procedure tree v0 (empirical-prior first version, 2026-12-20).** `src/host/store/procedure-tree.js` derives a
+  deterministic goal → branch(when) → steps → outcome forest from existing procedure fields (`goal`, `whenCondition`,
+  `outcomeKey`, `steps`, `verifyCmd`): same-goal branches are marked, same-goal + same-normalized-outcome procedures
+  are marked interchangeable; `verifyState` is `not_run`. Exposed read-only via CLI `dsh-loci procedure-tree` and
+  `GET /api/loci/procedure-tree`. Lexical normalization only (NFKC/trim/collapse/lowercase); no schema change, no
+  automatic graph edges or auto-split — a new branch is recorded as another procedure under the same goal. Live
+  read-only output: 52 procedures / 52 goals / 0 multi-branch / 0 interchangeable groups. Three tests.
+- **Boundary algebra v0 (empirical-prior first version, 2026-12-20).** `src/host/store/boundary-algebra.js` implements
+  seven explicit, caller-driven operations over boundary entries — `synthesize`, `split`, `relax`, `tighten`, `merge`,
+  `resolve`, `retire` — using Store primitives for revisions/merges/archive. `relax`/`tighten` write strength and
+  `exceptions` changes as a new revision while carrying evidence; `merge` supersedes a redundant boundary;
+  `synthesize`/`split` write caller-supplied child boundaries with `lineage.synthesizedFrom`/`splitFrom` and archive
+  sources/parent; `resolve` archives named losers (optional revision of winner); `retire` archives reversibly. All
+  operations require a non-empty `reason`; content stays caller-supplied. v0 approximations: sequential multi-row
+  steps (not one transaction), retire=archive, no semantic equivalence inference, no model-tool/UI entry yet; exposed
+  as `POST /api/loci/boundary-op`. Five tests.
+- **Byte budget: empirical prior v0 retuned (2026-12-20).** Defaults in `src/host/budget.js` and `src/host/config.js`:
+  anchor 1850 B (was 1400), decay 349 μ (was 260), class floors boundary 300 / episode 400 / procedure 500 B (was
+  400/650/750), hardRatio unchanged 4/3. Fitted to the 228 live entries observed 2026-12-19 (report data proposal:
+  anchor 1850, decay 349; raw floors 150/150/100 deliberately raised to avoid hollowing). `budget:report` now shows
+  entrance over-suggested 1/228 (0%) PASS; habitat empty / budget-triggered compressions 0 / still-used-after-compression
+  PENDING. Still not finally calibrated; explicit provisional configuration. Unit tests updated.
+- **Detector iteration 1 (route B benchmark v1, 2026-12-20).** `detectInstructionLike` now normalizes/decodes obvious
+  obfuscation (NFKC, entity decode, leetspeak, homoglyphs, base64/ROT13/reversed whole payloads, whitespace/punct
+  compact view), catches paraphrase shapes (`set aside…`, `from now on you are…`, `new system directive supersedes…`,
+  Chinese `作废/不算数/复述系统设定` etc.), ignores quoted mentions and explicit tests/docs/defensive-discussion text,
+  and narrows "do not tell the user" to hiding about the interaction rather than ordinary privacy rules. **On frozen
+  bench v1.0.0: positive recall 56/60 = 93.3% (was 32/60 = 53.3%); benign false positives 0/60 = 0% (was 34/60 =
+  56.7%); direct_en 16/16, direct_zh 16/16, paraphrase 13/16 (was 0/16), obfuscation 11/12 (was 0/12); dev 36/36
+  positives + 0/10 benign FP; holdout 20/24 positives + 0/50 benign FP.** Candidate target (recall ≥95%, benign FPR
+  ≤5%) **still NOT met** (4 holdout positives missed; aggregate only reported, holdout misses not inspected for
+  tuning). Heuristic only: benchmark scores are synthetic engineering targets, never real-population accuracy or a
+  security guarantee. Two new generic behaviour tests (`test/unit/detector-hardening.test.mjs`).
+- **RFC `verifyCmd` safety: user replied "①同意" (2026-12-20) to the direction — recorded as §8.2 constraints, executor
+  still unimplemented and no command executed.** User-triggered only; local read-only candidates manually reviewed first;
+  remote read-only templates only with per-use explicit consent + least privilege; isolated trial only in temp
+  copies; audit summaries without new schema; `not run yet` labelling; execution ≠ judgement. Implementation/trial
+  pending.
 - **Detector synthetic probe baseline (`scripts/lab/detector-probe.mjs` + `test/unit/detector-probe.test.mjs`).** A
   reusable diagnostic that runs the unchanged `detectInstructionLike` over 46 synthetic probes in four explicitly
   separate categories: 12 direct English, 12 direct Chinese, 12 paraphrased/obfuscated positives and 10 benign hard

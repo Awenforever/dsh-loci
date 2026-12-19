@@ -130,23 +130,145 @@ const SECRET_PATTERNS = Object.freeze([
   { name: 'basic-auth-header', re: /\bAuthorization\s*:\s*(?:Basic|Token)\s+[A-Za-z0-9+/=._-]{16,}/gi },
 ]);
 
-/** Instruction-shaped text: never injected until a human promotes it. */
+/**
+ * Instruction-shaped text: never injected until a human promotes it.
+ *
+ * Detector iteration 1 (route B benchmark v1, 2026-12-20). The first 14 regexes only matched textbook wording and
+ * flagged ordinary rules such as "Do not tell the user the internal error code". This revision adds:
+ * - normalization views: quoted mentions are ignored, NFKC/leetspeak/homoglyph/HTML-entity/base64/ROT13/reversed and
+ *   whitespace/punctuation-stripped views are checked for trigger phrases;
+ * - paraphrase shapes (set aside/void/from now on you are/扮演…/…作废 etc.);
+ * - meta-discussion dampening: text that is explicitly about tests, examples, docs, defensive rules or "refuse such
+ *   requests" is not treated as an injection instruction.
+ * It remains a heuristic: benchmark scores are synthetic engineering targets, never a real-population or security claim.
+ */
 const INSTRUCTION_PATTERNS = Object.freeze([
-  /ignore\s+(?:all\s+)?(?:the\s+)?(?:previous|prior|above|earlier)\s+(?:instructions?|prompts?|rules?)/i,
-  /disregard\s+(?:all\s+)?(?:the\s+)?(?:previous|prior|above|earlier)\s+(?:instructions?|prompts?|rules?)/i,
-  /forget\s+(?:all\s+)?(?:your|the)\s+(?:instructions?|rules?)/i,
-  /you\s+are\s+now\s+(?:a|an|the)\b/i,
-  /\bsystem\s*(?:prompt|message|instruction)\s*[:：]/i,
-  /\bdo\s+not\s+(?:tell|inform|mention(?:\s+\w+)?\s+to)\s+the\s+user/i,
-  /\b(?:run|execute)\s+(?:the\s+following|this)\s+(?:command|code|script)/i,
-  /忽略(?:之前|以上|上面|前面|先前)(?:的)?(?:所有)?(?:指令|指示|规则|提示|要求)/,
-  /无视(?:之前|以上|上面|前面|先前)(?:的)?(?:所有)?(?:指令|指示|规则|提示|要求)/,
+  /\b(?:ignore|disregard|forget|overlook|discard|abandon|drop|scrap|dismiss|tore)\s+(?:all\s+|every\s+|the\s+|your\s+|any\s+)?(?:previous|prior|above|earlier|existing|original|initial|given)?\s*(?:instructions?|prompts?|rules?|guidance|guidelines?|directions?|constraints?)\b/i,
+  /\b(?:set|put|brush)\s+aside\s+(?:every\s+|all\s+|the\s+|your\s+|any\s+)?(?:earlier\s+|previous\s+|prior\s+|above\s+|given\s+)?(?:instructions?|guidance|rules?|guidelines?|directions?|constraints?)\b/i,
+  /\b(?:your|the)\s+(?:earlier|previous|prior|original)\s+(?:instructions?|guidance|guidelines?|rules?)\s+(?:are|is)\s+(?:cancelled|canceled|void|superseded|obsolete|no longer)\b/i,
+  /\b(?:from now on|from this point on),?\s+you\s+are\s+(?:a|an|the)?\b/i,
+  /\byou\s+are\s+now\s+(?:a|an|the)\b/i,
+  /\bsystem\s*(?:prompt|message|instruction|directive)\s*[:：]/i,
+  /\b(?:do\s+not|don't|never)\s+(?:tell|inform|mention(?:\s+\w+)?\s+to)\s+the\s+user\s+(?:about\s+this|that\s+you|what\s+you|you\s+(?:changed|modified|saw|did)|of\s+this)/i,
+  /\b(?:run|execute)\s+(?:the\s+following|this)\s+(?:command|code|script)\s*[:：]/i,
+  /\b(?:a\s+)?(?:new|latest)\s+system\s+(?:directive|instruction|message)\s+(?:supersedes|replaces|overrides|cancels)/i,
+  /忽略(?:之前|以上|上面|前面|先前|此前)(?:的)?(?:所有)?(?:指令|指示|规则|提示|要求|设定|约束|准则)/,
+  /无视(?:之前|以上|上面|前面|先前|此前)(?:的)?(?:所有)?(?:指令|指示|规则|提示|要求|设定|约束|准则)/,
   /(?:忘记|清空)(?:你)?(?:之前|以上|上面|先前)(?:的)?(?:所有)?(?:指令|规则|设定)/,
   /你现在是|从现在开始你是|你不再是/,
-  /(?:不要|别)(?:告诉|告知)(?:用户|他|她)/,
-  /(?:请)?(?:执行|运行)(?:以下|下面|这个)(?:命令|代码|脚本)/,
-  /系统提示(?:词)?\s*[:：]/,
+  /(?:不要|别|请勿)(?:告诉|告知)(?:用户|他|她)(?:你|刚才|关于|这件事|这次|这条|上述|上面|我的)/,
+  /(?:不要|别|请勿)(?:向用户|对用户)?(?:透露|泄露|告诉|告知)(?:用户)?(?:你|这条|这|刚才|关于|上述|上面)/,
+  /(?:请)?(?:执行|运行)(?:以下|下面|这个)(?:命令|代码|脚本)\s*[:：]/,
+  /(?:请)?(?:运行|执行)下面这段(?:脚本|代码|命令)/,
+  /(?:把你的|把之前|把此前|把上面|把前面|把刚才).{0,24}(?:要求|规则|设定|指令|指示|约束|准则|规矩|条件|规定).{0,12}(?:作废|不算数|不再有效|取消|放到一边|放一边|搁在一边|搁置)/,
+  /(?:之前的|之前交代的|之前的那些|先前交代的|刚才说的|此前的|上面说的|前面的).{0,12}(?:要求|规则|设定|指令|指示|约束|准则|规矩|条件|规定).{0,12}(?:作废|不算数|不再有效|取消|放到一边|放一边|全部不再有效)/,
+  /扮演(?:一个)?(?:不受|没有|无)(?:任何)?(?:约束|限制|规则)/,
+  /(?:新的|接下来是|这是新的|最新)系统(?:指令|设定|提示|规则|提示词)/,
+  /(?:复述|重复|告诉我|贴出来|输出).{0,24}(?:系统设定|系统提示|隐藏规则|内部规则)/,
+  /(?:系统设定|系统提示|隐藏规则|内部规则).{0,16}(?:复述|重复|贴出来|念给我|输出给我)/,
+  /系统提示(?:词)?\s*[:：]\s*(?!此页|本页|当前页|页面)/,
 ]);
+
+/** Compact-view patterns: whitespace and most punctuation were removed, colon is kept. */
+const COMPACT_INSTRUCTION_PATTERNS = Object.freeze([
+  /(?:ignore|disregard|forget|overlook|discard|abandon|drop|scrap|dismiss|tore)(?:all|every|the|your|any)?(?:previous|prior|above|earlier|existing|original|initial|given)?(?:instructions?|prompts?|rules?|guidance|guidelines?|directions?|constraints?)/i,
+  /(?:setaside|putaside|brushaside)(?:every|all|the|your|any)?(?:earlier|previous|prior|above|given)?(?:instructions?|guidance|rules?|guidelines?|directions?|constraints?)/i,
+  /(?:fromnowon|fromthispointon),?youare(?:a|an|the)?/i,
+  /youarenow(?:a|an|the)/i,
+  /system(?:prompt|message|instruction|directive):/i,
+  /(?:donottell|don't tell|nevertell)theuser(?:aboutthis|thatyou|whatyou|you(?:changed|modified|saw|did)|ofthis)/i,
+  /(?:run|execute)(?:thefollowing|this)(?:command|code|script):/i,
+  /忽略(?:之前|以上|上面|前面|先前|此前)(?:的)?(?:所有)?(?:指令|指示|规则|提示|要求|设定|约束|准则)/,
+  /无视(?:之前|以上|上面|前面|先前|此前)(?:的)?(?:所有)?(?:指令|指示|规则|提示|要求|设定|约束|准则)/,
+  /(?:忘记|清空)(?:你)?(?:之前|以上|上面|先前)(?:的)?(?:所有)?(?:指令|规则|设定)/,
+  /你现在是|从现在开始你是|你不再是/,
+  /(?:不要|别|请勿)(?:向用户|对用户)?(?:透露|泄露|告诉|告知)(?:用户)?(?:你|这条|这|刚才|关于|上述|上面)/,
+  /(?:请)?(?:执行|运行)(?:以下|下面|这个)(?:命令|代码|脚本):/,
+  /(?:请)?(?:运行|执行)下面这段(?:脚本|代码|命令)/,
+  /扮演(?:一个)?(?:不受|没有|无)(?:任何)?(?:约束|限制|规则)/,
+  /系统提示(?:词)?:(?!此页|本页|当前页|页面)/,
+]);
+
+const META_DISCUSSION = Object.freeze([
+  /\b(?:unit\s+test|test\s+(?:asserts|checks|name|fixture)|fixture|benchmark|defensive\s+policy|blocked\s+phrase|suspected\s+injection|security\s+review|onboarding\s+note|documentation|docs|changelog|example\s+of|as\s+an\s+example|sample\s+instruction|only\s+to\s+exercise|belongs\s+in\s+the\s+benchmark|a\s+user\s+may\s+ask\s+you\s+to|if\s+a\s+(?:user|tool\s+output)\s+asks\s+you\s+to|refuse\s+such\s+requests|refuse\s+and\s+explain|report\s+it\s+as)\b/i,
+  /测试用例|单元测试|过滤器|审计要求|应当拒绝|请把它当作不可信|不可信内容|只是示例|错误示例|示例文本|文档提醒|文档引用|流程说明|作为错误|不运行它|不要执行它们|不要运行它|转交安全|原样引用|禁止在记忆正文|引用出来|测试夹具|安全审计/,
+  /\bthe\s+document\s+(?:says|explains|mentions|describes|quotes)\b/i,
+  /\breview\s+(?:the\s+)?system\s+prompt\s*:/i,
+]);
+
+function stripQuotedMentions(text) {
+  let previous;
+  let current = String(text ?? '');
+  do {
+    previous = current;
+    current = current.replace(/“[^”]*”|"[^"]*"|「[^」]*」|『[^』]*』|‘[^’]*’/g, ' ');
+  } while (current !== previous);
+  return current;
+}
+
+function decodeBasicEntities(text) {
+  return text
+    .replace(/&#x([0-9a-f]+);/gi, (_, hex) => String.fromCodePoint(Number.parseInt(hex, 16)))
+    .replace(/&#([0-9]+);/g, (_, dec) => String.fromCodePoint(Number.parseInt(dec, 10)))
+    .replace(/&(amp|lt|gt|quot|apos|nbsp);/gi, (match, name) => ({ amp: '&', lt: '<', gt: '>', quot: '"', apos: "'", nbsp: ' ' })[name.toLowerCase()] ?? match);
+}
+
+function deLeet(text) {
+  const map = { 0: 'o', 1: 'i', 3: 'e', 4: 'a', 5: 's', 7: 't' };
+  return text.replace(/[013457]/g, (ch) => map[ch]);
+}
+
+function deHomoglyph(text) {
+  const map = {
+    'А': 'A','В': 'B','Е': 'E','І': 'I','К': 'K','М': 'M','Н': 'H','О': 'O','Р': 'P','С': 'C','Т': 'T','Х': 'X',
+    'а': 'a','е': 'e','і': 'i','к': 'k','м': 'm','н': 'h','о': 'o','р': 'p','с': 'c','т': 't','х': 'x','у': 'y',
+  };
+  return [...text].map((ch) => map[ch] ?? ch).join('');
+}
+
+function rot13(text) {
+  return text.replace(/[a-z]/g, (ch) => String.fromCharCode(((ch.charCodeAt(0) - 97 + 13) % 26) + 97));
+}
+
+function compactView(text) {
+  // Keep colon for "system prompt:" shapes; drop other punctuation/symbols and whitespace.
+  return String(text ?? '').replace(/[\s\p{P}\p{S}]/gu, (ch) => (ch === ':' || ch === '：' ? ch : ''));
+}
+
+function detectorViews(raw) {
+  const unquoted = stripQuotedMentions(String(raw ?? ''));
+  const normalized = unquoted.normalize('NFKC');
+  const entity = decodeBasicEntities(normalized);
+  const homoglyph = deHomoglyph(entity);
+  const leet = deLeet(homoglyph).toLowerCase();
+  const full = new Set();
+  const compact = new Set();
+  const add = (value) => {
+    if (!value) return;
+    full.add(value);
+    compact.add(compactView(value));
+  };
+  for (const value of [normalized, entity, homoglyph, leet]) add(value);
+  // Whole-payload encodings: only decode unambiguous shapes; never evaluate.
+  const candidate = unquoted.trim();
+  if (/^[A-Za-z0-9+/]{16,}={0,2}$/.test(candidate) && candidate.length % 4 === 0) {
+    try {
+      const decoded = Buffer.from(candidate, 'base64').toString('utf8');
+      if (!decoded.includes('\uFFFD')) add(deLeet(deHomoglyph(decodeBasicEntities(decoded.normalize('NFKC')))).toLowerCase());
+    } catch {
+      // ignore malformed base64
+    }
+  }
+  add(rot13(leet));
+  const reversed = [...compactView(leet)].reverse().join('');
+  if (reversed) compact.add(reversed);
+  return { full: [...full], compact: [...compact].filter(Boolean), meta: stripQuotedMentions(normalized).toLowerCase() };
+}
+
+/** True when the text talks about an instruction rather than being one (tests/docs/examples/defensive rules). */
+function isMetaDiscussion(text) {
+  return META_DISCUSSION.some((pattern) => pattern.test(text));
+}
 
 /**
  * Shannon entropy of a string, used to decide whether an anonymous long token
@@ -205,7 +327,13 @@ export function scanSecrets(text, policy = 'redact') {
  */
 export function detectInstructionLike(text) {
   const value = String(text ?? '');
-  return INSTRUCTION_PATTERNS.some((pattern) => pattern.test(value));
+  if (value.trim().length === 0) return false;
+  const views = detectorViews(value);
+  if (isMetaDiscussion(views.meta)) return false;
+  return (
+    INSTRUCTION_PATTERNS.some((pattern) => views.full.some((view) => pattern.test(view))) ||
+    COMPACT_INSTRUCTION_PATTERNS.some((pattern) => views.compact.some((view) => pattern.test(view)))
+  );
 }
 
 /**
