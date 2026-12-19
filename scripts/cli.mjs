@@ -37,6 +37,7 @@ import { search } from '../src/host/store/search.js';
 import { Store } from '../src/host/store/store.js';
 import { readProcedureForest, formatProcedureForest } from '../src/host/store/procedure-tree.js';
 import { buildVerifyPreview } from '../src/host/verify-cmd-preview.js';
+import { planVerifyRun } from '../src/host/verify-cmd-policy.js';
 import { formatDate } from '../src/host/inject/index-section.js';
 
 // One source of truth for the version: the manifest that actually ships.
@@ -62,6 +63,7 @@ const COMMANDS = new Set([
   'stats',
   'procedure-tree',
   'verify-preview',
+  'verify-run',
   'search',
   'review',
   'exempt',
@@ -191,6 +193,34 @@ switch (command) {
   case 'procedure-tree': {
     const forest = await withStore((store) => readProcedureForest(store.db), { readOnly: true });
     emit(forest, formatProcedureForest(forest));
+    break;
+  }
+  case 'verify-run': {
+    // Policy check only — NEVER executes a verifyCmd. Default allowlist is empty, so every real procedure is blocked.
+    const id = flag('id');
+    const approve = flag('approve');
+    if (!id) {
+      console.error('verify-run needs --id <memory id> [--approve <token>]');
+      process.exitCode = 2;
+      break;
+    }
+    const plan = await withStore(
+      (store) => {
+        if (!store) return { status: 'blocked_by_policy', id, executed: false, reason: 'no store found' };
+        let row = null;
+        try {
+          row = store.get(id).entry;
+        } catch {
+          row = null;
+        }
+        if (!row || row.class !== 'procedure' || row.status !== 'active') {
+          return { status: 'blocked_by_policy', id, executed: false, reason: 'not an active procedure' };
+        }
+        return planVerifyRun({ id: row.id, title: row.title, verifyCmd: row.verifyCmd }, approve ? { approvedToken: approve } : {});
+      },
+      { readOnly: true },
+    );
+    emit(plan, `verify-run policy check (NOTHING EXECUTED): ${plan.status} — ${plan.reason}${plan.token ? `\napproval token: ${plan.token}` : ''}`);
     break;
   }
   case 'verify-preview': {

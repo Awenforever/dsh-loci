@@ -148,6 +148,13 @@ A 类里既有只读检查（`ssh nas "... check-docs.py ..."`、`curl GET`）�
 | #08 | 是（`scripts/perf/sample-cpu.mjs`） | 会 `execFileSync` 子进程并采样 CPU 约 60 秒（12×5s）；不是简单只读检查，**不列入首批** |
 
 **建议（待用户拍板）**：首批只读白名单仅考虑 **#11、#14、#18、#41** 四条内联只读检查；先由你明确批准「可执行这四条 + 隔离方式」后再实现 `run:local-readonly` 与逐次确认 UI/CLI；本轮及之前均**未执行任何 verifyCmd**。
+### 8.5 执行许可闸门已实现（policy only，2026-12-20；仍未有任何执行器）
+
+`src/host/verify-cmd-policy.js`（+ `test/unit/verify-cmd-policy.test.mjs` 3 条）实现了「先允许、再逐次确认」的纯策略层，**无 child_process/spawn/exec/fetch/文件写入**：
+- `VERIFY_ALLOWLIST` 默认为 **空** —— 在用户明确批准候选 procedure id 之前，所有真实 `verifyCmd` 都是 `blocked_by_policy`。
+- `approvalTokenFor(command)` = sha256(command) 前 16 位 hex；`planVerifyRun(procedure, {allowlist?, approvedToken?})` 返回 `blocked_by_policy` / `awaiting_consent`（允许列表中但未给或给错 token → 提示 `--approve <token>`）/ `ready_for_executor`（允许且 token 精确匹配该命令文本）；`executed` 恒为 `false`、状态仍是「隔离执行器尚未实现——未运行任何东西」。
+- CLI `dsh-loci verify-run --id <memory id> [--approve <token>]` 只打印策略结论（只读打开 store）；live 试跑（只读策略检查）：`blocked_by_policy — allowlist is empty`。
+- 待用户：明确批准首批候选（建议 #11/#14/#18/#41）与隔离方式后，将 id 写入 VERIFY_ALLOWLIST（或配置化）并实现真正的隔离执行器、审计摘要与回滚；**目前仍未执行任何 verifyCmd**。
 ## 9. 建议的下一步（不写执行器）
 
 ### 8.2 用户答复（2026-12-20 00:52 +0800）与执行约束
