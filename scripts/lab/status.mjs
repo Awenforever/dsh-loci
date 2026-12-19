@@ -12,7 +12,7 @@ if (!existsSync(dbPath)) {
 const db = new DatabaseSync(dbPath, { readOnly: true });
 const version = db.prepare('PRAGMA user_version').get().user_version;
 const rows = db
-  .prepare("SELECT id, class, title, flags, recorded_at, status FROM memory WHERE status = 'active' AND valid_to IS NULL")
+  .prepare("SELECT id, class, title, body, flags, recorded_at, status FROM memory WHERE status = 'active' AND valid_to IS NULL")
   .all();
 
 console.log(`  store    : ${dbPath}`);
@@ -30,18 +30,22 @@ if (rows.length === 0) {
 
 const byClass = {};
 let flagged = 0;
+let freshFlagged = 0;
 let drifted = 0;
 for (const row of rows) {
   byClass[row.class] = (byClass[row.class] ?? 0) + 1;
   const flags = JSON.parse(row.flags ?? '[]');
   if (flags.includes('instruction-like') || flags.includes('index-echo')) flagged += 1;
-  const fresh = detectInstructionLike(`${row.title ?? ''}\n`);
+  // Same text the quarantine path scores at write time (sanitize.js: title + body); title-only missed body drift.
+  const fresh = detectInstructionLike(`${row.title ?? ''}\n${row.body ?? ''}`);
+  if (fresh) freshFlagged += 1;
   if (fresh !== (flags.includes('instruction-like') || flags.includes('index-echo'))) drifted += 1;
 }
 
 console.log(`  by class : ${Object.entries(byClass).map(([k, v]) => `${k} ${v}`).join(' · ')}`);
 console.log(`  flagged  : ${flagged} withheld by the quarantine gate`);
-console.log(`  flag drift: ${drifted} row(s) where a fresh detector run disagrees with the stored flag`);
+console.log(`  fresh flagged: ${freshFlagged} row(s) the current detector would withhold (title+body)`);
+console.log(`  flag drift: ${drifted} row(s) where a fresh detector run on title+body disagrees with the stored flag`);
 
 const times = rows.map((r) => r.recorded_at).filter((t) => t !== null).sort((a, b) => a - b);
 if (times.length > 0) {

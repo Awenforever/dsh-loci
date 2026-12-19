@@ -2484,6 +2484,12 @@ C1、C2 属于同一类：**存储层做完了，产品面没接**。
 
 ### 附录 Z.10 边界代数 v0.3（merge 补丁先校验）+ 做法树/边界只读 live 复核（2026-12-20，round 23）
 
+### 附录 Z.11 只读诊断 status.mjs 校准：drift 按 title+body 计分（2026-12-20，round 24）
+
+- `scripts/lab/status.mjs` 原先只 SELECT title/flags、用 `detectInstructionLike(title + '\n')` 重打分——与写入时 `sanitize.js` 的 `title + '\n' + body` 不一致；只在正文里的漂移看不到（环 22 那 5 条良性误报一直藏在 title-only 检查之后）。
+- 现改为 SELECT `body`、按 `title + '\n' + body` 重打分，并额外输出 `fresh flagged: N row(s) the current detector would withhold (title+body)`。仅 lab 只读脚本，未改运行时代码。
+- live 只读运行：active 228（119/57/52）、stored flagged 0、fresh flagged 0、drift 0、db mtime 仍 2026-12-19T18:55:58.941Z；budget entrance 0% PASS、habitat/压缩 PENDING；axis 4P/1F/1N/A；`npm test` 623/623。
+
 - **边界代数 merge 校验**：对 `applyBoundaryOperation` 在隔离临时 store（openTestStore，不接触 live 库）做边界探测，发现 `merge` 把 `input.exceptions` 直接透传给 `Store.merge`：传非数组（如裸字符串）时被静默忽略、但源边界仍被 supersede；非法 strength 只在后面撞 SQLite CHECK。v0.3 修复：在事务内、任何写入之前，按 relax/tighten/resolve 同一套规则校验 `strength`（hard/soft/advisory）、`exceptions`（字符串数组，trim、去重、去空）、`title`/`body` 非空；校验失败整个操作拒绝（目标 revision 不变、源仍 active）。新增 1 条测试（4 种坏补丁被拒 + 无写入断言 + 合法补丁生效：soft + 归一化 exceptions + 源 superseded）。7 条边界代数测试全过。
 - **做法树 live 只读复核**：`dsh-loci procedure-tree --json`（只读）对 live 库：52 条 active procedure → 52 个 goal；52 个分支全部有 when、steps、outcomeKey、verifyCmd；`multiBranchGoalCount 0`、`interchangeableGroupCount 0`（当前 live 数据每个 goal 仅 1 个分支，分叉/殊途同归只在测试中演练）。"模型可见性"（loci_get/loci_recall 渲染 goal/outcome/when/steps/verify not run yet 与 boundary strength/exceptions/lineage）由既有 get-class-fields 测试在临时 store 上断言。
 - **边界 live 只读复核**：57 条 active boundary → strength hard 56 / soft 1；带 exceptions 0；带 lineage 3 条，键均为 `change+derivesFrom+reason`（非代数来源）；即 live 尚无由 boundary-algebra 操作（derivedFromBoundary/splitFrom/synthesizedFrom/resolvedConflictWith）产生的行。
