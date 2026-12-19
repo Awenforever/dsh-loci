@@ -155,6 +155,10 @@ A 类里既有只读检查（`ssh nas "... check-docs.py ..."`、`curl GET`）�
 - `approvalTokenFor(command)` = sha256(command) 前 16 位 hex；`planVerifyRun(procedure, {allowlist?, approvedToken?})` 返回 `blocked_by_policy` / `awaiting_consent`（允许列表中但未给或给错 token → 提示 `--approve <token>`）/ `ready_for_executor`（允许且 token 精确匹配该命令文本）；`executed` 恒为 `false`、状态仍是「隔离执行器尚未实现——未运行任何东西」。
 - CLI `dsh-loci verify-run --id <memory id> [--approve <token>]` 只打印策略结论（只读打开 store）；live 试跑（只读策略检查）：`blocked_by_policy — allowlist is empty`。
 - 待用户：明确批准首批候选（建议 #11/#14/#18/#41）与隔离方式后，将 id 写入 VERIFY_ALLOWLIST（或配置化）并实现真正的隔离执行器、审计摘要与回滚；**目前仍未执行任何 verifyCmd**。
+### 8.7 CLI 已接入审计摘要预览（2026-12-20）
+
+`dsh-loci verify-run --id <id> [--approve <token>]` 现在在策略结论后附上 `buildVerifyAuditSummary({…, executed:false, policyStatus:plan.status})` 的 NOT-RUN 审计预览（文本与 `--json` 均含）；live 只读检查：`blocked_by_policy`、`executed=false`、`outcome: not_run`、command sha256。仍无任何执行/持久化/执行器。
+
 ### 8.6 审计摘要构建器已实现（纯函数，不持久化、不执行，2026-12-20）
 
 `src/host/verify-cmd-audit.js` + `test/unit/verify-cmd-audit.test.mjs`（3 条）：无 child_process/fetch/fs；`redactSecrets` 脱敏私钥块/常见 token 形状/Bearer/key=value；`boundForAudit` 先脱敏再截断并给 `droppedChars`；`buildVerifyAuditSummary` 默认 `executed:false`、`policyStatus:'not_run'`、`outcome:'not_run'`，含 command sha256 与截断预览、stdout/stderr 各上限 2000 字符且脱敏，退出码仅作观测、绝不改变记忆状态/可信度；`recordedAt:null`（未持久化）。CLI/live 尚未调用它，执行器仍未实现。

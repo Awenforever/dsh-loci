@@ -38,6 +38,7 @@ import { Store } from '../src/host/store/store.js';
 import { readProcedureForest, formatProcedureForest } from '../src/host/store/procedure-tree.js';
 import { buildVerifyPreview } from '../src/host/verify-cmd-preview.js';
 import { planVerifyRun } from '../src/host/verify-cmd-policy.js';
+import { buildVerifyAuditSummary, renderVerifyAuditSummary } from '../src/host/verify-cmd-audit.js';
 import { formatDate } from '../src/host/inject/index-section.js';
 
 // One source of truth for the version: the manifest that actually ships.
@@ -216,11 +217,26 @@ switch (command) {
         if (!row || row.class !== 'procedure' || row.status !== 'active') {
           return { status: 'blocked_by_policy', id, executed: false, reason: 'not an active procedure' };
         }
-        return planVerifyRun({ id: row.id, title: row.title, verifyCmd: row.verifyCmd }, approve ? { approvedToken: approve } : {});
+        const plan = planVerifyRun({ id: row.id, title: row.title, verifyCmd: row.verifyCmd }, approve ? { approvedToken: approve } : {});
+        // Attach a NOT-RUN audit preview built by the pure audit builder: nothing executed, nothing persisted.
+        return {
+          ...plan,
+          audit: buildVerifyAuditSummary({
+            procedureId: row.id,
+            title: row.title,
+            command: row.verifyCmd,
+            executed: false,
+            policyStatus: plan.status,
+          }),
+        };
       },
       { readOnly: true },
     );
-    emit(plan, `verify-run policy check (NOTHING EXECUTED): ${plan.status} — ${plan.reason}${plan.token ? `\napproval token: ${plan.token}` : ''}`);
+    emit(
+      plan,
+      `verify-run policy check (NOTHING EXECUTED): ${plan.status} — ${plan.reason}${plan.token ? `\napproval token: ${plan.token}` : ''}` +
+        (plan.audit ? `\n${renderVerifyAuditSummary(plan.audit)}` : ''),
+    );
     break;
   }
   case 'verify-preview': {
