@@ -673,10 +673,13 @@ window.__ModuleLoader__.load({
       'settings.section.safety': 'Background work and privacy',
       'settings.section.diagnostics': 'Diagnostics',
       'settings.budgetUnit': 'bytes',
-      'settings.scopeHint': 'The scope stamped on new memories when the model does not choose one.',
-      'settings.scopeWorkspace': 'This workspace',
+      'settings.scopeHint': 'The scope stamped on new memories when the model does not choose one. Automatic uses the project when the directory is inside one, otherwise this conversation.',
+      'settings.scopeAuto': 'Automatic',
+      'settings.scopeSession': 'This conversation only',
+      'settings.scopeWorkspace': 'Whole workspace',
       'settings.scopeProject': 'This project',
       'settings.scopeGlobal': 'Everywhere (global)',
+      'settings.scopeUnknown': '{value} (unrecognised value)',
       'settings.maintenanceHint': 'Periodic sweep that lets settled entries decay and retire. Off leaves them untouched.',
       'settings.maintenanceSweep': 'Every 6 hours',
       'settings.maintenanceOff': 'Off',
@@ -873,10 +876,13 @@ window.__ModuleLoader__.load({
       'settings.budgetHint': '整段注入内容的字节上限',
       'settings.budgetUnit': '字节',
       'settings.scope': '新事实的默认作用域',
-      'settings.scopeHint': '模型未指定作用域时，新记忆所带的作用域。',
-      'settings.scopeWorkspace': '此工作区',
+      'settings.scopeHint': '模型未指定作用域时，新记忆所带的作用域。自动：目录在项目内时用项目，否则仅当前对话。',
+      'settings.scopeAuto': '自动',
+      'settings.scopeSession': '仅此对话',
+      'settings.scopeWorkspace': '整个工作区',
       'settings.scopeProject': '此项目',
       'settings.scopeGlobal': '所有位置（全局）',
+      'settings.scopeUnknown': '{value}（未识别的值）',
       'settings.capture': '会话捕获',
       'settings.assist': '首轮召回辅助',
       'settings.maintenance': '后台维护',
@@ -5271,6 +5277,23 @@ function MuTimeline({ rows, t }) {
                 ? t('settings.failed')
                 : null;
 
+      // The host schema allows five defaultScope values (config.js ENUMS): auto, session, workspace, project, global;
+      // the default is auto ("the project if this directory is inside one, otherwise this conversation"). The old
+      // list only offered workspace/project/global, so a live default of auto was silently displayed as the first
+      // option, workspace. List every allowed value, default to auto, and keep any unrecognised stored value visible
+      // instead of pretending it is the first option. Opening the page never writes the value back.
+      const scopeOptions = [
+        { value: 'auto', label: t('settings.scopeAuto') },
+        { value: 'session', label: t('settings.scopeSession') },
+        { value: 'workspace', label: t('settings.scopeWorkspace') },
+        { value: 'project', label: t('settings.scopeProject') },
+        { value: 'global', label: t('settings.scopeGlobal') },
+      ];
+      const currentScope = typeof values.defaultScope === 'string' && values.defaultScope.length > 0 ? values.defaultScope : 'auto';
+      if (!scopeOptions.some((option) => option.value === currentScope)) {
+        scopeOptions.push({ value: currentScope, label: t('settings.scopeUnknown').replace('{value}', currentScope) });
+      }
+
       const recallRows = [
         row(
           t('settings.budget'),
@@ -5294,15 +5317,7 @@ function MuTimeline({ rows, t }) {
         row(
           t('settings.scope'),
           t('settings.scopeHint'),
-          select(
-            'defaultScope',
-            [
-              { value: 'workspace', label: t('settings.scopeWorkspace') },
-              { value: 'project', label: t('settings.scopeProject') },
-              { value: 'global', label: t('settings.scopeGlobal') },
-            ],
-            values.defaultScope ?? 'workspace',
-          ),
+          select('defaultScope', scopeOptions, currentScope),
           true,
         ),
       ];

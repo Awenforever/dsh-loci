@@ -1429,7 +1429,7 @@ node dsh-prompt.mjs verify     # 读最新会话日志的 system/message，确�
 （`sectionMaxBytes` / `defaultScope` / `maintenanceMode` / `secretPolicy` / `vectorMode`）与写入路径 `configForms` 全部不变**：
 
 - **页头**：`settings.title`（h2）+ `settings.lead`（单段说明；旧 `settings.intro` 键保留但不再与 lead 并排渲染，避免两句几乎相同）；最多 720px 宽。
-- **分组卡片**：`settings.section.recall`「召回与预算」= Index budget（字节输入框 + 单位）与 Default scope（3 项本地化选项）；
+- **分组卡片**：`settings.section.recall`「召回与预算」= Index budget（字节输入框 + 单位）与 Default scope（**全部 5 个宿主允许值**，2026-12-19 修正见下）；
   `settings.section.safety`「后台任务与隐私」= Background maintenance（Every 6 hours / Off）、Secrets in memory（Redact / Refuse the write）、
   Embedding channel（Off lexical only / HTTP endpoint）。每行 = 标签 + 一句说明 + 控件；颜色全部取宿主 token（`theme-tokens` 测试通过）。
 - **危险区**：默认折叠（`data-loci-settings-danger` = closed；按钮 `data-loci-settings-danger-toggle` 展开，`aria-expanded`）。
@@ -1447,6 +1447,7 @@ node dsh-prompt.mjs verify     # 读最新会话日志的 system/message，确�
 - **测试**：`test/unit/client-render.test.mjs` 新增设置页渲染用例——以 zh 词典渲染注册的 `settings.section` 组件，断言中文分组/标签、诊断显示 `/stats` 的
   `v21` / `memoryRoot` / `pluginVersion`（非写死 `v1`）、危险区默认折叠（无 `data-loci-settings-forget`）、无 configForms 时显示 unavailable 横幅。
   全量 `npm test` **538/538**。
+- **`defaultScope` 显示偏差修正（2026-12-19，E98，分支 `fix/default-scope-settings`）**：live 只读核验发现配置值 `defaultScope: 'auto'`（`src/host/config.js` DEFAULTS）在设置页被显示成首项 `workspace`——因为 select 只列了 workspace/project/global，而宿主 ENUMS 实际允许 `auto/session/workspace/project/global`。修正：① select 现列出全部 5 项：Auto（自动）、This conversation only（仅此对话）、Whole workspace（整个工作区）、This project（此项目）、Everywhere (global)（所有位置（全局）），顺序 auto→session→workspace→project→global，auto 为第一项；② 兜底默认由 `workspace` 改为宿主真实默认 `auto`；③ 若存量值不在已知 5 项内，追加一项 `{value}（unrecognised value / 未识别的值）` 保持原值可见，不伪装成首项、不丢值；④ 打开页面/渲染绝不调用 `form.set`（仅用户实际改 select 才写，值原样透传，包括选回 `auto`）；⑤ EN/ZH 新增 `settings.scopeAuto/scopeSession/scopeUnknown`，`scopeHint` 说明 auto 语义（目录在项目内用项目，否则仅当前对话），`scopeWorkspace` 英文标签对齐宿主 `scopeChoices()` 的 `Whole workspace`。单测 3 条（`client-render.test.mjs`）：auto 值受控且显示 Automatic、5 个值全部列出、中文选项标签；挂载不写值/选择写 `project`/选回写 `auto`/无值兜底 auto 且不写；未知值保留可见。不改变宿主 `config.js`/ENUMS、不改存储键、不改已保存的 `auto`。
 - **真实宿主验收（2026-12-19 已完成，valentines · DSH 0.3.0-rc.4 · 隔离 profile `loci-set` · tarball 40a3e29+lead 修正；headless Edge CDP 1440×900）**：
   宿主 `<html lang="zh-CN">` 时设置页整页中文——页头 `Loci 记忆`、分组 `召回与预算` / `后台任务与隐私` / `诊断`、危险区 `删除全部记忆`；lead 只出现 1 次（intro 不再并排）；只读诊断真实值
   `存储位置 C:\Users\king_\.dsh\memory\loci · 数据结构版本 v22 · 状态 就绪 · v8.4.2`。4 个 select 与 number 均 enabled、默认值正确。

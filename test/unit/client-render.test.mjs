@@ -1930,3 +1930,120 @@ test('settings page: grouped layout, collapsed danger zone, real diagnostics, zh
     mounted.restore();
   }
 });
+
+/** Find the first host-element descriptor whose props[name] === value. */
+function findByProp(node, name, value) {
+  let found = null;
+  walkTree(node, (n) => {
+    if (found === null && n.props && n.props[name] === value) found = n;
+  });
+  return found;
+}
+
+/** Render the real settings component twice (mount + after effects). */
+async function renderSettings(mounted, Component, pass) {
+  mounted.renderer.reset();
+  mounted.renderer.render(Component, pass);
+  await mounted.renderer.runEffects();
+  mounted.renderer.reset();
+  const tree = mounted.renderer.render(Component, pass);
+  await mounted.renderer.runEffects();
+  mounted.renderer.reset();
+  return mounted.renderer.render(Component, pass);
+}
+
+test('settings defaultScope: a stored "auto" is shown as Automatic, never mislabelled workspace; all host-allowed values are offered', async () => {
+  const mounted = await mountClient({ dock: null });
+  OVERRIDES.unshift([/\/config/, () => ({ config: { sectionMaxBytes: 3584, defaultScope: 'auto', recallMode: 'off' } })]);
+  try {
+    const entry = mounted.registrations.find((e) => e.slot === 'settings.section');
+    const locale = mounted.localeRegistrations.find((l) => l.ns === 'loci');
+    const t = (key) => (typeof locale.dict.en[key] === 'string' ? locale.dict.en[key] : key);
+    const form = { getSnapshot: () => ({ status: 'ready', value: { defaultScope: 'auto', sectionMaxBytes: 3584 }, writable: true }), subscribe: () => () => {}, set: () => Promise.resolve(true) };
+    const pass = { t, ctx: { get: (name) => (name === 'configForms' ? { get: () => form } : undefined) } };
+    const tree = await renderSettings(mounted, entry.component, pass);
+    const select = findByProp(tree, 'data-loci-setting', 'defaultScope');
+    assert.ok(select, 'defaultScope select exists');
+    // Controlled value must be the stored value, not the first option. React/HTML picks props.value as the selection.
+    assert.equal(select.props.value, 'auto', 'stored auto is the controlled value');
+    const optionNodes = [];
+    walkTree(select, (n) => { if (n.type === 'option') optionNodes.push(n); });
+    const pairs = optionNodes.map((o) => [o.props.value, typeof o.children === 'string' ? o.children : String(o.children?.[0] ?? o.props.children ?? '')]);
+    assert.deepEqual(pairs.map((p) => p[0]), ['auto', 'session', 'workspace', 'project', 'global'], 'every value the host schema allows is listed, auto first');
+    assert.equal(pairs[0][1], 'Automatic', 'auto has its own label; it is not shown as workspace');
+    assert.equal(pairs.find((p) => p[0] === 'session')[1], 'This conversation only');
+    assert.equal(pairs.find((p) => p[0] === 'workspace')[1], 'Whole workspace');
+    assert.equal(pairs.find((p) => p[0] === 'project')[1], 'This project');
+    assert.equal(pairs.find((p) => p[0] === 'global')[1], 'Everywhere (global)');
+    // Localised labels too.
+    const zhT = (key) => (typeof locale.dict.zh[key] === 'string' ? locale.dict.zh[key] : key);
+    const treeZh = await renderSettings(mounted, entry.component, { t: zhT, ctx: pass.ctx });
+    const selectZh = findByProp(treeZh, 'data-loci-setting', 'defaultScope');
+    const zhOptions = [];
+    walkTree(selectZh, (n) => { if (n.type === 'option') zhOptions.push([n.props.value, typeof n.children === 'string' ? n.children : String(n.children?.[0] ?? '')]); });
+    assert.deepEqual(zhOptions.map((o) => o[1]), ['自动', '仅此对话', '整个工作区', '此项目', '所有位置（全局）']);
+    assert.equal(selectZh.props.value, 'auto');
+  } finally {
+    OVERRIDES.length = 0;
+    mounted.restore();
+  }
+});
+
+test('settings defaultScope: opening the page never writes a value; choosing one writes the exact value through form.set', async () => {
+  const mounted = await mountClient({ dock: null });
+  OVERRIDES.unshift([/\/config/, () => ({ config: { sectionMaxBytes: 3584, defaultScope: 'auto', recallMode: 'off' } })]);
+  try {
+    const entry = mounted.registrations.find((e) => e.slot === 'settings.section');
+    const locale = mounted.localeRegistrations.find((l) => l.ns === 'loci');
+    const t = (key) => (typeof locale.dict.en[key] === 'string' ? locale.dict.en[key] : key);
+    const calls = [];
+    const form = { getSnapshot: () => ({ status: 'ready', value: { defaultScope: 'auto', sectionMaxBytes: 3584 }, writable: true }), subscribe: () => () => {}, set: (field, value) => { calls.push([field, value]); return Promise.resolve(true); } };
+    const pass = { t, ctx: { get: (name) => (name === 'configForms' ? { get: () => form } : undefined) } };
+    const tree = await renderSettings(mounted, entry.component, pass);
+    assert.deepEqual(calls, [], 'mounting/rendering or loading live data must not write defaultScope back');
+    const select = findByProp(tree, 'data-loci-setting', 'defaultScope');
+    select.props.onChange({ target: { value: 'project' } });
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    assert.deepEqual(calls, [['defaultScope', 'project']], 'a deliberate choice writes the chosen value');
+    // Choosing auto again writes auto (it is a real option now, not a fallback to workspace).
+    const tree2 = await renderSettings(mounted, entry.component, pass);
+    const select2 = findByProp(tree2, 'data-loci-setting', 'defaultScope');
+    select2.props.onChange({ target: { value: 'auto' } });
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    assert.deepEqual(calls.slice(-1)[0], ['defaultScope', 'auto']);
+    // No value stored at all: the host default auto is shown, and still nothing is written.
+    const callsBefore = calls.length;
+    OVERRIDES.length = 0;
+    OVERRIDES.unshift([/\/config/, () => ({ config: { sectionMaxBytes: 3584, recallMode: 'off' } })]);
+    const formEmpty = { getSnapshot: () => ({ status: 'ready', value: { sectionMaxBytes: 3584 }, writable: true }), subscribe: () => () => {}, set: (field, value) => { calls.push([field, value]); return Promise.resolve(true); } };
+    const passEmpty = { t, ctx: { get: (name) => (name === 'configForms' ? { get: () => formEmpty } : undefined) } };
+    const treeEmpty = await renderSettings(mounted, entry.component, passEmpty);
+    const selectEmpty = findByProp(treeEmpty, 'data-loci-setting', 'defaultScope');
+    assert.equal(selectEmpty.props.value, 'auto', 'missing value falls back to the real host default auto, not workspace');
+    assert.equal(calls.length, callsBefore, 'fallback display is not persisted');
+  } finally {
+    OVERRIDES.length = 0;
+    mounted.restore();
+  }
+});
+
+test('settings defaultScope: an unrecognised stored value stays visible instead of pretending to be the first option', async () => {
+  const mounted = await mountClient({ dock: null });
+  OVERRIDES.unshift([/\/config/, () => ({ config: { sectionMaxBytes: 3584, defaultScope: 'org-future', recallMode: 'off' } })]);
+  try {
+    const entry = mounted.registrations.find((e) => e.slot === 'settings.section');
+    const locale = mounted.localeRegistrations.find((l) => l.ns === 'loci');
+    const t = (key) => (typeof locale.dict.zh[key] === 'string' ? locale.dict.zh[key] : key);
+    const pass = { t, ctx: { get: () => undefined } };
+    const tree = await renderSettings(mounted, entry.component, pass);
+    const select = findByProp(tree, 'data-loci-setting', 'defaultScope');
+    assert.equal(select.props.value, 'org-future', 'unknown stored value is preserved as the controlled value');
+    const opts = [];
+    walkTree(select, (n) => { if (n.type === 'option') opts.push([n.props.value, typeof n.children === 'string' ? n.children : String(n.children?.[0] ?? '')]); });
+    assert.deepEqual(opts.slice(-1)[0], ['org-future', 'org-future（未识别的值）'], 'unknown value is visible instead of silently showing the first known option');
+    assert.equal(opts.length, 6);
+  } finally {
+    OVERRIDES.length = 0;
+    mounted.restore();
+  }
+});

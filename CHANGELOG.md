@@ -15,6 +15,20 @@ All notable changes to this project are documented here. The format follows
   2026-12-19 snapshot: 221 live entries, conservative config unchanged, pilot `2026-11-21` batch unlabelled (4 items),
   fresh 200-item batch collected to `pilot/2026-12-19/` (0 machine positives) awaiting the two blind labelling rounds;
   `budget:report` entrance over-rate 5% FAIL, habitat/compression PENDING. No code changed.
+### Fixed
+
+- **Settings page: `defaultScope: auto` no longer shown as `workspace` (2026-12-19, E98).** The host schema allows five
+  default-scope values (`auto`, `session`, `workspace`, `project`, `global`; default `auto`), but the settings select
+  only listed workspace/project/global, so a stored `auto` rendered as the first option `workspace`. The select now
+  offers all five in host order — Automatic / This conversation only / Whole workspace / This project / Everywhere
+  (global), with zh labels 自动 / 仅此对话 / 整个工作区 / 此项目 / 所有位置（全局） — the fallback default is the
+  real host default `auto`, and an unrecognised stored value is appended as `{value} (unrecognised value)` instead of
+  being silently mislabelled. Opening or rendering the page never calls `form.set`; only a deliberate select change
+  writes the exact chosen value (including choosing `auto` back). The hint explains auto: project when the directory
+  is inside one, otherwise this conversation. Three render tests added (stored auto is the controlled value and shows
+  Automatic with all five options; mount writes nothing, choices write `project`/`auto` exactly, missing value falls
+  back to auto without writing; unknown value stays visible).
+
 ### Added
 
 - **Settings page redesign + settings-only zh/en localisation (2026-12-19, user request relayed by agent-0004).**
