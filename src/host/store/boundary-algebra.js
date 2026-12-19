@@ -167,14 +167,24 @@ export function applyBoundaryOperation(store, op, input = {}) {
     const sourceIds = Array.isArray(input.sourceIds) ? [...new Set(input.sourceIds)] : [];
     if (sourceIds.length === 0) throw new Error('merge requires sourceIds');
     for (const id of sourceIds) getBoundary(store, id);
+    // v0.3 (2026-12-20, round 23): validate the optional patch the same way relax/tighten/resolve do. Before this,
+    // a non-array `exceptions` (e.g. a bare string) was silently ignored by Store.merge while the sources were
+    // still superseded, and an invalid strength surfaced only as a SQLite CHECK error. Reject the whole operation
+    // up front, inside the transaction, before anything is written.
+    const strength = input.strength === undefined ? undefined : requireStrength(input.strength, target.strength ?? 'hard');
+    const exceptions = input.exceptions === undefined ? undefined : normalizeExceptions(input.exceptions);
+    const title = input.title === undefined ? undefined : String(input.title).trim();
+    const body = input.body === undefined ? undefined : String(input.body).trim();
+    if (title !== undefined && !title) throw new Error('title must not be empty');
+    if (body !== undefined && !body) throw new Error('body must not be empty');
     const result = store.merge({
       targetId: target.id,
       sourceIds,
       reason: `merge: ${reason}`,
-      title: input.title,
-      body: input.body,
-      strength: input.strength,
-      exceptions: input.exceptions,
+      title,
+      body,
+      strength,
+      exceptions,
     });
     return { op, id: target.id, entry: result.entry, archived: result.merged ?? sourceIds };
   }

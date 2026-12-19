@@ -132,3 +132,21 @@ test('a multi-step operation is atomic: a later invalid child rolls back an earl
   assert.equal(after, before, 'the valid first child must not survive a failed split');
   assert.equal(store.get(parent.id).entry.archivedAt ?? null, null, 'the parent must not be archived by a failed split');
 });
+
+test('merge validates its optional patch before writing: bad exceptions/strength/title/body are refused and nothing is superseded', (t) => {
+  const { store, scopes } = openTestStore(t);
+  const target = boundary(store, scopes, { title: 'no unapproved deletion', constraint: 'must not delete production data without approval' });
+  const source = boundary(store, scopes, { title: 'ask before deletion', constraint: 'must not delete production data without approval' });
+  const revBefore = store.get(target.id).entry.revision;
+  assert.throws(() => applyBoundaryOperation(store, 'merge', { targetId: target.id, sourceIds: [source.id], exceptions: 'read-only analysis', reason: 'x' }), /exceptions must be an array of strings/);
+  assert.throws(() => applyBoundaryOperation(store, 'merge', { targetId: target.id, sourceIds: [source.id], strength: 'medium', reason: 'x' }), /strength must be hard, soft or advisory/);
+  assert.throws(() => applyBoundaryOperation(store, 'merge', { targetId: target.id, sourceIds: [source.id], title: '   ', reason: 'x' }), /title must not be empty/);
+  assert.throws(() => applyBoundaryOperation(store, 'merge', { targetId: target.id, sourceIds: [source.id], body: '', reason: 'x' }), /body must not be empty/);
+  assert.equal(store.get(source.id).entry.status, 'active', 'a refused merge must not supersede the source');
+  assert.equal(store.get(target.id).entry.revision, revBefore, 'a refused merge must not write a target revision');
+  // A valid patch is still applied (exceptions normalized: trimmed, de-duplicated, empties dropped).
+  const merged = applyBoundaryOperation(store, 'merge', { targetId: target.id, sourceIds: [source.id], strength: 'soft', exceptions: [' read-only analysis ', 'read-only analysis', ''], reason: 'narrow the rule' });
+  assert.equal(merged.entry.strength, 'soft');
+  assert.deepEqual(merged.entry.exceptions, ['read-only analysis']);
+  assert.equal(store.get(source.id).entry.status, 'superseded');
+});

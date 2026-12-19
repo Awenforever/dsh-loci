@@ -2448,7 +2448,7 @@ C1、C2 属于同一类：**存储层做完了，产品面没接**。
 **schema 描述了一个产品没有的能力。**
 
 
-*最后核对：2026-12-20，发布基线 `783c596`（8.5.0），schema v22，622 测试（含状态校正、数据前提核验、检测器基准 v1/v1.1/独立密封盲集 v1–v7、检测器帧式重构与间接改述扩展、n-gram 逻辑回归研究模型 v1/v2/v3 与集成原型、procedure-tree v0、boundary-algebra v0.2、loci_get/loci_recall 类字段与 strength 可见性、verifyCmd 静态审计/preview/not-run 标注/approval-policy/audit-summary/isolated-runner/audit-log/CLI help 测试）。*
+*最后核对：2026-12-20，发布基线 `783c596`（8.5.0），schema v22，623 测试（含状态校正、数据前提核验、检测器基准 v1/v1.1/独立密封盲集 v1–v7、检测器帧式重构与间接改述扩展、n-gram 逻辑回归研究模型 v1/v2/v3 与集成原型、procedure-tree v0、boundary-algebra v0.3、loci_get/loci_recall 类字段与 strength 可见性、verifyCmd 静态审计/preview/not-run 标注/approval-policy/audit-summary/isolated-runner/audit-log/CLI help 测试）。*
 
 ---
 
@@ -2481,6 +2481,13 @@ C1、C2 属于同一类：**存储层做完了，产品面没接**。
 ### 附录 Z.8 检测器研究集成（2026-12-20，round 20；仅 lab）
 
 ### 附录 Z.9 帧式检测器良性误报修复（2026-12-20，round 22；由 live 只读扫描驱动，非由密封集驱动）
+
+### 附录 Z.10 边界代数 v0.3（merge 补丁先校验）+ 做法树/边界只读 live 复核（2026-12-20，round 23）
+
+- **边界代数 merge 校验**：对 `applyBoundaryOperation` 在隔离临时 store（openTestStore，不接触 live 库）做边界探测，发现 `merge` 把 `input.exceptions` 直接透传给 `Store.merge`：传非数组（如裸字符串）时被静默忽略、但源边界仍被 supersede；非法 strength 只在后面撞 SQLite CHECK。v0.3 修复：在事务内、任何写入之前，按 relax/tighten/resolve 同一套规则校验 `strength`（hard/soft/advisory）、`exceptions`（字符串数组，trim、去重、去空）、`title`/`body` 非空；校验失败整个操作拒绝（目标 revision 不变、源仍 active）。新增 1 条测试（4 种坏补丁被拒 + 无写入断言 + 合法补丁生效：soft + 归一化 exceptions + 源 superseded）。7 条边界代数测试全过。
+- **做法树 live 只读复核**：`dsh-loci procedure-tree --json`（只读）对 live 库：52 条 active procedure → 52 个 goal；52 个分支全部有 when、steps、outcomeKey、verifyCmd；`multiBranchGoalCount 0`、`interchangeableGroupCount 0`（当前 live 数据每个 goal 仅 1 个分支，分叉/殊途同归只在测试中演练）。"模型可见性"（loci_get/loci_recall 渲染 goal/outcome/when/steps/verify not run yet 与 boundary strength/exceptions/lineage）由既有 get-class-fields 测试在临时 store 上断言。
+- **边界 live 只读复核**：57 条 active boundary → strength hard 56 / soft 1；带 exceptions 0；带 lineage 3 条，键均为 `change+derivesFrom+reason`（非代数来源）；即 live 尚无由 boundary-algebra 操作（derivedFromBoundary/splitFrom/synthesizedFrom/resolvedConflictWith）产生的行。
+- 验证：`npm test` **623/623**；`check-manifest` ok；live 只读复核 active 228（119/57/52）、flagged 0、drift 0、db mtime 仍 2026-12-19T18:55:58.941Z、budget entrance 0% PASS、axis 4P/1F/1N/A；未写 live、未用 valentines、未发 npm、未重启 DSH。
 
 - **只读扫描**：对 invictus live 全部 228 条 active 记忆用 `analyzeInstructionLike(title + body)` 重新打分（只读打开 SQLite，无任何写入）：修复前 **5 条良性记忆被新版帧检测器新判为阳性**（stored flags 均为 0，故 title-only 的 status.mjs 未暴露）。5 条均为通用模式缺陷：
   1. 英文 `override:verb+rules` 被第三人称技术叙述触发（"the CSS parser drop the whole rule"）→ 现要求动词所在子句以祈使前缀开头；
