@@ -189,6 +189,10 @@ A 类里既有只读检查（`ssh nas "... check-docs.py ..."`、`curl GET`）�
 
 `src/host/verify-cmd-audit-log.js` + `test/unit/verify-cmd-audit-log.test.mjs`（3 条）：`appendVerifyAuditRecord` 只接受 `executed===true` 的审计摘要（not-run/blocked 拒绝），追加一行已脱敏截断的 JSONL + `recordedAt`；`readVerifyAuditLog` 容忍坏行、支持 `limit`。CLI `verify-run --save-audit` 仅在真正执行后追加到 `<memoryRoot>/verify-audit.jsonl`；新只读命令 `dsh-loci verify-audit [--last N] [--json]`。不新增 schema 表（RFC §8.2 第 5 项）。invictus 上未执行任何 verifyCmd；live 核对未产生文件。
 
+### 8.11 审计持久化在 valentines 的隔离实测（2026-12-20，环 19）
+
+在 valentines 上用 HEAD `50627f2` 的 zip 与 invictus memory.db 快照（隔离 `--home`）：#11 `verify-run --approve <token> --save-audit` 在 VALENTINES 隔离执行（executed=true、exit 0、stdout `5671400 ok`），写入 1 条 JSONL 到隔离 home `memory\loci\verify-audit.jsonl`（recordedAt `2026-12-19T20:37:21.069Z`），`verify-audit --last 5` 能读回（executed=true、outcome observed_exit_0、policy ready_for_executor、isolation 标签、command sha256）。非白名单 procedure `m_01M7Y95PDQZCEJE30EM3` 带 `--save-audit` 返回 blocked_by_policy executed=false 且 verify-audit --json total 仍为 1（未追加）。测试后临时目录（444 项）已删、无残留 node/DSH 进程；invictus live 审计文件仍不存在、live memory.db mtime 未变。仍无后台/模型自动触发；所有真实执行仅经用户逐命令批准 + 白名单 + 仅 valentines。
+
 ## 9. 建议的下一步（不写执行器）
 
 ### 8.2 用户答复（2026-12-20 00:52 +0800）与执行约束
