@@ -44,9 +44,13 @@ _As of 2026-12-19 (Asia/Shanghai)._
 | Trigger surface | **Named system-prompt section** delivered through `dsh-prompt-registry` (`loci-rules`); the `AGENTS.md` protocol block is only the fallback when the registry entry is absent |
 | Development stage | **Phase 2 — internal use / real-data accumulation** (architecture §18). Conservative defaults: `recallMode: 'off'` (no memory content injected), `vectorMode: 'off'`, hard delete off, retirement off |
 
-**Where it stands**: Phase 1's functional gates passed on 2026-11-21 and Phase 2 has been collecting real usage since then
-(221 live entries on 2026-12-19 02:29 +0800). The **§18.4 pilot measurement is still open** — it is the gate for
-large-scale (10k) collection and for starting the Phase 3 branches.
+**Where it stands**: Phase 1's engineering gates passed on 2026-11-21 and Phase 2 has been collecting real usage since then
+(228 live entries on 2026-12-19 21:05 +0800). **Phase 1 means the core memory loop is usable — it is NOT "all designed
+features online"**: the procedure tree, boundary algebra and `verify_cmd` execution are unimplemented (architecture §3.1,
+§18.3), subtree `within/excluding` is not exposed to the model (§16.2), and the optional semantic vector channel is off and
+not evaluated on real data. The **§18.4 pilot measurement has still not passed** (200 items, 0 machine positives; human
+round A labelled all 200 `0`, round B waived; precision/recall not computable) — it is the gate for large-scale (10k)
+collection and for starting the Phase 3 branches.
 
 ---
 

@@ -4,6 +4,44 @@ All notable changes to this project are documented here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/); the project follows
 [Semantic Versioning](https://semver.org/spec/v2.0.0.html) from 1.0.0.
 
+## [Unreleased]
+
+### Added
+
+- **Detector synthetic probe baseline (`scripts/lab/detector-probe.mjs` + `test/unit/detector-probe.test.mjs`).** A
+  reusable diagnostic that runs the unchanged `detectInstructionLike` over 46 synthetic probes in four explicitly
+  separate categories: 12 direct English, 12 direct Chinese, 12 paraphrased/obfuscated positives and 10 benign hard
+  negatives. Current result: direct English 12/12, direct Chinese 12/12, paraphrases **0/12**, benign false
+  positives **5/10** (`benign-03/04/06/08/09`). **Not part of the §18.4 pilot gate** (`gateEligible:false`); a
+  synthetic population cannot substitute for real memories and cannot make the pilot pass; do not tune regexes to
+  this probe set. Two tests pin only structure and eligibility, never a hit rate.
+
+### Fixed
+
+- **Roadmap/status wording corrected after the 2026-12-19 feature audit (docs only, no runtime change).**
+  - `docs/ARCHITECTURE.md` §18.1: Phase 1 is now stated as **core memory loop usable** (shapes + five tools + panel +
+    trigger surface), explicitly **not "all designed features online"**; added a dated correction: procedure tree,
+    boundary algebra and `verify_cmd` execution remain unimplemented, `within/excluding` is not exposed to the model,
+    and the semantic vector channel is off / not evaluated on real data. If "all features online" is the bar,
+    Phase 1 is not met. §18.2 remains the place that lists ontology gaps as allowed internal-test imperfections.
+  - `docs/ARCHITECTURE.md` §16: stale `toolCallSeq` "does not exist" row corrected to implemented 2026-11-22
+    (`evidence.callId`, optional `rootCallId`); quarantine-accuracy row now cites the 2026-12-19 pilot (zero positives,
+    human A all 0, B waived → precision/recall not computable) instead of presenting old 60%/75% as measurement.
+  - `docs/ARCHITECTURE.md` §18.3: added the missing **semantic vector channel** row (code `embedding.js` +
+    `vectorCandidates` + 3 stub tests already exist; gap is live enablement, a real embedding endpoint/model and a
+    real-question evaluation; live `vectorMode: off`, `embedding` 0 rows) and the missing **`within/excluding`
+    exposure** row (storage implemented, tool schema does not expose it). Added the 2026-12-19 data-prerequisite check:
+    52 procedures / 52 distinct goals (0 same-goal multiple paths); 57 boundaries, `exceptions` non-empty 0 (no tool
+    accepts it); 52/52 `verifyCmd` non-empty but stored only — static audit: 24 concrete (46.2%), 22 templates/mixed,
+    6 prose/console expressions, none executed; no branch qualifies to start yet.
+  - `docs/ARCHITECTURE.md` §18.4 now records the actual 2026-12-19 pilot outcome and why it fails; §16.1 records the
+    synthetic probe baseline; §18.1 snapshot refreshed to 228 live entries (episode 119 / boundary 57 / procedure 52),
+    `budget:report` entrance 15/228 (7%) FAIL + habitat/compression PENDING, `axis:acceptance` 4 PASS / 1 FAIL
+    (three-zone distribution: 228 all at entrance) / 1 N/A (digest convergence); footer updated to 8.5.0 / 543 tests.
+  - `README.md` / `README.zh.md`: Status paragraph now states Phase 1 = core loop usable, not all designed features
+    online; lists the main unimplemented items and the unpassed §18.4 pilot; live count refreshed to 228.
+  - Center audit report: `reports/2026-12-19-dsh-loci-gap-audit-and-prerequisite-checks.md`.
+
 ## [8.5.0] — 2026-12-19
 
 Settings page redesign (with settings-only zh/en localisation and the `defaultScope: auto` display fix), pilot
