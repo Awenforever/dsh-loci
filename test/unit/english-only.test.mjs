@@ -4,12 +4,14 @@ import { join } from 'node:path';
 import { test } from 'node:test';
 
 /**
- * The plugin emits English; Chinese is allowed only where it is data being processed.
+ * The plugin emits English, with one deliberate exception added 2026-12-19: the settings page follows the host
+ * language (zh/en), like dsh-panel-dock 1.3.0. Its Chinese labels live only in the ZH_SETTINGS block and cover
+ * exactly the settings.* keys; every other surface stays English. The zh dictionary registered with the host is
+ * EN plus those overrides, so a zh locale can never turn an English-only page into raw keys.
  *
- * One test file, not five. The failure this prevents is concrete: the client shipped a
- * `ZH` dictionary, so a browser whose locale resolved to zh rendered the whole UI in
- * Chinese while the English dictionary was already complete. Chinese that the plugin
- * *emits* was the problem; Chinese that it *matches* is a feature.
+ * The original guard prevented a concrete failure: the client shipped a full `ZH` dictionary and a zh browser
+ * rendered the whole UI in Chinese. Chinese that the plugin *emits* was the problem; Chinese that it *matches*
+ * is a feature. locale/zh.json (marketplace/sidebar metadata) still must not exist.
  */
 const root = join(import.meta.dirname, '..', '..');
 const CJK = /[\u4e00-\u9fff]/;
@@ -41,22 +43,39 @@ function walk(dir) {
   });
 }
 
-test('the client ships one language and no Chinese', () => {
+test('only the settings page follows the host language; the rest of the client stays English', () => {
+  // 2026-12-19: the operator decided the settings page should be bilingual (zh/en, following the host language,
+  // like dsh-panel-dock 1.3.0). Every other surface stays English by the earlier product decision, so the zh
+  // overrides are restricted to settings.* keys and live in one clearly delimited ZH_SETTINGS block.
   const client = readFileSync(join(root, 'client.js'), 'utf8').replace(/\r\n/g, '\n');
-  const offenders = client
-    .split('\n')
+  const lines = client.split('\n');
+  const block = (startPattern, label) => {
+    const start = lines.findIndex((line) => startPattern.test(line));
+    assert.ok(start >= 0, `${label} must exist`);
+    for (let i = start + 1; i < lines.length; i += 1) {
+      if (/^\s{4}\};/.test(lines[i])) return { start, end: i, keys: new Set([...lines.slice(start + 1, i).join('\n').matchAll(/'([a-zA-Z][\w.]*)':/g)].map((m) => m[1])) };
+    }
+    throw new Error(`${label} must close`);
+  };
+  const en = block(/^\s{4}const EN = \{$/, 'the EN dictionary');
+  const zhSettings = block(/^\s{4}const ZH_SETTINGS = \{$/, 'the settings zh dictionary');
+  const offenders = lines
     .map((line, index) => ({ line, number: index + 1 }))
-    .filter((entry) => CJK.test(entry.line))
+    .filter((entry) => (entry.number - 1 < zhSettings.start || entry.number - 1 > zhSettings.end) && CJK.test(entry.line))
     .map((entry) => `${entry.number}: ${entry.line.trim().slice(0, 80)}`);
-  assert.deepEqual(offenders, []);
-  assert.equal(existsSync(join(root, 'locale/zh.json')), false, 'locale/zh.json must not exist');
-  assert.doesNotMatch(client, /const ZH = \{/, 'the Chinese dictionary must not exist');
-  // Every label the client asks for must exist, or the UI shows the raw key.
-  const defined = new Set([...client.matchAll(/^\s{6}'([a-zA-Z][\w.]*)':/gm)].map((match) => match[1]));
-  const missing = [...new Set([...client.matchAll(/\bt\('([^']+)'\)/g)].map((match) => match[1]))].filter(
-    (key) => !defined.has(key),
-  );
-  assert.deepEqual(missing, [], 'every t() key must be defined');
+  assert.deepEqual(offenders, [], 'Chinese is allowed only inside ZH_SETTINGS (settings-page overrides)');
+  assert.equal(existsSync(join(root, 'locale/zh.json')), false, 'locale/zh.json must not exist; host metadata stays English');
+  assert.doesNotMatch(client, /const ZH = \{/, 'a full Chinese dictionary must not exist');
+  // Every label the client asks for must exist in English, or the UI shows the raw key.
+  const missing = [...new Set([...client.matchAll(/\bt\('([^']+)'\)/g)].map((match) => match[1]))].filter((key) => !en.keys.has(key));
+  assert.deepEqual(missing, [], 'every t() key must be defined in EN');
+  // ZH_SETTINGS covers exactly the settings.* keys and nothing else: the rest of the UI stays English.
+  const enSettings = [...en.keys].filter((key) => key.startsWith('settings.'));
+  assert.ok(enSettings.length >= 30, 'the settings page has a substantial dictionary');
+  assert.deepEqual([...zhSettings.keys].filter((key) => !key.startsWith('settings.')), [], 'only settings.* keys may be localised');
+  assert.deepEqual(enSettings.filter((key) => !zhSettings.keys.has(key)), [], 'every English settings key needs a Chinese label');
+  assert.deepEqual([...zhSettings.keys].filter((key) => !en.keys.has(key)), [], 'zh overrides must not invent keys absent from EN');
+  assert.match(client, /ctx\.locale\.register\(NS, \{ en: EN, zh: ZH \}\)/, 'the zh dictionary must be registered beside EN');
 });
 
 test('source emits no Chinese outside the pattern-data allowlist', () => {

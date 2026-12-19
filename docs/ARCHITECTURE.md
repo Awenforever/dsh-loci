@@ -1422,6 +1422,34 @@ node dsh-prompt.mjs verify     # 读最新会话日志的 system/message，确�
 **因此**：「统一顶栏」要覆盖两者，只能各自实现同一份书面规格；panel-dock 能保证的范围仅限侧栏卡片（见 §10.4）。
 
 
+### 10.0.1 设置页（2026-12-19 双语改版，向 dsh-panel-dock 1.3.0 设置页范式学习）
+
+用户 2026-12-19 17:52 经 agent-0004 转达：让 dsh-loci 学习 dsh-panel-dock 的设置面板设计/优化范式，认真做一版设置面板。
+`SettingsSection`（`settings.section` id `loci`，order 25，带 `settings.section.icon`）改版如下，**字段语义、存储键
+（`sectionMaxBytes` / `defaultScope` / `maintenanceMode` / `secretPolicy` / `vectorMode`）与写入路径 `configForms` 全部不变**：
+
+- **页头**：`settings.title`（h2）+ `settings.intro` + `settings.lead`；最多 720px 宽。
+- **分组卡片**：`settings.section.recall`「召回与预算」= Index budget（字节输入框 + 单位）与 Default scope（3 项本地化选项）；
+  `settings.section.safety`「后台任务与隐私」= Background maintenance（Every 6 hours / Off）、Secrets in memory（Redact / Refuse the write）、
+  Embedding channel（Off lexical only / HTTP endpoint）。每行 = 标签 + 一句说明 + 控件；颜色全部取宿主 token（`theme-tokens` 测试通过）。
+- **危险区**：默认折叠（`data-loci-settings-danger` = closed；按钮 `data-loci-settings-danger-toggle` 展开，`aria-expanded`）。
+  展开后显示警示、确认短语输入（`forget everything`，与界面语言无关）与软删除按钮；请求体 `{confirm, mode:'soft'}` 与原实现相同。
+- **只读诊断**：移到最后（`settings.section.diagnostics`），数据来自 `GET /api/loci/stats` 的真实字段——`memoryRoot`（存储位置）、
+  `schemaVersion`（如 v22）、`pluginVersion` + ready 状态；旧实现写死的 `schema v1` 与猜测路径已删除。加载中/不可用/错误各有文案。
+- **状态**：`form.set` 存在才可编辑；否则显示 `settings.unavailable` 横幅（只读生效值）。保存中/已保存/被宿主拒绝/写入失败在页头下方以
+  `role=status` `data-loci-settings-status` 提示；仍沿用原 `form.set(field, value)` 与 `form.subscribe`。
+- **不重复卡片/面板动作**：设置页不新增查看/召回/整理记忆的快捷入口；卡片与 Memory 面板保持原样。
+- **语言（2026-12-19 用户拍板）**：**只做设置页 zh/en 双语**，其余界面保持 English-only。`ctx.locale.register(NS, { en: EN, zh: ZH })`，
+  其中 `ZH = Object.assign({}, EN, ZH_SETTINGS)`——`ZH_SETTINGS` 只含 `settings.*` 键（中文），非设置页 key 在 zh 下回退为英文原文，
+  因此不会出现裸 key；不设独立语言按钮，随宿主 locale（`ctx.locale.bind(NS)`）取当前语言。
+  守卫：`test/unit/english-only.test.mjs` 改为「中文只允许出现在 `ZH_SETTINGS` 块内、只允许 `settings.*`、必须覆盖全部 EN `settings.*` 且不得发明 EN 外的键；
+  `locale/zh.json` 仍必须不存在」；`test/unit/client.test.mjs` 断言注册 `{en, zh}` 且 zh 下 `card.title`/`panel.feed` 仍为英文、`settings.title`/`settings.budget` 为中文。
+- **测试**：`test/unit/client-render.test.mjs` 新增设置页渲染用例——以 zh 词典渲染注册的 `settings.section` 组件，断言中文分组/标签、诊断显示 `/stats` 的
+  `v21` / `memoryRoot` / `pluginVersion`（非写死 `v1`）、危险区默认折叠（无 `data-loci-settings-forget`）、无 configForms 时显示 unavailable 横幅。
+  全量 `npm test` **538/538**。
+- **未完成**：真实宿主（valentines rc.4 隔离实例 / live invictus）的浏览器内验收（真实点击、zh/en 宿主切语言不 reload、窄屏无溢出、暗色、保存/拒绝/降级状态）尚未跑；
+  live profile 未改动、未发版。
+
 ### 10.1 HTTP 路由（20 条，只占 `/api/loci/` 命名空间）
 
 | 路由 | 方法 | 用途 |

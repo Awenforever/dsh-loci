@@ -78,13 +78,17 @@ test('the client half registers the sidebar mirror, the panel, and the settings 
 
   assert.equal(localeCalls.length, 1);
   assert.equal(localeCalls[0].ns, 'loci');
-  // English only, on purpose: a second dictionary is what made the product have a
-  // language at all, and the UI was showing Chinese purely because the browser locale
-  // resolved to zh.
-  assert.deepEqual(Object.keys(localeCalls[0].dict), ['en'], 'only the English dictionary is registered');
+  // 2026-12-19: the settings page now follows the host language (zh/en); every other page stays English.
+  // dict.zh is EN plus settings.* overrides, so a zh host can never hit a raw key on the English-only pages.
+  assert.deepEqual(Object.keys(localeCalls[0].dict), ['en', 'zh'], 'EN plus the settings-only zh overrides are registered');
   for (const key of ['card.title', 'panel.feed', 'settings.budget', 'action.added', 'action.revised', 'action.pinned']) {
     assert.ok(localeCalls[0].dict.en[key], `en dictionary is missing ${key}`);
   }
+  assert.equal(localeCalls[0].dict.zh['card.title'], localeCalls[0].dict.en['card.title'], 'non-settings pages stay English under zh');
+  assert.equal(localeCalls[0].dict.zh['panel.feed'], localeCalls[0].dict.en['panel.feed'], 'panel labels stay English under zh');
+  assert.match(localeCalls[0].dict.zh['settings.title'], /[\u4e00-\u9fff]/, 'settings labels are localised under zh');
+  assert.match(localeCalls[0].dict.zh['settings.budget'], /[\u4e00-\u9fff]/, 'settings fields are localised under zh');
+  assert.equal(Object.keys(localeCalls[0].dict.zh).length, Object.keys(localeCalls[0].dict.en).length, 'zh covers every key');
 
   // Every registration ran inside an effect, so unload removes it.
   for (const factory of effects) factory();

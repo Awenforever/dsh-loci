@@ -236,13 +236,17 @@ async function mountClient(options = {}) {
   });
 
   const registrations = [];
+  const localeRegistrations = [];
   const ctx = {
     effect: (fn) => {
       const disposer = fn();
       return typeof disposer === 'function' ? disposer : () => {};
     },
     locale: {
-      register: () => () => {},
+      register: (ns, dict) => {
+        localeRegistrations.push({ ns, dict });
+        return () => {};
+      },
       bind: () => (key) => key,
     },
     slots: {
@@ -267,7 +271,38 @@ async function mountClient(options = {}) {
     globalThis.fetch = previousFetch;
   };
 
-  return { renderer, registrations, restore };
+  return { renderer, registrations, localeRegistrations, restore };
+}
+
+/** Visit every host-element descriptor in a rendered tree. */
+function walkTree(node, visit) {
+  if (node === null || node === undefined) return;
+  if (Array.isArray(node)) {
+    for (const child of node) walkTree(child, visit);
+    return;
+  }
+  if (typeof node !== 'object') return;
+  visit(node);
+  walkTree(node.children, visit);
+}
+
+/** All direct text children of host elements, flattened. */
+function treeText(node) {
+  const out = [];
+  walkTree(node, (n) => {
+    for (const child of n.children ?? []) {
+      if (typeof child === 'string' || typeof child === 'number') out.push(String(child));
+    }
+  });
+  return out;
+}
+
+function treeHasProp(node, name) {
+  let found = false;
+  walkTree(node, (n) => {
+    if (n.props && Object.prototype.hasOwnProperty.call(n.props, name)) found = true;
+  });
+  return found;
 }
 
 /** Render one component twice: once as it mounts, once after its effects have produced data. */
@@ -1857,4 +1892,41 @@ test('the fallback card paints a deterministic surface: light and dark variables
   const rootRule = client.match(/^\.loci-card-root \{ color:.*$/m)?.[0] ?? '';
   assert.match(rootRule, /background:\s*var\(--pd-card-bg,\s*var\(--loci-card-surface\)\)/, 'the surface no longer depends on --dsw-specific-sidebar-fill');
   assert.match(rootRule, /border-color:\s*var\(--pd-card-border,/, 'border keeps using the dock border when present');
+});
+
+test('settings page: grouped layout, collapsed danger zone, real diagnostics, zh labels follow the host language', async () => {
+  const mounted = await mountClient({ dock: null });
+  try {
+    const entry = mounted.registrations.find((e) => e.slot === 'settings.section');
+    assert.ok(entry, 'settings section is registered');
+    const locale = mounted.localeRegistrations.find((l) => l.ns === 'loci');
+    assert.ok(locale, 'the loci locale namespace is registered');
+    const zhT = (key) => (typeof locale.dict.zh[key] === 'string' ? locale.dict.zh[key] : key);
+    const pass = { t: zhT, ctx: { get: () => undefined } };
+    mounted.renderer.reset();
+    mounted.renderer.render(entry.component, pass);
+    await mounted.renderer.runEffects();
+    mounted.renderer.reset();
+    const tree = mounted.renderer.render(entry.component, pass);
+    const flat = treeText(tree);
+
+    // Page heading, groups, localised labels (a zh host sees Chinese settings text).
+    for (const key of ['settings.title', 'settings.section.recall', 'settings.section.safety', 'settings.section.diagnostics', 'settings.budget', 'settings.scopeHint']) {
+      assert.ok(flat.includes(zhT(key)), `settings page must render the localised ${key}`);
+    }
+    assert.ok(/[\u4e00-\u9fff]/.test(zhT('settings.section.recall')), 'zh dictionary supplies Chinese settings labels');
+    // Real live data, not the old hardcoded "v1" / guessed store path.
+    assert.ok(flat.some((s) => s === 'v21'), 'schema version comes from /stats (v21 in the fake payload)');
+    assert.ok(flat.some((s) => s.includes('C:/tmp/loci')), 'store path comes from stats.memoryRoot');
+    assert.ok(flat.some((s) => s.includes('8.0.0')), 'diagnostics status shows the plugin version');
+    assert.equal(flat.includes('v1'), false, 'no hardcoded schema version');
+    // Danger zone is subdued: toggle visible, destructive controls not rendered until opened.
+    assert.equal(treeHasProp(tree, 'data-loci-settings'), true);
+    assert.equal(treeHasProp(tree, 'data-loci-settings-danger-toggle'), true);
+    assert.equal(treeHasProp(tree, 'data-loci-settings-forget'), false, 'deletion controls stay collapsed by default');
+    // Without the configForms service (this mount supplies none) the page must say live editing is unavailable.
+    assert.equal(treeHasProp(tree, 'data-loci-settings-unavailable'), true, 'unavailable banner appears when configForms is absent');
+  } finally {
+    mounted.restore();
+  }
 });

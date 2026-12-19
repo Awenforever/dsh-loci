@@ -15,6 +15,28 @@ All notable changes to this project are documented here. The format follows
   2026-12-19 snapshot: 221 live entries, conservative config unchanged, pilot `2026-11-21` batch unlabelled (4 items),
   fresh 200-item batch collected to `pilot/2026-12-19/` (0 machine positives) awaiting the two blind labelling rounds;
   `budget:report` entrance over-rate 5% FAIL, habitat/compression PENDING. No code changed.
+### Added
+
+- **Settings page redesign + settings-only zh/en localisation (2026-12-19, user request relayed by agent-0004).**
+  `SettingsSection` now follows the dsh-panel-dock 1.3.0 settings paradigm: page heading + lead (max 720px), grouped
+  cards (Recall and budget: index budget in bytes + default scope; Background work and privacy: maintenance, secret
+  policy, embedding channel) with a label + explanation + control per row, and host token colours only. The danger
+  zone is collapsed by default behind a quiet toggle (destructive controls only rendered when opened; same confirm
+  phrase and `/forget-all` `{confirm, mode:'soft'}` request). Diagnostics moved last and now show **real** values from
+  `/api/loci/stats` — `memoryRoot`, `schemaVersion` (the old hardcoded `v1` is gone), plugin version + ready state —
+  with loading/unavailable states. Save states (saving / saved / rejected by host / write failed) appear as a status
+  pill; when `configForms` is unavailable a read-only banner explains why controls are disabled. Config keys, field
+  semantics and `form.set` path are unchanged; no card/panel quick actions were duplicated into settings.
+  **Language (user decision): settings page only follows the host language zh/en** — `ctx.locale.register(NS, { en: EN,
+  zh: ZH })` where `ZH` is EN plus `ZH_SETTINGS` overrides restricted to `settings.*`, so every other surface stays
+  English under a zh locale and no raw key can appear. No separate language button. `locale/zh.json` still absent.
+  Guards updated: `english-only.test.mjs` (Chinese only inside `ZH_SETTINGS`, only `settings.*`, full coverage both
+  ways), `client.test.mjs` (EN+zh registered; non-settings labels stay English under zh, settings labels Chinese), and
+  a new render test in `client-render.test.mjs` (zh labels render; diagnostics show live `v21`/`memoryRoot`/version;
+  danger controls collapsed; unavailable banner without configForms). `npm test` **538/538**.
+  **Not yet done**: real-browser acceptance in an isolated rc.4 host (real clicks, host language switch, narrow/dark,
+  save/reject/degrade states) and live profile install — listed as pending before claiming UI acceptance.
+
 ### Documentation
 
 - **Human pilot round A recorded (B waived by the operator); gate still open.** On 2026-12-19 between 16:51 and

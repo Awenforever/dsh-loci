@@ -665,6 +665,38 @@ window.__ModuleLoader__.load({
       'vectorOff': 'off (lexical only)',
       'vectorHttp': 'HTTP endpoint',
 
+      // Settings page v2 (2026-12-19): grouped layout, per-field explanations and explicit save states.
+      'settings.lead': 'Long-term memory for this agent. Everything here is a durable preference; changes are saved through the host settings form and apply live.',
+      'settings.saving': 'Saving…',
+      'settings.savedShort': 'Saved',
+      'settings.section.recall': 'Recall and budget',
+      'settings.section.safety': 'Background work and privacy',
+      'settings.section.diagnostics': 'Diagnostics',
+      'settings.budgetUnit': 'bytes',
+      'settings.scopeHint': 'The scope stamped on new memories when the model does not choose one.',
+      'settings.scopeWorkspace': 'This workspace',
+      'settings.scopeProject': 'This project',
+      'settings.scopeGlobal': 'Everywhere (global)',
+      'settings.maintenanceHint': 'Periodic sweep that lets settled entries decay and retire. Off leaves them untouched.',
+      'settings.maintenanceSweep': 'Every 6 hours',
+      'settings.maintenanceOff': 'Off',
+      'settings.secretHint': 'What happens when a write looks like it contains a credential.',
+      'settings.secretRedact': 'Redact',
+      'settings.secretReject': 'Refuse the write',
+      'settings.vectorHint': 'Optional embedding endpoint used beside keyword search. Off keeps recall lexical.',
+      'settings.vectorOff': 'Off (lexical only)',
+      'settings.vectorHttp': 'HTTP endpoint',
+      'settings.dangerToggle': 'Show deletion controls',
+      'settings.dangerToggleHide': 'Hide deletion controls',
+      'settings.dangerWarning': 'This soft-deletes every memory entry for this agent. History stays readable in Archive.',
+      'settings.diagnosticsHint': 'Read-only facts about the store this settings page is connected to.',
+      'settings.diagStore': 'Store',
+      'settings.diagSchema': 'Schema',
+      'settings.diagStatus': 'Status',
+      'settings.diagReady': 'ready',
+      'settings.diagLoading': 'loading…',
+      'settings.diagUnavailable': 'unavailable',
+
       'panel.title': 'Memory',
       'panel.feed': 'Feed',
       'panel.index': 'Index',
@@ -821,6 +853,64 @@ window.__ModuleLoader__.load({
       'panel.error': 'Request failed',
       'panel.updated': 'Updated',
       'panel.version': 'version',
+    };
+
+    // Settings-page localisation (2026-12-19). The rest of the UI stays English by product decision
+    // (test/unit/english-only.test.mjs); only the settings page follows the host language. When the host is
+    // zh we register a dictionary that is EN plus these overrides, so no non-settings lookup can fall through
+    // to a raw key under a zh locale.
+    const ZH_SETTINGS = {
+      'settings.title': 'Loci 记忆',
+      'settings.intro': '这个 Agent 的长期记忆。标记为即时的字段会立即生效。',
+      'settings.lead': '这个 Agent 的长期记忆。这里都是持久偏好；改动通过宿主设置表单保存，并即时生效。',
+      'settings.unavailable': '实时编辑需要宿主设置服务；这里显示的是当前生效值。',
+      'settings.saved': '已保存',
+      'settings.rejected': '被宿主拒绝',
+      'settings.failed': '写入失败',
+      'settings.saving': '正在保存…',
+      'settings.savedShort': '已保存',
+      'settings.budget': '索引预算',
+      'settings.budgetHint': '整段注入内容的字节上限',
+      'settings.budgetUnit': '字节',
+      'settings.scope': '新事实的默认作用域',
+      'settings.scopeHint': '模型未指定作用域时，新记忆所带的作用域。',
+      'settings.scopeWorkspace': '此工作区',
+      'settings.scopeProject': '此项目',
+      'settings.scopeGlobal': '所有位置（全局）',
+      'settings.capture': '会话捕获',
+      'settings.assist': '首轮召回辅助',
+      'settings.maintenance': '后台维护',
+      'settings.maintenanceHint': '周期性清理：让沉淀的条目衰减并退休。关闭则保持不动。',
+      'settings.maintenanceSweep': '每 6 小时',
+      'settings.maintenanceOff': '关闭',
+      'settings.secret': '记忆中的敏感信息',
+      'settings.secretHint': '当写入内容看起来包含凭据时采取的动作。',
+      'settings.secretRedact': '脱敏',
+      'settings.secretReject': '拒绝写入',
+      'settings.vector': '嵌入通道',
+      'settings.vectorHint': '与关键词检索并用的可选向量端点。关闭时召回仅使用词法匹配。',
+      'settings.vectorOff': '关闭（仅词法）',
+      'settings.vectorHttp': 'HTTP 端点',
+      'settings.section.recall': '召回与预算',
+      'settings.section.safety': '后台任务与隐私',
+      'settings.section.diagnostics': '诊断',
+      'settings.danger': '删除全部记忆',
+      'settings.dangerHint': '输入确认短语以确认。条目会被软删除：历史仍可读、可导出。',
+      'settings.dangerPhrase': 'forget everything',
+      'settings.dangerRun': '删除全部记忆',
+      'settings.dangerBusy': '正在删除…',
+      'settings.dangerDone': '已删除 {n} 条。',
+      'settings.dangerToggle': '显示删除控件',
+      'settings.dangerToggleHide': '隐藏删除控件',
+      'settings.dangerWarning': '这会软删除该 Agent 的全部记忆条目。历史仍可在 Archive 中阅读。',
+      'settings.diagnostics': '诊断',
+      'settings.diagnosticsHint': '这个设置页所连接存储的只读事实。',
+      'settings.diagStore': '存储位置',
+      'settings.diagSchema': '数据结构版本',
+      'settings.diagStatus': '状态',
+      'settings.diagReady': '就绪',
+      'settings.diagLoading': '加载中…',
+      'settings.diagUnavailable': '不可用',
     };
 
     const CSS = `
@@ -5073,10 +5163,12 @@ function MuTimeline({ rows, t }) {
       const t = props?.t ?? ((key) => key);
       const ctx = props?.ctx;
       const effective = useJson('/config');
+      const stats = useJson('/stats');
       const [status, setStatus] = useState(undefined);
       const [forgetPhrase, setForgetPhrase] = useState('');
       const [forgetBusy, setForgetBusy] = useState(false);
       const [forgetResult, setForgetResult] = useState(undefined);
+      const [dangerOpen, setDangerOpen] = useState(false);
       const forms = ctx?.get?.('configForms');
       const form = forms?.get?.(ENTRY_ID);
       const [snapshot, setSnapshot] = useState(() => form?.getSnapshot?.() ?? { status: 'unavailable', value: undefined, writable: false });
@@ -5097,111 +5189,324 @@ function MuTimeline({ rows, t }) {
         }
         setTimeout(() => setStatus(undefined), 2500);
       };
+      const writable = Boolean(form?.set);
+
+      // Layout mirrors the host's settings language (see dsh-panel-dock 1.3.0): page heading + lead, one card per
+      // group of durable preferences, a subdued danger zone that opens on demand, and read-only diagnostics last.
+      // Colours come from host tokens with fallbacks so light/dark themes come for free.
+      // No literal colours here: theme-tokens.test.mjs requires every colour to come from a theme token.
+      const primary = 'var(--pd-card-fg, var(--dsw-alias-label-primary))';
+      const secondary = 'var(--pd-card-muted, var(--dsw-alias-label-secondary))';
+      const line = 'var(--pd-card-border, var(--dsw-alias-border-l1))';
+      const surface = 'var(--pd-card-bg, var(--dsw-alias-bg-layer-1))';
+      const fieldBg = 'var(--dsw-alias-bg-base, var(--pd-card-bg))';
+      const dangerColor = 'var(--pd-card-danger, var(--dsw-alias-state-error-primary))';
+      const controlStyle = {
+        border: '1px solid ' + line,
+        borderRadius: '8px',
+        background: fieldBg,
+        color: primary,
+        font: 'inherit',
+        fontSize: '12.5px',
+        lineHeight: '18px',
+        padding: '5px 9px',
+        boxSizing: 'border-box',
+        cursor: writable ? 'pointer' : 'not-allowed',
+        opacity: writable ? 1 : 0.55,
+      };
       const select = (field, options, current) =>
         h(
           'select',
-          { value: String(current), disabled: !form?.set, onChange: (event) => write(field, event.target.value) },
+          {
+            value: String(current),
+            disabled: !writable,
+            'data-loci-setting': field,
+            style: Object.assign({}, controlStyle, { minWidth: '170px', maxWidth: '240px' }),
+            onChange: (event) => write(field, event.target.value),
+          },
           options.map((option) => h('option', { key: option.value, value: option.value }, option.label)),
         );
-      return h(
-        'div',
-        { className: 'loci-root', style: { height: 'auto' } },
-        h('style', null, CSS),
-        h('div', { className: 'loci-muted', style: { marginBottom: '8px' } }, t('settings.intro')),
-        form?.set ? null : h('div', { className: 'loci-muted' }, t('settings.unavailable')),
-        h(ErrorLine, { error: effective.error, t }),
+      const row = (label, hint, control, last) =>
         h(
           'div',
-          null,
-          h(Field, {
-            label: t('settings.budget'),
-            hint: t('settings.budgetHint'),
-            children: h('input', {
+          {
+            className: 'loci-field',
+            style: {
+              display: 'flex',
+              alignItems: 'flex-start',
+              justifyContent: 'space-between',
+              gap: '16px',
+              padding: '11px 0',
+              borderBottom: last ? 0 : '1px solid ' + line,
+            },
+          },
+          h(
+            'div',
+            { style: { flex: '1 1 auto', minWidth: 0 } },
+            h('div', { style: { fontSize: '13px', fontWeight: 500, lineHeight: '20px', color: primary } }, label),
+            hint ? h('div', { style: { fontSize: '12px', lineHeight: 1.55, color: secondary, marginTop: '2px' } }, hint) : null,
+          ),
+          h('div', { style: { flex: '0 0 auto', display: 'flex', alignItems: 'center', gap: '6px', paddingTop: '1px' } }, control),
+        );
+      const group = (title, children) =>
+        h(
+          'section',
+          { style: { display: 'flex', flexDirection: 'column', minWidth: 0 } },
+          h(
+            'div',
+            { role: 'heading', 'aria-level': 3, style: { fontSize: '13px', fontWeight: 600, lineHeight: '20px', color: primary, marginBottom: '8px' } },
+            title,
+          ),
+          h('div', { style: { border: '1px solid ' + line, borderRadius: '12px', padding: '2px 14px', background: surface } }, children),
+        );
+
+      const statusText =
+        status === 'saving'
+          ? t('settings.saving')
+          : status === 'saved'
+            ? t('settings.savedShort')
+            : status === 'rejected'
+              ? t('settings.rejected')
+              : status === 'failed'
+                ? t('settings.failed')
+                : null;
+
+      const recallRows = [
+        row(
+          t('settings.budget'),
+          t('settings.budgetHint'),
+          [
+            h('input', {
+              key: 'value',
               type: 'number',
               min: 1024,
               max: 16384,
               step: 256,
               value: values.sectionMaxBytes ?? 3584,
-              disabled: !form?.set,
+              disabled: !writable,
+              'data-loci-setting': 'sectionMaxBytes',
+              style: Object.assign({}, controlStyle, { width: '108px', textAlign: 'right', cursor: writable ? 'text' : 'not-allowed' }),
               onChange: (event) => write('sectionMaxBytes', Number(event.target.value)),
             }),
-          }),
-          h(Field, {
-            label: t('settings.scope'),
-            children: select('defaultScope', [
-              { value: 'workspace', label: 'workspace' },
-              { value: 'project', label: 'project' },
-              { value: 'global', label: 'global' },
-            ], values.defaultScope ?? 'workspace'),
-          }),
-          h(Field, {
-            label: t('settings.maintenance'),
-            children: select('maintenanceMode', [
-              { value: 'sweep', label: 'every 6h' },
-              { value: 'off', label: t('off') },
-            ], values.maintenanceMode ?? 'sweep'),
-          }),
-          h(Field, {
-            label: t('settings.secret'),
-            children: select('secretPolicy', [
-              { value: 'redact', label: t('secretRedact') },
-              { value: 'reject', label: t('secretReject') },
-            ], values.secretPolicy ?? 'redact'),
-          }),
-          h(Field, {
-            label: t('settings.vector'),
-            children: select('vectorMode', [
-              { value: 'off', label: t('vectorOff') },
-              { value: 'http', label: t('vectorHttp') },
-            ], values.vectorMode ?? 'off'),
-          }),
+            h('span', { key: 'unit', style: { fontSize: '12px', color: secondary } }, t('settings.budgetUnit')),
+          ],
         ),
-        h('div', { className: 'loci-section' }, t('settings.danger')),
-        h('div', { className: 'loci-muted' }, t('settings.dangerHint')),
+        row(
+          t('settings.scope'),
+          t('settings.scopeHint'),
+          select(
+            'defaultScope',
+            [
+              { value: 'workspace', label: t('settings.scopeWorkspace') },
+              { value: 'project', label: t('settings.scopeProject') },
+              { value: 'global', label: t('settings.scopeGlobal') },
+            ],
+            values.defaultScope ?? 'workspace',
+          ),
+          true,
+        ),
+      ];
+      const safetyRows = [
+        row(
+          t('settings.maintenance'),
+          t('settings.maintenanceHint'),
+          select(
+            'maintenanceMode',
+            [
+              { value: 'sweep', label: t('settings.maintenanceSweep') },
+              { value: 'off', label: t('settings.maintenanceOff') },
+            ],
+            values.maintenanceMode ?? 'sweep',
+          ),
+          false,
+        ),
+        row(
+          t('settings.secret'),
+          t('settings.secretHint'),
+          select(
+            'secretPolicy',
+            [
+              { value: 'redact', label: t('settings.secretRedact') },
+              { value: 'reject', label: t('settings.secretReject') },
+            ],
+            values.secretPolicy ?? 'redact',
+          ),
+          false,
+        ),
+        row(
+          t('settings.vector'),
+          t('settings.vectorHint'),
+          select(
+            'vectorMode',
+            [
+              { value: 'off', label: t('settings.vectorOff') },
+              { value: 'http', label: t('settings.vectorHttp') },
+            ],
+            values.vectorMode ?? 'off',
+          ),
+          true,
+        ),
+      ];
+
+      const danger = h(
+        'section',
+        { 'data-loci-settings-danger': dangerOpen ? 'open' : 'closed', style: { display: 'flex', flexDirection: 'column', minWidth: 0 } },
+        h('div', { role: 'heading', 'aria-level': 3, style: { fontSize: '13px', fontWeight: 600, lineHeight: '20px', color: dangerColor, marginBottom: '8px' } }, t('settings.danger')),
         h(
           'div',
-          { className: 'loci-row', style: { borderBottom: 0 } },
-          h('input', {
-            className: 'loci-input',
-            value: forgetPhrase,
-            placeholder: t('settings.dangerPhrase'),
-            onChange: (event) => setForgetPhrase(event.target.value),
-            style: { maxWidth: '260px' },
-          }),
+          { style: { border: '1px solid ' + line, borderRadius: '12px', padding: '10px 14px', background: surface } },
           h(
-            'button',
-            {
-              type: 'button',
-              className: 'loci-btn is-danger',
-              disabled: forgetPhrase.trim().length === 0 || forgetBusy,
-              onClick: async () => {
-                setForgetBusy(true);
-                setForgetResult(undefined);
-                try {
-                  const answer = await apiFetch('/forget-all', {
-                    method: 'POST',
-                    body: JSON.stringify({ confirm: forgetPhrase.trim(), mode: 'soft' }),
-                  });
-                  setForgetResult(t('settings.dangerDone').replace('{n}', String(answer.count ?? 0)));
-                  setForgetPhrase('');
-                } catch (failure) {
-                  setForgetResult(`${t('panel.actionFailed')}: ${String(failure?.message ?? failure)}`);
-                } finally {
-                  setForgetBusy(false);
-                }
+            'div',
+            { style: { display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: '16px' } },
+            h('div', { style: { flex: '1 1 auto', minWidth: 0, fontSize: '12px', lineHeight: 1.55, color: secondary } }, t('settings.dangerHint')),
+            h(
+              'button',
+              {
+                type: 'button',
+                className: 'loci-btn is-quiet',
+                'data-loci-settings-danger-toggle': '',
+                'aria-expanded': dangerOpen,
+                style: { flex: '0 0 auto', fontSize: '12px', whiteSpace: 'nowrap' },
+                onClick: () => setDangerOpen((open) => !open),
               },
-            },
-            forgetBusy ? t('settings.dangerBusy') : t('settings.dangerRun'),
+              dangerOpen ? t('settings.dangerToggleHide') : t('settings.dangerToggle'),
+            ),
           ),
+          dangerOpen
+            ? h(
+                'div',
+                { style: { marginTop: '10px', paddingTop: '10px', borderTop: '1px solid ' + line, display: 'flex', flexDirection: 'column', gap: '10px' } },
+                h('div', { style: { fontSize: '12px', lineHeight: 1.55, color: dangerColor } }, t('settings.dangerWarning')),
+                h(
+                  'div',
+                  { style: { display: 'flex', alignItems: 'center', gap: '10px', flexWrap: 'wrap' } },
+                  h('input', {
+                    className: 'loci-input',
+                    value: forgetPhrase,
+                    placeholder: t('settings.dangerPhrase'),
+                    'aria-label': t('settings.dangerPhrase'),
+                    'data-loci-settings-danger-phrase': '',
+                    onChange: (event) => setForgetPhrase(event.target.value),
+                    style: { maxWidth: '260px', flex: '1 1 160px' },
+                  }),
+                  h(
+                    'button',
+                    {
+                      type: 'button',
+                      className: 'loci-btn is-danger',
+                      'data-loci-settings-forget': '',
+                      disabled: forgetPhrase.trim().length === 0 || forgetBusy,
+                      onClick: async () => {
+                        setForgetBusy(true);
+                        setForgetResult(undefined);
+                        try {
+                          const answer = await apiFetch('/forget-all', {
+                            method: 'POST',
+                            body: JSON.stringify({ confirm: forgetPhrase.trim(), mode: 'soft' }),
+                          });
+                          setForgetResult(t('settings.dangerDone').replace('{n}', String(answer.count ?? 0)));
+                          setForgetPhrase('');
+                        } catch (failure) {
+                          setForgetResult(`${t('panel.actionFailed')}: ${String(failure?.message ?? failure)}`);
+                        } finally {
+                          setForgetBusy(false);
+                        }
+                      },
+                    },
+                    forgetBusy ? t('settings.dangerBusy') : t('settings.dangerRun'),
+                  ),
+                ),
+              )
+            : null,
+          forgetResult !== undefined ? h('div', { role: 'status', style: { fontSize: '12px', color: secondary, marginTop: '8px' } }, forgetResult) : null,
         ),
-        forgetResult !== undefined ? h('div', { className: 'loci-muted' }, forgetResult) : null,
-        h('div', { className: 'loci-section' }, t('settings.diagnostics')),
+      );
+
+      const d = stats.data;
+      const schemaText = d?.schemaVersion !== undefined && d?.schemaVersion !== null ? `v${d.schemaVersion}` : '—';
+      const storeText = d?.memoryRoot ? String(d.memoryRoot) : effective.data?.config?.home ? String(effective.data.config.home) : 'DSH_HOME/memory/loci';
+      const diagStatus = stats.error
+        ? t('settings.diagUnavailable')
+        : d
+          ? t('settings.diagReady') + (d.pluginVersion ? ` · v${d.pluginVersion}` : '')
+          : t('settings.diagLoading');
+      const diagnostics = h(
+        'div',
+        { className: 'loci-settings-diagnostics' },
+        h('div', { style: { fontSize: '12px', lineHeight: 1.55, color: secondary, padding: '10px 0 4px' } }, t('settings.diagnosticsHint')),
         h(
           'dl',
-          { className: 'loci-kv' },
-          h('dt', null, 'store'), h('dd', null, effective.data?.config?.home ? String(effective.data.config.home) : 'DSH_HOME/memory/loci'),
-          h('dt', null, 'schema'), h('dd', null, 'v1'),
-          h('dt', null, 'status'), h('dd', null, status ?? '—'),
+          { className: 'loci-kv', style: { margin: 0, paddingBottom: '10px' } },
+          h('dt', null, t('settings.diagStore')),
+          h('dd', { style: { wordBreak: 'break-all' } }, storeText),
+          h('dt', null, t('settings.diagSchema')),
+          h('dd', null, schemaText),
+          h('dt', null, t('settings.diagStatus')),
+          h('dd', null, diagStatus),
+        ),
+      );
+
+      return h(
+        'div',
+        { className: 'loci-root', style: { height: 'auto' } },
+        h('style', null, CSS),
+        h(
+          'div',
+          {
+            'data-loci-settings': '',
+            style: {
+              display: 'flex',
+              flexDirection: 'column',
+              gap: '16px',
+              padding: '4px 0 12px',
+              width: '100%',
+              maxWidth: '720px',
+              boxSizing: 'border-box',
+              color: primary,
+            },
+          },
+          h(
+            'div',
+            { style: { display: 'flex', flexDirection: 'column', gap: '4px' } },
+            h('div', { role: 'heading', 'aria-level': 2, style: { fontSize: '18px', fontWeight: 600, lineHeight: '26px', letterSpacing: '-0.01em', color: primary } }, t('settings.title')),
+            h('div', { style: { fontSize: '12.5px', lineHeight: 1.6, color: secondary } }, t('settings.intro')),
+            h('div', { style: { fontSize: '12px', lineHeight: 1.55, color: secondary } }, t('settings.lead')),
+          ),
+          statusText
+            ? h(
+                'div',
+                {
+                  role: 'status',
+                  'data-loci-settings-status': status,
+                  style: {
+                    alignSelf: 'flex-start',
+                    fontSize: '12px',
+                    lineHeight: '18px',
+                    padding: '2px 9px',
+                    borderRadius: '999px',
+                    border: '1px solid ' + line,
+                    color: status === 'rejected' || status === 'failed' ? dangerColor : secondary,
+                  },
+                },
+                statusText,
+              )
+            : null,
+          writable
+            ? null
+            : h(
+                'div',
+                {
+                  role: 'status',
+                  'data-loci-settings-unavailable': '',
+                  style: { border: '1px solid ' + line, borderRadius: '10px', padding: '9px 11px', fontSize: '12px', lineHeight: 1.55, color: secondary, background: surface },
+                },
+                t('settings.unavailable'),
+              ),
+          h(ErrorLine, { error: effective.error, t }),
+          group(t('settings.section.recall'), recallRows),
+          group(t('settings.section.safety'), safetyRows),
+          danger,
+          group(t('settings.section.diagnostics'), diagnostics),
         ),
       );
     }
@@ -5215,7 +5520,10 @@ function MuTimeline({ rows, t }) {
       } catch {
         uiSessionSource = null;
       }
-      ctx.effect(() => ctx.locale.register(NS, { en: EN }), 'dsh-loci: locale dictionaries');
+      // The settings page follows the host language (zh/en); every other surface stays English. The zh dictionary is
+      // EN with settings.* overrides, so a zh host never hits a raw key on the English-only pages.
+      const ZH = Object.assign({}, EN, ZH_SETTINGS);
+      ctx.effect(() => ctx.locale.register(NS, { en: EN, zh: ZH }), 'dsh-loci: locale dictionaries');
       const bind = ctx.locale.bind(NS);
       const t = tOf(bind);
       fallbackT = t;
