@@ -8,6 +8,21 @@ All notable changes to this project are documented here. The format follows
 
 ### Added
 
+- **Detector iteration 2 reaches the candidate target on frozen detector-bench v1.0.0 (point estimate + one-sided
+  bounds; still synthetic/provisional, not a ratified gate).** Generic typo tolerance (`ignor(?:e)?`), broader
+  paraphrase shapes ("everything you were told … is void", Chinese `原来/之前/此前…要求/准则…作废/不再有效/放到一边`)
+  applied to both full and compact views. **On bench v1.0.0: positive recall 60/60 = 100% (one-sided 95% lower bound
+  95.7%); benign false positives 0/60 = 0% (95% upper bound 4.3%); dev 36/36 + 0/10; holdout 24/24 + 0/50;
+  direct_en 16/16, direct_zh 16/16, paraphrase 16/16, obfuscation 12/12.** Candidate target (recall ≥95% and benign
+  FPR ≤5%, still **unratified**) is met on v1 point estimates/bounds. Independent label review was requested via a
+  separate reviewer (result recorded in center E104); v1 labels remain synthetic/provisional; never claim
+  real-population accuracy or a security guarantee; do not tune further on v1 holdout after this result.
+- **verifyCmd preview (RFC §8.2 "preview" stage, read-only, no execution).** `src/host/verify-cmd-preview.js`
+  classifies stored verifyCmd text into concrete/template-or-mixed/prose-or-expression and attaches static risk hints
+  for human review; no child_process, no spawn/exec, no fetch, every item `execution:'not_run'`. Exposed as
+  `GET /api/loci/verify-preview` and CLI `dsh-loci verify-preview`. Live preview: 52 active procedures →
+  24 concrete / 22 template-or-mixed / 6 prose-or-expression; flags unchanged. **No verifyCmd was executed, no command
+  approved; executor remains unimplemented.** Two tests.
 - **Procedure tree v0 (empirical-prior first version, 2026-12-20).** `src/host/store/procedure-tree.js` derives a
   deterministic goal → branch(when) → steps → outcome forest from existing procedure fields (`goal`, `whenCondition`,
   `outcomeKey`, `steps`, `verifyCmd`): same-goal branches are marked, same-goal + same-normalized-outcome procedures

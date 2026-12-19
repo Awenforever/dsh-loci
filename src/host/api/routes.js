@@ -16,6 +16,7 @@ import { renderIndexBody } from '../inject/index-section.js';
 import { buildActivity, buildKnowledge } from '../store/activity.js';
 import { readProcedureForest } from '../store/procedure-tree.js';
 import { applyBoundaryOperation, BOUNDARY_OPERATIONS, boundaryView } from '../store/boundary-algebra.js';
+import { buildVerifyPreview } from '../verify-cmd-preview.js';
 import { importPeer } from '../store/importers.js';
 import { PANEL_DOCK_SPEC, PANEL_DOCK_VERSION, needsInstall, panelDockModulesDir, readInstalledVersion } from '../panel-dock.js';
 
@@ -294,6 +295,22 @@ export function registerApiRoutes(ctx, deps) {
     const scope = url.searchParams.get('scope') ?? undefined;
     const scopeKeys = adminScopeKeys(store, scope);
     return json({ forest: readProcedureForest(store.db, { scopeKeys }), generatedAt: Date.now() });
+  });
+
+  // verifyCmd preview (RFC §8.2 "preview" stage): static classification/risk hints only. NEVER executes a command.
+  route('/api/loci/verify-preview', ['GET'], async (request) => {
+    const url = new URL(request.url);
+    const scopeKeys = adminScopeKeys(store, url.searchParams.get('scope') ?? undefined);
+    if (scopeKeys.length === 0) return json({ preview: buildVerifyPreview([]), generatedAt: Date.now() });
+    const rows = store.db
+      .prepare(
+        `SELECT id, title, verify_cmd FROM memory
+         WHERE class = 'procedure' AND status = 'active' AND valid_to IS NULL
+           AND scope_key IN (${scopeKeys.map(() => '?').join(', ')})
+         ORDER BY ord ASC`,
+      )
+      .all(...scopeKeys);
+    return json({ preview: buildVerifyPreview(rows), generatedAt: Date.now() });
   });
 
   route('/api/loci/activity', ['GET'], async (request) => {

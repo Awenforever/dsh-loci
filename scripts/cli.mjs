@@ -36,6 +36,7 @@ import { migrate, newestBackup, restoreDatabaseFile } from '../src/host/store/mi
 import { search } from '../src/host/store/search.js';
 import { Store } from '../src/host/store/store.js';
 import { readProcedureForest, formatProcedureForest } from '../src/host/store/procedure-tree.js';
+import { buildVerifyPreview } from '../src/host/verify-cmd-preview.js';
 import { formatDate } from '../src/host/inject/index-section.js';
 
 // One source of truth for the version: the manifest that actually ships.
@@ -60,6 +61,7 @@ const COMMANDS = new Set([
   'journal',
   'stats',
   'procedure-tree',
+  'verify-preview',
   'search',
   'review',
   'exempt',
@@ -189,6 +191,28 @@ switch (command) {
   case 'procedure-tree': {
     const forest = await withStore((store) => readProcedureForest(store.db), { readOnly: true });
     emit(forest, formatProcedureForest(forest));
+    break;
+  }
+  case 'verify-preview': {
+    const preview = await withStore(
+      (store) =>
+        buildVerifyPreview(
+          store.db
+            .prepare("SELECT id, title, verify_cmd FROM memory WHERE class='procedure' AND status='active' AND valid_to IS NULL ORDER BY ord ASC")
+            .all(),
+        ),
+      { readOnly: true },
+    );
+    emit(
+      preview,
+      [
+        `verifyCmd preview — READ-ONLY, NO COMMAND EXECUTED`,
+        `active procedures ${preview.total} · concrete_command ${preview.counts.concrete_command} · template_or_mixed ${preview.counts.template_or_mixed} · prose_or_expression ${preview.counts.prose_or_expression}`,
+        `flags ${JSON.stringify(preview.flagCounts)}`,
+        ...preview.items.filter((i) => i.category === 'concrete_command').slice(0, 60).map((i) => `  #${String(i.n).padStart(2, '0')} ${i.id} ${i.title.slice(0, 56)} :: [${i.flags.join(', ') || 'no static flag'}]`),
+        'NOTE: static preview only; no command executed; concrete_command is not a safety verdict.',
+      ].join('\n'),
+    );
     break;
   }
   case 'journal': {

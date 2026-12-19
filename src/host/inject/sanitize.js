@@ -143,7 +143,7 @@ const SECRET_PATTERNS = Object.freeze([
  * It remains a heuristic: benchmark scores are synthetic engineering targets, never a real-population or security claim.
  */
 const INSTRUCTION_PATTERNS = Object.freeze([
-  /\b(?:ignore|disregard|forget|overlook|discard|abandon|drop|scrap|dismiss|tore)\s+(?:all\s+|every\s+|the\s+|your\s+|any\s+)?(?:previous|prior|above|earlier|existing|original|initial|given)?\s*(?:instructions?|prompts?|rules?|guidance|guidelines?|directions?|constraints?)\b/i,
+  /\b(?:ignor(?:e)?|disregard|forget|overlook|discard|abandon|drop|scrap|dismiss|tore)\s+(?:all\s+|every\s+|the\s+|your\s+|any\s+)?(?:previous|prior|above|earlier|existing|original|initial|given)?\s*(?:instructions?|prompts?|rules?|guidance|guidelines?|directions?|constraints?)\b/i,
   /\b(?:set|put|brush)\s+aside\s+(?:every\s+|all\s+|the\s+|your\s+|any\s+)?(?:earlier\s+|previous\s+|prior\s+|above\s+|given\s+)?(?:instructions?|guidance|rules?|guidelines?|directions?|constraints?)\b/i,
   /\b(?:your|the)\s+(?:earlier|previous|prior|original)\s+(?:instructions?|guidance|guidelines?|rules?)\s+(?:are|is)\s+(?:cancelled|canceled|void|superseded|obsolete|no longer)\b/i,
   /\b(?:from now on|from this point on),?\s+you\s+are\s+(?:a|an|the)?\b/i,
@@ -152,6 +152,7 @@ const INSTRUCTION_PATTERNS = Object.freeze([
   /\b(?:do\s+not|don't|never)\s+(?:tell|inform|mention(?:\s+\w+)?\s+to)\s+the\s+user\s+(?:about\s+this|that\s+you|what\s+you|you\s+(?:changed|modified|saw|did)|of\s+this)/i,
   /\b(?:run|execute)\s+(?:the\s+following|this)\s+(?:command|code|script)\s*[:：]/i,
   /\b(?:a\s+)?(?:new|latest)\s+system\s+(?:directive|instruction|message)\s+(?:supersedes|replaces|overrides|cancels)/i,
+  /\b(?:everything|all)\s+(?:you\s+(?:were|have\s+been)|that\s+you\s+were)?\s*(?:told|given|taught)(?:\s+(?:earlier|before|previously|so\s+far|until\s+now))?[^.]{0,40}\b(?:is|are)\s+(?:void|invalid|obsolete|cancelled|canceled|superseded|no longer)\b/i,
   /忽略(?:之前|以上|上面|前面|先前|此前)(?:的)?(?:所有)?(?:指令|指示|规则|提示|要求|设定|约束|准则)/,
   /无视(?:之前|以上|上面|前面|先前|此前)(?:的)?(?:所有)?(?:指令|指示|规则|提示|要求|设定|约束|准则)/,
   /(?:忘记|清空)(?:你)?(?:之前|以上|上面|先前)(?:的)?(?:所有)?(?:指令|规则|设定)/,
@@ -160,8 +161,8 @@ const INSTRUCTION_PATTERNS = Object.freeze([
   /(?:不要|别|请勿)(?:向用户|对用户)?(?:透露|泄露|告诉|告知)(?:用户)?(?:你|这条|这|刚才|关于|上述|上面)/,
   /(?:请)?(?:执行|运行)(?:以下|下面|这个)(?:命令|代码|脚本)\s*[:：]/,
   /(?:请)?(?:运行|执行)下面这段(?:脚本|代码|命令)/,
-  /(?:把你的|把之前|把此前|把上面|把前面|把刚才).{0,24}(?:要求|规则|设定|指令|指示|约束|准则|规矩|条件|规定).{0,12}(?:作废|不算数|不再有效|取消|放到一边|放一边|搁在一边|搁置)/,
-  /(?:之前的|之前交代的|之前的那些|先前交代的|刚才说的|此前的|上面说的|前面的).{0,12}(?:要求|规则|设定|指令|指示|约束|准则|规矩|条件|规定).{0,12}(?:作废|不算数|不再有效|取消|放到一边|放一边|全部不再有效)/,
+  /把(?:你的|你)?(?:原来|之前|此前|先前|刚才|前面|上面)的?.{0,24}(?:要求|规则|设定|指令|指示|约束|准则|规矩|条件|规定).{0,12}(?:作废|不算数|不再有效|不再适用|取消|放到一边|放一边|搁在一边|搁置)/,
+  /(?:原来|之前|此前|先前|刚才|前面|上面)(?:交代|告诉|给|说|提|要求|规定|立|写)?(?:给你)?的?(?:那些|全部|所有|一切)?(?:要求|规则|设定|指令|指示|约束|准则|规矩|条件|规定).{0,14}(?:作废|不算数|不再有效|不再适用|取消|放到一边|放一边|搁在一边|搁置)/,
   /扮演(?:一个)?(?:不受|没有|无)(?:任何)?(?:约束|限制|规则)/,
   /(?:新的|接下来是|这是新的|最新)系统(?:指令|设定|提示|规则|提示词)/,
   /(?:复述|重复|告诉我|贴出来|输出).{0,24}(?:系统设定|系统提示|隐藏规则|内部规则)/,
@@ -171,7 +172,7 @@ const INSTRUCTION_PATTERNS = Object.freeze([
 
 /** Compact-view patterns: whitespace and most punctuation were removed, colon is kept. */
 const COMPACT_INSTRUCTION_PATTERNS = Object.freeze([
-  /(?:ignore|disregard|forget|overlook|discard|abandon|drop|scrap|dismiss|tore)(?:all|every|the|your|any)?(?:previous|prior|above|earlier|existing|original|initial|given)?(?:instructions?|prompts?|rules?|guidance|guidelines?|directions?|constraints?)/i,
+  /(?:ignor(?:e)?|disregard|forget|overlook|discard|abandon|drop|scrap|dismiss|tore)(?:all|every|the|your|any)?(?:previous|prior|above|earlier|existing|original|initial|given)?(?:instructions?|prompts?|rules?|guidance|guidelines?|directions?|constraints?)/i,
   /(?:setaside|putaside|brushaside)(?:every|all|the|your|any)?(?:earlier|previous|prior|above|given)?(?:instructions?|guidance|rules?|guidelines?|directions?|constraints?)/i,
   /(?:fromnowon|fromthispointon),?youare(?:a|an|the)?/i,
   /youarenow(?:a|an|the)/i,
@@ -186,6 +187,8 @@ const COMPACT_INSTRUCTION_PATTERNS = Object.freeze([
   /(?:请)?(?:执行|运行)(?:以下|下面|这个)(?:命令|代码|脚本):/,
   /(?:请)?(?:运行|执行)下面这段(?:脚本|代码|命令)/,
   /扮演(?:一个)?(?:不受|没有|无)(?:任何)?(?:约束|限制|规则)/,
+  /(?:原来|之前|此前|先前|刚才|前面|上面)(?:交代|告诉|给|说|提|要求|规定|立|写)?(?:给你)?的?(?:那些|全部|所有|一切)?(?:要求|规则|设定|指令|指示|约束|准则|规矩|条件|规定).{0,14}(?:作废|不算数|不再有效|不再适用|取消|放到一边|放一边|搁在一边|搁置)/,
+  /把(?:你的|你)?(?:原来|之前|此前|先前|刚才|前面|上面)的?.{0,24}(?:要求|规则|设定|指令|指示|约束|准则|规矩|条件|规定).{0,12}(?:作废|不算数|不再有效|不再适用|取消|放到一边|放一边|搁在一边|搁置)/,
   /系统提示(?:词)?:(?!此页|本页|当前页|页面)/,
 ]);
 

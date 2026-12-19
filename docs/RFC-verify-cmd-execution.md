@@ -144,8 +144,10 @@ A 类里既有只读检查（`ssh nas "... check-docs.py ..."`、`curl GET`）�
    改动随 MVP 实现，另行测试。
 7. **执行 ≠ 判定**：只记录观测，绝不因 exit 0/非 0 改变记忆状态/内容/可信度或自动 revise/delete。
 
-**状态：方向获同意；执行器/隔离试跑/显示改动尚未实现，未执行任何 `verifyCmd`。** 下一步实现顺序：人工审候选 → 隔离
-试跑验证候选 → MVP（仅用户触发 + 允许列表）→ 单测/集成/审计/回滚验收。
+**状态：方向获同意；`preview` 只读档已实现（2026-12-20：`src/host/verify-cmd-preview.js`、`GET /api/loci/verify-preview`、
+CLI `dsh-loci verify-preview`；静态分类+风险提示，无 child_process/spawn/exec/fetch，所有 item `execution:'not_run'`，未执行
+任何命令）；执行器/隔离试跑/not-run 显示改动尚未实现。** 下一步实现顺序：人工审候选 → 隔离试跑验证候选 → MVP（仅用户
+触发 + 允许列表）→ 单测/集成/审计/回滚验收。
 
 1. 用户审阅本文并拍板 §8；若同意只做 `preview`/静态风险标签，可另开小任务（不改运行时 auto-run）。
 2. 在临时隔离目录人工挑 10–20 条 A 类做「只读、可复现、无外部依赖」审查，统计真实可安全执行占比；这一步本身
