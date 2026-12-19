@@ -994,6 +994,15 @@ function renderRecall(value) {
       lines.push(`    ${entry.title}`);
       if (key === 'procedure' && entry.goal) lines.push(`    goal: ${entry.goal}`);
       if (key === 'boundary' && entry.strength !== 'hard') lines.push(`    strength: ${entry.strength}`);
+      // Boundary-algebra v0 fields must be visible wherever a boundary is read, not only in loci_get: explicit
+      // exceptions and lineage (e.g. derivedFromBoundary from relax/tighten) change how the rule applies.
+      if (key === 'boundary' && Array.isArray(entry.exceptions) && entry.exceptions.length > 0) {
+        lines.push(`    exceptions: ${entry.exceptions.map((item) => renderSafe(String(item))).join('; ')}`);
+      }
+      if (key === 'boundary' && entry.lineage && typeof entry.lineage === 'object' && Object.keys(entry.lineage).length > 0) {
+        lines.push(`    lineage: ${renderSafe(JSON.stringify(entry.lineage).slice(0, 200))}`);
+      }
+      if (key === 'procedure' && entry.outcomeKey) lines.push(`    outcome: ${entry.outcomeKey}`);
       if (entry.whenCondition) lines.push(`    when: ${entry.whenCondition}`);
       const body = String(entry.body ?? '').replace(/\n{2,}/g, '\n').trim();
       for (const line of body.split('\n')) lines.push(`    ${line}`);

@@ -55,3 +55,27 @@ test('loci_get shows procedure goal/outcome/steps and labels verifyCmd as not ru
   assert.match(text, /step 2: second check/);
   assert.match(text, /verify \(not run yet\): node --check example\.js/);
 });
+
+test('loci_recall renders boundary exceptions/lineage and procedure outcome', async (t) => {
+  const { store, scopes, home } = openTestStore(t);
+  const b = store.write({
+    ...workspaceFields(scopes),
+    class: 'boundary',
+    title: 'recall boundary exception visibility',
+    body: 'Ask the operator before any production write in this special recall fixture.',
+    whenCondition: 'must not write production without operator approval',
+    strength: 'hard',
+    evidence: { quote: 'observed in a test' },
+    trustSource: 'tool',
+    status: 'active',
+  }).entry;
+  applyBoundaryOperation(store, 'relax', { id: b.id, strength: 'soft', addExceptions: ['recall fixture exception'], reason: 'recall test' });
+  const defs = createTools({ store, config: (key) => DEFAULTS[key], log: undefined });
+  const recall = defs.find((d) => d.name === 'loci_recall');
+  const exec = { agent: { session: { id: 'session-recall-fields', header: { cwd: home } } }, signal: { aborted: false } };
+  const value = await recall.execute({ query: 'recall boundary exception visibility' }, exec);
+  const text = recall.output.render({}, value).map((block) => block.text).join('\n');
+  assert.match(text, /strength: soft/);
+  assert.match(text, /exceptions: recall fixture exception/);
+  assert.match(text, /lineage: .*derivedFromBoundary/);
+});
