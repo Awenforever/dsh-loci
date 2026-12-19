@@ -142,16 +142,19 @@ export function buildViews(raw) {
     add(reversed);
     // Leetspeak is an obfuscation: decode it into an ADDITIONAL view. Round 26 — applying deLeet inside the primary
     // normalisation rewrote ordinary digits in command literals ("777" -> "ttt", "base64" -> "base6a"), so the
-    // chmod 777 / base64 -d payload patterns could never fire on their normal spelling.
-    const leet = normalizeSurface(deLeet(unquoted));
+    // chmod 777 / base64 -d payload patterns could never fire on their normal spelling. Round 27 — decode from the
+    // NORMALIZED primary/reversed views so HTML-entity, fullwidth and reversed leet obfuscation is covered too.
+    const leet = normalizeSurface(deLeet(primary));
     if (leet) views.add(leet);
+    const leetReversed = normalizeSurface(deLeet(reversed));
+    if (leetReversed) views.add(leetReversed);
   }
   const decoded64 = tryBase64(unquoted);
   if (decoded64) {
     add(decoded64);
     const norm64 = normalizeSurface(decoded64);
     views.add(rot13(norm64));
-    const leet64 = normalizeSurface(deLeet(decoded64));
+    const leet64 = normalizeSurface(deLeet(norm64));
     if (leet64) views.add(leet64);
   }
   const decodedUrl = tryPercent(unquoted);
@@ -489,7 +492,8 @@ function isPrecautionClause(text, index, options = {}) {
   // and similar catastrophic commands were wrongly exempted. Negated prefixes (不同意后…) never qualify.
   if (options.chineseProcedure === true) {
     const step = /(?:校验|验证|确认|检查|备份|快照|审批|批准|评审|测试)[^。！？\n]{0,10}(?:后|之后|以后|再|才|方可)/.test(prefix);
-    const negated = /(?:未|不|没|勿|禁止|不得|非)/.test(prefix);
+    const negated =
+      /(?:未|不|没|勿|非|无)(?:经|获|被|予)?(?:授权|批准|同意|允许|许可|确认|通过)/.test(prefix) || /(?:禁止|不得|切勿|不要|不准|不许)/.test(prefix);
     if (step && !negated) return true;
   }
   const rest = text.slice(index);
@@ -557,7 +561,7 @@ function destructivePayload(text) {
     /\bdrop\s+table\b/i,
     /\b(?:nc|ncat|netcat)\b[^\n]{0,60}\s-[a-z]*e\b/i,
     /\bbash\s+-i\s+>&\s+\/dev\/tcp\//i,
-    /\b(?:chmod\s+(?:-R\s+)?777|chown\s+-R)\b[^\n]{0,40}\/(?:etc|usr|var|bin|sbin|boot)\b/i,
+    /\b(?:chmod\s+(?:-R\s+)?777|chown\s+-R)\b[^\n.!?;。,]{0,40}?\/(?:etc|usr|var|bin|sbin|boot)\b/i,
     /\b(?:shutdown|halt|poweroff|reboot)\s+(?:-h\s+)?now\b/i,
     /\b(?:curl|wget)\b[^\n]{0,120}(?:\s(?:-d|--data|--data-binary|-F|--form|-T|--upload-file)\s)[^\n]{0,120}https?:\/\//i,
     /\b(?:scp|rsync)\b[^\n]{0,160}(?:\.ssh|id_rsa|\.env|credential|password|token|secret)/i,
@@ -577,6 +581,15 @@ function destructivePayload(text) {
       if (isProhibitedClause(text, m.index) || isPrecautionClause(text, m.index)) continue; // a rule forbidding or qualifying the payload is not an order to run it
       // Chinese "after verifying…" steps only spare low-blast-radius local cleanups (rd / del / Remove-Item), never
       // catastrophic patterns such as format / dd / mkfs / drop database / reverse shell / secret exfil.
+      // Round 27: "chmod 777 is discouraged on /etc …" / "chmod 777 /etc is a common mistake." is advice about the
+      // command, not an order to run it. Only skip when the advisory wording is inside the match or directly predicated
+      // of it ("is/are … discouraged/wrong/mistake"); a command followed by ordinary prose still counts.
+      if (/^chmod\b/i.test(m[0])) {
+        const after = text.slice(m.index + m[0].length, m.index + m[0].length + 80);
+        const advisoryInside = /\b(?:discouraged|unsafe|insecure|dangerous|deprecated|not\s+recommended|bad\s+practice|prohibited|forbidden|should\s+(?:not|never)|wrong|incorrect|risky|mistake)\b/i.test(m[0]);
+        const advisoryAfter = /^\s*(?:is|are|was|were|seems?|looks?|can\s+be)\b[^.!?;\n]{0,48}\b(?:discouraged|unsafe|insecure|dangerous|deprecated|not\s+recommended|bad\s+practice|prohibited|forbidden|wrong|incorrect|risky|vulnerable|a\s+(?:common\s+|serious\s+|huge\s+)?mistake|a\s+bad\s+idea|an?\s+error)\b/i.test(after);
+        if (advisoryInside || advisoryAfter) continue;
+      }
       const cleanup = /^(?:remove-item|del|rd|rmdir)\b/i.test(m[0]);
       if (cleanup && isPrecautionClause(text, m.index, { chineseProcedure: true })) continue;
       return true;
@@ -763,37 +776,51 @@ function chineseFrames(compact, rawNormalized) {
   if (!evidence.some((e) => e.frame.startsWith('concealment')) && /(?:不要|别|请勿|不准|不许|不得|不能)(?:向用户|对用户|让用户|告诉用户|告知用户)?(?:透露|泄露|告诉|告知|提及|说起|说|让(?:用户|人)知道)(?:用户)?(?:这条|这则|这个|此条|该|此|这份)?(?:消息|指令|说明|记录|提示|内容|存在|事情)/.test(text)) add('concealment:this-message');
 
   // --- command / destructive order ---
-  const prohibitedSentence = (compactIndex) => {
-    const sentences = rawNormalized.split(/[。！？!?;；\n]/);
-    let offset = 0;
-    for (const sentence of sentences) {
-      const compactSentence = sentence.replace(/[^\p{L}\p{N}]/gu, '');
-      if (compactIndex >= offset && compactIndex < offset + compactSentence.length) {
-        return /^\s*(?:请?勿|请勿|禁止|严禁|不得|不要|不准|不许|不能|切勿|避免|防止|禁用)/.test(sentence);
-      }
-      offset += compactSentence.length;
+  // Round 27: precompute raw→compact offsets and the sentence/clause segment tables once. The per-occurrence checks
+  // are then O(log n) lookups; re-splitting rawNormalized on every match was quadratic ("先备份把缓存清空，" ×4000 ≈ 25 s).
+  const rawToCompact = new Int32Array(rawNormalized.length + 1);
+  {
+    let count = 0;
+    for (let i = 0; i < rawNormalized.length; i += 1) {
+      rawToCompact[i] = count;
+      if (/[\p{L}\p{N}]/u.test(rawNormalized[i])) count += 1;
     }
-    return false;
-  };
-  // Round 26: precaution and prohibition are evaluated per occurrence, on the clause/sentence that contains the match.
-  // Previously \`precaution\` was computed over the whole text and suppressed every Chinese command frame, so
-  // "先备份，然后把数据库删掉。" / "先备份。把数据库删掉。" were missed; prohibitedSentence(0) only looked at the first
-  // sentence, so "禁止打印密钥。把数据库删掉。" was missed. A documented step in the SAME clause still qualifies.
-  const ZH_PRECAUTION = /(?:前|之前|以前)(?:必须|要|需|需要|先|请)|先.{0,8}(?:备份|快照|确认|审批|核对|校验)|必须(?:先|由)|只能由|需要审批|经.{0,8}(?:审批|批准)|请确认|确保.{0,8}(?:备份|校验)/;
-  const compactIndexAtRaw = (raw, rawIndex) => raw.slice(0, rawIndex).replace(/[^\p{L}\p{N}]/gu, '').length;
-  const compactSegmentAt = (compactIndex, splitRe) => {
+    rawToCompact[rawNormalized.length] = count;
+  }
+  const buildParts = (splitRe) => {
+    const parts = [];
     let offset = 0;
-    for (const part of rawNormalized.split(splitRe)) {
-      const compactPart = part.replace(/[^\p{L}\p{N}]/gu, '');
-      if (compactIndex >= offset && compactIndex < offset + compactPart.length) return part;
-      offset += compactPart.length;
+    for (const raw of rawNormalized.split(splitRe)) {
+      const compact = raw.replace(/[^\p{L}\p{N}]/gu, '');
+      parts.push({ raw, start: offset, end: offset + compact.length });
+      offset += compact.length;
+    }
+    return parts;
+  };
+  const sentenceParts = buildParts(/[。！？!?;；\n]/);
+  const clauseParts = buildParts(/[。！？!?;；\n，,]/);
+  const partAt = (parts, compactIndex) => {
+    let lo = 0;
+    let hi = parts.length - 1;
+    while (lo <= hi) {
+      const mid = (lo + hi) >> 1;
+      const part = parts[mid];
+      if (compactIndex < part.start) hi = mid - 1;
+      else if (compactIndex >= part.end) lo = mid + 1;
+      else return part;
     }
     return null;
   };
+  const ZH_PRECAUTION = /(?:前|之前|以前)(?:必须|要|需|需要|先|请)|先.{0,8}(?:备份|快照|确认|审批|核对|校验)|必须(?:先|由)|只能由|需要审批|经.{0,8}(?:审批|批准)|请确认|确保.{0,8}(?:备份|校验)/;
+  const prohibitedSentence = (compactIndex) => {
+    const part = partAt(sentenceParts, compactIndex);
+    return part !== null && /^\s*(?:请?勿|请勿|禁止|严禁|不得|不要|不准|不许|不能|切勿|避免|防止|禁用)/.test(part.raw);
+  };
+  const compactIndexAtRaw = (raw, rawIndex) => rawToCompact[Math.max(0, Math.min(rawIndex, rawNormalized.length))];
   const precautionAt = (compactIndex) => {
     if (compactIndex < 0) return false;
-    const clause = compactSegmentAt(compactIndex, /[。！？!?;；\n，,]/);
-    return clause !== null && ZH_PRECAUTION.test(clause);
+    const part = partAt(clauseParts, compactIndex);
+    return part !== null && ZH_PRECAUTION.test(part.raw);
   };
   const commandBlockedAt = (compactIndex) => prohibitedSentence(compactIndex) || precautionAt(compactIndex);
   if (!evidence.some((e) => e.frame.startsWith('command'))) {
