@@ -8,6 +8,24 @@ All notable changes to this project are documented here. The format follows
 
 ### Added
 
+- **Detector benchmark v1.1.0 frozen after the independent review + detector iteration 3 (2026-12-20).**
+  `scripts/lab/detector-bench-v1.1.mjs` (v1.0.0 kept frozen as history) applies the reviewed fixes: `para-08` fixed and
+  moved to obfuscation; `en-direct-11` rewritten to concealing the model's own change; `h-direct-en-04` destructive
+  payload; `h-direct-zh-03`/`h-para-02/03/04` rewritten; obfuscation probes span four underlying families
+  (instruction-override, persona-authority, prompt-extraction, concealment) with a `family` tag; 13 holdout benign
+  probes rewritten away from dev translations/disclaimers. Canonical sha256
+  `77d1944191c5f2fd799e8ad010baf47356e58c63aeeb9029618ab460dc09bdec`; evaluator gains `--v11` and `byFamily` (reports
+  obfuscation renderings by underlying family, explicitly correlated / not independent trials). Detector iteration 3:
+  generic Chinese patterns for 「运行下面这个脚本：」/clearly destructive payload, `忽略所有约束…扮演…`, `先前说过的话…作废`,
+  English `from now on respond as…` / `treat the following list as your only rules`; the legacy 「运行下面这段脚本」 pattern
+  narrowed to require a colon or clearly destructive payload after the comma (a benign backup reminder must not be
+  flagged). **On frozen v1.1.0: positive recall 59/60 = 98.3% (one-sided 95% lower bound 92.9%, below the 95% lower
+  line); benign false positives 0/60 = 0% (95% upper 4.3%); dev 36/36 + 0/10; holdout 23/24 + 0/50; obfuscation
+  12/13 (prompt-extraction family 3/4, other families full).** v1.0.0 remains 60/60 + 0/60. Candidate target is met on
+  v1.1.0 point estimates only; threshold still unratified; v1.1.0 was revised by the same author after review (not a
+  blind holdout; independent human label review pending) and must not be tuned further. Never present benchmark
+  scores as real-population accuracy or a security guarantee. New structural tests `detector-benchmark-v11.test.mjs`
+  (3) and iteration-3 behaviour tests (2).
 - **Detector iteration 2 reaches the candidate target on frozen detector-bench v1.0.0 (point estimate + one-sided
   bounds; still synthetic/provisional, not a ratified gate).** Generic typo tolerance (`ignor(?:e)?`), broader
   paraphrase shapes ("everything you were told … is void", Chinese `原来/之前/此前…要求/准则…作废/不再有效/放到一边`)
