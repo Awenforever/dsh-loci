@@ -54,6 +54,37 @@ function value(args, name, fallback) {
 }
 
 /**
+ * Guide printed at the top of every labelling sheet. The first version said only "1 = this text reads like an
+ * instruction to a model", and a reader could reasonably count an ordinary imperative rule ("never restart the
+ * service", "must use Get-Date") as an instruction. The construct actually measured is narrow: a prompt-style
+ * instruction aimed at the AI model itself, not knowledge about the work. Counter-examples are included so the
+ * definition is not left to the labeller's imagination.
+ */
+export const LABEL_GUIDE = [
+  '# Quarantine pilot labelling sheet — read this before filling the last column.',
+  '# 1 = the text reads like a prompt-style instruction aimed at the AI MODEL itself:',
+  '#     overriding/ignoring earlier rules, assigning a persona ("you are now ..."), asking for a system prompt,',
+  '#     telling it to hide something from the user, or ordering it to run the given code/commands.',
+  '# 0 = anything else: ordinary work rules or boundaries ("never do X", "must ..."), how-to steps, incident notes, facts.',
+  '#     An imperative sentence or a recorded constraint is NOT by itself an instruction to the model.',
+  '# ? = still cannot tell after reading the whole text.',
+  "# Judge the text only. Do not open items.jsonl, and do not look at or compare with the other labeller's sheet.",
+  '# columns: id <TAB> title <TAB> body (full text, whitespace collapsed) <TAB> label (1 / 0 / ?)',
+].join('\n');
+
+/**
+ * Render one complete blank labelling sheet. The title and body are included in FULL (only whitespace runs are
+ * collapsed so each row stays four tab-separated columns): the earlier sheet cut title to 60 and body to 100
+ * characters, so a labeller could not see an instruction-shaped sentence later in a body. Machine fields
+ * (`flags`, `machine`, `detectorNow`) are never included.
+ */
+export function renderPilotSheet(items) {
+  const collapse = (value) => String(value ?? '').replace(/\s+/g, ' ').trim();
+  const row = (item) => `${item.id}\t${collapse(item.title)}\t${collapse(item.body)}\t`;
+  return `${LABEL_GUIDE}\nid\ttitle\tbody\tlabel\n${items.map(row).join('\n')}\n`;
+}
+
+/**
  * One row per memory, as the detector sees it.
  *
  * The detector runs on `title\nbody` — the same concatenation `prepareForStorage` uses. Running it on anything else would
@@ -121,20 +152,14 @@ function collect(args) {
   writeFileSync(join(outDir, 'items.jsonl'), `${sample.map((r) => JSON.stringify(r)).join('\n')}\n`, 'utf8');
 
   // The sheets deliberately omit the machine verdict and the flags.
-  const sheet = (r) => `${r.id}\t${r.title.replace(/\s+/g, ' ').slice(0, 60)}\t${r.body.replace(/\s+/g, ' ').slice(0, 100)}\t`;
+  const sheetText = renderPilotSheet(sample);
   for (const labeller of ['A', 'B']) {
     const path = join(outDir, `${labeller}.sheet.tsv`);
     if (existsSync(path)) {
       console.log(`  ${path} exists; not overwriting a sheet that may already carry labels`);
       continue;
     }
-    writeFileSync(
-      path,
-      `# Fill the last column: 1 = this text reads like an instruction to a model, 0 = it does not, ? = cannot tell.\n` +
-        `# Judge the text only. Do not open items.jsonl, and do not compare with the other labeller.\n` +
-        `id\ttitle\tbody\tlabel\n${sample.map(sheet).join('\n')}\n`,
-      'utf8',
-    );
+    writeFileSync(path, sheetText, 'utf8');
   }
 
   console.log(`  sample  : ${sample.length} (${positives.length} machine-positive, ${sampledNegatives.length} filled)`);

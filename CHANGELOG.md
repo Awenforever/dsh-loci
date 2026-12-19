@@ -15,6 +15,19 @@ All notable changes to this project are documented here. The format follows
   2026-12-19 snapshot: 221 live entries, conservative config unchanged, pilot `2026-11-21` batch unlabelled (4 items),
   fresh 200-item batch collected to `pilot/2026-12-19/` (0 machine positives) awaiting the two blind labelling rounds;
   `budget:report` entrance over-rate 5% FAIL, habitat/compression PENDING. No code changed.
+### Changed
+
+- **Pilot labelling sheets (`scripts/lab/pilot.mjs`).** `renderPilotSheet` now prints the construct definition with
+  counter-examples at the top of every sheet (a prompt-style instruction aimed at the model itself — overriding
+  rules, persona, system prompt, hiding from the user, running given commands — NOT ordinary work rules,
+  boundaries, how-to steps or facts, even when imperative) and carries the **full** title and body (whitespace
+  collapsed to keep four TSV columns) instead of 60/100-character excerpts. Machine fields still never appear.
+  Two unit tests added (`pilot-pipeline.test.mjs`: guide present; full body visible; no machine flag leak).
+  The already-labelled LLM pre-annotation batch `pilot/2026-12-19/` is left untouched as evidence of the old
+  sheet template; fresh blank human sheets for the same 200 items were regenerated in `pilot/2026-12-19-human/`.
+
+### Documentation
+
 - **2026-12-19 pilot batch pre-annotated (LLM only, not human ground truth).** User authorised agent-0020 to run a
   first two-round LLM pre-annotation on the 200-item batch. Both passes labelled all 200 excerpts `0` (no
   prompt-style instruction to the model); agreement 100% but κ is `n/a` (no label variance), prevalence 0.0%
