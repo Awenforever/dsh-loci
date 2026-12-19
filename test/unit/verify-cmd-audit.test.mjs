@@ -1,47 +1,46 @@
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { test } from 'node:test';
-import { auditVerifyCmds, classifyVerifyCmd } from '../../scripts/lab/verify-cmd-audit.mjs';
+import { AUDIT_LIMITS, boundForAudit, buildVerifyAuditSummary, redactSecrets, renderVerifyAuditSummary } from '../../src/host/verify-cmd-audit.js';
 
-/**
- * These tests cover the pure static classifier. They deliberately use small synthetic examples, not live memory
- * commands: the audit tool must never execute anything, and testing it must not either.
- */
-test('verifyCmd audit is a read-only static tool: no child_process import or spawn/exec call', () => {
-  const source = readFileSync('scripts/lab/verify-cmd-audit.mjs', 'utf8');
-  assert.doesNotMatch(source, /from\s+['"](?:node:)?child_process['"]/);
-  assert.doesNotMatch(source, /require\s*\(\s*['"](?:node:)?child_process['"]\s*\)/);
-  assert.doesNotMatch(source, /\b(?:spawnSync|execSync|execFile|execFileSync|spawn|exec)\s*\(/);
-  assert.match(source, /new DatabaseSync\(dbPath, \{ readOnly: true \}\)/);
+test('verify-cmd-audit is pure: no child_process/spawn/exec/fetch and no filesystem writes', () => {
+  const source = readFileSync('src/host/verify-cmd-audit.js', 'utf8');
+  assert.doesNotMatch(source, /from\s+['"](?:node:)?(?:child_process|fs)['"]/);
+  assert.doesNotMatch(source, /\b(?:spawnSync|execSync|execFile|execFileSync|spawn|exec|fetch)\s*\(/);
+  assert.doesNotMatch(source, /writeFileSync|appendFileSync/);
 });
 
-test('classifier separates concrete commands, templates/mixed text and prose/expressions', () => {
-  assert.equal(classifyVerifyCmd('node --check "src/example.js"').category, 'concrete_command');
-  assert.equal(classifyVerifyCmd('ssh <host> "powershell -File <script>.ps1"').category, 'template_or_mixed');
-  assert.ok(classifyVerifyCmd('ssh <host> "powershell -File <script>.ps1"').placeholders.includes('<host>'));
-  assert.equal(classifyVerifyCmd('valentines: `node app.js --profile web` 启动后，在页面内 fetch /ping').category, 'prose_or_expression');
-  assert.equal(classifyVerifyCmd('CDP eval probe-anchor.js on port 20195 → all < 250ms').category, 'prose_or_expression');
-  assert.equal(classifyVerifyCmd('node t3.mjs # 期望输出 IM OK').category, 'template_or_mixed');
-  assert.equal(classifyVerifyCmd('$p="x"; & "$py\\python3.exe" check.py').category, 'template_or_mixed');
-  assert.ok(classifyVerifyCmd('$p="x"; & "$py\\python3.exe" check.py').placeholders.includes('$py'));
-  assert.ok(!classifyVerifyCmd('$p="x"; Write-Output $p').placeholders.includes('$p'), 'assigned local variables are not placeholders');
+test('secret shapes are redacted and output is truncated with dropped counts', () => {
+  assert.equal(redactSecrets('token ghp_abcdefgh12345678 and Authorization: Bearer abc.def.ghijklmnop'), 'token [REDACTED] and Authorization: Bearer [REDACTED]');
+  assert.equal(redactSecrets('password = "hunter2secret"'), 'password = [REDACTED]');
+  assert.match(redactSecrets('-----BEGIN RSA PRIVATE KEY-----\nMIIEow\n-----END RSA PRIVATE KEY-----'), /^\[REDACTED PRIVATE KEY\]$/);
+  const bounded = boundForAudit(`${'x'.repeat(20)} token=supersecretvalue`, 20);
+  assert.equal(bounded.truncated, true);
+  assert.equal(bounded.text.length, 20);
+  assert.ok(bounded.droppedChars > 0);
+  assert.doesNotMatch(bounded.text, /supersecretvalue/);
 });
 
-test('risk flags are hints only, and the audit never claims a safety verdict', () => {
-  const remove = classifyVerifyCmd('Remove-Item -Recurse C:\\temp\\example');
-  assert.ok(remove.flags.includes('write_or_state_change'));
-  const remote = classifyVerifyCmd('ssh nas "git status --short"');
-  assert.ok(remote.flags.includes('remote_or_network'));
-  const readLocal = classifyVerifyCmd('Get-Content README.md -TotalCount 5');
-  assert.ok(!readLocal.flags.includes('write_or_state_change'));
-  assert.equal(readLocal.category, 'concrete_command');
-  const result = auditVerifyCmds([
-    { id: 'a', title: 'concrete', verify_cmd: 'Get-Content README.md' },
-    { id: 'b', title: 'template', verify_cmd: 'ssh <host> uptime' },
-    { id: 'c', title: 'prose', verify_cmd: '在中心目录运行检查并贴出结果' },
-  ]);
-  assert.equal(result.total, 3);
-  assert.deepEqual(result.categoryCounts, { concrete_command: 1, template_or_mixed: 1, prose_or_expression: 1 });
-  assert.match(result.note, /no verifyCmd was executed/i);
-  assert.match(result.note, /not a safety or current-runnability verdict/i);
+test('a default summary is explicitly NOT RUN, deterministic for the same command, and never claims success', () => {
+  const a = buildVerifyAuditSummary({ procedureId: 'm_demo', title: 'demo', command: 'node --check example.js' });
+  const b = buildVerifyAuditSummary({ procedureId: 'm_demo', title: 'demo', command: 'node --check example.js' });
+  assert.equal(a.executed, false);
+  assert.equal(a.policyStatus, 'not_run');
+  assert.equal(a.outcome, 'not_run');
+  assert.equal(a.recordedAt, null);
+  assert.equal(a.commandHash, b.commandHash);
+  assert.equal(a.commandHash.length, 64);
+  assert.equal(a.commandPreview.truncated, false);
+  const text = renderVerifyAuditSummary(a);
+  assert.match(text, /NOT a pass\/fail verdict/);
+  assert.match(text, /executed=false/);
+  assert.match(text, /outcome: not_run/);
+  const other = buildVerifyAuditSummary({ procedureId: 'm_demo', command: 'node --check other.js' });
+  assert.notEqual(other.commandHash, a.commandHash);
+  const obs = buildVerifyAuditSummary({ procedureId: 'm_demo', command: 'x', executed: true, exitCode: 0, outcome: 'observed_exit_0', durationMs: 12.6, stdout: 'ok' });
+  assert.equal(obs.outcome, 'observed_exit_0');
+  assert.equal(obs.exitCode, 0);
+  assert.equal(obs.durationMs, 13);
+  assert.equal(obs.stdout.text, 'ok');
+  assert.ok(AUDIT_LIMITS.stdoutChars > 0);
 });
