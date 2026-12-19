@@ -1,4 +1,4 @@
-# dsh-loci 架构（8.4.2 · schema v22）
+# dsh-loci 架构（8.5.0 · schema v22）
 
 > **这份文件的目的是让设计活过写它的人。**
 >
@@ -1714,14 +1714,14 @@ npm test                                   # 401 条，必须全绿
 node scripts/check-coverage.mjs            # ≥80% 行 / 55% 分支 / 70% 函数
 node scripts/check-manifest.mjs            # package.json 与 dsh 块
 node scripts/diag/readiness.mjs            # 门禁 11 项
-npm pack --quiet                           # 产出 dsh-loci-8.4.2.tgz
+npm pack --quiet                           # 产出 dsh-loci-8.5.0.tgz
 ```
 
 安装进某个 profile（**只在测试 profile 里做**）：
 
 ```powershell
 $env:DSH_HOME = "$env:TEMP\loci-test"
-dsh plugin --profile web add <path>\dsh-loci-8.4.2.tgz
+dsh plugin --profile web add <path>\dsh-loci-8.5.0.tgz
 dsh --profile web --dump-config        # 应出现 - id: dsh-loci
 dsh --profile web --no-open --port N   # 启动，打印 URL
 ```
@@ -1958,7 +1958,7 @@ Phase 4  全部 residual 完成 → 正式版，功能标准开放
 
 | 项 | 现状 |
 |---|---|
-| 版本 / 分发 | **8.4.2** 已发布 npm `latest`（tag `v8.4.2`，OIDC provenance）；DSH 0.3.0-rc.4 真桌面与隔离宿主验收通过 |
+| 版本 / 分发 | **8.5.0** 已发布 npm `latest`（tag `v8.5.0`，OIDC provenance；包含设置页改版、仅设置页 zh/en 与 `defaultScope: auto` 显示修正）；DSH 0.3.0-rc.4 真桌面与隔离宿主验收通过 |
 | 运行配置 | 仍守 §18.2 的保守姿态：`recallMode: 'off'`、`vectorMode: 'off'`、`allowHardDelete: false`、`muRetireAfter: 0` |
 | 真实使用数据 | 首条写入 2026-11-21 11:41:42；2026-12-19 02:29 +0800 时 **221 条 live**（episode 114 / boundary 55 / procedure 52），flag drift 0，schema v22 |
 | Phase 1 功能门槛 | 全过：触发面接 Prompt Registry、`loci_revise` `[该复查]`、扣留可见性与 `includeQuarantined`、真实模型端到端、compat-probe rc.4 9/9 |

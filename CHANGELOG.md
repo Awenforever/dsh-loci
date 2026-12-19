@@ -4,7 +4,11 @@ All notable changes to this project are documented here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/); the project follows
 [Semantic Versioning](https://semver.org/spec/v2.0.0.html) from 1.0.0.
 
-## [Unreleased]
+## [8.5.0] — 2026-12-19
+
+Settings page redesign (with settings-only zh/en localisation and the `defaultScope: auto` display fix), pilot
+labelling-template improvements, and documentation updates. Runtime code changed in `client.js` only; no host,
+schema, config-key or stored-data changes.
 
 ### Documentation
 
@@ -47,7 +51,8 @@ All notable changes to this project are documented here. The format follows
   Guards updated: `english-only.test.mjs` (Chinese only inside `ZH_SETTINGS`, only `settings.*`, full coverage both
   ways), `client.test.mjs` (EN+zh registered; non-settings labels stay English under zh, settings labels Chinese), and
   a new render test in `client-render.test.mjs` (zh labels render; diagnostics show live `v21`/`memoryRoot`/version;
-  danger controls collapsed; unavailable banner without configForms). `npm test` **538/538**.
+  danger controls collapsed; unavailable banner without configForms). `npm test` **541/541** after the `defaultScope`
+  fix below.
   **Real-browser acceptance (2026-12-19, valentines DSH 0.3.0-rc.4, isolated profile `loci-set`, headless Edge CDP):**
   zh host renders the whole settings page in Chinese (`Loci 记忆` / `召回与预算` / `后台任务与隐私` / `诊断`; single lead
   paragraph; diagnostics `…\memory\loci · v22 · 就绪 · v8.4.2`). Real edits `defaultScope` workspace→project→workspace
@@ -58,8 +63,12 @@ All notable changes to this project are documented here. The format follows
   headings/diagnostics) and back; non-settings surfaces stayed English. 390×844: root 353/353, dialog 390/390,
   document 390/390, no clipped controls or inner horizontal scrollbar. prefers-color-scheme light↔dark switches
   computed colours cleanly (body white↔rgb(21,21,23), h2 rgb(15,17,21)↔rgb(249,250,251), cards white↔rgb(35,35,36),
-  danger rgb(236,19,19)↔rgb(242,90,90)). Reject/failed/unavailable branches remain unit-tested only; live invictus
-  profile untouched, not released.
+  danger rgb(236,19,19)↔rgb(242,90,90)). Reject/failed/unavailable branches remain unit-tested only. The isolated
+  acceptance did not touch invictus; however the invictus `desktop` profile installs dsh-loci through a junction to
+  the working tree, so committing `client.js` made this settings client hot-live there before any npm release — see
+  ARCHITECTURE §10.0.1 and the 2026-12-19 live verification. After the `defaultScope` fix and isolated rc.4
+  re-verification (auto shown as 自动/Automatic, opening writes nothing, project/auto choices persisted), **8.5.0 was
+  released to npm `latest` with provenance**; the invictus junction was left as the user directed.
 
 ### Documentation
 
