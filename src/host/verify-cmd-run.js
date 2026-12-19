@@ -42,7 +42,9 @@ function minimalEnv(tempDir) {
 function defaultRunner(command, { cwd, timeoutMs, maxBuffer }) {
   const env = minimalEnv(cwd);
   if (process.platform === 'win32') {
-    const encoded = Buffer.from(command, 'utf16le').toString('base64');
+    // ProgressPreference SilentlyContinue keeps Windows PowerShell from writing CLIXML progress records to stderr
+    // when captured (that noise would otherwise fill the bounded audit stderr field).
+    const encoded = Buffer.from(`$ProgressPreference='SilentlyContinue'; ${command}`, 'utf16le').toString('base64');
     return spawnSync('powershell.exe', ['-NoProfile', '-NonInteractive', '-EncodedCommand', encoded], {
       cwd,
       env,
