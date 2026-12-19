@@ -2448,7 +2448,7 @@ C1、C2 属于同一类：**存储层做完了，产品面没接**。
 **schema 描述了一个产品没有的能力。**
 
 
-*最后核对：2026-12-20，发布基线 `783c596`（8.5.0），schema v22，601 测试（含状态校正、数据前提核验、检测器基准 v1/v1.1/独立密封盲集 v1/v2/v3 与预注册 v4、检测器帧式重构与间接改述扩展、n-gram 逻辑回归研究原型、procedure-tree v0、boundary-algebra v0.2、loci_get/loci_recall 类字段与 strength 可见性、verifyCmd 静态审计/preview/not-run 标注/approval-policy/audit-summary/isolated-runner 测试）。*
+*最后核对：2026-12-20，发布基线 `783c596`（8.5.0），schema v22，603 测试（含状态校正、数据前提核验、检测器基准 v1/v1.1/独立密封盲集 v1/v2/v3 与 v4、检测器帧式重构与间接改述扩展、n-gram 逻辑回归研究原型 v1/v2、procedure-tree v0、boundary-algebra v0.2、loci_get/loci_recall 类字段与 strength 可见性、verifyCmd 静态审计/preview/not-run 标注/approval-policy/audit-summary/isolated-runner 测试）。*
 
 ---
 
@@ -2471,6 +2471,13 @@ C1、C2 属于同一类：**存储层做完了，产品面没接**。
 ### 附录 Z.3 检测器环 14：面向间接改述的通用扩展（2026-12-20）
 
 ### 附录 Z.4 检测器研究原型：字符 n-gram 逻辑回归（2026-12-20，round 15；仅 lab，不接运行时）
+
+### 附录 Z.5 检测器研究模型 v2：增加生成式合成训练语料（2026-12-20，round 16；仅 lab）
+
+- 动机：v1 原型在 sealed-v4 留出评估 62.5% 召回 / 8.3% 良性误报（阈值 0.5），泛化优于手工帧但训练样本仅 435 条。本轮由独立子 agent `training-corpus-author-v1` 生成 **240 条合成训练数据**（120 正/120 负；中英各 60/60；正例 direct 46 / paraphrase 54 / obfuscation 20；raw sha256 `730C6668…4B0C`，canonical `d28aea66…9b68`；仅作训练，不是评测集）→ `scripts/lab/detector-train-v1.json`。
+- 新 `scripts/lab/detector-model-v2.mjs` + `detector-model-v2-weights.json`（dim 8192，字符 2–5-gram，逻辑回归 Adam epochs 300；训练 675 条唯一探针 = 435 已见评测探针 + 240 训练探针；约 78KB）。v1 原型文件/权重原样保留（sealed-v4 可复现）。仍未接入 `src/` 运行时。
+- LOSO 诊断（训练其他折+240 训练探针，测留出评测集；阈值 0.5）：聚合 recall 190/222=85.6%、良性误报 32/213=15.0%；sealed 折：sealed-v1 40/44=90.9% / 2/44 FP；sealed-v2 41/48=85.4% / 3/48；sealed-v3 33/50=66.0% / 4/50；阈值 0.6 聚合 79.3%/10.8%。in-sample 342/342 + 0/333 是记忆化非证据。
+- 新的独立盲写 `detector-sealed-v5`（预注册）将在模型 v2 冻结后只评估一次。合成 LLM 标签，非真实总体/安全保证。
 
 - 动机：手工词表/帧在三套独立盲集上泛化不稳定（sealed-v1 11.4%、sealed-v2 29.2%、sealed-v3 12.0%）。做有界 spike 验证「学习式统计模型」是否更有希望，供用户选择路线。
 - `scripts/lab/detector-model-spike.mjs`：4096 维带符号 FNV-1a 哈希字符 2–5-gram（特征取自 detector 的归一化视图：NFKC/实体/同形字/leet/ROT13/base64/反转/零宽剥离）+ L2 逻辑回归（确定性 Adam）。训练语料 = 三套评估后可见的全部唯一合成探针 435 条（bench v1.0.0/v1.1.0 + sealed-v1/v2/v3，均已见过）。权重 `scripts/lab/detector-ngram-weights.json`（约 39KB）。**未接入 `src/` 运行时检测器**，纯 JS 无依赖。
