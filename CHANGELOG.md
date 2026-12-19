@@ -45,10 +45,13 @@ All notable changes to this project are documented here. The format follows
   reads the store `readOnly`). On the 52 live procedures it reproduces the 2026-12-19 manual static split: concrete
   24 / template-or-mixed 22 / prose-or-expression 6; risk hints: script_or_interpreter 40, remote_or_network 20,
   placeholder_or_unbound 20, env_or_absolute_path 18, mixed 6, credential reference 4, write_or_state_change 4,
-  privilege/system 2. 20 of the 24 concrete commands carry a remote/network hint, so a strictly local-read-only MVP
-  would cover very few real verifyCmd values; whether to allow user-confirmed, least-privilege remote read-only
-  templates is left for the user (RFC §8). RFC updated with §8.1 readings. Static hints are not a safety or
-  runnability verdict; **no verifyCmd was executed**.
+  privilege/system 2. Within the 24 concrete commands: remote_or_network 9, script_or_interpreter 19,
+  env_or_absolute_path 12, write_or_state_change 2, credential reference 2; 15 carry no remote hint but are mostly
+  local scripts/one-liners (asar parser, semver check, window list, screen-capture scripts) whose paths/dependencies
+  and side effects remain unverified. A local-read-only MVP has at most ~15 static candidates for manual safety
+  review; the 9 remote commands need an explicit user decision on user-confirmed least-privilege remote read-only
+  templates (RFC §8). RFC updated with §8.1 readings. Static hints are not a safety or runnability verdict; **no
+  verifyCmd was executed**.
 
 ### Changed
 

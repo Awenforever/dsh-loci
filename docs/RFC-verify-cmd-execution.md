@@ -116,10 +116,12 @@ A 类里既有只读检查（`ssh nas "... check-docs.py ..."`、`curl GET`）�
 静态分类一致：**concrete_command 24 / template_or_mixed 22 / prose_or_expression 6**。风险标签（可多个）：
 `script_or_interpreter` 40、`remote_or_network` 20、`placeholder_or_unbound` 20、`env_or_absolute_path` 18、
 `mixed_prose_or_expected_output` 6、`credential_or_secret_reference` 4、`write_or_state_change` 4、`privilege_or_system` 2。
-**24 条 concrete 中 20 条带 remote_or_network**；仅少数是本地纯读/解析类候选（如 node 解析 asar、semver 检查、取窗口列表等，
-但仍有路径/脚本存在性或副作用未验证）。这对 §8 的启发：**若 MVP 严格只做本地只读，覆盖的真实 verifyCmd 会非常少；这个库里的
-验证天然多是跨机/远程只读检查**——是否允许「用户每次明确同意 + 最小权限的只读远程模板」需要用户单独决定，不能默认放行。
-工具输出只是人工安全审查的辅助，不是「安全/当前可跑」结论；本轮仍**没有执行任何 verifyCmd**。风险标签/摘要见中心 E102 报告。
+**只看 24 条 concrete 内部**：`remote_or_network` 9、`script_or_interpreter` 19、`env_or_absolute_path` 12、
+`write_or_state_change` 2、`credential_or_secret_reference` 2；**15 条不带 remote 提示**，但大多是本地脚本/一行式解释器命令
+（asar 解析、semver 检查、Win 窗口列表、抓屏/录屏脚本等），路径/依赖存在性与副作用均未验证，不能当作安全可执行。
+这对 §8 的启发：**本地只读 MVP 的候选池至多约这 15 条静态候选（需人工安全审查，部分可能不合格）；另 9 条 remote 命令须由用户
+单独决定是否允许「每次明确同意 + 最小权限的只读远程模板」，不能默认放行**。工具输出只是人工安全审查的辅助，不是「安全/当前
+可跑」结论；本轮仍**没有执行任何 verifyCmd**。风险标签/摘要见中心 E102 报告。
 
 ## 9. 建议的下一步（不写执行器）
 
