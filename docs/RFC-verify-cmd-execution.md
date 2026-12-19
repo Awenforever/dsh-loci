@@ -170,6 +170,21 @@ A 类里既有只读检查（`ssh nas "... check-docs.py ..."`、`curl GET`）�
 - `src/host/verify-cmd-run.js`：仅当 policy `ready_for_executor`（白名单 id + 精确 per-command token）且主机名大写为 `VALENTINES` 才用真实 runner；否则 `blocked_by_host`/`awaiting_consent`/`blocked_by_policy`，executed:false。隔离：新建空临时 cwd、最小环境（无用户 profile/凭据变量）、硬超时 15s、输出上限 1 MiB、stdin 关闭、结束后删临时目录；Windows 用 `powershell.exe -NoProfile -NonInteractive -EncodedCommand`。结果只生成审计摘要（不持久化；退出码仅观测、不改变记忆 state/trust）。
 - CLI `verify-run --id <id> --approve <token>` 在 valentines 上真实运行；invictus 上仅返回 `blocked_by_host`（不执行）。单测只用注入的 fake runner，不实际起进程。
 
+### 8.9 首批隔离试跑结果（仅 valentines，2026-12-20；退出码仅观测，非通过判定）
+
+在 valentines 测试机（主机名 `VaLentines`，经 `ssh valentines`；测试前无 DSH/node 进程）上用复制过去的 dsh-loci HEAD 与 invictus memory.db 快照（独立 `--home D:\VaLentines\loci-verify-20261220\home`，不接触 invictus/valentines 真实库）按 `--id <id> --approve <sha256前16>` 逐条运行首批 4 条已批准只读候选；每条在新空临时 cwd + 最小环境 + PowerShell `-NoProfile -NonInteractive -EncodedCommand`（ProgressPreference 静默）+ 15s 超时下运行，结束即删临时目录；CLI 进程 PATH 含 valentines 便携 Node v24.24.0：
+
+| 候选 | id | 观测 | 摘要 |
+|---|---|---|---|
+| #11 app.asar header (node) | m_01M82NWDJ70YHN01V8XW | executed=true, exit 0 | stdout `5671400 ok` |
+| #14 app.asar header (PowerShell) | m_01M85Q2ND21FJ6QJASPR | executed=true, exit 0 | stdout `headerSize=5671400 jsonLen=5671389 baseOffset=5671408` |
+| #18 app.asar header (node argv path) | m_01M87FX19Q885XRE38R3 | executed=true, exit 0 | stdout `5671400 5671389 5` |
+| #41 semver engines check | m_01M9TNX03F36RQ392DTF | executed=true, exit 1 | stderr `Error: Cannot find module 'semver'`（新空 cwd 无 node_modules；隔离环境未预置该依赖 → 观测为环境缺依赖，需要决定是否做依赖预置；不把 exit 1 当作事实错误） |
+
+- 首次尝试（修正前）：#11 在 CLI 进程 PATH 无 `node` 时 exit 1，且 PowerShell 把进度 CLIXML 写进 stderr；修复：runner 在命令前加 `$ProgressPreference='SilentlyContinue';`（commit `216d1e0`）。
+- invictus 上 host gate 验证：`verify-run` 仅返回 `blocked_by_host`（或 token 不匹配时 `awaiting_consent`），不执行；本轮 invictus 上**没有执行任何真实 verifyCmd**（单测用注入 fake runner）。
+- 测试结束后已删除 valentines 上的临时目录 `D:\VaLentines\loci-verify-20261220`（含复制的 repo 与 memory.db 快照）；未写入 invictus live 库，未重启 DSH，未发布 npm。
+- 结论：首批 4 条中 3 条在隔离环境观测 exit 0；#41 因隔离 cwd 缺少 `semver` 模块观测 exit 1。RFC §8.2 第 7 条：exit 状态只记录观测，不改变记忆状态/可信度，不自动 revise/delete。
 ## 9. 建议的下一步（不写执行器）
 
 ### 8.2 用户答复（2026-12-20 00:52 +0800）与执行约束
