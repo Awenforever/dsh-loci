@@ -10,17 +10,20 @@ test('verify-cmd-policy never executes: no child_process, spawn/exec, fetch or f
   assert.doesNotMatch(source, /\b(?:spawnSync|execSync|execFile|execFileSync|spawn|exec)\s*\(/);
   assert.doesNotMatch(source, /\bfetch\s*\(/);
   assert.doesNotMatch(source, /writeFileSync|appendFileSync|rmSync|unlinkSync/);
-  assert.deepEqual([...VERIFY_ALLOWLIST], [], 'default allowlist is empty until the user explicitly approves candidates');
+  assert.deepEqual([...VERIFY_ALLOWLIST], ['m_01M82NWDJ70YHN01V8XW', 'm_01M85Q2ND21FJ6QJASPR', 'm_01M87FX19Q885XRE38R3', 'm_01M9TNX03F36RQ392DTF'], 'only the four user-approved first-batch ids are allowlisted');
 });
 
-test('every real procedure is blocked_by_policy while the default allowlist is empty, even with a matching token', () => {
+test('procedures outside the approved allowlist are blocked_by_policy, even with a matching token; an empty allowlist blocks everything', () => {
   const procedure = { id: 'm_demo', title: 'demo', verifyCmd: 'node --check example.js' };
   const token = approvalTokenFor(procedure.verifyCmd);
   const plan = planVerifyRun(procedure, { approvedToken: token });
   assert.equal(plan.status, 'blocked_by_policy');
   assert.equal(plan.executed, false);
-  assert.match(plan.reason, /allowlist is empty/);
+  assert.match(plan.reason, /not in the user-approved allowlist/);
   assert.equal(plan.token, token);
+  const emptyAllowlist = planVerifyRun({ id: VERIFY_ALLOWLIST[0], title: 'approved', verifyCmd: 'x' }, { allowlist: [], approvedToken: approvalTokenFor('x') });
+  assert.equal(emptyAllowlist.status, 'blocked_by_policy');
+  assert.match(emptyAllowlist.reason, /allowlist is empty/);
 });
 
 test('with an explicit allowlist the gate still requires the exact per-command approval token', () => {
@@ -34,6 +37,6 @@ test('with an explicit allowlist the gate still requires the exact per-command a
   const ready = planVerifyRun(procedure, { allowlist, approvedToken: token });
   assert.equal(ready.status, 'ready_for_executor');
   assert.equal(ready.executed, false, 'policy layer never executes; the executor is not implemented');
-  assert.match(ready.reason, /not implemented yet — nothing was run/);
+  assert.match(ready.reason, /caller may now request the isolated executor/);
   assert.equal(planVerifyRun({ id: 'm_other', title: 'x', verifyCmd: 'x' }, { allowlist, approvedToken: token }).status, 'blocked_by_policy');
 });

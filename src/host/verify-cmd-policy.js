@@ -5,16 +5,29 @@
  * This module NEVER executes anything: no child_process, no fetch, no filesystem writes. It only answers "would a run
  * be allowed?" from three inputs: the procedure row, the user-approved allowlist, and the per-command approval token.
  *
- * Default posture: VERIFY_ALLOWLIST is EMPTY. Until the operator explicitly approves specific procedure ids (and the
- * project wires a real isolated executor), every real verifyCmd is blocked_by_policy. Even when both the allowlist and
- * token match, the status is `ready_for_executor` and `executed` is always false here — the executor does not exist yet.
+ * Posture (updated 2026-12-20 after explicit user approval): VERIFY_ALLOWLIST holds ONLY the four first-batch local
+ * read-only candidates the operator approved (#11, #14, #18, #41), and execution is further restricted to the
+ * VALENTINES test host (see verify-cmd-run.js). Every other procedure stays blocked_by_policy. This policy module
+ * itself never executes anything.
  *
  * @module dsh-loci/verify-cmd-policy
  */
 import { createHash } from 'node:crypto';
 
-/** User-approved procedure ids allowed to run. Intentionally empty until the user explicitly approves candidates. */
-export const VERIFY_ALLOWLIST = Object.freeze([]);
+/**
+ * First-batch candidates explicitly approved by the user on 2026-12-20 (E102 audit numbering):
+ * #11 m_01M82NWDJ70YHN01V8XW, #14 m_01M85Q2ND21FJ6QJASPR, #18 m_01M87FX19Q885XRE38R3, #41 m_01M9TNX03F36RQ392DTF.
+ * Local read-only inline checks only (app.asar header parse / semver check). Do not extend without explicit approval.
+ */
+export const VERIFY_ALLOWLIST = Object.freeze([
+  'm_01M82NWDJ70YHN01V8XW',
+  'm_01M85Q2ND21FJ6QJASPR',
+  'm_01M87FX19Q885XRE38R3',
+  'm_01M9TNX03F36RQ392DTF',
+]);
+
+/** Hosts on which real verifyCmd execution is allowed. User instruction: only the valentines test box. */
+export const VERIFY_EXECUTION_HOSTS = Object.freeze(['VALENTINES']);
 
 /** Short, deterministic token for "I approve exactly this command text in this run". */
 export function approvalTokenFor(command) {
@@ -56,6 +69,6 @@ export function planVerifyRun(procedure, options = {}) {
   return {
     ...base,
     status: 'ready_for_executor',
-    reason: 'allowlist entry and per-command approval match; the isolated executor is not implemented yet — nothing was run',
+    reason: 'allowlist entry and per-command approval match; caller may now request the isolated executor on an approved test host',
   };
 }

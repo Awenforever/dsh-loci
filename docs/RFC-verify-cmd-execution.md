@@ -163,6 +163,13 @@ A 类里既有只读检查（`ssh nas "... check-docs.py ..."`、`curl GET`）�
 
 `src/host/verify-cmd-audit.js` + `test/unit/verify-cmd-audit.test.mjs`（3 条）：无 child_process/fetch/fs；`redactSecrets` 脱敏私钥块/常见 token 形状/Bearer/key=value；`boundForAudit` 先脱敏再截断并给 `droppedChars`；`buildVerifyAuditSummary` 默认 `executed:false`、`policyStatus:'not_run'`、`outcome:'not_run'`，含 command sha256 与截断预览、stdout/stderr 各上限 2000 字符且脱敏，退出码仅作观测、绝不改变记忆状态/可信度；`recordedAt:null`（未持久化）。CLI/live 尚未调用它，执行器仍未实现。
 
+### 8.8 首批白名单批准（2026-12-20）与隔离执行器（仅 valentines）
+
+- 用户 2026-12-20 03:05 批准 verifyCmd 所需内容，但**只允许在 valentines 测试机测试**（可把 invictus 所需文件复制过去）。
+- `VERIFY_ALLOWLIST` = 4 条首批只读候选：#11 `m_01M82NWDJ70YHN01V8XW`、#14 `m_01M85Q2ND21FJ6QJASPR`、#18 `m_01M87FX19Q885XRE38R3`、#41 `m_01M9TNX03F36RQ392DTF`；`VERIFY_EXECUTION_HOSTS = ['VALENTINES']`。
+- `src/host/verify-cmd-run.js`：仅当 policy `ready_for_executor`（白名单 id + 精确 per-command token）且主机名大写为 `VALENTINES` 才用真实 runner；否则 `blocked_by_host`/`awaiting_consent`/`blocked_by_policy`，executed:false。隔离：新建空临时 cwd、最小环境（无用户 profile/凭据变量）、硬超时 15s、输出上限 1 MiB、stdin 关闭、结束后删临时目录；Windows 用 `powershell.exe -NoProfile -NonInteractive -EncodedCommand`。结果只生成审计摘要（不持久化；退出码仅观测、不改变记忆 state/trust）。
+- CLI `verify-run --id <id> --approve <token>` 在 valentines 上真实运行；invictus 上仅返回 `blocked_by_host`（不执行）。单测只用注入的 fake runner，不实际起进程。
+
 ## 9. 建议的下一步（不写执行器）
 
 ### 8.2 用户答复（2026-12-20 00:52 +0800）与执行约束
