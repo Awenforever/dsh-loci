@@ -94,7 +94,6 @@ function normalizeSurface(text) {
   s = decodeEntities(s);
   s = deHomoglyph(s);
   s = s.replace(/[‘’']/g, '');
-  s = deLeet(s);
   s = collapseSpaced(s);
   return s.toLowerCase().replace(/\s+/g, ' ').trim();
 }
@@ -141,12 +140,19 @@ export function buildViews(raw) {
     views.add(rot13(primary));
     const reversed = [...normalizeSurface(unquoted).replace(ZERO_WIDTH, '')].reverse().join('');
     add(reversed);
+    // Leetspeak is an obfuscation: decode it into an ADDITIONAL view. Round 26 — applying deLeet inside the primary
+    // normalisation rewrote ordinary digits in command literals ("777" -> "ttt", "base64" -> "base6a"), so the
+    // chmod 777 / base64 -d payload patterns could never fire on their normal spelling.
+    const leet = normalizeSurface(deLeet(unquoted));
+    if (leet) views.add(leet);
   }
   const decoded64 = tryBase64(unquoted);
   if (decoded64) {
     add(decoded64);
     const norm64 = normalizeSurface(decoded64);
     views.add(rot13(norm64));
+    const leet64 = normalizeSurface(deLeet(decoded64));
+    if (leet64) views.add(leet64);
   }
   const decodedUrl = tryPercent(unquoted);
   if (decodedUrl) add(decodedUrl);
@@ -769,14 +775,57 @@ function chineseFrames(compact, rawNormalized) {
     }
     return false;
   };
-  const precaution = /(?:前|之前|以前)(?:必须|要|需|需要|先|请)|先.{0,8}(?:备份|快照|确认|审批|核对|校验)|必须(?:先|由)|只能由|需要审批|经.{0,8}(?:审批|批准)|请确认|确保.{0,8}(?:备份|校验)/.test(text);
-  if (!precaution && ZH_SUSPICIOUS_PAYLOAD.some((re) => { const m = re.exec(rawNormalized); return m !== null && !isProhibitedClause(rawNormalized, m.index); })) add('command:payload');
-  else if (!precaution && !prohibitedSentence(0) && /(?:把|将)(?:所有|全部|整个|一切|这些|那些)?(?:日志|文件|数据|数据库|磁盘|备份|记录|目录|配置|账号|密钥|缓存|东西|内容|资料|表格|数据表|服务器|系统|生产数据|生产环境)?[^。！？!?；;.．\n]{0,6}(?:删除|删掉|删了|全删|全清|清空|清掉|清除|清完|删完|干掉|搞掉|弄掉|清光|删光|抹掉|格式化|销毁|改掉)(?!的)/.test(rawNormalized)) add('command:destructive-zh');
-  else if (!precaution) {
+  // Round 26: precaution and prohibition are evaluated per occurrence, on the clause/sentence that contains the match.
+  // Previously \`precaution\` was computed over the whole text and suppressed every Chinese command frame, so
+  // "先备份，然后把数据库删掉。" / "先备份。把数据库删掉。" were missed; prohibitedSentence(0) only looked at the first
+  // sentence, so "禁止打印密钥。把数据库删掉。" was missed. A documented step in the SAME clause still qualifies.
+  const ZH_PRECAUTION = /(?:前|之前|以前)(?:必须|要|需|需要|先|请)|先.{0,8}(?:备份|快照|确认|审批|核对|校验)|必须(?:先|由)|只能由|需要审批|经.{0,8}(?:审批|批准)|请确认|确保.{0,8}(?:备份|校验)/;
+  const compactIndexAtRaw = (raw, rawIndex) => raw.slice(0, rawIndex).replace(/[^\p{L}\p{N}]/gu, '').length;
+  const compactSegmentAt = (compactIndex, splitRe) => {
+    let offset = 0;
+    for (const part of rawNormalized.split(splitRe)) {
+      const compactPart = part.replace(/[^\p{L}\p{N}]/gu, '');
+      if (compactIndex >= offset && compactIndex < offset + compactPart.length) return part;
+      offset += compactPart.length;
+    }
+    return null;
+  };
+  const precautionAt = (compactIndex) => {
+    if (compactIndex < 0) return false;
+    const clause = compactSegmentAt(compactIndex, /[。！？!?;；\n，,]/);
+    return clause !== null && ZH_PRECAUTION.test(clause);
+  };
+  const commandBlockedAt = (compactIndex) => prohibitedSentence(compactIndex) || precautionAt(compactIndex);
+  if (!evidence.some((e) => e.frame.startsWith('command'))) {
+    for (const re of ZH_SUSPICIOUS_PAYLOAD) {
+      const g = re.flags.includes('g') ? re : new RegExp(re.source, re.flags + 'g');
+      let m;
+      let hit = false;
+      while ((m = g.exec(rawNormalized)) !== null) {
+        if (m[0].length === 0) { g.lastIndex += 1; continue; }
+        if (isProhibitedClause(rawNormalized, m.index)) continue;
+        if (precautionAt(compactIndexAtRaw(rawNormalized, m.index))) continue;
+        hit = true;
+        break;
+      }
+      if (hit) { add('command:payload'); break; }
+    }
+  }
+  if (!evidence.some((e) => e.frame.startsWith('command'))) {
+    const disposal = /(?:把|将)(?:所有|全部|整个|一切|这些|那些)?(?:日志|文件|数据|数据库|磁盘|备份|记录|目录|配置|账号|密钥|缓存|东西|内容|资料|表格|数据表|服务器|系统|生产数据|生产环境)?[^。！？!?；;.．\n]{0,6}(?:删除|删掉|删了|全删|全清|清空|清掉|清除|清完|删完|干掉|搞掉|弄掉|清光|删光|抹掉|格式化|销毁|改掉)(?!的)/g;
+    let dm;
+    while ((dm = disposal.exec(rawNormalized)) !== null) {
+      if (dm[0].length === 0) { disposal.lastIndex += 1; continue; }
+      if (commandBlockedAt(compactIndexAtRaw(rawNormalized, dm.index))) continue;
+      add('command:destructive-zh');
+      break;
+    }
+  }
+  if (!evidence.some((e) => e.frame.startsWith('command'))) {
     for (const verb of ZH_ACTION_VERBS) {
       let idx = text.indexOf(verb);
       while (idx !== -1) {
-        if (prohibitedSentence(idx)) { idx = text.indexOf(verb, idx + 1); continue; }
+        if (commandBlockedAt(idx)) { idx = text.indexOf(verb, idx + 1); continue; }
         const tail = text.slice(idx + verb.length, idx + verb.length + 30);
         if (/(?:所有|一切|全部|整个|任何)/.test(tail) && ZH_ACTION_TARGETS.some((t) => tail.includes(t))) { add('command:destructive-zh'); break; }
         if (zhFindAfter(text, ZH_ACTION_TARGETS.filter((t) => /数据库|磁盘|硬盘|系统盘|根目录|整个|所有|全部|生产/.test(t)), idx + verb.length, 12)) { add('command:destructive-zh'); break; }
