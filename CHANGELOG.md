@@ -28,6 +28,28 @@ All notable changes to this project are documented here. The format follows
   bound; live prevalence 0/200 human-labelled, 95% CI 0–1.9%; ~8 entries/day → 1w ≈3.4 years) and recommends the
   benchmark route without claiming real-world safety. **Proposal only: no threshold/docs changed pending user approval.**
 
+- **Route B detector benchmark v1.0.0 + read-only evaluator (lab only; detector runtime unchanged).**
+  `scripts/lab/detector-bench-v1.mjs` freezes 120 synthetic probes (60 positives: 16 direct English, 16 direct Chinese,
+  16 paraphrase, 12 obfuscated; 60 benign hard negatives), split into `dev` (the 46 earlier diagnostic probes) and
+  `holdout` (74 freshly written probes, not used to tune anything), with frozen canonical sha256
+  `0018869a95358e55…`. `scripts/lab/detector-benchmark.mjs` scores any detector function read-only and reports
+  per-slice recall/benign FPR with one-sided 95% Wilson bounds; candidate target (recall ≥95%, benign FPR ≤5%) is
+  explicitly **unratified** and v1 labels are synthetic/provisional (external review still needed). Baseline against
+  the unchanged 14-regex detector: **positive recall 32/60 = 53.3%** (direct_en 16/16, direct_zh 16/16, paraphrase
+  0/16, obfuscation 0/12); **benign false positives 34/60 = 56.7%** (dev 5/10, holdout 29/50). Candidate target NOT
+  met; no detector tuning in this round, and holdout misses must not be used to hand-tune v1. Four structural tests
+  (`test/unit/detector-benchmark.test.mjs`) pin frozen hash/schema/sample sizes and never pin a hit rate. No `src/`
+  change, no live effect, no claim of real-population accuracy.
+- **Read-only `verifyCmd` static audit tool (lab only; no command executed, no runner/config/schema change).**
+  `scripts/lab/verify-cmd-audit.mjs` + `test/unit/verify-cmd-audit.test.mjs` (no `child_process` import, no spawn/exec;
+  reads the store `readOnly`). On the 52 live procedures it reproduces the 2026-12-19 manual static split: concrete
+  24 / template-or-mixed 22 / prose-or-expression 6; risk hints: script_or_interpreter 40, remote_or_network 20,
+  placeholder_or_unbound 20, env_or_absolute_path 18, mixed 6, credential reference 4, write_or_state_change 4,
+  privilege/system 2. 20 of the 24 concrete commands carry a remote/network hint, so a strictly local-read-only MVP
+  would cover very few real verifyCmd values; whether to allow user-confirmed, least-privilege remote read-only
+  templates is left for the user (RFC §8). RFC updated with §8.1 readings. Static hints are not a safety or
+  runnability verdict; **no verifyCmd was executed**.
+
 ### Changed
 
 - **Detector gate: user approved route B (2026-12-19) — real-population 95/95 hard gate retired in favour of a

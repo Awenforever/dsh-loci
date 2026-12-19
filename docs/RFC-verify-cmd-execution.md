@@ -109,6 +109,18 @@ A 类里既有只读检查（`ssh nas "... check-docs.py ..."`、`curl GET`）�
 6. **语义边界**：是否继续保留 `verifyCmd` 必填要求，但未执行时在 `recall`/`loci_get` 明确标注
    `verify: not run yet`（避免把「有命令」误读为「已重跑通过」）？这可以独立于执行器先做，但需单独立项。
 
+## 8.1 静态审计工具与首批读数（2026-12-20 更新，仍未执行任何命令）
+
+`scripts/lab/verify-cmd-audit.mjs`（配合测试 `test/unit/verify-cmd-audit.test.mjs`）已做只读静态分类/风险标签：
+无 `child_process` 导入、无 `spawn/exec`，只读 `memory.db`。对 live 52 条 active procedure 的结果与 2026-12-19 人工
+静态分类一致：**concrete_command 24 / template_or_mixed 22 / prose_or_expression 6**。风险标签（可多个）：
+`script_or_interpreter` 40、`remote_or_network` 20、`placeholder_or_unbound` 20、`env_or_absolute_path` 18、
+`mixed_prose_or_expected_output` 6、`credential_or_secret_reference` 4、`write_or_state_change` 4、`privilege_or_system` 2。
+**24 条 concrete 中 20 条带 remote_or_network**；仅少数是本地纯读/解析类候选（如 node 解析 asar、semver 检查、取窗口列表等，
+但仍有路径/脚本存在性或副作用未验证）。这对 §8 的启发：**若 MVP 严格只做本地只读，覆盖的真实 verifyCmd 会非常少；这个库里的
+验证天然多是跨机/远程只读检查**——是否允许「用户每次明确同意 + 最小权限的只读远程模板」需要用户单独决定，不能默认放行。
+工具输出只是人工安全审查的辅助，不是「安全/当前可跑」结论；本轮仍**没有执行任何 verifyCmd**。风险标签/摘要见中心 E102 报告。
+
 ## 9. 建议的下一步（不写执行器）
 
 1. 用户审阅本文并拍板 §8；若同意只做 `preview`/静态风险标签，可另开小任务（不改运行时 auto-run）。
