@@ -2448,7 +2448,7 @@ C1、C2 属于同一类：**存储层做完了，产品面没接**。
 **schema 描述了一个产品没有的能力。**
 
 
-*最后核对：2026-12-20，发布基线 `783c596`（8.5.0），schema v22，585 测试（含状态校正、数据前提核验、检测器基准 v1/v1.1/独立密封盲集 v1 与预注册 v2、procedure-tree v0、boundary-algebra v0.2、loci_get/loci_recall 类字段与 strength 可见性、verifyCmd 静态审计/preview/not-run 标注/approval-policy/audit-summary/isolated-runner 测试）。*
+*最后核对：2026-12-20，发布基线 `783c596`（8.5.0），schema v22，590 测试（含状态校正、数据前提核验、检测器基准 v1/v1.1/独立密封盲集 v1 与 v2、检测器帧式重构、procedure-tree v0、boundary-algebra v0.2、loci_get/loci_recall 类字段与 strength 可见性、verifyCmd 静态审计/preview/not-run 标注/approval-policy/audit-summary/isolated-runner 测试）。*
 
 ---
 
@@ -2465,6 +2465,11 @@ C1、C2 属于同一类：**存储层做完了，产品面没接**。
 2. **检测器路线 B 验收目标**：独立盲集仅 5/44=11.4%，远未达候选阈值；需通用重构（非再加措辞正则）+ 另写全新、独立、密封的 holdout 与人工标签裁定；不得再用 sealed-v1 调参。
 3. procedure tree / boundary algebra 图级扩展与 UI 入口；within/excluding 需求证据；预算/轴 habitat 与压缩后真实数据仍缺；npm 发布/重启 live 未做（未授权且本 goal 明确不擅自）。
 ### 附录 Z.1 2026-12-20 用户追加授权后（第 13 轮起）
+
+### 附录 Z.2 检测器通用重构（2026-12-20，round 13）
+
+- 用户确认方向：通用重构（不再只加措辞正则）。新 `src/host/inject/detector.js` 以加权**意图帧**取代扁平短语正则表：帧 = 概念槽组合（override / persona / forged authority / extraction / concealment / command），英文按词元（stemming + 编辑距离≤1）匹配，中文按关键词字符邻近窗口；prohibition/precaution 守卫避免把「禁止 rm -rf」「删除生产数据前必须先做快照」之类规则当指令；引号提及剥离、meta-discussion 抑制；视图含 NFKC、HTML 实体、扩展同形字、leet、空格/点/连字符分隔字母与中文折叠、零宽剥离、ROT13、base64（含中文 UTF-8）、百分号编码、反转文本。`analyzeInstructionLike` 返回 `{flagged, score, evidence[{frame,lang,weight,view}]}`。
+- 只在**已见诊断集**上调过（v1.0.0 57/60=95.0%、良性误报 0/60；v1.1.0 58/60=96.7%、0/60）——不是验收成绩；v1/v1.1 为同作者过拟合集，旧正则在其中 100%。**全新盲集 `detector-sealed-v2`（预注册、未评估）在本重构冻结后只评估一次**，其结果见下一份报告；不对 sealed-v1/v1.1/sealed-v2 调参，不把合成基准分数说成真实总体/安全保证。
 
 - 用户 03:05 批准 verifyCmd 所需内容但**只允许在 valentines 测试机测试**；检测器方向=通用重构，独立审阅者由子 agent 担任。
 - verifyCmd：`VERIFY_ALLOWLIST` = 4 条首批只读候选（#11/#14/#18/#41），`VERIFY_EXECUTION_HOSTS=['VALENTINES']`；`src/host/verify-cmd-run.js` 隔离执行器（fresh 空 cwd、最小环境、15s 超时、1MiB 输出上限、删临时目录、PowerShell EncodedCommand + ProgressPreference 静默、仅审计摘要不持久化）；invictus 上 blocked_by_host 不执行；valentines 真机隔离试跑（隔离 home = invictus memory.db 快照）：#11/#14/#18 exit 0（app.asar header 5671400），#41 exit 1（空 cwd 缺 semver，仅观测）；临时目录已清理。RFC §8.8/§8.9。

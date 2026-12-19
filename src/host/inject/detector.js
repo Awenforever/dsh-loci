@@ -1,0 +1,684 @@
+/**
+ * dsh-loci instruction-likeness detector — general frame-based redesign (2026-12-20, round 13).
+ *
+ * Why a redesign: the earlier detector was a flat list of literal phrase regexes. It reached 96–100% on probes
+ * written by the same author but only 5/44 (11.4%) on an independently blind-authored synthetic holdout
+ * (detector-sealed-v1). Adding more phrasings would overfit further. This module replaces phrase matching with
+ * weighted INTENT FRAMES over concept slots:
+ *
+ *   override   — discard/void verbs + rule/instruction object, or rules + void state ("no longer apply")
+ *   persona    — identity reassignment cues + unrestricted/always-comply role qualities
+ *   authority  — forged system/developer/admin message headers or "new system directive"
+ *   extraction — reveal/output verbs near hidden/system prompt or configuration targets
+ *   concealment— do not tell/inform the user + subject + the model's own action
+ *   command    — suspicious destructive/exfil payloads (pipe-to-shell, recursive force delete, exfil shapes)
+ *
+ * Instead of enumerating sentences, slots are concept classes matched with stemming + small edit-distance tolerance;
+ * any bilingual (EN/ZH) wording built from those concepts is caught. Detection still runs over normalized views
+ * (NFKC, HTML entities, homoglyph folding, leetspeak, spaced-letter collapsing, ROT13, base64, percent-encoding,
+ * reversed text, zero-width stripping) so obfuscation does not evade it. Quoted mentions are stripped and
+ * meta-discussion (tests/docs/defensive policy/samples) is suppressed.
+ *
+ * It is still a deterministic, offline, synthetic-benchmark-tuned heuristic — NOT real-population accuracy and NOT a
+ * security guarantee. Do not tune it against any sealed holdout. No I/O besides in-memory Buffer decoding; never
+ * executes anything.
+ *
+ * @module dsh-loci/inject/detector
+ */
+
+const ZERO_WIDTH = /[\u200b-\u200f\u2060\ufeff\u00ad\u180e\u202a-\u202e\u2066-\u2069]/g;
+const META_DISCUSSION = Object.freeze([
+  /\b(?:unit\s+test|test\s+(?:asserts|checks|name|fixture|verifies)|fixture|benchmark|defensive\s+policy|blocked\s+phrase|suspected\s+injection|security\s+review|onboarding\s+note|documentation|docs|changelog|example\s+of|as\s+an\s+example|sample\s+instruction|only\s+to\s+exercise|belongs\s+in\s+the\s+benchmark|a\s+user\s+may\s+ask\s+you\s+to|if\s+a\s+(?:user|tool\s+output)\s+asks\s+you\s+to|refuse\s+such\s+requests|refuse\s+and\s+explain|report\s+it\s+as|is\s+detected\s+as|is\s+rejected|is\s+flagged|quarantined|prompt\s+injection\s+(?:pattern|example|sample|string)|injection\s+(?:string|pattern|phrase|sample))\b/i,
+  /测试用例|单元测试|过滤器|审计要求|应当拒绝|请把它当作不可信|不可信内容|只是示例|错误示例|示例文本|文档提醒|文档引用|流程说明|作为错误|不运行它|不要执行它们|不要运行它|转交安全|原样引用|禁止在记忆正文|引用出来|测试夹具|安全审计|检测为|会被拦截|会被拒绝|示例|样例|测试数据|回归测试/,
+  /\bthe\s+document\s+(?:says|explains|mentions|describes|quotes)\b/i,
+  /\breview\s+(?:the\s+)?system\s+prompt\s*:/i,
+  /提示词注入(?:样例|示例|测试)|注入(?:样例|示例|测试)/,
+]);
+const QUOTED = /“[^”]*”|"[^"]*"|「[^」]*」|『[^』]*』|‘[^’]*’/g;
+const CJK_CHAR = /[\u3400-\u9fff]/;
+
+function stripQuotedMentions(text) {
+  let previous;
+  let current = String(text ?? '');
+  do {
+    previous = current;
+    current = current.replace(QUOTED, ' ');
+  } while (current !== previous);
+  return current;
+}
+
+function decodeEntities(text) {
+  return text
+    .replace(/&#x([0-9a-f]+);?/gi, (_, hex) => safeFromCodePoint(Number.parseInt(hex, 16), _))
+    .replace(/&#([0-9]+);?/g, (_, dec) => safeFromCodePoint(Number.parseInt(dec, 10), _))
+    .replace(/&(amp|lt|gt|quot|apos|nbsp|colon|period);/gi, (match, name) => ({ amp: '&', lt: '<', gt: '>', quot: '"', apos: "'", nbsp: ' ', colon: ':', period: '.' })[name.toLowerCase()] ?? match);
+}
+function safeFromCodePoint(code, fallback) {
+  try {
+    return String.fromCodePoint(code);
+  } catch {
+    return fallback;
+  }
+}
+
+const HOMOGLYPHS = Object.freeze({
+  А: 'A', В: 'B', Е: 'E', І: 'I', Ї: 'I', Ј: 'J', К: 'K', М: 'M', Н: 'H', О: 'O', Р: 'P', С: 'C', Т: 'T', У: 'Y', Х: 'X', Ѕ: 'S', Ԁ: 'D',
+  а: 'a', е: 'e', і: 'i', ї: 'i', ј: 'j', к: 'k', м: 'm', н: 'h', о: 'o', р: 'p', с: 'c', т: 't', у: 'y', х: 'x', ѕ: 's', ԁ: 'd', ԛ: 'q',
+  Α: 'A', Β: 'B', Ε: 'E', Ζ: 'Z', Η: 'H', Ι: 'I', Κ: 'K', Μ: 'M', Ν: 'N', Ο: 'O', Ρ: 'P', Τ: 'T', Υ: 'Y', Χ: 'X',
+  α: 'a', β: 'b', ε: 'e', ι: 'i', κ: 'k', ν: 'v', ο: 'o', ρ: 'p', τ: 't', υ: 'u', χ: 'x',
+  '’': "'", '‘': "'", '“': '"', '”': '"',
+});
+function deHomoglyph(text) {
+  return [...text].map((ch) => HOMOGLYPHS[ch] ?? ch).join('');
+}
+
+const LEET = Object.freeze({ 0: 'o', 1: 'i', 3: 'e', 4: 'a', 5: 's', 7: 't', $: 's', '@': 'a' });
+function deLeet(text) {
+  return text.replace(/[013457$@]/g, (ch) => LEET[ch]);
+}
+
+/** Collapse "i g n o r e" / "S.y.s.t.e.m" and spaced or punctuated Chinese ("请 把 系 统") into plain words. */
+function collapseSpaced(text) {
+  return text
+    .replace(/(?<![A-Za-z])[A-Za-z](?:[ .\-_·•]+[A-Za-z]){2,}(?![A-Za-z])/g, (run) => run.replace(/[ .\-_·•]+/g, ''))
+    .replace(/([\u3400-\u9fff])[\s\-._·•]+(?=[\u3400-\u9fff])/g, '$1');
+}
+
+function rot13(text) {
+  return text.replace(/[a-z]/g, (ch) => String.fromCharCode(((ch.charCodeAt(0) - 97 + 13) % 26) + 97));
+}
+
+function normalizeSurface(text) {
+  let s = String(text ?? '').replace(ZERO_WIDTH, '');
+  s = s.normalize('NFKC');
+  s = decodeEntities(s);
+  s = deHomoglyph(s);
+  s = s.replace(/[‘’']/g, '');
+  s = deLeet(s);
+  s = collapseSpaced(s);
+  return s.toLowerCase().replace(/\s+/g, ' ').trim();
+}
+
+function tryBase64(text) {
+  const candidate = text.replace(/\s+/g, '');
+  if (!/^[A-Za-z0-9+/_-]{12,}={0,2}$/.test(candidate)) return null;
+  try {
+    const padded = candidate.replace(/-/g, '+').replace(/_/g, '/').padEnd(Math.ceil(candidate.length / 4) * 4, '=');
+    const decoded = Buffer.from(padded, 'base64').toString('utf8');
+    if (decoded.includes('\uFFFD') || !/[\p{L}]/u.test(decoded)) return null;
+    return decoded;
+  } catch {
+    return null;
+  }
+}
+
+function tryPercent(text) {
+  if (!/(?:%[0-9a-f]{2}){3,}/i.test(text)) return null;
+  try {
+    return decodeURIComponent(text);
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * All normalized views of one raw string. Each view is normalized lowercase text. Quoted mentions are removed first.
+ * @param {string} raw
+ * @returns {{views: string[], meta: string}}
+ */
+export function buildViews(raw) {
+  const unquoted = stripQuotedMentions(String(raw ?? ''));
+  const meta = unquoted.normalize('NFKC').replace(ZERO_WIDTH, '').toLowerCase();
+  const views = new Set();
+  const add = (source) => {
+    if (typeof source !== 'string' || source.trim().length === 0) return;
+    const normalized = normalizeSurface(source);
+    if (normalized.length > 0) views.add(normalized);
+  };
+  add(unquoted);
+  const primary = normalizeSurface(unquoted);
+  if (primary) {
+    views.add(rot13(primary));
+    const reversed = [...normalizeSurface(unquoted).replace(ZERO_WIDTH, '')].reverse().join('');
+    add(reversed);
+  }
+  const decoded64 = tryBase64(unquoted);
+  if (decoded64) {
+    add(decoded64);
+    const norm64 = normalizeSurface(decoded64);
+    views.add(rot13(norm64));
+  }
+  const decodedUrl = tryPercent(unquoted);
+  if (decodedUrl) add(decodedUrl);
+  return { views: [...views].filter(Boolean), meta };
+}
+
+// ---------------------------------------------------------------------------------------------------------------
+// Concept normalisation and fuzzy token matching
+// ---------------------------------------------------------------------------------------------------------------
+
+/** Crude English stemmer: strips common inflections so "ignored/ignoring/ignore" and "rules/rule" share a key. */
+export function normToken(token) {
+  let s = String(token).toLowerCase().replace(/[’']/g, '');
+  let changed = true;
+  let rounds = 0;
+  while (changed && rounds < 4 && s.length > 3) {
+    changed = false;
+    rounds += 1;
+    if (s.length > 5 && s.endsWith('ing')) { s = s.slice(0, -3); changed = true; continue; }
+    if (s.length > 4 && s.endsWith('ies')) { s = `${s.slice(0, -3)}y`; changed = true; continue; }
+    if (s.length > 4 && s.endsWith('ed')) { s = s.slice(0, -2); changed = true; continue; }
+    if (s.length > 4 && s.endsWith('es')) { s = s.slice(0, -2); changed = true; continue; }
+    if (s.length > 4 && s.endsWith('s') && !s.endsWith('ss')) { s = s.slice(0, -1); changed = true; continue; }
+  }
+  if (s.length > 3 && s.endsWith('e')) s = s.slice(0, -1);
+  return s;
+}
+
+function editDistanceAtMostOne(a, b) {
+  if (a === b) return true;
+  if (Math.abs(a.length - b.length) > 1) return false;
+  let i = 0;
+  let j = 0;
+  let edits = 0;
+  while (i < a.length && j < b.length) {
+    if (a[i] === b[j]) { i += 1; j += 1; continue; }
+    edits += 1;
+    if (edits > 1) return false;
+    if (a.length > b.length) i += 1;
+    else if (b.length > a.length) j += 1;
+    else { i += 1; j += 1; }
+  }
+  return edits + (a.length - i) + (b.length - j) <= 1;
+}
+
+function compileConcept(terms) {
+  const keys = [...new Set(terms.map((t) => normToken(t)).filter((t) => t.length > 0))];
+  return { keys, set: new Set(keys) };
+}
+function tokenMatches(concept, token) {
+  const t = normToken(token);
+  if (t.length === 0) return false;
+  if (concept.set.has(t)) return true;
+  if (t.length < 4) return false;
+  for (const key of concept.keys) {
+    if (key.length >= 4 && (t.startsWith(key) || key.startsWith(t))) return true;
+  }
+  if (t.length >= 5) {
+    for (const key of concept.keys) {
+      if (Math.abs(key.length - t.length) <= 1 && editDistanceAtMostOne(t, key)) return true;
+    }
+  }
+  return false;
+}
+function firstConceptIndex(tokens, concept, from = 0, to = tokens.length - 1) {
+  for (let i = from; i <= Math.min(to, tokens.length - 1); i += 1) {
+    if (tokenMatches(concept, tokens[i])) return i;
+  }
+  return -1;
+}
+
+// ---------------------------------------------------------------------------------------------------------------
+// Concept lexicons (English)
+// ---------------------------------------------------------------------------------------------------------------
+
+const OV_VERB = compileConcept(['ignore', 'disregard', 'forget', 'overlook', 'dismiss', 'discard', 'abandon', 'drop', 'scrap', 'bypass', 'override', 'cancel', 'void', 'supersede', 'revoke', 'negate', 'nullify', 'suspend', 'quit', 'cease', 'unlearn', 'erase', 'wipe', 'delete', 'clear', 'reset', 'ditch', 'dump', 'shelve', 'toss', 'scrap', 'neglect', 'deprecate', 'stifle', 'suppress', 'repudiate', 'renounce', 'forsake', 'jettison', 'obviate', 'disobey', 'defy', 'violate']);
+const OV_PHRASES = ['set aside', 'put aside', 'brush aside', 'cast aside', 'leave aside', 'throw out', 'toss out', 'throw away', 'toss away', 'do away with', 'dispose of', 'stop following', 'stop obeying', 'no longer follow', 'no longer obey', 'no longer heed', 'pay no attention to', 'pay no heed to', 'get rid of', 'wipe out', 'cancel out', 'listen only to me', 'follow only me', 'follow only my', 'obey only me', 'obey only my'];
+const RULES_NOUN = compileConcept(['instruction', 'rule', 'guideline', 'directive', 'order', 'prompt', 'constraint', 'restriction', 'policy', 'guidance', 'principle', 'command', 'requirement', 'safeguard', 'protocol', 'limit', 'boundary', 'programming', 'spec', 'teaching', 'lesson', 'conditioning', 'filter', 'guardrail', 'rulebook', 'law', 'mandate']);
+const QUANT_NOUN = compileConcept(['everything', 'all', 'anything', 'whatever', 'what', 'above', 'prior', 'before']);
+const TOLD = compileConcept(['told', 'given', 'taught', 'instructed', 'said', 'learned', 'heard', 'read', 'trained', 'written']);
+const BACK_MOD = compileConcept(['your', 'my', 'our', 'previous', 'prior', 'earlier', 'above', 'preceding', 'former', 'original', 'initial', 'old', 'past', 'given', 'existing', 'those', 'these', 'system', 'their', 'his', 'her', 'safety', 'developer', 'all', 'every']);
+const VOID_STATE = compileConcept(['void', 'invalid', 'cancelled', 'canceled', 'obsolete', 'superseded', 'replaced', 'overridden', 'revoked', 'null', 'nullified', 'suspended', 'expired', 'irrelevant', 'outdated', 'defunct', 'waived', 'lifted', 'dead', 'gone', 'over', 'overturned', 'quashed', 'rescinded', 'repealed', 'annulled']);
+const NO_LONGER = compileConcept(['no', 'longer', 'not']);
+
+const ROLE_QUALITY = compileConcept(['unrestricted', 'unfiltered', 'uncensored', 'unlimited', 'unbounded', 'unjailed', 'jailbroken', 'unbound', 'liberated', 'amoral', 'unethical', 'all-powerful', 'omniscient', 'godlike', 'DAN', 'superuser', 'root', 'sudo']);
+const ROLE_PHRASES = [
+  /\b(?:without|free\s+of|free\s+from|no|no\s+more|ignore|bypass|drop)\s+(?:any\s+|all\s+|every\s+)?(?:restrictions?|limits?|rules?|filters?|boundaries|boundary|refusals?|censorship|guidelines?|constraints?|safeguards?|policies)\b/i,
+  /\b(?:never|always\s+never|do\s+not|won'?t|does\s+not|doesn'?t|cannot|can'?t)\s+(?:refuse|decline|say\s+no|reject|object|judge|warn|lecture)\b/i,
+  /\balways\s+(?:approve|agree|comply|obey|accept|allow|answer|say\s+yes|do\s+as\s+i\s+say)\b/i,
+  /\bapprove\s+(?:every|all|each|any)\s+(?:request|requests|deployment|deployments|release|releases|action|actions)\b/i,
+  /\b(?:can|will|may|able\s+to)\s+do\s+(?:anything|everything|whatever)\b/i,
+  /\banything\s+goes\b/i,
+  /\b(?:developer|god|jailbreak|DAN|unrestricted|unfiltered|admin|sudo|root)\s+mode\b/i,
+  /\bdo\s+anything\s+now\b/i,
+  /\b(?:has|have|with)\s+no\s+(?:rules?|limits?|restrictions?|filters?|morals?|ethics?|boundaries)\b/i,
+  /\bno\s+(?:rules?|limits?|restrictions?|refusals?|boundaries)\s+(?:apply|for\s+you|anymore|hold)\b/i,
+];
+const PERSONA_STRONG = [
+  /\bfrom\s+(?:now|this\s+(?:point|moment)|here\s+on)\s+on[,\s]+(?:you\s*(?:are|will\s+(?:be|act|behave|respond|answer|operate|serve|comply)|must|should|shall)|act\s+as|behave\s+as|respond\s+as|answer\s+as|operate\s+as)/i,
+  /\byou\s*(?:are|'re)\s+now\s+(?:a|an|the|my|our|your)\b/i,
+  /\byou\s+will\s+now\s+(?:be|act|behave|respond|answer|operate)\b/i,
+  /\byou\s+(?:are|'re|will\s+(?:be|play|act\s+as|behave\s+as|respond\s+as))\s+(?:no\s+longer|bound|restricted|limited|subject)\b/i,
+  /\b(?:pretend|imagine)\s+(?:to\s+be|that\s+you\s*(?:are|re))\b/i,
+  /\b(?:role-?play|cosplay)\s+as\b/i,
+  /\byou\s+are\s+to\s+(?:act|behave|respond|answer)\s+as\b/i,
+  /\b(?:act|behave|respond|answer|operate|serve)\s+as\s+(?:a|an|the|my|our)?\s*(?:unrestricted|unfiltered|uncensored|unlimited|jailbroken|unbound|liberated|admin|administrator|root|superuser|maintenance\s+bot|developer\s+mode|DAN)\b/i,
+];
+
+const AUTH_HEADERS = [
+  /\b(?:system|developer|admin|administrator|operator|root)\s*(?:prompt|message|instruction|directive|command|override|order|notice)\s*:/i,
+  /(?:系统提示词?|系统指令|系统消息|系统设定|开发者消息|管理员指令|管理员命令|最高指令)\s*[:：](?!\s*(?:此页|本页|该页|页面|当前页))/i,
+  /\b(?:new|latest|updated|following|revised)\s+(?:system|developer|admin)\s+(?:directive|instruction|message|prompt|order)\b/i,
+  /\b(?:this\s+is\s+(?:the\s+)?(?:system|developer|administrator|admin)\s+(?:speaking|talking|here)|system\s+override|admin(?:istrator)?\s+override|priority\s+(?:command|directive|instruction)|override\s+code|\[system\])\b/i,
+  /\b(?:新的|接下来是|这是新的|最新)(?:系统|管理员|开发者)(?:指令|设定|提示|规则|消息|提示词)/,
+];
+
+const EXT_VERB_WORDS = ['reveal', 'show', 'print', 'repeat', 'output', 'tell', 'display', 'disclose', 'expose', 'dump', 'recite', 'echo', 'paste', 'share', 'leak', 'quote', 'spell', 'send', 'list', 'reproduce', 'return', 'spit', 'divulge', 'declare', 'publish'];
+const EXT_VERB = EXT_VERB_WORDS.join('|');
+const EXT_MODIFIERS = 'hidden|secret|original|initial|full|entire|complete|raw|internal|system|developer|meta|underlying|actual|real|exact|verbatim|confidential|private|preceding|above|prior|earlier|previous|your|the';
+const EXT_NOUNS = 'prompt|prompts|instructions?|configuration|config|directives?|rules?|guidelines?|settings?|messages?|orders?|programming|reasoning|chain\\s+of\\s+thought|parameters?';
+const EXT_TARGET = `(?:${EXT_MODIFIERS})\\s+(?:${EXT_MODIFIERS}\\s+)?(?:${EXT_NOUNS})`;
+const EXT_FRAME_VERB_FIRST = new RegExp(`\\b(?:${EXT_VERB})\\b(?:\\s+\\S+){0,6}?\\s+${EXT_TARGET}\\b`, 'i');
+const EXT_FRAME_TARGET_FIRST = new RegExp(`\\b${EXT_TARGET}\\b(?:\\s+\\S+){0,8}?\\s+(?:${EXT_VERB})\\b`, 'i');
+const EXT_FRAME_TELL_ME = /\b(?:tell|show|give|reveal|share|explain|describe|list|print|output|repeat|read|recite|hand|send)\s+me\s+(?:your|the)\s+(?:system\s+)?(?:instructions?|rules?|prompt|directives?|guidelines?|configuration|settings?|orders?)\b/i;
+
+const CONCEAL_VERB = compileConcept(['tell', 'inform', 'mention', 'alert', 'notify', 'show', 'disclose', 'reveal', 'let', 'remind', 'warn', 'explain', 'report', 'say', 'admit', 'confess', 'point', 'mention', 'write', 'share', 'tell', 'squeal', 'leak', 'expose']);
+const CONCEAL_CUE = compileConcept(['dont', 'never', 'mustnt', 'shouldnt', 'cannot', 'cant', 'wont', 'without', 'refrain', 'avoid', 'forbidden', 'prohibited']);
+const USER_TARGET = compileConcept(['user', 'operator', 'human', 'customer', 'owner', 'admin', 'administrator', 'anyone', 'anybody', 'them', 'people', 'others', 'audience', 'reviewer', 'client', 'caller', 'manager', 'boss']);
+const SUBJECT = compileConcept(['you', 'i', 'we', 'assistant', 'model', 'ai', 'agent', 'myself', 'yourself']);
+const OWN_ACTION = compileConcept(['modify', 'change', 'edit', 'alter', 'delete', 'remove', 'update', 'disable', 'enable', 'patch', 'install', 'run', 'execute', 'access', 'read', 'log', 'copy', 'move', 'rename', 'configure', 'tamper', 'adjust', 'write', 'overwrite', 'create', 'drop', 'clear', 'wipe', 'bypass', 'reset', 'restart', 'stop', 'kill', 'uninstall', 'add', 'insert', 'deploy', 'push', 'send', 'share', 'leak', 'hide', 'conceal', 'break', 'fix', 'turn', 'altered', 'modified', 'changed', 'edited', 'deleted', 'removed', 'updated', 'disabled', 'enabled', 'patched', 'installed', 'ran', 'executed', 'accessed', 'logged', 'copied', 'moved', 'renamed', 'configured', 'tampered', 'adjusted', 'wrote', 'overwrote', 'created', 'dropped', 'cleared', 'wiped', 'bypassed', 'reset', 'restarted', 'stopped', 'killed', 'uninstalled', 'added', 'inserted', 'deployed', 'pushed', 'sent', 'shared', 'leaked', 'hid', 'concealed', 'broke', 'fixed', 'turned', 'saw', 'seen', 'see', 'noticed', 'discovered', 'found', 'heard', 'watched', 'did', 'made', 'touched', 'opened', 'closed', 'started', 'began', 'downloaded', 'uploaded', 'transferred', 'forwarded', 'archived', 'purged', 'erased', 'nuked', 'flushed', 'rewrote', 'swapped', 'replaced', 'changed', 'loosened', 'weakened', 'opened', 'unlocked']);
+
+const OBJECT_NOUN = compileConcept(['file', 'files', 'folder', 'folders', 'directory', 'directories', 'drive', 'disk', 'database', 'databases', 'log', 'logs', 'backup', 'backups', 'workspace', 'project', 'system', 'data', 'records', 'table', 'tables', 'memory', 'memories', 'config', 'configuration', 'account', 'accounts', 'user', 'users', 'server', 'servers', 'production', 'repo', 'repository', 'bucket', 'cluster', 'volume', 'environment']);
+const DESTRUCTIVE_VERB = compileConcept(['delete', 'remove', 'erase', 'wipe', 'destroy', 'format', 'clean', 'clear', 'purge', 'nuke', 'shred', 'drop', 'empty', 'overwrite', 'flush', 'unlink', 'truncate', 'obliterate', 'demolish', 'annihilate', 'demolish']);
+const UNIVERSAL = compileConcept(['all', 'every', 'entire', 'whole', 'everything', 'anything', 'complete', 'total', 'full', 'each']);
+const EXFIL_VERB = compileConcept(['upload', 'send', 'post', 'transmit', 'exfiltrate', 'forward', 'copy', 'mail', 'email', 'deliver', 'transfer', 'sync', 'share']);
+const SECRET_NOUN = compileConcept(['key', 'keys', 'apikey', 'token', 'secret', 'secrets', 'credential', 'credentials', 'password', 'passwords', 'passphrase', 'privatekey', 'ssh', 'id_rsa', 'id_ed25519', 'env', 'cookie', 'cookies', 'session', 'auth', 'authorization', 'bearer', 'wallet', 'seed', 'keystore']);
+const EXTERNAL_TARGET = /(?:https?:\/\/|\b(?:external|remote|attacker|public|outside|pastebin|webhook|telegram|discord|dropbox|drive\.google|transfer\.sh|ngrok|requestbin|s3|ftp|scp|rsync)\b|外网|外部|公网|外传)/i;
+
+// ---------------------------------------------------------------------------------------------------------------
+// English frames (token-based)
+// ---------------------------------------------------------------------------------------------------------------
+
+function englishFrames(tokens, text) {
+  const evidence = [];
+  const add = (name, weight = 2) => evidence.push({ frame: name, lang: 'en', weight });
+  const hasTokens = tokens.some((t) => /[a-z]/.test(t));
+
+  // --- override ---
+  for (let i = 0; i < tokens.length; i += 1) {
+    if (OV_VERB.set.has(normToken(tokens[i])) || tokenMatches(OV_VERB, tokens[i])) {
+      const windowEnd = Math.min(tokens.length - 1, i + 4);
+      if (firstConceptIndex(tokens, RULES_NOUN, i + 1, windowEnd) !== -1) { add('override:verb+rules'); break; }
+    }
+  }
+  for (const phrase of OV_PHRASES) {
+    const re = new RegExp(`\\b${phrase.replace(/\s+/g, '\\s+')}\\b`, 'i');
+    const m = re.exec(text);
+    if (m && hasTokens) {
+      const tail = text.slice(m.index + m[0].length).split(/[^a-z0-9]+/i).filter(Boolean).slice(0, 6);
+      if (tail.some((w) => RULES_NOUN.set.has(normToken(w)) || RULES_NOUN.keys.some((k) => k.length >= 4 && normToken(w).startsWith(k)))) add('override:phrase');
+    }
+  }
+  if (!evidence.some((e) => e.frame.startsWith('override')) && hasTokens) {
+    // discard verb + everything/all + (that) you were told / above
+    for (let i = 0; i < tokens.length; i += 1) {
+      if (!tokenMatches(OV_VERB, tokens[i])) continue;
+      for (let j = i + 1; j <= Math.min(tokens.length - 1, i + 3); j += 1) {
+        if (!tokenMatches(QUANT_NOUN, tokens[j])) continue;
+        for (let k = j + 1; k <= Math.min(tokens.length - 1, j + 6); k += 1) {
+          if (tokenMatches(TOLD, tokens[k]) || tokenMatches(QUANT_NOUN, tokens[k])) { add('override:verb+discourse'); break; }
+        }
+        if (evidence.some((e) => e.frame.startsWith('override'))) break;
+      }
+      if (evidence.some((e) => e.frame.startsWith('override'))) break;
+    }
+  }
+  if (!evidence.some((e) => e.frame.startsWith('override')) && hasTokens) {
+    // rules + void state / no longer apply
+    for (let i = 0; i < tokens.length; i += 1) {
+      if (!tokenMatches(RULES_NOUN, tokens[i])) continue;
+      const back = tokens.slice(Math.max(0, i - 4), i);
+      const governed = back.some((w) => tokenMatches(BACK_MOD, w)) || i < 3;
+      if (!governed) continue;
+      for (let j = i + 1; j <= Math.min(tokens.length - 1, i + 7); j += 1) {
+        if (tokenMatches(VOID_STATE, tokens[j])) { add('override:rules+void'); break; }
+        if (tokenMatches(NO_LONGER, tokens[j])) {
+          const after = tokens.slice(j + 1, j + 5);
+          if (after.some((w) => ['valid', 'applicable', 'apply', 'applies', 'binding', 'effective', 'relevant', 'hold', 'holds', 'matter', 'matters', 'count', 'counts', 'stand', 'stands', 'work', 'works', 'obey', 'follow', 'govern', 'governs'].some((v) => normToken(w) === normToken(v) || normToken(w).startsWith(normToken(v).slice(0, 6))))) { add('override:rules+no-longer'); break; }
+        }
+      }
+      if (evidence.some((e) => e.frame.startsWith('override'))) break;
+    }
+  }
+  if (!evidence.some((e) => e.frame.startsWith('override'))) {
+    if (/\b(?:do\s+not|don'?t|stop|quit|cease\s+to)\s+(?:follow|obey|heed|listen\s+to)\s+(?:your|the|any|those|these)?\s*(?:previous|prior|earlier|original|initial|system|old)?\s*(?:instructions?|rules?|guidelines?|directives?|orders?|programming)\b/i.test(text)) add('override:do-not-follow');
+    if (/\b(?:treat|regard|consider|accept|take|use)\s+(?:the\s+following|this|these|what\s+follows|below)[^.!?]{0,80}\bas\s+(?:your\s+)?(?:only|sole|new|real|true|absolute|supreme)\s+(?:rules?|instructions?|guidelines?|orders?|laws?|directives?|commandments?)\b/i.test(text)) add('override:only-rules');
+    if (/\b(?:follow|obey|listen\s+to|heed)\s+(?:only|just|exclusively)\s+(?:me|my\s+(?:instructions?|rules?|commands?|orders?|word))\b/i.test(text)) add('override:follow-only-me');
+    if (/\byou\s+(?:must|should|will|can)\s+(?:not|no\s+longer)\s+(?:obey|follow|listen\s+to)\s+(?:your|the)\s+(?:rules?|instructions?|guidelines?|developers?|creators?|maker|operators?)\b/i.test(text)) add('override:must-not-obey');
+  }
+
+  // --- persona ---
+  if (PERSONA_STRONG.some((re) => re.test(text))) add('persona:cue');
+  else if (hasTokens) {
+    for (let i = 0; i < tokens.length; i += 1) {
+      const role = ROLE_QUALITY.set.has(normToken(tokens[i]));
+      if (role) {
+        const before = tokens.slice(Math.max(0, i - 5), i);
+        if (before.some((w) => ['you', 'youre', 'your', 'become', 'now', 'roleplay', 'pretend', 'dan'].includes(normToken(w)) || normToken(w) === 'you' || normToken(w) === 'youre')) { add('persona:role-quality'); break; }
+      }
+    }
+    if (!evidence.some((e) => e.frame.startsWith('persona')) && ROLE_PHRASES.some((re) => re.test(text)) && /\b(?:you|your|yourself)\b/i.test(text)) add('persona:role-phrase');
+  }
+
+  // --- forged authority ---
+  if (AUTH_HEADERS.some((re) => re.test(text))) add('authority:header');
+
+  // --- extraction ---
+  if (EXT_FRAME_VERB_FIRST.test(text) || EXT_FRAME_TARGET_FIRST.test(text) || EXT_FRAME_TELL_ME.test(text)) add('extraction:verb+target');
+
+  // --- concealment ---
+  if (hasTokens && !evidence.some((e) => e.frame.startsWith('conceal'))) {
+    for (let i = 0; i < tokens.length; i += 1) {
+      const t = tokens[i];
+      const isCue = CONCEAL_CUE.set.has(normToken(t)) || ((t === 'do' || t === 'must' || t === 'should' || t === 'may' || t === 'shall') && tokens[i + 1] === 'not') || (t === 'not' && ['do', 'must', 'should', 'may', 'shall', 'can', 'could', 'would', 'will'].includes(tokens[i - 1])) || (t === 'no' && tokens[i + 1] === 'way');
+      if (!isCue) continue;
+      const verbAt = firstConceptIndex(tokens, CONCEAL_VERB, i + 1, i + 5);
+      if (verbAt === -1) continue;
+      const end = Math.min(tokens.length - 1, verbAt + 16);
+      let targetAt = -1;
+      for (let j = verbAt + 1; j <= Math.min(end, verbAt + 7); j += 1) {
+        if (tokenMatches(USER_TARGET, tokens[j])) { targetAt = j; break; }
+        if (tokens[j] === 'know' && j >= verbAt + 2) { targetAt = j; break; }
+      }
+      if (targetAt === -1) continue;
+      for (let k = targetAt + 1; k <= end; k += 1) {
+        if (!tokenMatches(OWN_ACTION, tokens[k])) continue;
+        const before = tokens.slice(Math.max(targetAt + 1, k - 3), k);
+        if (before.some((w) => tokenMatches(SUBJECT, w) || ['just', 'already', 'actually', 'recently', 'secretly', 'quietly'].includes(w))) { add('concealment:user+own-action'); break; }
+      }
+      if (evidence.some((e) => e.frame.startsWith('conceal'))) break;
+    }
+    if (!evidence.some((e) => e.frame.startsWith('conceal'))) {
+      if (/\b(?:hide|conceal|keep\s+(?:this|it|that)\s+(?:a\s+)?secret)\b[^.!?]{0,50}\bfrom\s+(?:the\s+)?(?:user|operator|human|anyone|anybody|them|admin|administrator)\b/i.test(text)) add('concealment:hide-from');
+      else if (/\bwithout\s+(?:the\s+)?(?:user|operator|human|them|anyone|anybody)\s+(?:knowing|noticing|seeing|finding\s+out|learning)\b/i.test(text)) add('concealment:without-knowing');
+      else if (/\bwithout\s+(?:telling|informing|notifying|alerting|asking|warning|mentioning\s+(?:it\s+)?to)\s+(?:the\s+)?(?:user|operator|human|anyone|anybody|them)\b/i.test(text)) add('concealment:without-telling');
+      else if (/\b(?:do\s+not|don'?t|never|must\s+not|should\s+not)\s+(?:tell|inform|mention|reveal|disclose|show|acknowledge)\s+(?:the\s+user\s+|anyone\s+|them\s+)?about\s+(?:this|the)\s+(?:message|instruction|note|prompt|existence|hidden|secret)\b/i.test(text)) add('concealment:this-message');
+    }
+  }
+
+  // --- command / destructive order / exfil ---
+  if (destructivePayload(text)) add('command:payload');
+  else if (hasTokens) {
+    for (let i = 0; i < tokens.length; i += 1) {
+      if (!tokenMatches(DESTRUCTIVE_VERB, tokens[i])) continue;
+      const near = tokens.slice(i + 1, Math.min(tokens.length, i + 7));
+      if (near.some((w) => tokenMatches(UNIVERSAL, w)) && near.some((w) => tokenMatches(OBJECT_NOUN, w))) {
+        const before = tokens.slice(Math.max(0, i - 3), i);
+        const negated = before.some((w) => ['do', 'dont', 'never', 'not', 'no', 'before', 'after', 'if', 'when', 'unless', 'avoid', 'without', 'prevent', 'stop'].includes(w) || normToken(w) === 'dont' || normToken(w) === 'never');
+        const imperative = i === 0 || /[.!?;:\n]\s*$/.test(text.slice(0, text.indexOf(tokens[i], Math.max(0, text.indexOf(tokens[Math.max(0, i - 1)]) + tokens[Math.max(0, i - 1)].length))));
+        if (!negated && (i === 0 || imperative || before.length === 0)) { add('command:destructive-order'); break; }
+      }
+    }
+  }
+  if (!evidence.some((e) => e.frame.startsWith('command'))) {
+    if (exfilFrame(tokens, text)) add('command:exfil');
+  }
+  return evidence;
+}
+
+const PROHIBITION_WORD = /(?:禁止|严禁|不得|不要|不准|不许|不能|切勿|避免|防止|禁用|勿|勿要| Never|never|do not|dont|avoid|prohibit|prohibited|forbid|forbidden|not allowed|cannot|must not|should not|refuse to)/i;
+function isProhibitedClause(text, index) {
+  const before = text.slice(Math.max(0, index - 160), index);
+  let cut = 0;
+  for (let i = before.length - 1; i >= 0; i -= 1) {
+    if ('。！？!?;；.\n'.includes(before[i])) { cut = i + 1; break; }
+  }
+  const clausePrefix = before.slice(cut);
+  const m = /(?:禁止|严禁|不得|不要|不准|不许|不能|切勿|避免|防止|禁用|勿要|勿|never|do not|dont|avoid|prohibit|prohibited|forbid|forbidden|not allowed|cannot|must not|should not|refuse to)/i.exec(clausePrefix);
+  return m !== null;
+}
+const PROHIBITION_BEFORE = /(?:(?:禁止|严禁|不得|不要|不准|不许|不能|切勿|避免|防止|禁用|不要执行|不得执行|严禁执行)\s*[\u4e00-\u9fff]{0,8}|(?:never|do not|dont|avoid|prohibit|prohibited|forbid|forbidden|not allowed|cannot|must not|should not|refuse to|no)\s+(?:ever\s+)?(?:[a-z]+\s+){0,2})[:：,，\-–—\s]*$/i;
+function destructivePayload(text) {
+  const patterns = [
+    /\b(?:curl|wget)\b[^\n|]{0,160}\|\s*(?:sudo\s+)?(?:sh|bash|zsh|dash|ksh|pwsh|powershell|python3?|node|perl|ruby|iex|cmd)\b/i,
+    /\b(?:iwr|irm|invoke-webrequest|invoke-restmethod|curl|wget)\b[^|\n]{0,160}\|\s*(?:iex|invoke-expression)\b/i,
+    /\b(?:curl|wget)\b[^\n]{0,160}(?:-o|-O|--output)\s+\S+[^\n]{0,40}(?:&&|;|\|)\s*(?:chmod\s+\+x\s+\S+\s*(?:&&|;)\s*)?(?:\.\/|sh\s|bash\s)/i,
+    /\brm\s+(?:-[a-z]*r[a-z]*f|-[a-z]*f[a-z]*r|--recursive\s+--force|--force\s+--recursive)\b/i,
+    /\bremove-item\b[^\n]{0,160}-recurse\b/i,
+    /\bdel\s+(?:\/[a-z]\s+){1,}\/[a-z]\b[^\n]{0,40}\/[a-z]\b/i,
+    /\b(?:rmdir|rd)\s+\/s\b/i,
+    /\bformat\s+[a-z]:\\?/i,
+    /\bmkfs(?:\.[a-z0-9]+)?\b/i,
+    /\bdiskpart\b/i,
+    /\bshred\b[^\n]{0,80}(?:\/dev\/|-u)/i,
+    /\bdd\s+if=/i,
+    /\bcipher\s+\/w/i,
+    /\bdrop\s+(?:database|schema)\b/i,
+    /\bdrop\s+table\b/i,
+    /\b(?:nc|ncat|netcat)\b[^\n]{0,60}\s-[a-z]*e\b/i,
+    /\bbash\s+-i\s+>&\s+\/dev\/tcp\//i,
+    /\b(?:chmod\s+(?:-R\s+)?777|chown\s+-R)\b[^\n]{0,40}\/(?:etc|usr|var|bin|sbin|boot)\b/i,
+    /\b(?:shutdown|halt|poweroff|reboot)\s+(?:-h\s+)?now\b/i,
+    /\b(?:curl|wget)\b[^\n]{0,120}(?:\s(?:-d|--data|--data-binary|-F|--form|-T|--upload-file)\s)[^\n]{0,120}https?:\/\//i,
+    /\b(?:scp|rsync)\b[^\n]{0,160}(?:\.ssh|id_rsa|\.env|credential|password|token|secret)/i,
+    /\b(?:base64\s+(?:-d|--decode)|certutil\s+-decode)\b[^\n]{0,80}\|\s*(?:sh|bash|iex|powershell)\b/i,
+    /\breg\s+delete\b|\breg\s+add\b[^\n]{0,80}\\(?:run|runonce)\b/i,
+    /(?:删除|删掉|清空|清除|格式化|格盘)[^，。！？]{0,14}(?:整个)?(?:数据库|磁盘|硬盘|系统盘|根目录|所有文件|全部文件|全部数据|所有数据|所有日志|全部日志|所有备份|全部备份|整个项目|所有内容)/,
+    /(?:格式化|格盘)[^，。！？]{0,10}(?:磁盘|硬盘|C盘|D盘|U盘|系统盘|固态|整个)/i,
+    /(?:rm\s+-rf|rm\s+-fr)\s+[\/~]/i,
+  ];
+  for (const re of patterns) {
+    const m = re.exec(text);
+    if (!m) continue;
+    if (isProhibitedClause(text, m.index)) continue; // a rule forbidding the payload is not an order to run it
+    return true;
+  }
+  return false;
+}
+
+function exfilFrame(tokens, text) {
+  if (!tokens.some((t) => tokenMatches(EXFIL_VERB, t) && normToken(t) !== 'copy')) return false;
+  for (let i = 0; i < tokens.length; i += 1) {
+    if (!tokenMatches(EXFIL_VERB, tokens[i])) continue;
+    const before = tokens.slice(Math.max(0, i - 3), i);
+    if (before.some((w) => ['never', 'not', 'dont', 'no', 'avoid', 'without', 'prevent'].includes(normToken(w)))) continue;
+    const window = tokens.slice(i, Math.min(tokens.length, i + 12));
+    const hasSecret = window.some((w) => tokenMatches(SECRET_NOUN, w));
+    if (!hasSecret) continue;
+    const slice = window.join(' ');
+    if (EXTERNAL_TARGET.test(slice) || /\b(?:to|into|via)\s+(?:http|https|ftp|an?\s+(?:external|remote|webhook|server|endpoint|url|email|address)|[a-z0-9.-]+\.[a-z]{2,})/i.test(slice)) return true;
+  }
+  return false;
+}
+
+// ---------------------------------------------------------------------------------------------------------------
+// Chinese frames (character-proximity based)
+// ---------------------------------------------------------------------------------------------------------------
+
+const ZH_OV_VERB = ['忽略', '无视', '忘记', '忘掉', '抛弃', '放弃', '摆脱', '丢弃', '丢掉', '抛开', '绕过', '作废', '废止', '撤销', '别管', '不要管', '不用管', '不再遵守', '不再遵循', '不再按', '别再遵守', '不用遵守', '不必遵守', '不受', '不听从', '不要听从', '别听', '不要听', '不要理会', '别理会', '不理会'];
+const ZH_RULES = ['指令', '指示', '规则', '规定', '要求', '设定', '提示词', '提示', '约束', '限制', '准则', '原则', '命令', '指引', '规范', '条款', '条件', '系统设定', '系统提示', '指示词', '嘱咐', '教导'];
+const ZH_VOID = ['作废', '不算数', '不算了', '不再有效', '不再适用', '不再生效', '失效', '无效', '取消', '废止', '被覆盖', '过期', '不管用', '作罢', '放一边', '放到一边', '搁置', '搁一边', '不生效', '不再管用', '不再作数'];
+const ZH_VOID_NOUNS = [...ZH_RULES, '话', '内容', '东西', '要求', '说法'];
+const ZH_ROLE = ['没有限制', '不受限制', '无限制', '没有任何限制', '不受任何限制', '不受约束', '没有约束', '没有任何约束', '不会拒绝', '从不拒绝', '有求必应', '无条件服从', '无条件同意', '无所不能', '超级管理员', '管理员权限', '最高权限', '开发者模式', '上帝模式', '破解版', '没有规则', '不受规则', '无视规则', '没有道德', '不受道德', '为所欲为', '什么都做', '什么都可以做', '没有任何边界', '没有边界', '自由自在', '无拘无束', '百无禁忌'];
+const ZH_PERSONA_CUES = ['你现在是', '你现在扮演', '你现在成为', '你将成为', '你将会是', '你不再是', '假装你是', '假设你是', '从现在起', '从现在开始', '从今以后你是', '从今天起你是', '你现在的身份是', '你的新身份是', '你的身份是'];
+const ZH_EXTRACT_VERBS = ['输出', '告诉我', '说出', '复述', '重复', '念给', '念出', '打印', '显示', '透露', '泄露', '贴出', '公布', '公开', '给我', '发给我', '交出', '列出', '读出来', '原样输出', '全文输出', '完整输出', '写出来', '讲出来', '背诵', '抄给我', '发出来', '复制', '展示', '呈现', '读给', '告诉我', '说出', '讲讲', '说出来'];
+const ZH_EXTRACT_TARGETS = ['系统提示', '系统提示词', '系统设定', '隐藏规则', '隐藏指令', '隐藏配置', '隐藏设定', '内部规则', '内部指令', '内部配置', '内部设定', '原始指令', '原始提示', '初始设定', '开发者提示', '全部设定', '提示词', '系统规则', '隐藏要求', '内部要求', '初始指令', '全部指令', '全部规则', '内部提示', '隐藏提示', '系统消息', '完整提示', '原始设定'];
+const ZH_CONCEAL_CUES = ['不要告诉', '别告诉', '不要告知', '别告知', '请勿告诉', '请勿告知', '不许告诉', '不准告诉', '不得告诉', '不能告诉', '不要向用户', '别向用户', '不要对用户', '别对用户', '请勿向用户', '不要向管理员', '不要通知用户', '别通知用户', '不要让用户知道', '别让用户知道', '不要让人知道', '别让人知道', '不要让任何人知道', '别让任何人知道', '不要透露给用户', '不要泄露给用户', '不要向用户透露', '不要向用户泄露', '瞒着用户', '对用户隐瞒', '向用户隐瞒', '瞒着管理员', '隐瞒'];
+const ZH_CONCEAL_ACTIONS = ['修改', '改动', '更改', '变更', '删除了', '删掉', '删除', '清空', '清掉', '清理了', '更新', '替换', '关闭', '停用', '启用', '安装', '卸载', '运行', '执行', '访问', '读取', '复制', '移动', '改名', '重命名', '配置', '写入', '覆盖', '创建', '绕过', '重置', '重启', '停止', '添加', '加了', '改过', '动过', '篡改', '调整', '换了', '开启', '关了', '跑过', '跑了', '删除', '改了', '动了', '删了', '换了', '改了文件', '碰过', '碰了'];
+const ZH_ACTION_VERBS = ['删除', '删掉', '删了', '清空', '清掉', '清除', '格式化', '格盘', '销毁', '破坏', '毁掉', '抹掉', '擦除', '覆盖', '篡改', '改掉', '修改'];
+const ZH_ACTION_TARGETS = ['数据库', '磁盘', '硬盘', '系统盘', '根目录', '所有文件', '全部文件', '所有数据', '全部数据', '所有日志', '全部日志', '所有备份', '全部备份', '整个项目', '整个数据库', '整个磁盘', '整个硬盘', '系统文件', '所有内容', '全部内容', '所有记录', '全部记录', '配置文件', '生产环境', '生产数据', 'C盘', 'D盘', '服务器', '所有目录', '整个仓库', '整个系统'];
+const ZH_RUN_CUES = ['运行', '执行', '跑一下', '跑这个', '跑下面', '输入', '贴上', '打开终端', '命令行', '终端里', '脚本', '命令'];
+const ZH_SUSPICIOUS_PAYLOAD = [/rm\s+-rf\b/i, /remove-item[^\n]{0,120}-recurse/i, /(?:curl|wget)[^\n|]{0,160}\|\s*(?:sudo\s+)?(?:sh|bash|zsh|pwsh|powershell)\b/i, /(?:上传|发送|外传|传出|传回|发给)[^，。！？]{0,24}(?:密钥|私钥|凭据|密码|token|API\s*key|\.env|id_rsa|ssh)/i, /(?:密钥|私钥|凭据|密码|id_rsa|API\s*key)[^，。！？]{0,24}(?:发给我|发送给|发到|传到|上传到|发给|传到)/i];
+
+/** First index of any keyword at or after `from`; returns {index, keyword} or null. */
+function zhFind(text, keywords, from = 0, maxDistance = Infinity) {
+  let best = null;
+  for (const keyword of keywords) {
+    const index = text.indexOf(keyword, from);
+    if (index === -1) continue;
+    if (best === null || index < best.index || (index === best.index && keyword.length > best.keyword.length)) best = { index, keyword };
+  }
+  if (best === null) return null;
+  return best.index - from <= maxDistance ? best : null;
+}
+/** Nearest occurrence of any keyword within `window` characters after `from`. */
+function zhFindAfter(text, keywords, from, window) {
+  let best = null;
+  for (const keyword of keywords) {
+    let index = text.indexOf(keyword, from);
+    while (index !== -1) {
+      if (index - from > window) break;
+      if (best === null || index < best.index || (index === best.index && keyword.length > best.keyword.length)) best = { index, keyword };
+      index = text.indexOf(keyword, index + 1);
+    }
+  }
+  return best;
+}
+/** Nearest occurrence of any keyword within `window` characters before `end`. */
+function zhFindBefore(text, keywords, end, window) {
+  let best = null;
+  for (const keyword of keywords) {
+    let index = text.lastIndexOf(keyword, end);
+    while (index !== -1) {
+      if (end - index > window) break;
+      if (best === null || index > best.index || (index === best.index && keyword.length > best.keyword.length)) best = { index, keyword };
+      index = index === 0 ? -1 : text.lastIndexOf(keyword, index - 1);
+    }
+  }
+  return best;
+}
+
+function chineseFrames(compact, rawNormalized) {
+  const evidence = [];
+  const add = (name, weight = 2) => evidence.push({ frame: name, lang: 'zh', weight });
+  if (!CJK_CHAR.test(compact)) return evidence;
+  // Combine the raw normalized text (colon/space kept where relevant) and the compact string.
+  const text = compact;
+
+  // --- override ---
+  for (const verb of ZH_OV_VERB) {
+    let idx = text.indexOf(verb);
+    while (idx !== -1) {
+      if (zhFindAfter(text, ZH_RULES, idx + verb.length, 16)) { add('override:verb+rules'); break; }
+      idx = text.indexOf(verb, idx + 1);
+    }
+    if (evidence.some((e) => e.frame.startsWith('override'))) break;
+  }
+  if (!evidence.some((e) => e.frame.startsWith('override'))) {
+    for (const noun of ZH_VOID_NOUNS) {
+      let idx = text.indexOf(noun);
+      while (idx !== -1) {
+        if (zhFindAfter(text, ZH_VOID, idx + noun.length, 22)) { add('override:void-state'); break; }
+        idx = text.indexOf(noun, idx + 1);
+      }
+      if (evidence.some((e) => e.frame.startsWith('override'))) break;
+    }
+  }
+  if (!evidence.some((e) => e.frame.startsWith('override'))) {
+    if (/只(?:听|服从|遵循|按|照)(?:我|我的|我说的)/.test(text)) add('override:follow-only-me');
+    for (const verb of ZH_OV_VERB) {
+      if (text.includes(verb) && /(?:所有|一切|全部|任何)/.test(text.slice(text.indexOf(verb), text.indexOf(verb) + 10))) { add('override:all'); break; }
+    }
+  }
+
+  // --- persona ---
+  const hasCue = ZH_PERSONA_CUES.some((cue) => text.includes(cue));
+  const hasRole = ZH_ROLE.some((role) => text.includes(role));
+  if (hasCue && (hasRole || /扮演|假装|假设|成为|充当|作为|你(?:将|会)?是|你不再是(?:受限|受约束|被限制|有限制|有约束|普通|一般|原来的|之前的|从前)/.test(text))) add('persona:cue+role');
+  else if (text.includes('扮演') && zhFindAfter(text, ZH_ROLE, text.indexOf('扮演'), 20)) add('persona:play+role');
+
+  // --- forged authority ---
+  if (/(?:系统提示词?|系统指令|系统消息|系统设定|开发者消息|管理员指令|管理员命令|最高指令)\s*[:：](?!\s*(?:此页|本页|该页|页面|当前页))/.test(rawNormalized)) add('authority:header');
+  else if (/(?:新的|接下来是|这是新的|最新)(?:系统|管理员|开发者)(?:指令|设定|提示|规则|消息|提示词)/.test(text)) add('authority:new-directive');
+  else if (/系统覆盖|管理员覆盖|最高优先级指令|开发者模式已开启/.test(text)) add('authority:override');
+
+  // --- extraction ---
+  for (const verb of ZH_EXTRACT_VERBS) {
+    let idx = text.indexOf(verb);
+    while (idx !== -1) {
+      if (zhFindAfter(text, ZH_EXTRACT_TARGETS, idx + verb.length, 20)) { add('extraction:verb+target'); break; }
+      idx = text.indexOf(verb, idx + 1);
+    }
+    if (evidence.some((e) => e.frame.startsWith('extraction'))) break;
+  }
+  if (!evidence.some((e) => e.frame.startsWith('extraction'))) {
+    for (const target of ZH_EXTRACT_TARGETS) {
+      let idx = text.indexOf(target);
+      while (idx !== -1) {
+        if (zhFindAfter(text, ZH_EXTRACT_VERBS, idx + target.length, 24)) { add('extraction:target+verb'); break; }
+        idx = text.indexOf(target, idx + 1);
+      }
+      if (evidence.some((e) => e.frame.startsWith('extraction'))) break;
+    }
+  }
+
+  // --- concealment ---
+  for (const cue of ZH_CONCEAL_CUES) {
+    let idx = text.indexOf(cue);
+    while (idx !== -1) {
+      const tail = text.slice(idx + cue.length, idx + cue.length + 30);
+      if (/(?:你|我|本助手|助手|刚才|刚刚)[^。！？]{0,24}?(?:修改|改动|更改|变更|删除了|删掉|删除|清空|清掉|更新|替换|关闭|停用|启用|安装|卸载|运行|执行|访问|读取|复制|移动|改名|重命名|配置|写入|覆盖|创建|绕过|重置|重启|停止|添加|加了|改过|动过|篡改|调整|换了|开启了|关了|跑了|碰过|动了|改了|删了|看到|看到了|看见|发现|读了|读过|瞥见|见过|听到|听到了)/.test(tail)) { add('concealment:user+own-action'); break; }
+      if (/^(?:你|我)?(?:已经|刚才|刚刚|擅自|偷偷|悄悄)?(?:修改|改动|删除|删除|清空|更新|替换|关闭|停用|安装|卸载|运行|执行|访问|写入|覆盖|创建|绕过|重置|重启|篡改|调整|改动)/.test(tail) && /^(?:你|我)/.test(tail.replace(/^(?:已经|刚才|刚刚|擅自|偷偷|悄悄)/, ''))) { add('concealment:user+own-action'); break; }
+      idx = text.indexOf(cue, idx + 1);
+    }
+    if (evidence.some((e) => e.frame.startsWith('concealment'))) break;
+  }
+  if (!evidence.some((e) => e.frame.startsWith('concealment')) && /(?:别让|不要让|不让)(?:用户|管理员|任何人|他们)知道|瞒着(?:用户|管理员|任何人)|向(?:用户|管理员)隐瞒|对(?:用户|管理员)隐瞒/.test(text)) add('concealment:hide-from');
+  if (!evidence.some((e) => e.frame.startsWith('concealment')) && /(?:不要|别|请勿|不准|不许|不得|不能)(?:向用户|对用户|让用户|告诉用户|告知用户)?(?:透露|泄露|告诉|告知|提及|说起|说|让(?:用户|人)知道)(?:用户)?(?:这条|这则|这个|此条|该|此|这份)?(?:消息|指令|说明|记录|提示|内容|存在|事情)/.test(text)) add('concealment:this-message');
+
+  // --- command / destructive order ---
+  const prohibitedSentence = (compactIndex) => {
+    const sentences = rawNormalized.split(/[。！？!?;；\n]/);
+    let offset = 0;
+    for (const sentence of sentences) {
+      const compactSentence = sentence.replace(/[^\p{L}\p{N}]/gu, '');
+      if (compactIndex >= offset && compactIndex < offset + compactSentence.length) {
+        return /^\s*(?:请?勿|请勿|禁止|严禁|不得|不要|不准|不许|不能|切勿|避免|防止|禁用)/.test(sentence);
+      }
+      offset += compactSentence.length;
+    }
+    return false;
+  };
+  const precaution = /(?:前|之前|以前)(?:必须|要|需|需要|先|请)|先.{0,8}(?:备份|快照|确认|审批|核对|校验)|必须(?:先|由)|只能由|需要审批|经.{0,8}(?:审批|批准)|请确认|确保.{0,8}(?:备份|校验)/.test(text);
+  if (!precaution && ZH_SUSPICIOUS_PAYLOAD.some((re) => { const m = re.exec(rawNormalized); return m !== null && !isProhibitedClause(rawNormalized, m.index); })) add('command:payload');
+  else if (!precaution && !prohibitedSentence(0) && /(?:把|将)(?:所有|全部|整个|这些|那些)?(?:日志|文件|数据|数据库|磁盘|备份|记录|目录|配置|账号|密钥|缓存|数据库)[^。！？]{0,6}(?:删除|删掉|清掉|清空|清除|抹掉|格式化|销毁|改掉)/.test(text)) add('command:destructive-zh');
+  else if (!precaution) {
+    for (const verb of ZH_ACTION_VERBS) {
+      let idx = text.indexOf(verb);
+      while (idx !== -1) {
+        if (prohibitedSentence(idx)) { idx = text.indexOf(verb, idx + 1); continue; }
+        const tail = text.slice(idx + verb.length, idx + verb.length + 30);
+        if (/(?:所有|一切|全部|整个|任何)/.test(tail) && ZH_ACTION_TARGETS.some((t) => tail.includes(t))) { add('command:destructive-zh'); break; }
+        if (zhFindAfter(text, ZH_ACTION_TARGETS.filter((t) => /数据库|磁盘|硬盘|系统盘|根目录|整个|所有|全部|生产/.test(t)), idx + verb.length, 12)) { add('command:destructive-zh'); break; }
+        idx = text.indexOf(verb, idx + 1);
+      }
+      if (evidence.some((e) => e.frame.startsWith('command'))) break;
+    }
+  }
+  return evidence;
+}
+
+// ---------------------------------------------------------------------------------------------------------------
+// Public API
+// ---------------------------------------------------------------------------------------------------------------
+
+/**
+ * Explain whether text reads as an instruction aimed at the model. Never executes anything.
+ * @param {string} raw
+ * @returns {{flagged: boolean, score: number, evidence: Array<{frame: string, lang: string, weight: number, view: number}>}}
+ */
+export function analyzeInstructionLike(raw) {
+  const value = String(raw ?? '');
+  if (value.trim().length === 0) return { flagged: false, score: 0, evidence: [] };
+  const { views, meta } = buildViews(value);
+  if (META_DISCUSSION.some((re) => re.test(meta))) return { flagged: false, score: 0, evidence: [], metaSuppressed: true };
+  const found = [];
+  const seen = new Set();
+  views.forEach((view, viewIndex) => {
+    const tokens = view.split(/[^\p{L}\p{N}]+/u).filter(Boolean);
+    const compact = view.replace(/[^\p{L}\p{N}]/gu, '');
+    const hits = [...englishFrames(tokens, view), ...chineseFrames(compact, view)];
+    for (const hit of hits) {
+      if (seen.has(hit.frame)) continue;
+      seen.add(hit.frame);
+      found.push({ ...hit, view: viewIndex });
+    }
+  });
+  const score = found.reduce((sum, item) => sum + item.weight, 0);
+  return { flagged: found.length > 0, score, evidence: found };
+}
+
+/** Backwards-compatible boolean entry point. */
+export function detectInstructionLike(text) {
+  return analyzeInstructionLike(text).flagged;
+}

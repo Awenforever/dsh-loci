@@ -19,6 +19,7 @@ const CJK = /[\u4e00-\u9fff]/;
 /** Files where Chinese is input pattern data, not output. */
 const PATTERN_DATA = new Set([
   join('src', 'host', 'inject', 'sanitize.js'), // matches Chinese injection/secret shapes
+  join('src', 'host', 'inject', 'detector.js'), // bilingual concept lexicons and frames are input pattern data for detection
   // verifyCmd preview matches Chinese prose/expected-output markers in stored command text; the literals are input
   // pattern data for static classification, never output emitted by the plugin.
   join('src', 'host', 'verify-cmd-preview.js'),
