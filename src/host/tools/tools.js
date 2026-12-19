@@ -1173,6 +1173,26 @@ function renderGet(value) {
   ]) {
     if (typeof value === 'string' && value.length > 0) lines.push(`${label}: ${renderSafe(value)}`);
   }
+  // Class-specific shape that used to be visible only in recall/detail panels, not in loci_get: procedures carry
+  // their goal / observable outcome / ordered steps / verify command (never executed — labelled "not run yet"), and
+  // boundaries carry strength, explicit exceptions and lineage written by boundary-algebra operations (v0.2).
+  if (entry.class === 'procedure') {
+    if (typeof entry.goal === 'string' && entry.goal.length > 0) lines.push(`goal: ${renderSafe(entry.goal)}`);
+    if (typeof entry.outcomeKey === 'string' && entry.outcomeKey.length > 0) lines.push(`outcome: ${renderSafe(entry.outcomeKey)}`);
+    if (Array.isArray(entry.steps) && entry.steps.length > 0) {
+      entry.steps.forEach((step, index) => lines.push(`step ${index + 1}: ${renderSafe(String(step))}`));
+    }
+    if (typeof entry.verifyCmd === 'string' && entry.verifyCmd.length > 0) lines.push(`verify (not run yet): ${renderSafe(entry.verifyCmd)}`);
+  }
+  if (entry.class === 'boundary') {
+    lines.push(`strength: ${entry.strength ?? 'hard'}`);
+    if (Array.isArray(entry.exceptions) && entry.exceptions.length > 0) {
+      lines.push(`exceptions: ${entry.exceptions.map((item) => renderSafe(String(item))).join('; ')}`);
+    }
+    if (entry.lineage && typeof entry.lineage === 'object' && Object.keys(entry.lineage).length > 0) {
+      lines.push(`lineage: ${renderSafe(JSON.stringify(entry.lineage).slice(0, 300))}`);
+    }
+  }
   const quote = entry.evidence?.quote;
   if (typeof quote === 'string' && quote.length > 0) {
     lines.push('', `evidence: “${renderSafe(quote)}”${entry.sourceSession ? ` (session ${entry.sourceSession})` : ''}`);
