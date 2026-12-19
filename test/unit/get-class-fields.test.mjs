@@ -79,3 +79,23 @@ test('loci_recall renders boundary exceptions/lineage and procedure outcome', as
   assert.match(text, /exceptions: recall fixture exception/);
   assert.match(text, /lineage: .*derivedFromBoundary/);
 });
+test('loci_recall shows strength: hard explicitly for an untouched boundary', async (t) => {
+  const { store, scopes, home } = openTestStore(t);
+  store.write({
+    ...workspaceFields(scopes),
+    class: 'boundary',
+    title: 'recall hard boundary visibility',
+    body: 'A hard boundary that must name its strength explicitly in recall test fixture.',
+    whenCondition: 'must never touch production without approval',
+    strength: 'hard',
+    evidence: { quote: 'observed in a test' },
+    trustSource: 'tool',
+    status: 'active',
+  });
+  const defs = createTools({ store, config: (key) => DEFAULTS[key], log: undefined });
+  const recall = defs.find((d) => d.name === 'loci_recall');
+  const exec = { agent: { session: { id: 'session-recall-hard', header: { cwd: home } } }, signal: { aborted: false } };
+  const value = await recall.execute({ query: 'recall hard boundary visibility' }, exec);
+  const text = recall.output.render({}, value).map((block) => block.text).join('\n');
+  assert.match(text, /strength: hard/);
+});

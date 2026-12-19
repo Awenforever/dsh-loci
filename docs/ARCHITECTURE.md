@@ -2448,4 +2448,4 @@ C1、C2 属于同一类：**存储层做完了，产品面没接**。
 **schema 描述了一个产品没有的能力。**
 
 
-*最后核对：2026-12-20，发布基线 `783c596`（8.5.0），schema v22，577 测试（含状态校正、数据前提核验、检测器基准 v1/v1.1/独立密封盲集、procedure-tree v0、boundary-algebra v0.2、loci_get/loci_recall 类字段可见性与 verifyCmd 静态审计/preview/not-run 标注/approval-policy 测试）。*
+*最后核对：2026-12-20，发布基线 `783c596`（8.5.0），schema v22，578 测试（含状态校正、数据前提核验、检测器基准 v1/v1.1/独立密封盲集、procedure-tree v0、boundary-algebra v0.2、loci_get/loci_recall 类字段与 boundary strength 可见性、verifyCmd 静态审计/preview/not-run 标注/approval-policy/audit-summary 测试）。*

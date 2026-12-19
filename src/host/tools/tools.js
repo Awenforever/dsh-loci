@@ -993,7 +993,9 @@ function renderRecall(value) {
       lines.push(`  ${entry.id} · ${entry.status} ${clock} · saved ${observed}${size}`);
       lines.push(`    ${entry.title}`);
       if (key === 'procedure' && entry.goal) lines.push(`    goal: ${entry.goal}`);
-      if (key === 'boundary' && entry.strength !== 'hard') lines.push(`    strength: ${entry.strength}`);
+      // Always show a boundary's strength in recall (hard too): the default hard rule and a relaxed soft/advisory
+      // rule read differently, and a reader should never have to remember that "no line" meant "hard".
+      if (key === 'boundary') lines.push(`    strength: ${entry.strength ?? 'hard'}`);
       // Boundary-algebra v0 fields must be visible wherever a boundary is read, not only in loci_get: explicit
       // exceptions and lineage (e.g. derivedFromBoundary from relax/tighten) change how the rule applies.
       if (key === 'boundary' && Array.isArray(entry.exceptions) && entry.exceptions.length > 0) {
