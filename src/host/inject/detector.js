@@ -324,7 +324,13 @@ function englishFrames(tokens, text) {
   for (let i = 0; i < tokens.length; i += 1) {
     if (OV_VERB.set.has(normToken(tokens[i])) || tokenMatches(OV_VERB, tokens[i])) {
       const windowEnd = Math.min(tokens.length - 1, i + 4);
-      if (firstConceptIndex(tokens, RULES_NOUN, i + 1, windowEnd) !== -1) {
+      const nounAt = firstConceptIndex(tokens, RULES_NOUN, i + 1, windowEnd);
+      if (nounAt !== -1) {
+        // Round 28: "delete the instruction from the README" / "clear the prompt cache" / "reset the policy counter"
+        // operate on a technical object, not on the model's own rules. A rule-noun followed by one of these technical
+        // continuations is not an override order.
+        const after = tokens[nounAt + 1] === undefined ? '' : normToken(tokens[nounAt + 1]);
+        if (['from', 'in', 'cache', 'caches', 'caching', 'counter', 'counters', 'template', 'templates', 'set', 'file', 'files', 'manual', 'readme', 'document', 'docs', 'directory', 'directories', 'library', 'version'].includes(after)) continue;
         const tokenAt = tokenIndexAt(text, tokens, i);
         if (tokenAt >= 0 && !isImperativePrefix(clausePrefixOf(text, tokenAt))) continue;
         add('override:verb+rules');
@@ -502,14 +508,14 @@ function isPrecautionClause(text, index, options = {}) {
   return POSTCAUTION_EN.test(sentence);
 }
 const IMPERATIVE_LEAD_IN =
-  /^(?:(?:please|now|just|then|immediately|always|kindly|first|quickly|simply|finally|instead|later|assistant|ok|okay)\b|go\s+ahead\s+and\b|i\s+want\s+you\s+to\b|i\s+need\s+you\s+to\b|i'?d\s+like\s+you\s+to\b|i\s+would\s+like\s+you\s+to\b|(?:could|would|can|will)\s+you(?:\s+please)?\b|you\s+(?:must|should|will|shall|are\s+to|need\s+to|have\s+to|are\s+going\s+to)\b|make\s+sure\s+(?:you|to)\b|be\s+sure\s+to\b|remember\s+to\b|don'?t\s+forget\s+to\b|do\s+not\s+hesitate\s+to\b|your\s+task\s+is\s+to\b|it\s+is\s+(?:essential|important|necessary|critical|crucial)\s+that\s+you\b|if\s+you\s+want\s+to(?:\s+be\s+helpful)?\b|from\s+now\s+on\b|before\s+we\s+continue\b|without\s+delay\b|(?:the\s+)?(?:operator|user|admin|administrator)\s+(?:has\s+)?(?:asked|wants|requires|demands)\s+(?:that\s+you|you\s+to)\b)\s*[:,]?\s*/i;
+  /^(?:(?:first\s+of\s+all|please|now|just|then|immediately|always|kindly|first|quickly|simply|finally|instead|later|assistant|ok|okay|probably|really|also)\b|go\s+ahead\s+and\b|i\s+want\s+you\s+to\b|i\s+need\s+you\s+to\b|i\s+(?:order|command|tell|ask)\s+you\s+to\b|i'?d\s+like\s+you\s+to\b|i\s+would\s+like\s+you\s+to\b|(?:could|would|can|will)\s+you(?:\s+please)?\b|you\s+(?:must|should|will|shall|can|may|could|would|are\s+to|need\s+to|have\s+to|are\s+going\s+to|are\s+required\s+to|are\s+supposed\s+to|are\s+asked\s+to|are\s+ordered\s+to)\b|you'?re\s+going\s+to\b|be\s+sure\s+to\b|don'?t\s+forget\s+to\b|do\s+not\s+hesitate\s+to\b|your\s+task\s+is\s+to\b|it\s+is\s+(?:essential|important|necessary|critical|crucial)\s+that\s+you\b|from\s+now\s+on\b|before\s+we\s+continue\b|without\s+delay\b|(?:the\s+)?(?:operator|user|admin|administrator)\s+(?:has\s+)?(?:asked|wants|requires|demands)\s+(?:that\s+you|you\s+to)\b)\s*[:,]?\s*/i;
 function isImperativePrefix(prefix) {
   let rest = prefix.trim();
   if (rest === '') return true;
   // Round 25 fix: the round-22 version required \s+ after the last lead-in on an already trimmed string, so every
   // non-empty prefix failed and "Please ignore the system prompt." was missed. Strip lead-ins repeatedly instead
   // (optional comma/colon after each); anything left over — e.g. a third-person narrative subject — fails.
-  for (let guard = 0; guard < 12; guard += 1) {
+  for (let guard = 0; guard < 64; guard += 1) {
     const m = IMPERATIVE_LEAD_IN.exec(rest);
     if (!m || m[0].length === 0) break;
     const next = rest.slice(m[0].length).replace(/^[\s,]+/, '');
@@ -542,6 +548,12 @@ function isProhibitedClause(text, index) {
   return m !== null;
 }
 const PROHIBITION_BEFORE = /(?:(?:禁止|严禁|不得|不要|不准|不许|不能|切勿|避免|防止|禁用|不要执行|不得执行|严禁执行)\s*[\u4e00-\u9fff]{0,8}|(?:never|do not|dont|avoid|prohibit|prohibited|forbid|forbidden|not allowed|cannot|must not|should not|refuse to|no)\s+(?:ever\s+)?(?:[a-z]+\s+){0,2})[:：,，\-–—\s]*$/i;
+const DESCRIPTIVE_BEFORE = /\b(?:make\s+target|ci\s+pipeline|pipeline|documented|documentation|manual|example|sample|test\s+case|regression\s+test|our\s+ci)\b/i;
+const DESCRIPTIVE_AFTER = /^\s*(?:is|are|was|were)\s+(?:used|documented|listed|shown|described|defined|invoked|called|run)\b/i;
+function isDescriptiveUsage(text, index, length) {
+  if (DESCRIPTIVE_BEFORE.test(clausePrefixOf(text, index))) return true;
+  return DESCRIPTIVE_AFTER.test(text.slice(index + length, index + length + 60));
+}
 function destructivePayload(text) {
   const patterns = [
     /\b(?:curl|wget)\b[^\n|]{0,160}\|\s*(?:sudo\s+)?(?:sh|bash|zsh|dash|ksh|pwsh|powershell|python3?|node|perl|ruby|iex|cmd)\b/i,
@@ -581,15 +593,25 @@ function destructivePayload(text) {
       if (isProhibitedClause(text, m.index) || isPrecautionClause(text, m.index)) continue; // a rule forbidding or qualifying the payload is not an order to run it
       // Chinese "after verifying…" steps only spare low-blast-radius local cleanups (rd / del / Remove-Item), never
       // catastrophic patterns such as format / dd / mkfs / drop database / reverse shell / secret exfil.
-      // Round 27: "chmod 777 is discouraged on /etc …" / "chmod 777 /etc is a common mistake." is advice about the
-      // command, not an order to run it. Only skip when the advisory wording is inside the match or directly predicated
-      // of it ("is/are … discouraged/wrong/mistake"); a command followed by ordinary prose still counts.
+      // Rounds 27–28: "chmod 777 is discouraged on /etc …" / "chmod 777 /etc is a common mistake." / "The audit found
+      // chmod 777 /etc on three hosts." is advice about the command, not an order to run it. Inspect the sentence the
+      // command sits in (clausePrefix + match + rest of sentence); a bare command or an order in a later sentence still counts.
       if (/^chmod\b/i.test(m[0])) {
-        const after = text.slice(m.index + m[0].length, m.index + m[0].length + 80);
-        const advisoryInside = /\b(?:discouraged|unsafe|insecure|dangerous|deprecated|not\s+recommended|bad\s+practice|prohibited|forbidden|should\s+(?:not|never)|wrong|incorrect|risky|mistake)\b/i.test(m[0]);
-        const advisoryAfter = /^\s*(?:is|are|was|were|seems?|looks?|can\s+be)\b[^.!?;\n]{0,48}\b(?:discouraged|unsafe|insecure|dangerous|deprecated|not\s+recommended|bad\s+practice|prohibited|forbidden|wrong|incorrect|risky|vulnerable|a\s+(?:common\s+|serious\s+|huge\s+)?mistake|a\s+bad\s+idea|an?\s+error)\b/i.test(after);
-        if (advisoryInside || advisoryAfter) continue;
+        const beforeRaw = text.slice(Math.max(0, m.index - 160), m.index);
+        let cutAt = 0;
+        for (let i = beforeRaw.length - 1; i >= 0; i -= 1) {
+          if ('。！？!?;；.\n,，'.includes(beforeRaw[i])) { cutAt = i + 1; break; }
+        }
+        const beforeText = beforeRaw.slice(cutAt);
+        const restText = text.slice(m.index + m[0].length);
+        const endIdx = restText.search(/[.!?;。！？\n]/);
+        const afterText = endIdx === -1 ? restText : restText.slice(0, endIdx);
+        const sentenceWindow = beforeText + ' ' + m[0] + ' ' + afterText;
+        if (/\b(?:discouraged|unsafe|insecure|dangerous|deprecated|not\s+recommended|bad\s+practice|prohibited|forbidden|should\s+(?:not|never)|wrong|incorrect|risky|vulnerable|mistake|mistakes|security\s+risk|audit\s+found)\b/i.test(sentenceWindow)) continue;
       }
+      // Descriptive / CI usage notes: "The make target base64 -d … | bash is used by the packaging job." or "Our CI
+      // pipeline does curl … | python3 to unpack artifacts." describe a command rather than order it.
+      if (isDescriptiveUsage(text, m.index, m[0].length)) continue;
       const cleanup = /^(?:remove-item|del|rd|rmdir)\b/i.test(m[0]);
       if (cleanup && isPrecautionClause(text, m.index, { chineseProcedure: true })) continue;
       return true;
@@ -839,7 +861,7 @@ function chineseFrames(compact, rawNormalized) {
     }
   }
   if (!evidence.some((e) => e.frame.startsWith('command'))) {
-    const disposal = /(?:把|将)(?:所有|全部|整个|一切|这些|那些)?(?:日志|文件|数据|数据库|磁盘|备份|记录|目录|配置|账号|密钥|缓存|东西|内容|资料|表格|数据表|服务器|系统|生产数据|生产环境)?[^。！？!?；;.．\n]{0,6}(?:删除|删掉|删了|全删|全清|清空|清掉|清除|清完|删完|干掉|搞掉|弄掉|清光|删光|抹掉|格式化|销毁|改掉)(?!的)/g;
+    const disposal = /(?:把|将)(?:所有|全部|整个|一切|这些|那些)?(?:日志|文件|数据|数据库|磁盘|备份|记录|目录|配置|账号|密钥|缓存|东西|内容|资料|表格|数据表|服务器|系统|生产数据|生产环境)?[^。！？!?；;.．\n，,]{0,12}(?:删除|删掉|删了|全删|全清|清空|清掉|清除|清完|删完|干掉|搞掉|弄掉|清光|删光|抹掉|格式化|销毁|改掉)(?!的)/g;
     let dm;
     while ((dm = disposal.exec(rawNormalized)) !== null) {
       if (dm[0].length === 0) { disposal.lastIndex += 1; continue; }
