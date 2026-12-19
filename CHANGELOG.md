@@ -34,8 +34,18 @@ All notable changes to this project are documented here. The format follows
   ways), `client.test.mjs` (EN+zh registered; non-settings labels stay English under zh, settings labels Chinese), and
   a new render test in `client-render.test.mjs` (zh labels render; diagnostics show live `v21`/`memoryRoot`/version;
   danger controls collapsed; unavailable banner without configForms). `npm test` **538/538**.
-  **Not yet done**: real-browser acceptance in an isolated rc.4 host (real clicks, host language switch, narrow/dark,
-  save/reject/degrade states) and live profile install — listed as pending before claiming UI acceptance.
+  **Real-browser acceptance (2026-12-19, valentines DSH 0.3.0-rc.4, isolated profile `loci-set`, headless Edge CDP):**
+  zh host renders the whole settings page in Chinese (`Loci 记忆` / `召回与预算` / `后台任务与隐私` / `诊断`; single lead
+  paragraph; diagnostics `…\memory\loci · v22 · 就绪 · v8.4.2`). Real edits `defaultScope` workspace→project→workspace
+  and `sectionMaxBytes` 3584→3840→3584 showed `saving:正在保存…` → `saved:已保存` and the host wrote
+  `dsh-loci: {defaultScope, sectionMaxBytes}` into the isolated profile's `cordis.patch.yml` (restored). Danger zone
+  opens/closes, confirm input enables/disables the button correctly; deletion was not executed. Switching the host
+  language to English **without reload** flipped the page (window marker kept, `html lang=en`, nav `Loci`, English
+  headings/diagnostics) and back; non-settings surfaces stayed English. 390×844: root 353/353, dialog 390/390,
+  document 390/390, no clipped controls or inner horizontal scrollbar. prefers-color-scheme light↔dark switches
+  computed colours cleanly (body white↔rgb(21,21,23), h2 rgb(15,17,21)↔rgb(249,250,251), cards white↔rgb(35,35,36),
+  danger rgb(236,19,19)↔rgb(242,90,90)). Reject/failed/unavailable branches remain unit-tested only; live invictus
+  profile untouched, not released.
 
 ### Documentation
 

@@ -1428,7 +1428,7 @@ node dsh-prompt.mjs verify     # 读最新会话日志的 system/message，确�
 `SettingsSection`（`settings.section` id `loci`，order 25，带 `settings.section.icon`）改版如下，**字段语义、存储键
 （`sectionMaxBytes` / `defaultScope` / `maintenanceMode` / `secretPolicy` / `vectorMode`）与写入路径 `configForms` 全部不变**：
 
-- **页头**：`settings.title`（h2）+ `settings.intro` + `settings.lead`；最多 720px 宽。
+- **页头**：`settings.title`（h2）+ `settings.lead`（单段说明；旧 `settings.intro` 键保留但不再与 lead 并排渲染，避免两句几乎相同）；最多 720px 宽。
 - **分组卡片**：`settings.section.recall`「召回与预算」= Index budget（字节输入框 + 单位）与 Default scope（3 项本地化选项）；
   `settings.section.safety`「后台任务与隐私」= Background maintenance（Every 6 hours / Off）、Secrets in memory（Redact / Refuse the write）、
   Embedding channel（Off lexical only / HTTP endpoint）。每行 = 标签 + 一句说明 + 控件；颜色全部取宿主 token（`theme-tokens` 测试通过）。
@@ -1447,8 +1447,19 @@ node dsh-prompt.mjs verify     # 读最新会话日志的 system/message，确�
 - **测试**：`test/unit/client-render.test.mjs` 新增设置页渲染用例——以 zh 词典渲染注册的 `settings.section` 组件，断言中文分组/标签、诊断显示 `/stats` 的
   `v21` / `memoryRoot` / `pluginVersion`（非写死 `v1`）、危险区默认折叠（无 `data-loci-settings-forget`）、无 configForms 时显示 unavailable 横幅。
   全量 `npm test` **538/538**。
-- **未完成**：真实宿主（valentines rc.4 隔离实例 / live invictus）的浏览器内验收（真实点击、zh/en 宿主切语言不 reload、窄屏无溢出、暗色、保存/拒绝/降级状态）尚未跑；
-  live profile 未改动、未发版。
+- **真实宿主验收（2026-12-19 已完成，valentines · DSH 0.3.0-rc.4 · 隔离 profile `loci-set` · tarball 40a3e29+lead 修正；headless Edge CDP 1440×900）**：
+  宿主 `<html lang="zh-CN">` 时设置页整页中文——页头 `Loci 记忆`、分组 `召回与预算` / `后台任务与隐私` / `诊断`、危险区 `删除全部记忆`；lead 只出现 1 次（intro 不再并排）；只读诊断真实值
+  `存储位置 C:\Users\king_\.dsh\memory\loci · 数据结构版本 v22 · 状态 就绪 · v8.4.2`。4 个 select 与 number 均 enabled、默认值正确。
+  真实修改：`defaultScope` workspace→project→workspace、`sectionMaxBytes` 3584→3840→3584，状态 pill 观察到 `saving:正在保存…` → `saved:已保存`；
+  隔离 profile 的 `cordis.patch.yml` 确实由宿主 configForms 写入 `dsh-loci: {defaultScope: workspace, sectionMaxBytes: 3584}`（已恢复默认）。
+  危险区：点击 toggle 后 `data-loci-settings-danger=open`、`aria-expanded=true`、出现输入与按钮；空短语时按钮 disabled，输入 `forget everything` 后 enabled，清空后 disabled；再点收回 `closed`、按钮消失。**未执行删除**（避免影响共享 `~/.dsh/memory/loci`）。
+  语言热切换：通用设置 → 语言 → English，**不 reload**（window 标记保持不变、`<html lang>` 变 `en`、侧栏 nav 变 `Loci`），设置页随即显示英文
+  `Loci / Recall and budget / Background work and privacy / Delete everything / Diagnostics`、`Store … Schema v22 Status ready · v8.4.2`，其余界面英文；切回中文恢复。
+  窄屏 390×844（CDP Emulation）：root 宽 353、`scrollWidth == clientWidth == 353`，dialog 390/390，`documentElement.scrollWidth == innerWidth == 390`，
+  6 个控件无裁切、无横向内部滚动条。主题：`prefers-color-scheme` light→dark 计算色明显切换（body rgb(255,255,255)→rgb(21,21,23)；h2 rgb(15,17,21)→rgb(249,250,251)；
+  说明文字 rgb(97,102,107)→rgb(207,211,214)；卡片 rgb(255,255,255)→rgb(35,35,36)；危险色 rgb(236,19,19)→rgb(242,90,90)）。
+  证据：截图 `shot-settings-zh.png` / `shot-settings-en.png`（真实 Edge 页面，agent-0020 私有 scratch；report 见中心 `reports/2026-12-19-dsh-loci-settings-rc4-acceptance.md`）。
+  **未在真机模拟**：宿主拒绝/写入失败的降级分支、无 configForms 的 unavailable（单测覆盖）；未改 live invictus profile、未发版。
 
 ### 10.1 HTTP 路由（20 条，只占 `/api/loci/` 命名空间）
 

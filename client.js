@@ -5469,8 +5469,9 @@ function MuTimeline({ rows, t }) {
             'div',
             { style: { display: 'flex', flexDirection: 'column', gap: '4px' } },
             h('div', { role: 'heading', 'aria-level': 2, style: { fontSize: '18px', fontWeight: 600, lineHeight: '26px', letterSpacing: '-0.01em', color: primary } }, t('settings.title')),
-            h('div', { style: { fontSize: '12.5px', lineHeight: 1.6, color: secondary } }, t('settings.intro')),
-            h('div', { style: { fontSize: '12px', lineHeight: 1.55, color: secondary } }, t('settings.lead')),
+            // One lead paragraph only: settings.intro is kept as a legacy key for older hosts/tests but no longer
+            // rendered beside settings.lead (two near-identical sentences read as duplication).
+            h('div', { style: { fontSize: '12.5px', lineHeight: 1.6, color: secondary } }, t('settings.lead')),
           ),
           statusText
             ? h(
