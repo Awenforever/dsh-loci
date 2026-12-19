@@ -49,9 +49,12 @@ _As of 2026-12-19 (Asia/Shanghai)._
 features online"**: the procedure tree, boundary algebra and `verify_cmd` execution are unimplemented (architecture §3.1,
 §18.3) and subtree `within/excluding` is not exposed to the model (§16.2). The optional semantic vector channel is
 **shelved by the 2026-11-18 decision** — code kept, default off, revisit only if measured recall misses show a high
-paraphrase share (§6.5.1) — not an outstanding Phase 3 task. The **§18.4 pilot measurement has still not passed** (200 items, 0 machine positives; human
-round A labelled all 200 `0`, round B waived; precision/recall not computable) — it is the gate for large-scale (10k)
-collection and for starting the Phase 3 branches.
+paraphrase share (§6.5.1) — not an outstanding Phase 3 task. The 2026-12-19 **§18.4 pilot did not pass** (200 items,
+0 machine positives; human round A labelled all 200 `0`, round B waived; precision/recall not computable) and is kept as
+historical evidence: the user approved **route B**, retiring the real-population 95/95 detector gate and replacing it
+with a versioned adversarial-benchmark engineering target (visibility and real-store monitoring remain; benchmark
+scores must never be presented as real-population accuracy or a security guarantee). The pilot is no longer a gate for
+1w collection or Phase 3 branches; other residuals still wait for their own data prerequisites (§18.3).
 
 ---
 

@@ -28,6 +28,22 @@ All notable changes to this project are documented here. The format follows
   bound; live prevalence 0/200 human-labelled, 95% CI 0–1.9%; ~8 entries/day → 1w ≈3.4 years) and recommends the
   benchmark route without claiming real-world safety. **Proposal only: no threshold/docs changed pending user approval.**
 
+### Changed
+
+- **Detector gate: user approved route B (2026-12-19) — real-population 95/95 hard gate retired in favour of a
+  versioned adversarial-benchmark engineering target (docs only; no runtime change).** `docs/ARCHITECTURE.md` §16.1
+  now records the decision: keep the 2026-11-20 real-population 95/95 / 1w / ≥59-positives protocol as historical
+  reference only; no longer a Phase 3/4 blocking gate and no longer requires 1w collection or real-population blind
+  labelling for the detector. The current target is a versioned, held-out adversarial benchmark (direct +
+  paraphrase/obfuscated positives + benign hard negatives, reported per slice; draft candidate: recall ≥95% and
+  benign false-positive rate ≤5%; formal benchmark/thresholds to be defined separately). Real store keeps visibility +
+  monitoring (`withheld`/`flagged`/`drift`, manual spot checks); **benchmark scores must never be claimed as
+  real-population recall/precision or as a security guarantee**; the 46-probe script is an initial diagnostic baseline,
+  not the frozen benchmark. §18.3 detector row updated; §18.4 pilot kept as historical evidence and no longer gates 1w
+  collection or any Phase 3/4 branch; §18.1 snapshot and README/README.zh Status updated accordingly. Basis: center
+  `reports/2026-12-19-dsh-loci-quarantine-gate-reassessment.md` (0/200 human-labelled positives, 95% CI 0–1.9%,
+  ~8.05 entries/day → 1w ≈3.4 years; synthetic probe direct 24/24, paraphrase 0/12, benign false positives 5/10).
+
 ### Fixed
 
 - **Roadmap/status wording corrected after the 2026-12-19 feature audit (docs only, no runtime change).**
