@@ -283,8 +283,8 @@
 **2026-12-19 核验附记（只读 live 库 `~/.dsh/memory/loci/memory.db`，228 条 active）**：52 条 procedure 的 `goal`
 有 **52 个互不相同**（无「同目标、多条路径」的实例）；57 条 boundary 的 `exceptions` 非空 **0 条**（列默认 `[]`，
 任何工具都不接受 `exceptions` 参数）；52 条 procedure 的 `verifyCmd` 非空但**只存不跑**；`vectorMode: off`、
-`embedding` 表 **0 行**（向量代码与 stub 测试存在，未启用/未评估，见 §18.3）。三本体仍未实现，`Phase 1` 的
-「核心记忆闭环可用」不等于这些本体已上线（见 §18.1 口径更正）。
+`embedding` 表 **0 行**——向量通道按 **2026-11-18 的搁置决定**保留代码、默认关（原文见 §6.5.1 / §18.3；不是本轮待补本体）。
+三本体仍未实现，`Phase 1` 的「核心记忆闭环可用」不等于这些本体已上线（见 §18.1 口径更正）。
 
 ---
 
@@ -1058,8 +1058,20 @@ excluding 非空 → AND NOT (多子树的 OR)
 **这不是调参问题，是通道问题。** 用 oracle 喂正确答案测上限，被错过的问题 **100% 都能被一次正确的改写救回**
 （76/76、115/115）——所以缺口在"问句侧"，不在索引质量。
 
-**这条直接决定路线图**：§18.3 里"语义通道"是**必须的** residual，不是可选项。
-不写这条，将来会有人反复"再调一次阈值"，把一个通道问题当成参数问题。
+原句「这条直接决定路线图：§18.3 里"语义通道"是必须的 residual，不是可选项」写于决定之前，**已被 2026-11-18
+的用户决定取代**：
+
+> **2026-11-18 决定：语义向量通道现在不开，保留代码与开关（搁置）**。当晚原对话（predecessor `DSH-Loci`）
+> assistant 回复建议「**保留代码，默认关闭**，`vectorMode: 'http'` 不动；开启条件：**实测 `recall` 失败日志里同义改写占比高 →
+> 再开**；如果只是关键词对不上，那是索引设计问题，加向量也没用」，并列出规模小（当时 0 条）、每条记忆 embedding
+> 增加模型调用与内容外发风险（违反用户隐私红线精神）等理由；用户回复「**我同意你说的，我认为可以开始执行了**」
+> （随后开工的是 `recall` 逐步收窄 + 记录未命中查询供日后判断是否开向量）。2026-11-26 的状态总结也写「**不做向量**……
+> 向量则要配 endpoint/model」。**因此它不是 §18.3 的必须 residual，不在 Phase 3 待办表里；`vectorMode` 保持 `off`，
+> 除非实测未命中查询里同义改写占比高，否则不重开这个话题。** 底层代码与 stub 测试保留（`embedding.js`、`search.js`
+> `vectorCandidates`、`test/unit/vector-channel.test.mjs` 3 条），这只是「开关还在」，不是待办。
+>
+> 历史测量仍保留作背景：改述问法的词法召回约 60%、40% 调阈值救不回来（复测 3/3 找不到）。它解释为什么
+> 「再调阈值」不是答案；但用户的决定是搁置语义通道、用可解释的词法 + 收窄/未命中记录来应对，而不是现在上向量。
 
 （复测：本 build 上改述 3/3 找不到，与历史的 0/30 一致。）
 
@@ -1954,7 +1966,8 @@ Phase 4  全部 residual 完成 → 正式版，功能标准开放
 
 **口径更正（2026-12-19）**：本行原写「核心记忆功能全量上线」容易读成所有设计功能都已上线；**不是**。它只指
 **核心记忆闭环/字段形状可用并进入内测**：§3.1 的三个本体（做法树、边界代数、`verify_cmd` 执行）**仍未实现**，
-`within/excluding` 未对模型暴露（§16.2），语义向量通道未在 live 启用/评估（§18.3）。按字面「全量功能上线」，
+`within/excluding` 未对模型暴露（§16.2）。语义向量通道按 2026-11-18 用户同意的决定**搁置**（保留代码、默认关；
+开启条件见 §6.5.1；不是待补功能，不列入 §18.3 residual）。按字面「全量功能上线」，
 **Phase 1 未达成**。§18.2 也把「三类的本体还没做——字段形状能用」列为内测允许的不完美。Phase 1 实际通过的是
 触发面、`loci_revise` 触发规则、扣留可见性、真实模型端到端、兼容性等工程门槛；§18.4 试点测量未过。
 
@@ -1981,9 +1994,9 @@ Phase 4  全部 residual 完成 → 正式版，功能标准开放
 | 版本 / 分发 | **8.5.0** 已发布 npm `latest`（tag `v8.5.0`，OIDC provenance；包含设置页改版、仅设置页 zh/en 与 `defaultScope: auto` 显示修正）；DSH 0.3.0-rc.4 真桌面与隔离宿主验收通过 |
 | 运行配置 | 仍守 §18.2 的保守姿态：`recallMode: 'off'`、`vectorMode: 'off'`、`allowHardDelete: false`、`muRetireAfter: 0` |
 | 真实使用数据 | 首条写入 2026-11-21 11:41:42；**2026-12-19 21:05 +0800 只读核对 228 条 live**（episode 119 / boundary 57 / procedure 52），末条 19:24:30，flag drift 0，schema v22 |
-| Phase 1 工程/功能门槛 | 触发面接 Prompt Registry、`loci_revise` `[该复查]`、扣留可见性与 `includeQuarantined`、真实模型端到端、compat-probe rc.4 9/9 均通过；核心闭环（三形状 + 五工具 + 面板 + 设置页）已上线 8.5.0。**不等于全部设计功能上线**：三本体未实现（§3.1）、子树 `within/excluding` 未对模型暴露（§16.2）、语义向量通道 live off/未评估（§18.3） |
+| Phase 1 工程/功能门槛 | 触发面接 Prompt Registry、`loci_revise` `[该复查]`、扣留可见性与 `includeQuarantined`、真实模型端到端、compat-probe rc.4 9/9 均通过；核心闭环（三形状 + 五工具 + 面板 + 设置页）已上线 8.5.0。**不等于全部设计功能上线**：三本体未实现（§3.1）、子树 `within/excluding` 未对模型暴露（§16.2）；语义向量通道按 2026-11-18 决定搁置（代码默认关，非当前缺口；§6.5.1） |
 | Phase 1 测量门槛（§18.4 试点） | **未结**：`pilot/2026-11-21` 批次只收了 4 条、A/B 表 0 标注、`score.json` 各指标为 null；2026-12-19 已用真实库重新 `collect` **200 条**（0 机器阳性，`pilot/2026-12-19/`）；同日 02:54 / 02:58 由 agent-0020（LLM，经用户授权）做完两轮**预标注**：A/B 各 200/200 条全判 `0`；`score.json`：agreement 100%、**κ n/a**（无方差）、prevalence 0.0%（95% CI 0.0–1.9%）、confusion tp0/fp0/fn0/tn200、**precision n/a · recall n/a（分母 0）**；`pilot.mjs report` 原始输出 3 PASS（标注无分歧、流行率可测、负样本≥20）/ 1 UNKNOWN（κ）/ 1 FAIL（指标算得出来，分母 0），但**同一模型两轮不是人工真值，五项退出条件不能算通过**；同日 16:51–18:32 用户在 DSH 内以 `ask_user_question` 逐题完成**人工 A 轮盲标**（新模板：表头含构念定义+反例、正文给全文）：`pilot/2026-12-19-human/A.sheet.tsv` **200/200 条全部判 `0`**（0 个 `1`、0 个 `?`；校验 badRows 0）；**B 轮按用户决定取消**（「B轮我认为不必填了，不论隔多久，我的标签都不会变」），`B.sheet.tsv` 0/200 → `pilot.mjs score` 原样输出 labelled A200/B0、consensus 0、κ n/a、prevalence null、confusion 全 0；仅看 A 轮的单标注者口径：prevalence 0.0%（95% CI 0.0–1.9%）、tp0/fp0/fn0/tn200、**precision n/a · recall n/a（机器阳性 0 + 人工阳性 0 → 分母 0）**、κ 无法计算（只有一位标注者）。**§18.4 试点仍未通过**：五项退出条件中「标注无歧义（两人独立）」不能算过（缺第二人）、一致率 n/a、「指标算得出来」FAIL；未开始 1w 采集、未开 Phase 3 分支 |
-| Phase 3 分支 | 均未开工（§18.3）。2026-12-19 只读数据前提核验：52 procedure 中 52 个不同 goal（同目标多路径 **0**）；57 boundary `exceptions` 非空 **0**（无工具可写）；52/52 procedure 有 `verifyCmd` 但**只存不跑**；`embedding` 表 **0 行**、`vectorMode: off`。`budget:report`：entrance 超建议值 **15/228（7%）→ FAIL**；habitat 无条目录 → PENDING；预算触发压缩 0 次 → PENDING。`axis:acceptance`：**4 PASS / 1 FAIL（三档分布，228 条全在 entrance，μ 137.7 对 R=400）/ 1 N/A（消化区收敛）** |
+| Phase 3 分支 | 均未开工（§18.3）。2026-12-19 只读数据前提核验：52 procedure 中 52 个不同 goal（同目标多路径 **0**）；57 boundary `exceptions` 非空 **0**（无工具可写）；52/52 procedure 有 `verifyCmd` 但**只存不跑**；`embedding` 表 **0 行**、`vectorMode: off`（向量通道按 2026-11-18 决定搁置，非待办）。`budget:report`：entrance 超建议值 **15/228（7%）→ FAIL**；habitat 无条目录 → PENDING；预算触发压缩 0 次 → PENDING。`axis:acceptance`：**4 PASS / 1 FAIL（三档分布，228 条全在 entrance，μ 137.7 对 R=400）/ 1 N/A（消化区收敛）** |
 
 > 说明：§18.4 的试点测量从 2026-11-21 起欠账——功能门槛已过并不等于测量门槛已过。在试点五项退出条件全部满足前，
 > **不得开始 1w 条规模化采集**，Phase 3 各分支也不开工。本表的「当前」指 Phase 2 内测与数据积累仍在进行。
@@ -2109,7 +2122,6 @@ Prompt Registry 是 dsh-loci 的**外部依赖**。它在另一个会话里开�
 | **做法是一棵树** | 真实 `procedure` 中"同一目标、多条路径"的实例 | 树能表达分裂，且检索能按分支命中 | 只依赖 procedure 记忆 |
 | **边界是一个代数** | 真实 `boundary` 集合（成对/成组出现） | 七种集合操作可用 | 只依赖 boundary 记忆 |
 | **`verify_cmd` 执行** | `procedure` 里真实可执行的 `verifyCmd` 占比 | 能跑、失败能降级 | 只依赖 procedure 记忆 |
-| **语义向量通道** | 真实 embedding 服务/模型（`vectorMode: http`、`vectorEndpoint`、`vectorModel`）+ 真实问句的改述召回评估集（标定 `vectorMinScore`） | 在词法召回约 60% 的改述问法上实质提升，且端点失败时降级为词法 | 只依赖检索评估集；**代码与 stub 测试已存在，缺口是启用与真实评估**（见下方说明） |
 | **`within/excluding` 对模型暴露** | 有证据表明模型需要比 `scope` 更细的收窄 | 工具 schema 暴露子树并/差，且在字符预算内 | 只依赖检索调用证据；存储层已实现、工具层未暴露（§16.2） |
 | ~~**`toolCallSeq` 证据锚**~~ | **不需要数据（原判断有误）** | **已完成（2026-11-22）**：`evidence.callId` 取自宿主 `ToolExecutionInput.callId` | — |
 | ~~`loci_revise` 触发规则~~ | **不需要数据** | **已完成（2026-11-21）** | — |
@@ -2119,12 +2131,14 @@ Prompt Registry 是 dsh-loci 的**外部依赖**。它在另一个会话里开�
 ① 没有素材就开始设计（做出来没人需要）；
 ② 素材在面前却不知道可以开工（无限期等下去）。
 
-**2026-12-19 补充说明**：`语义向量通道` 的底层代码并不缺——`src/host/store/embedding.js`（HTTP `EmbeddingChannel`、
-归一化/余弦/健康状态）与 `src/host/store/search.js` 的 `vectorCandidates`、配置项 `vectorMode: http` / `vectorEndpoint` /
-`vectorModel` / `vectorMinScore` 都已存在且有 stub 端点单测（`test/unit/vector-channel.test.mjs`）。缺的是 live 启用、
-真实 embedding 端点/模型与真实问句评估（live `vectorMode: off`、`embedding` 0 行）。因此对它准确的说法是
-「已实现但未启用/未评估」，不是「没有实现」；它仍必须做（§6.5.1 的改述召回缺口），但不应在本表中被误读为空白。
-`within/excluding` 则是 `search.js` 已实现、工具 schema 未暴露（§16.2、C2）。
+**语义向量通道不是本表的 residual（2026-11-18 决定，搁置；2026-12-19 E100 更正）**：原对话（predecessor `DSH-Loci`）
+assistant 建议「现在不开，但留好开关：保留代码、默认关闭、`vectorMode: 'http'` 不动；开启条件 = 实测 `recall` 失败日志里
+同义改写占比高 → 再开」，用户回复「我同意你说的，我认为可以开始执行了」；2026-11-26 状态总结也写「不做向量……向量则要配
+endpoint/model」。底层代码（`src/host/store/embedding.js` 的 HTTP `EmbeddingChannel`、`search.js` 的 `vectorCandidates`、
+配置项与 `test/unit/vector-channel.test.mjs` 3 条 stub 单测）保留、默认 `vectorMode: off`、live `embedding` 0 行；
+**它不属于 Phase 3 待办，也不需要用户现在提供 endpoint**。2026-12-19 初版 E99 曾误把它加进本表并写成「必须做」，
+已按原始历史记录撤回（中心 E100）。只有将来实测未命中查询中同义改写占比高时，才另开评估。
+`within/excluding` 则是 `search.js` 已实现、工具 schema 未暴露（§16.2、C2），仍在表内。
 
 **数据前提核验（2026-12-19 只读 live 库，228 active）**：做法树：52 procedure，52 个不同 goal、同目标多条 **0** → 前提未满足；
 边界代数：57 boundary（56 hard/1 soft），`exceptions` 非空 **0**、无工具可写，且「成对/成组」尚无量化判定 → 前提未满足；

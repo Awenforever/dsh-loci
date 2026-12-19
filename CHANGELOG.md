@@ -15,25 +15,42 @@ All notable changes to this project are documented here. The format follows
   positives **5/10** (`benign-03/04/06/08/09`). **Not part of the §18.4 pilot gate** (`gateEligible:false`); a
   synthetic population cannot substitute for real memories and cannot make the pilot pass; do not tune regexes to
   this probe set. Two tests pin only structure and eligibility, never a hit rate.
+- **RFC draft: safe `verifyCmd` execution (`docs/RFC-verify-cmd-execution.md`, DRAFT v0.1, no implementation).**
+  Written at the user's request after the static audit of the 52 live procedure commands (24 concrete / 22 template /
+  6 prose; none executed). Proposes user-initiated, explicit-consent, deny-by-default, isolated, bounded execution
+  that records observations only and never mutates memory (`执行 ≠ 判定`); default remains "store and display only".
+  Contains threat model, state machine, allowlist tiers, acceptance tests, open questions and a proposed data gate.
+  **No command was executed, no runner/config/schema/runtime changed; the gate stays 95/95 until the user decides on
+  the separate quarantine-gate reassessment memo.**
+- **Quarantine 95/95 gate reassessment memo (center `reports/2026-12-19-dsh-loci-quarantine-gate-reassessment.md`).**
+  Evaluates keeping the real-population 95/95 gate, replacing it with a versioned adversarial-benchmark engineering
+  target, or downgrading to best-effort. Records statistical feasibility (≥59 real positives needed for a 95% lower
+  bound; live prevalence 0/200 human-labelled, 95% CI 0–1.9%; ~8 entries/day → 1w ≈3.4 years) and recommends the
+  benchmark route without claiming real-world safety. **Proposal only: no threshold/docs changed pending user approval.**
 
 ### Fixed
 
 - **Roadmap/status wording corrected after the 2026-12-19 feature audit (docs only, no runtime change).**
   - `docs/ARCHITECTURE.md` §18.1: Phase 1 is now stated as **core memory loop usable** (shapes + five tools + panel +
     trigger surface), explicitly **not "all designed features online"**; added a dated correction: procedure tree,
-    boundary algebra and `verify_cmd` execution remain unimplemented, `within/excluding` is not exposed to the model,
-    and the semantic vector channel is off / not evaluated on real data. If "all features online" is the bar,
-    Phase 1 is not met. §18.2 remains the place that lists ontology gaps as allowed internal-test imperfections.
+    boundary algebra and `verify_cmd` execution remain unimplemented and `within/excluding` is not exposed to the
+    model. If "all features online" is the bar, Phase 1 is not met. §18.2 remains the place that lists ontology gaps
+    as allowed internal-test imperfections. The optional semantic vector channel is **shelved by the 2026-11-18
+    decision** (code kept, default off, revisit only on measured recall misses showing a high paraphrase share; see
+    §6.5.1) — it is not an outstanding feature or Phase 3 residual.
   - `docs/ARCHITECTURE.md` §16: stale `toolCallSeq` "does not exist" row corrected to implemented 2026-11-22
     (`evidence.callId`, optional `rootCallId`); quarantine-accuracy row now cites the 2026-12-19 pilot (zero positives,
     human A all 0, B waived → precision/recall not computable) instead of presenting old 60%/75% as measurement.
-  - `docs/ARCHITECTURE.md` §18.3: added the missing **semantic vector channel** row (code `embedding.js` +
-    `vectorCandidates` + 3 stub tests already exist; gap is live enablement, a real embedding endpoint/model and a
-    real-question evaluation; live `vectorMode: off`, `embedding` 0 rows) and the missing **`within/excluding`
-    exposure** row (storage implemented, tool schema does not expose it). Added the 2026-12-19 data-prerequisite check:
-    52 procedures / 52 distinct goals (0 same-goal multiple paths); 57 boundaries, `exceptions` non-empty 0 (no tool
-    accepts it); 52/52 `verifyCmd` non-empty but stored only — static audit: 24 concrete (46.2%), 22 templates/mixed,
-    6 prose/console expressions, none executed; no branch qualifies to start yet.
+  - `docs/ARCHITECTURE.md` §18.3: added the missing **`within/excluding` exposure** row (storage implemented, tool
+    schema does not expose it). The **semantic vector channel is deliberately NOT a residual row**: the first version
+    of this correction wrongly added it as one; after re-reading the original predecessor dialogue (assistant
+    recommendation seq 37113 + user agreement seq 37121, 2026-11-18) and the 2026-11-26 status summary, §6.5.1 and
+    §18.3 now record that it was **shelved**: keep the code and switch off (`vectorMode: 'off'`, live `embedding`
+    0 rows; `embedding.js`, `vectorCandidates` and 3 stub tests remain), reopen only if measured `recall` miss logs
+    show a high share of paraphrase misses. E99's contrary wording is retracted (center E100). Added the 2026-12-19
+    data-prerequisite check: 52 procedures / 52 distinct goals (0 same-goal multiple paths); 57 boundaries,
+    `exceptions` non-empty 0 (no tool accepts it); 52/52 `verifyCmd` non-empty but stored only — static audit: 24
+    concrete (46.2%), 22 templates/mixed, 6 prose/console expressions, none executed; no branch qualifies to start yet.
   - `docs/ARCHITECTURE.md` §18.4 now records the actual 2026-12-19 pilot outcome and why it fails; §16.1 records the
     synthetic probe baseline; §18.1 snapshot refreshed to 228 live entries (episode 119 / boundary 57 / procedure 52),
     `budget:report` entrance 15/228 (7%) FAIL + habitat/compression PENDING, `axis:acceptance` 4 PASS / 1 FAIL
