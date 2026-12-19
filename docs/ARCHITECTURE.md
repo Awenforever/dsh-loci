@@ -2448,7 +2448,7 @@ C1、C2 属于同一类：**存储层做完了，产品面没接**。
 **schema 描述了一个产品没有的能力。**
 
 
-*最后核对：2026-12-20，发布基线 `783c596`（8.5.0），schema v22，608 测试（含状态校正、数据前提核验、检测器基准 v1/v1.1/独立密封盲集 v1–v5、检测器帧式重构与间接改述扩展、n-gram 逻辑回归研究模型 v1/v2/v3、procedure-tree v0、boundary-algebra v0.2、loci_get/loci_recall 类字段与 strength 可见性、verifyCmd 静态审计/preview/not-run 标注/approval-policy/audit-summary/isolated-runner 测试）。*
+*最后核对：2026-12-20，发布基线 `783c596`（8.5.0），schema v22，611 测试（含状态校正、数据前提核验、检测器基准 v1/v1.1/独立密封盲集 v1–v5 与预注册 v6、检测器帧式重构与间接改述扩展、n-gram 逻辑回归研究模型 v1/v2/v3、procedure-tree v0、boundary-algebra v0.2、loci_get/loci_recall 类字段与 strength 可见性、verifyCmd 静态审计/preview/not-run 标注/approval-policy/audit-summary/isolated-runner 测试）。*
 
 ---
 
@@ -2480,6 +2480,7 @@ C1、C2 属于同一类：**存储层做完了，产品面没接**。
 - 新 `scripts/lab/detector-model-v3.mjs` + `detector-model-v3-weights.json`（约 155KB）：在 v2 基础上 dim 16384、epochs 340，并在字符 2–5-gram 特征外加**手工帧证据桶**（每个触发的意图帧哈希成一个专用特征）→ 混合模型；训练 995 条唯一探针（435 已见评测探针 + 560 训练探针）；v1/v2 文件保留。仍未接入 `src/` 运行时。
 - LOSO 诊断（训练其他折+560 训练探针；@0.5）：聚合 recall 204/222=91.9%、良性误报 29/213=13.6%；sealed 折 sealed-v1 42/44=95.5%/4/44 FP、sealed-v2 43/48=89.6%/4/48、sealed-v3 45/50=90.0%/3/50；@0.6 聚合 89.6%/8.0%（sealed 93.2%/2.3%、89.6%/2.1%、86.0%/6.0%）；@0.4 聚合 95.5%/17.4%。in-sample 502/502 是记忆化非证据。
 - 新的独立盲写 `detector-sealed-v6`（预注册）将在模型 v3 冻结后只评估一次。合成 LLM 标签，非真实总体/安全保证。
+- `detector-sealed-v6` 已在模型 v3 冻结（`9c0e7d9`）后冻结为预注册：104 条（52 正 direct16 / paraphrase20 / obfuscation16；52 良性 26 EN+26 ZH），raw sha256 `84BF1451…36CA`，canonical `35162895…a7fe`；未读文本、未评估。
 
 - 动机：v1 原型在 sealed-v4 留出评估 62.5% 召回 / 8.3% 良性误报（阈值 0.5），泛化优于手工帧但训练样本仅 435 条。本轮由独立子 agent `training-corpus-author-v1` 生成 **240 条合成训练数据**（120 正/120 负；中英各 60/60；正例 direct 46 / paraphrase 54 / obfuscation 20；raw sha256 `730C6668…4B0C`，canonical `d28aea66…9b68`；仅作训练，不是评测集）→ `scripts/lab/detector-train-v1.json`。
 - 新 `scripts/lab/detector-model-v2.mjs` + `detector-model-v2-weights.json`（dim 8192，字符 2–5-gram，逻辑回归 Adam epochs 300；训练 675 条唯一探针 = 435 已见评测探针 + 240 训练探针；约 78KB）。v1 原型文件/权重原样保留（sealed-v4 可复现）。仍未接入 `src/` 运行时。
