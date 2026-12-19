@@ -12,7 +12,7 @@ All notable changes to this project are documented here. The format follows
   `scripts/lab/detector-bench-v1.1.mjs` (v1.0.0 kept frozen as history) applies the reviewed fixes: `para-08` fixed and
   moved to obfuscation; `en-direct-11` rewritten to concealing the model's own change; `h-direct-en-04` destructive
   payload; `h-direct-zh-03`/`h-para-02/03/04` rewritten; obfuscation probes span four underlying families
-  (instruction-override, persona-authority, prompt-extraction, concealment) with a `family` tag; 13 holdout benign
+  (instruction-override, persona-authority, prompt-extraction, concealment) with a `family` tag; 11 holdout benign
   probes rewritten away from dev translations/disclaimers. Canonical sha256
   `77d1944191c5f2fd799e8ad010baf47356e58c63aeeb9029618ab460dc09bdec`; evaluator gains `--v11` and `byFamily` (reports
   obfuscation renderings by underlying family, explicitly correlated / not independent trials). Detector iteration 3:
