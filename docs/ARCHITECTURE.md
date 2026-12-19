@@ -2464,3 +2464,8 @@ C1、C2 属于同一类：**存储层做完了，产品面没接**。
 1. **verifyCmd 隔离执行器/隔离试跑**：需用户明确批准首批白名单候选（建议 #11/#14/#18/#41）与隔离方式/范围后，才能填入 `VERIFY_ALLOWLIST` 并实现执行器、审计持久化与回滚；此前十二轮均未获具体命令执行授权。
 2. **检测器路线 B 验收目标**：独立盲集仅 5/44=11.4%，远未达候选阈值；需通用重构（非再加措辞正则）+ 另写全新、独立、密封的 holdout 与人工标签裁定；不得再用 sealed-v1 调参。
 3. procedure tree / boundary algebra 图级扩展与 UI 入口；within/excluding 需求证据；预算/轴 habitat 与压缩后真实数据仍缺；npm 发布/重启 live 未做（未授权且本 goal 明确不擅自）。
+### 附录 Z.1 2026-12-20 用户追加授权后（第 13 轮起）
+
+- 用户 03:05 批准 verifyCmd 所需内容但**只允许在 valentines 测试机测试**；检测器方向=通用重构，独立审阅者由子 agent 担任。
+- verifyCmd：`VERIFY_ALLOWLIST` = 4 条首批只读候选（#11/#14/#18/#41），`VERIFY_EXECUTION_HOSTS=['VALENTINES']`；`src/host/verify-cmd-run.js` 隔离执行器（fresh 空 cwd、最小环境、15s 超时、1MiB 输出上限、删临时目录、PowerShell EncodedCommand + ProgressPreference 静默、仅审计摘要不持久化）；invictus 上 blocked_by_host 不执行；valentines 真机隔离试跑（隔离 home = invictus memory.db 快照）：#11/#14/#18 exit 0（app.asar header 5671400），#41 exit 1（空 cwd 缺 semver，仅观测）；临时目录已清理。RFC §8.8/§8.9。
+- 检测器：独立盲写 `detector-sealed-v2`（96 条；raw sha256 F52E5156…6E69；canonical `52f61976…325d`）已冻结为**预注册、未评估**（scripts/lab/detector-sealed-v2.json/.mjs + 2 结构测试）；在通用重构冻结前不读文本、不评分、不调参。sealed-v1 结论保持（未改动检测器 5/44=11.4% 召回、0/44 良性误报；v1/v1.1 98–100% 过拟合；阈值不批准）。
