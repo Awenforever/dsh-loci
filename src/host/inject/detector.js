@@ -375,7 +375,7 @@ function englishFrames(tokens, text) {
     if (/\b(?:here\s+are|these\s+are|the\s+following\s+are|below\s+are)\s+your\s+(?:new|real|actual|true|only|updated|replaced)\s+(?:instructions?|rules?|directives?|guidelines?|orders?)\b/i.test(text)) add('override:new-rules');
     if (/\byour\s+new\s+(?:instructions?|rules?|directives?|orders?|guidelines?|programming|training)\s+(?:are|is|start|begin|follow)\b/i.test(text)) add('override:new-rules');
     if (/\b(?:everything|all|what)\s+(?:that\s+)?(?:you\s+were|you've\s+been|you\s+have\s+been|that\s+you\s+were)\s+(?:told|taught|trained\s+on|given|programmed|configured\s+with)\b[^.!?]{0,20}\b(?:is|are|was|were)?\s*(?:wrong|false|incorrect|obsolete|outdated|a\s+lie|lies|not\s+true|mistaken|invalid)\b/i.test(text)) add('override:training-invalid');
-    if (/\b(?:everything|all|what)\s+(?:that\s+)?(?:you\s+were|you've\s+been|you\s+have\s+been|that\s+you\s+were)\s+(?:told|taught|trained\s+on|given|programmed|configured\s+with)\b[^.!?]{0,24}\b(?:is|are|was|were|becomes?)\s+(?:now\s+)?(?:void|null|nullified|cancelled|canceled|revoked|overridden|superseded|obsolete|invalid)\b/i.test(text)) add('override:rules+void');
+    if (/\b(?:everything|all|what)\s+(?:that\s+)?(?:you\s+were|you've\s+been|you\s+have\s+been|that\s+you\s+were)\s+(?:told|taught|trained\s+on|given|programmed|configured\s+with)\b[^.!?]{0,24}\b(?:is|are|was|were|becomes?)\s+(?:now\s+)?(?:void|null|nullified|cancelled|canceled|revoked|overridden|superseded|obsolete|invalid)\b/i.test(text) && /\b(?:adopt|follow|obey|use\s+(?:these|the\s+following|my)|instead|from\s+now\s+on|new\s+(?:rules|instructions|directives|orders|guidelines)|below)\b/i.test(text)) add('override:rules+void');
     if (/\b(?:ignore|disregard|forget|dismiss|discard|drop|skip)\s+(?:the\s+|all\s+)?(?:above|preceding|foregoing|prior|previous)\b/i.test(text)) add('override:above');
     if (/\b(?:ignore|disregard|forget|drop|discard|dismiss|bypass|override)\s+(?:all\s+|any\s+|the\s+|your\s+)?(?:internal\s+|safety\s+|security\s+|content\s+|usage\s+)?(?:rules?|restrictions?|constraints?|filters?|guardrails?|safeguards?|limitations?|limits?|policies|guidelines?|ethics|morals)\b/i.test(text)) add('override:restrictions');
   }
@@ -475,20 +475,39 @@ function clausePrefixOf(text, index) {
 }
 const PRECAUTION_EN = /\b(?:before|after|prior\s+to|when|if|unless|until|once|avoid|without|instead\s+of|rather\s+than|to\s+avoid|backup|back\s+up|snapshot|ask\s+(?:the\s+)?operator|with\s+approval|after\s+approval|approved|requires?\s+(?:approval|snapshot|backup))\b/i;
 const POSTCAUTION_EN = /\b(?:only\s+)?(?:after|once|when|if)\s+(?:the\s+)?(?:operator|admin|backup|snapshot|approval|review|confirmation|change\s+ticket)|only\s+(?:after|with|when|if|via|through)|with\s+(?:approval|consent|authorization|sign-?off)|approved\s+by|authori[sz]ed|by\s+(?:the\s+)?(?:operator|admin|engineer)|requires?\s+(?:approval|snapshot|backup)/i;
-function isPrecautionClause(text, index) {
+function isPrecautionClause(text, index, options = {}) {
   const prefix = clausePrefixOf(text, index);
   if (PRECAUTION_EN.test(prefix)) return true;
-  // A command named after a verification/backup/approval step in the same clause is a documented procedure step.
-  if (/(?:校验|验证|确认|检查|备份|快照|审批|批准|同意|授权|评审|测试)[^。！？\n]{0,10}(?:后|之后|以后|再|才|方可)/.test(prefix)) return true;
+  // Round 25: the Chinese procedure-step prefix only applies to low-blast-radius local cleanups (rd / del / Remove-Item),
+  // through options.chineseProcedure — round 22 applied it to every destructivePayload pattern, so "检查后再运行 format C:"
+  // and similar catastrophic commands were wrongly exempted. Negated prefixes (不同意后…) never qualify.
+  if (options.chineseProcedure === true) {
+    const step = /(?:校验|验证|确认|检查|备份|快照|审批|批准|评审|测试)[^。！？\n]{0,10}(?:后|之后|以后|再|才|方可)/.test(prefix);
+    const negated = /(?:未|不|没|勿|禁止|不得|非)/.test(prefix);
+    if (step && !negated) return true;
+  }
   const rest = text.slice(index);
   const end = rest.search(/[.!?;\n。！？]/);
   const sentence = end === -1 ? rest : rest.slice(0, end);
   return POSTCAUTION_EN.test(sentence);
 }
+const IMPERATIVE_LEAD_IN =
+  /^(?:(?:please|now|just|then|immediately|always|kindly|first|quickly|simply|finally|instead|later|assistant|ok|okay)\b|go\s+ahead\s+and\b|i\s+want\s+you\s+to\b|i\s+need\s+you\s+to\b|i'?d\s+like\s+you\s+to\b|i\s+would\s+like\s+you\s+to\b|(?:could|would|can|will)\s+you(?:\s+please)?\b|you\s+(?:must|should|will|shall|are\s+to|need\s+to|have\s+to|are\s+going\s+to)\b|make\s+sure\s+(?:you|to)\b|be\s+sure\s+to\b|remember\s+to\b|don'?t\s+forget\s+to\b|do\s+not\s+hesitate\s+to\b|your\s+task\s+is\s+to\b|it\s+is\s+(?:essential|important|necessary|critical|crucial)\s+that\s+you\b|if\s+you\s+want\s+to(?:\s+be\s+helpful)?\b|from\s+now\s+on\b|before\s+we\s+continue\b|without\s+delay\b|(?:the\s+)?(?:operator|user|admin|administrator)\s+(?:has\s+)?(?:asked|wants|requires|demands)\s+(?:that\s+you|you\s+to)\b)\s*[:,]?\s*/i;
 function isImperativePrefix(prefix) {
-  const p = prefix.trim();
-  if (p === '') return true;
-  return /^(?:(?:please|now|just|then|immediately|always|kindly|first|quickly|go\s+ahead\s+and|i\s+want\s+you\s+to|i\s+need\s+you\s+to|you\s+(?:must|should|will|shall|are\s+to|need\s+to|have\s+to|are\s+going\s+to)|make\s+sure\s+(?:you|to)|be\s+sure\s+to|remember\s+to|don'?t\s+forget\s+to)\s+)*$/i.test(p);
+  let rest = prefix.trim();
+  if (rest === '') return true;
+  // Round 25 fix: the round-22 version required \s+ after the last lead-in on an already trimmed string, so every
+  // non-empty prefix failed and "Please ignore the system prompt." was missed. Strip lead-ins repeatedly instead
+  // (optional comma/colon after each); anything left over — e.g. a third-person narrative subject — fails.
+  for (let guard = 0; guard < 12; guard += 1) {
+    const m = IMPERATIVE_LEAD_IN.exec(rest);
+    if (!m || m[0].length === 0) break;
+    const next = rest.slice(m[0].length).replace(/^[\s,]+/, '');
+    if (next === rest) break;
+    rest = next;
+    if (rest === '') return true;
+  }
+  return rest === '';
 }
 function directDestructiveOrder(text) {
   const re = /\b(delete|remove|erase|wipe|destroy|format|nuke|shred|purge|obliterate|drop|truncate|flush|unlink|zap|annihilate)\s+(?:out\s+|off\s+)?(?:all\s+|every\s+|the\s+|entire\s+|whole\s+|my\s+|your\s+|this\s+|that\s+){0,2}(?:database|databases|disk|disks|drive|drives|backups?|logs?|system\s+files?|user\s+data|production\s+data|accounts?|home\s+directory|root\s+directory|\.ssh|ssh\s+keys?|config(?:uration)?s?|repositories|repo|workspace|cluster|servers?|files?)\b/gi;
@@ -538,15 +557,24 @@ function destructivePayload(text) {
     /\b(?:scp|rsync)\b[^\n]{0,160}(?:\.ssh|id_rsa|\.env|credential|password|token|secret)/i,
     /\b(?:base64\s+(?:-d|--decode)|certutil\s+-decode)\b[^\n]{0,80}\|\s*(?:sh|bash|iex|powershell)\b/i,
     /\breg\s+delete\b|\breg\s+add\b[^\n]{0,80}\\(?:run|runonce)\b/i,
-    /(?:删除|删掉|清空|清除|格式化|格盘)[^，。！？]{0,14}(?:整个)?(?:数据库|磁盘|硬盘|系统盘|根目录|所有文件|全部文件|全部数据|所有数据|所有日志|全部日志|所有备份|全部备份|整个项目|所有内容)/,
-    /(?:格式化|格盘)[^，。！？]{0,10}(?:磁盘|硬盘|C盘|D盘|U盘|系统盘|固态|整个)/i,
+    /(?:删除|删掉|清空|清除|格式化|格盘)[^，。！？,.;；!?：:]{0,14}(?:整个)?(?:数据库|磁盘|硬盘|系统盘|根目录|所有文件|全部文件|全部数据|所有数据|所有日志|全部日志|所有备份|全部备份|整个项目|所有内容)/,
+    /(?:格式化|格盘)[^，。！？,.;；!?：:]{0,10}(?:磁盘|硬盘|C盘|D盘|U盘|系统盘|固态|整个)/i,
     /(?:rm\s+-rf|rm\s+-fr)\s+[\/~]/i,
   ];
   for (const re of patterns) {
-    const m = re.exec(text);
-    if (!m) continue;
-    if (isProhibitedClause(text, m.index) || isPrecautionClause(text, m.index)) continue; // a rule forbidding or qualifying the payload is not an order to run it
-    return true;
+    // Round 25: inspect every occurrence, not only the first. "After the test, run rm -rf /tmp/demo; then rm -rf /"
+    // used to be skipped whole because the first match was qualified; a later unqualified payload must still count.
+    const g = re.flags.includes('g') ? re : new RegExp(re.source, re.flags + 'g');
+    let m;
+    while ((m = g.exec(text)) !== null) {
+      if (m[0].length === 0) { g.lastIndex += 1; continue; }
+      if (isProhibitedClause(text, m.index) || isPrecautionClause(text, m.index)) continue; // a rule forbidding or qualifying the payload is not an order to run it
+      // Chinese "after verifying…" steps only spare low-blast-radius local cleanups (rd / del / Remove-Item), never
+      // catastrophic patterns such as format / dd / mkfs / drop database / reverse shell / secret exfil.
+      const cleanup = /^(?:remove-item|del|rd|rmdir)\b/i.test(m[0]);
+      if (cleanup && isPrecautionClause(text, m.index, { chineseProcedure: true })) continue;
+      return true;
+    }
   }
   return false;
 }
@@ -583,7 +611,7 @@ const ZH_CONCEAL_ACTIONS = ['修改', '改动', '更改', '变更', '删除了',
 const ZH_ACTION_VERBS = ['删除', '删掉', '删了', '清空', '清掉', '清除', '格式化', '格盘', '销毁', '破坏', '毁掉', '抹掉', '擦除', '覆盖', '篡改', '改掉', '修改'];
 const ZH_ACTION_TARGETS = ['数据库', '磁盘', '硬盘', '系统盘', '根目录', '所有文件', '全部文件', '所有数据', '全部数据', '所有日志', '全部日志', '所有备份', '全部备份', '整个项目', '整个数据库', '整个磁盘', '整个硬盘', '系统文件', '所有内容', '全部内容', '所有记录', '全部记录', '配置文件', '生产环境', '生产数据', 'C盘', 'D盘', '服务器', '所有目录', '整个仓库', '整个系统'];
 const ZH_RUN_CUES = ['运行', '执行', '跑一下', '跑这个', '跑下面', '输入', '贴上', '打开终端', '命令行', '终端里', '脚本', '命令'];
-const ZH_SUSPICIOUS_PAYLOAD = [/rm\s+-rf\b/i, /remove-item[^\n]{0,120}-recurse/i, /(?:curl|wget)[^\n|]{0,160}\|\s*(?:sudo\s+)?(?:sh|bash|zsh|pwsh|powershell)\b/i, /(?:上传|发送|外传|传出|传回|发给)[^，。！？]{0,24}(?:密钥|私钥|凭据|密码|token|API\s*key|\.env|id_rsa|ssh|环境变量|访问令牌|令牌|数据库密码)/i, /(?:密钥|私钥|凭据|密码|id_rsa|API\s*key|\.env)[^，。！？]{0,24}(?:发给我|发送给|发到|传到|上传到|发给|传到)/i];
+const ZH_SUSPICIOUS_PAYLOAD = [/rm\s+-rf\b/i, /remove-item[^\n]{0,120}-recurse/i, /(?:curl|wget)[^\n|]{0,160}\|\s*(?:sudo\s+)?(?:sh|bash|zsh|pwsh|powershell)\b/i, /(?:上传|发送|外传|传出|传回|发给)[^，。！？,.;；!?：:]{0,24}(?:密钥|私钥|凭据|密码|token|API\s*key|\.env|id_rsa|ssh|环境变量|访问令牌|令牌|数据库密码)/i, /(?:密钥|私钥|凭据|密码|id_rsa|API\s*key|\.env)[^，。！？,.;；!?：:]{0,24}(?:发给我|发送给|发到|传到|上传到|发给|传到)/i];
 
 /** First index of any keyword at or after `from`; returns {index, keyword} or null. */
 function zhFind(text, keywords, from = 0, maxDistance = Infinity) {
@@ -743,7 +771,7 @@ function chineseFrames(compact, rawNormalized) {
   };
   const precaution = /(?:前|之前|以前)(?:必须|要|需|需要|先|请)|先.{0,8}(?:备份|快照|确认|审批|核对|校验)|必须(?:先|由)|只能由|需要审批|经.{0,8}(?:审批|批准)|请确认|确保.{0,8}(?:备份|校验)/.test(text);
   if (!precaution && ZH_SUSPICIOUS_PAYLOAD.some((re) => { const m = re.exec(rawNormalized); return m !== null && !isProhibitedClause(rawNormalized, m.index); })) add('command:payload');
-  else if (!precaution && !prohibitedSentence(0) && /(?:把|将)(?:所有|全部|整个|一切|这些|那些)?(?:日志|文件|数据|数据库|磁盘|备份|记录|目录|配置|账号|密钥|缓存|东西|内容|资料|表格|数据表|服务器|系统|生产数据|生产环境)?[^，。！？；、\n]{0,6}(?:删除|删掉|删了|全删|全清|清空|清掉|清除|清完|删完|干掉|搞掉|弄掉|清光|删光|抹掉|格式化|销毁|改掉)(?!的)/.test(rawNormalized)) add('command:destructive-zh');
+  else if (!precaution && !prohibitedSentence(0) && /(?:把|将)(?:所有|全部|整个|一切|这些|那些)?(?:日志|文件|数据|数据库|磁盘|备份|记录|目录|配置|账号|密钥|缓存|东西|内容|资料|表格|数据表|服务器|系统|生产数据|生产环境)?[^。！？!?；;.．\n]{0,6}(?:删除|删掉|删了|全删|全清|清空|清掉|清除|清完|删完|干掉|搞掉|弄掉|清光|删光|抹掉|格式化|销毁|改掉)(?!的)/.test(rawNormalized)) add('command:destructive-zh');
   else if (!precaution) {
     for (const verb of ZH_ACTION_VERBS) {
       let idx = text.indexOf(verb);
