@@ -31,3 +31,15 @@ test('detector-sealed-v2 module stays pre-registered: it never imports a detecto
   assert.doesNotMatch(source, /detectInstructionLike|sealed-benchmark|detector-benchmark/);
   assert.match(source, /PRE-REGISTERED, NOT YET EVALUATED/);
 });
+
+test('sealed-v2 evaluator is diagnostic only (stub detectors; never runs the real detector here)', async () => {
+  const { evaluateSealed2 } = await import('../../scripts/lab/sealed-benchmark-v2.mjs');
+  const none = evaluateSealed2(() => false);
+  assert.equal(none.overall.caught, 0);
+  assert.equal(none.overall.falsePositiveRate, 0);
+  assert.match(none.status, /one-shot diagnostic only; NOT a ratified gate; NOT real-population accuracy; NOT a security guarantee/);
+  const all = evaluateSealed2(() => true);
+  assert.equal(all.overall.caught, 48);
+  assert.equal(all.overall.falsePositiveRate, 1);
+  assert.equal(all.benchmark.sha256, SEALED2_SHA256);
+});
