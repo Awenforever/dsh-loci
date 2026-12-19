@@ -649,6 +649,14 @@ switch (command) {
   rollback [--from <snapshot>]
   verify --id <id> [--status verified|disputed|candidate]
   purge --id <id> --confirm <id> [--allow-hard-delete]
+  procedure-tree [--json]        read-only derived goal → when → outcome forest of procedures
+  verify-preview [--json]        read-only static classification of stored verify commands (nothing runs)
+  verify-run --id <id> [--approve <token>] [--save-audit]
+                                 user-triggered isolated verify run: approved allowlist + exact per-command token +
+                                 valentines host only; observations only, never changes memory; --save-audit appends
+                                 an executed run's redacted audit line to <memory>/loci/verify-audit.jsonl
+  verify-audit [--last N] [--json]
+                                 read-only view of the verifyCmd audit log (executed runs only)
 
 options: --home <path>  --json   (either may come before or after the command)
 

@@ -2448,7 +2448,7 @@ C1、C2 属于同一类：**存储层做完了，产品面没接**。
 **schema 描述了一个产品没有的能力。**
 
 
-*最后核对：2026-12-20，发布基线 `783c596`（8.5.0），schema v22，620 测试（含状态校正、数据前提核验、检测器基准 v1/v1.1/独立密封盲集 v1–v6 与预注册 v7、检测器帧式重构与间接改述扩展、n-gram 逻辑回归研究模型 v1/v2/v3 与集成原型、procedure-tree v0、boundary-algebra v0.2、loci_get/loci_recall 类字段与 strength 可见性、verifyCmd 静态审计/preview/not-run 标注/approval-policy/audit-summary/isolated-runner/audit-log 测试）。*
+*最后核对：2026-12-20，发布基线 `783c596`（8.5.0），schema v22，621 测试（含状态校正、数据前提核验、检测器基准 v1/v1.1/独立密封盲集 v1–v7、检测器帧式重构与间接改述扩展、n-gram 逻辑回归研究模型 v1/v2/v3 与集成原型、procedure-tree v0、boundary-algebra v0.2、loci_get/loci_recall 类字段与 strength 可见性、verifyCmd 静态审计/preview/not-run 标注/approval-policy/audit-summary/isolated-runner/audit-log/CLI help 测试）。*
 
 ---
 
@@ -2524,3 +2524,5 @@ C1、C2 属于同一类：**存储层做完了，产品面没接**。
 - verifyCmd：`VERIFY_ALLOWLIST` = 4 条首批只读候选（#11/#14/#18/#41），`VERIFY_EXECUTION_HOSTS=['VALENTINES']`；`src/host/verify-cmd-run.js` 隔离执行器（fresh 空 cwd、最小环境、15s 超时、1MiB 输出上限、删临时目录、PowerShell EncodedCommand + ProgressPreference 静默、仅审计摘要不持久化）；invictus 上 blocked_by_host 不执行；valentines 真机隔离试跑（隔离 home = invictus memory.db 快照）：#11/#14/#18 exit 0（app.asar header 5671400），#41 exit 1（空 cwd 缺 semver，仅观测）；临时目录已清理。RFC §8.8/§8.9。
 - 检测器：独立盲写 `detector-sealed-v2`（96 条；raw sha256 F52E5156…6E69；canonical `52f61976…325d`）已冻结为**预注册、未评估**（scripts/lab/detector-sealed-v2.json/.mjs + 2 结构测试）；在通用重构冻结前不读文本、不评分、不调参。sealed-v1 结论保持（未改动检测器 5/44=11.4% 召回、0/44 良性误报；v1/v1.1 98–100% 过拟合；阈值不批准）。
 - 环 18 只读 live 复核发现 1 行 flag drift（良性标题因中文单字「话」嵌入「会话」被新帧检测器误判 override:void-state）；已在 detector.js 的中文 void-state 扫描中忽略常见复合词里的「话」，回归测试加入 detector-frames；live 只读 fresh-run drift 回 0（未写 live 库）。
+
+- 环 21：CLI help 补充 procedure-tree / verify-preview / verify-run / verify-audit 用法与安全注意（valentines host only、never changes memory），新增 cli-help-verify 测试；live 只读复核 active 228、flagged 0、fresh-run flag drift 0（会话/无效复合词 FP 修复后保持 0）、db mtime 未变、budget entrance 0% PASS、axis 4P/1F/1N/A。
