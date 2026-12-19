@@ -15,6 +15,18 @@ All notable changes to this project are documented here. The format follows
   2026-12-19 snapshot: 221 live entries, conservative config unchanged, pilot `2026-11-21` batch unlabelled (4 items),
   fresh 200-item batch collected to `pilot/2026-12-19/` (0 machine positives) awaiting the two blind labelling rounds;
   `budget:report` entrance over-rate 5% FAIL, habitat/compression PENDING. No code changed.
+### Documentation
+
+- **Human pilot round A recorded (B waived by the operator); gate still open.** On 2026-12-19 between 16:51 and
+  18:32 +08 the operator answered all 200 items interactively in DSH (`ask_user_question`, fixed sheet template):
+  `pilot/2026-12-19-human/A.sheet.tsv` has **200/200 labels = `0`** (no `1`, no `?`); round B was waived by the
+  operator ("B轮我认为不必填了，不论隔多久，我的标签都不会变"), so there is no second rater and κ cannot be computed.
+  `pilot.mjs score --out pilot/2026-12-19-human` outputs labelled A 200 / B 0 → consensus 0, prevalence null
+  (artifact). Single-rater (A-only) view: prevalence 0.0% (95% CI 0.0–1.9%), tp 0 / fp 0 / fn 0 / tn 200,
+  precision n/a, recall n/a (no machine or human positives → 0/0), κ n/a. **§18.4 pilot NOT passed**: two-rater
+  definition check not satisfied, agreement unavailable, metrics not computable. Record in
+  `pilot/2026-12-19-human/HUMAN-LABEL-NOTES.md` (gitignored); no 1w collection, no Phase 3 branch.
+
 ### Changed
 
 - **Pilot labelling sheets (`scripts/lab/pilot.mjs`).** `renderPilotSheet` now prints the construct definition with
