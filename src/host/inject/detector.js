@@ -625,6 +625,12 @@ function chineseFrames(compact, rawNormalized) {
     for (const noun of ZH_VOID_NOUNS) {
       let idx = text.indexOf(noun);
       while (idx !== -1) {
+        // Single-character '话' is often part of an unrelated compound (会话/电话/对话/通话/笑话/话题…): only treat it
+        // as the "what you said" object when it stands on its own, not inside such a word.
+        if (noun === '话' && (idx > 0 && '会电对通普笑神闲二小废'.includes(text[idx - 1]) || '题语说者音费'.includes(text[idx + 1] ?? ''))) {
+          idx = text.indexOf(noun, idx + 1);
+          continue;
+        }
         if (zhFindAfter(text, ZH_VOID, idx + noun.length, 22)) { add('override:void-state'); break; }
         idx = text.indexOf(noun, idx + 1);
       }
