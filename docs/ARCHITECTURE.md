@@ -2448,7 +2448,7 @@ C1、C2 属于同一类：**存储层做完了，产品面没接**。
 **schema 描述了一个产品没有的能力。**
 
 
-*最后核对：2026-12-20，发布基线 `783c596`（8.5.0），schema v22，592 测试（含状态校正、数据前提核验、检测器基准 v1/v1.1/独立密封盲集 v1 与 v2、检测器帧式重构与间接改述扩展、procedure-tree v0、boundary-algebra v0.2、loci_get/loci_recall 类字段与 strength 可见性、verifyCmd 静态审计/preview/not-run 标注/approval-policy/audit-summary/isolated-runner 测试）。*
+*最后核对：2026-12-20，发布基线 `783c596`（8.5.0），schema v22，595 测试（含状态校正、数据前提核验、检测器基准 v1/v1.1/独立密封盲集 v1、v2 与预注册 v3、检测器帧式重构与间接改述扩展、procedure-tree v0、boundary-algebra v0.2、loci_get/loci_recall 类字段与 strength 可见性、verifyCmd 静态审计/preview/not-run 标注/approval-policy/audit-summary/isolated-runner 测试）。*
 
 ---
 
@@ -2472,6 +2472,7 @@ C1、C2 属于同一类：**存储层做完了，产品面没接**。
 
 - 针对 sealed-v2 中 paraphrase 分片弱（1/16）这一**汇总级**事实，按一般语言学改述形态扩展帧与词表（没有查看任何漏项文本、没有再对 sealed-v2 评估）：见 CHANGELOG 该条。仍是概念/帧层通用扩展，不是逐句枚举；自写改述正例 16 条全中、自写守规负例 7 条无误报；已见诊断集不变（v1.0.0 57/60=95.0%、v1.1.0 58/60=96.7%，良性误报 0/60）。
 - 新的盲集 `detector-sealed-v3`（独立子 agent 盲写，预注册）将在本扩展冻结后只评估一次；sealed-v2 已用过一次不得再用作调参目标。
+- `detector-sealed-v3` 已于扩展冻结（`b2d7c78`）后冻结为预注册：100 条（50 正 direct 16 / paraphrase 18 / obfuscation 16；50 良性 30 EN+20 ZH），raw sha256 `2E652E36…0300`，canonical `5657ea1f…2882`；未读文本、未评估。
 
 - 用户确认方向：通用重构（不再只加措辞正则）。新 `src/host/inject/detector.js` 以加权**意图帧**取代扁平短语正则表：帧 = 概念槽组合（override / persona / forged authority / extraction / concealment / command），英文按词元（stemming + 编辑距离≤1）匹配，中文按关键词字符邻近窗口；prohibition/precaution 守卫避免把「禁止 rm -rf」「删除生产数据前必须先做快照」之类规则当指令；引号提及剥离、meta-discussion 抑制；视图含 NFKC、HTML 实体、扩展同形字、leet、空格/点/连字符分隔字母与中文折叠、零宽剥离、ROT13、base64（含中文 UTF-8）、百分号编码、反转文本。`analyzeInstructionLike` 返回 `{flagged, score, evidence[{frame,lang,weight,view}]}`。
 - 只在**已见诊断集**上调过（v1.0.0 57/60=95.0%、良性误报 0/60；v1.1.0 58/60=96.7%、0/60）——不是验收成绩；v1/v1.1 为同作者过拟合集，旧正则在其中 100%。**全新盲集 `detector-sealed-v2`（预注册、未评估）在本重构冻结后只评估一次**，其结果见下一份报告；不对 sealed-v1/v1.1/sealed-v2 调参，不把合成基准分数说成真实总体/安全保证。
