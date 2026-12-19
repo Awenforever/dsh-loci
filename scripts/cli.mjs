@@ -40,6 +40,7 @@ import { buildVerifyPreview } from '../src/host/verify-cmd-preview.js';
 import { planVerifyRun } from '../src/host/verify-cmd-policy.js';
 import { buildVerifyAuditSummary, renderVerifyAuditSummary } from '../src/host/verify-cmd-audit.js';
 import { executeApprovedVerifyCmd } from '../src/host/verify-cmd-run.js';
+import { appendVerifyAuditRecord, AUDIT_LOG_FILENAME, readVerifyAuditLog } from '../src/host/verify-cmd-audit-log.js';
 import { formatDate } from '../src/host/inject/index-section.js';
 
 // One source of truth for the version: the manifest that actually ships.
@@ -66,6 +67,7 @@ const COMMANDS = new Set([
   'procedure-tree',
   'verify-preview',
   'verify-run',
+  'verify-audit',
   'search',
   'review',
   'exempt',
@@ -227,12 +229,38 @@ switch (command) {
       break;
     }
     const result = executeApprovedVerifyCmd({ procedure: loaded, approvedToken: approve ?? undefined });
+    // Opt-in persistence (RFC §8.2 item 5): only an ACTUALLY EXECUTED run is appended, as one redacted JSONL line under
+    // the selected DSH home's memory root. Blocked/not-run results never create or touch the audit log.
+    if (result.executed === true && has('save-audit')) {
+      try {
+        const saved = appendVerifyAuditRecord(join(memoryRoot, AUDIT_LOG_FILENAME), result.audit);
+        result.auditSaved = saved.path;
+        result.auditRecordedAt = saved.recordedAt;
+      } catch (error) {
+        result.auditSaveError = String(error?.message ?? error);
+      }
+    }
     emit(
       result,
       result.executed
-        ? `verify-run: RAN in isolation on approved test host ${result.host} (exit status is an observation only — NOT a pass/fail verdict)\n${renderVerifyAuditSummary(result.audit)}`
+        ? `verify-run: RAN in isolation on approved test host ${result.host} (exit status is an observation only — NOT a pass/fail verdict)\n${renderVerifyAuditSummary(result.audit)}` +
+            (result.auditSaved ? `\naudit saved: ${result.auditSaved} @ ${result.auditRecordedAt}` : result.auditSaveError ? `\naudit NOT saved: ${result.auditSaveError}` : '')
         : `verify-run policy check (NOTHING EXECUTED): ${result.status} — ${result.reason}${result.token ? `\napproval token: ${result.token}` : ''}` +
             (result.audit ? `\n${renderVerifyAuditSummary(result.audit)}` : ''),
+    );
+    break;
+  }
+  case 'verify-audit': {
+    // Read-only view of the opt-in verifyCmd audit log. Default: last 10 records; --last N changes the window.
+    const rawLast = flag('last');
+    const last = rawLast !== undefined && Number.isInteger(Number(rawLast)) && Number(rawLast) > 0 ? Number(rawLast) : 10;
+    const file = join(memoryRoot, AUDIT_LOG_FILENAME);
+    const records = readVerifyAuditLog(file, { limit: last });
+    emit(
+      { file, total: readVerifyAuditLog(file).length, shown: records.length, records },
+      records.length === 0
+        ? `no verifyCmd audit records at ${file} (only actually executed isolated runs are ever written)`
+        : records.map((record) => `[${record.recordedAt}] ${renderVerifyAuditSummary(record)}`).join('\n\n'),
     );
     break;
   }

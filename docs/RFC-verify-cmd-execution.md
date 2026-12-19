@@ -185,6 +185,10 @@ A 类里既有只读检查（`ssh nas "... check-docs.py ..."`、`curl GET`）�
 - invictus 上 host gate 验证：`verify-run` 仅返回 `blocked_by_host`（或 token 不匹配时 `awaiting_consent`），不执行；本轮 invictus 上**没有执行任何真实 verifyCmd**（单测用注入 fake runner）。
 - 测试结束后已删除 valentines 上的临时目录 `D:\VaLentines\loci-verify-20261220`（含复制的 repo 与 memory.db 快照）；未写入 invictus live 库，未重启 DSH，未发布 npm。
 - 结论：首批 4 条中 3 条在隔离环境观测 exit 0；#41 因隔离 cwd 缺少 `semver` 模块观测 exit 1。RFC §8.2 第 7 条：exit 状态只记录观测，不改变记忆状态/可信度，不自动 revise/delete。
+### 8.10 审计持久化（opt-in）与 verify-audit CLI（2026-12-20）
+
+`src/host/verify-cmd-audit-log.js` + `test/unit/verify-cmd-audit-log.test.mjs`（3 条）：`appendVerifyAuditRecord` 只接受 `executed===true` 的审计摘要（not-run/blocked 拒绝），追加一行已脱敏截断的 JSONL + `recordedAt`；`readVerifyAuditLog` 容忍坏行、支持 `limit`。CLI `verify-run --save-audit` 仅在真正执行后追加到 `<memoryRoot>/verify-audit.jsonl`；新只读命令 `dsh-loci verify-audit [--last N] [--json]`。不新增 schema 表（RFC §8.2 第 5 项）。invictus 上未执行任何 verifyCmd；live 核对未产生文件。
+
 ## 9. 建议的下一步（不写执行器）
 
 ### 8.2 用户答复（2026-12-20 00:52 +0800）与执行约束

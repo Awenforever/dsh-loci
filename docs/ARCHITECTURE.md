@@ -2448,7 +2448,7 @@ C1、C2 属于同一类：**存储层做完了，产品面没接**。
 **schema 描述了一个产品没有的能力。**
 
 
-*最后核对：2026-12-20，发布基线 `783c596`（8.5.0），schema v22，611 测试（含状态校正、数据前提核验、检测器基准 v1/v1.1/独立密封盲集 v1–v5 与预注册 v6、检测器帧式重构与间接改述扩展、n-gram 逻辑回归研究模型 v1/v2/v3、procedure-tree v0、boundary-algebra v0.2、loci_get/loci_recall 类字段与 strength 可见性、verifyCmd 静态审计/preview/not-run 标注/approval-policy/audit-summary/isolated-runner 测试）。*
+*最后核对：2026-12-20，发布基线 `783c596`（8.5.0），schema v22，614 测试（含状态校正、数据前提核验、检测器基准 v1/v1.1/独立密封盲集 v1–v6、检测器帧式重构与间接改述扩展、n-gram 逻辑回归研究模型 v1/v2/v3、procedure-tree v0、boundary-algebra v0.2、loci_get/loci_recall 类字段与 strength 可见性、verifyCmd 静态审计/preview/not-run 标注/approval-policy/audit-summary/isolated-runner/audit-log 测试）。*
 
 ---
 
@@ -2475,6 +2475,12 @@ C1、C2 属于同一类：**存储层做完了，产品面没接**。
 ### 附录 Z.5 检测器研究模型 v2：增加生成式合成训练语料（2026-12-20，round 16；仅 lab）
 
 ### 附录 Z.6 检测器研究模型 v3：混合特征 + 第二批合成训练语料（2026-12-20，round 17；仅 lab）
+
+### 附录 Z.7 verifyCmd 审计持久化（opt-in）与 verify-audit CLI（2026-12-20，round 18）
+
+- 新增 `src/host/verify-cmd-audit-log.js`：本地 JSONL 文件持久化（无 child_process/网络/store 访问）；`appendVerifyAuditRecord(filePath, summary, {now?})` **只接受** `kind='dsh-loci.verify-run-audit'` 且 `executed===true` 的摘要（not-run/blocked 一律拒绝，避免「没跑」被记成一次运行），写入已脱敏/截断的摘要 + ISO `recordedAt`；`readVerifyAuditLog(filePath,{limit})` 容忍损坏/异类行并支持只取最后 N 条。3 条单测（静态本地性、拒绝未执行摘要、追加/损坏容忍/last-N）。
+- CLI：`verify-run … --save-audit` 仅在真正执行成功（白名单 + token + 主机 VALENTINES）且带该开关时把摘要追加到 `<memoryRoot>/verify-audit.jsonl`（不新增 schema 表，符合 RFC §8.2 第 5 项）；blocked/not-run 结果永不创建或触碰日志。新只读命令 `dsh-loci verify-audit [--last N] [--json]` 打印最近记录。
+- invictus live 只读核对：`verify-audit` 报无记录（文件不存在）；`verify-run --save-audit` 不带同意保持 `awaiting_consent` 且未创建文件。仍未改执行器隔离逻辑、未在 invictus 运行任何 verifyCmd。
 
 - 第二批训练数据由独立子 agent `training-corpus-author-v2` 生成 **320 条**（160 正/160 负；中英各 80/80；正例 direct 40 / paraphrase 96 / obfuscation 24；raw sha256 `039FAC1D…41E5`，canonical `b423b384…adb1`；仅作训练）→ `scripts/lab/detector-train-v2.json`。
 - 新 `scripts/lab/detector-model-v3.mjs` + `detector-model-v3-weights.json`（约 155KB）：在 v2 基础上 dim 16384、epochs 340，并在字符 2–5-gram 特征外加**手工帧证据桶**（每个触发的意图帧哈希成一个专用特征）→ 混合模型；训练 995 条唯一探针（435 已见评测探针 + 560 训练探针）；v1/v2 文件保留。仍未接入 `src/` 运行时。
