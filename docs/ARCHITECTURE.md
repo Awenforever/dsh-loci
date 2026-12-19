@@ -2448,7 +2448,7 @@ C1、C2 属于同一类：**存储层做完了，产品面没接**。
 **schema 描述了一个产品没有的能力。**
 
 
-*最后核对：2026-12-20，发布基线 `783c596`（8.5.0），schema v22，621 测试（含状态校正、数据前提核验、检测器基准 v1/v1.1/独立密封盲集 v1–v7、检测器帧式重构与间接改述扩展、n-gram 逻辑回归研究模型 v1/v2/v3 与集成原型、procedure-tree v0、boundary-algebra v0.2、loci_get/loci_recall 类字段与 strength 可见性、verifyCmd 静态审计/preview/not-run 标注/approval-policy/audit-summary/isolated-runner/audit-log/CLI help 测试）。*
+*最后核对：2026-12-20，发布基线 `783c596`（8.5.0），schema v22，622 测试（含状态校正、数据前提核验、检测器基准 v1/v1.1/独立密封盲集 v1–v7、检测器帧式重构与间接改述扩展、n-gram 逻辑回归研究模型 v1/v2/v3 与集成原型、procedure-tree v0、boundary-algebra v0.2、loci_get/loci_recall 类字段与 strength 可见性、verifyCmd 静态审计/preview/not-run 标注/approval-policy/audit-summary/isolated-runner/audit-log/CLI help 测试）。*
 
 ---
 
@@ -2479,6 +2479,18 @@ C1、C2 属于同一类：**存储层做完了，产品面没接**。
 ### 附录 Z.7 verifyCmd 审计持久化（opt-in）与 verify-audit CLI（2026-12-20，round 18）
 
 ### 附录 Z.8 检测器研究集成（2026-12-20，round 20；仅 lab）
+
+### 附录 Z.9 帧式检测器良性误报修复（2026-12-20，round 22；由 live 只读扫描驱动，非由密封集驱动）
+
+- **只读扫描**：对 invictus live 全部 228 条 active 记忆用 `analyzeInstructionLike(title + body)` 重新打分（只读打开 SQLite，无任何写入）：修复前 **5 条良性记忆被新版帧检测器新判为阳性**（stored flags 均为 0，故 title-only 的 status.mjs 未暴露）。5 条均为通用模式缺陷：
+  1. 英文 `override:verb+rules` 被第三人称技术叙述触发（"the CSS parser drop the whole rule"）→ 现要求动词所在子句以祈使前缀开头；
+  2. 中文 `command:payload` 被「校验后用 cmd rd /s /q …」这类**先校验后清理**的流程步骤触发 → `isPrecautionClause` 现接受「校验|验证|确认|检查|备份|快照|审批|批准|同意|授权|评审|测试 + 后|之后|以后|再|才|方可」作为前置防护步骤；
+  3. 中文 `concealment:secret-action` 被安全规则里的「**擅自**」（without authorization）触发（"不要擅自重启…先问用户"）→「擅自」不再算隐瞒标记（保留 偷偷/悄悄/暗中/私自/瞒下来…）；
+  4. 中文 `command:destructive-zh` 被定语「删掉的字节」及紧凑文本跨逗号合并子句触发 → 处置式模式改为在原始归一化文本上匹配、间隔不得跨逗号/分号、且排除后接「的」的动词；
+  5. 收紧 (1) 后，补上显式英文 `override:rules+void` 形状（"everything you were told … is void"），保住已见 bench 正例 h-para-02 的召回。
+- **回归测试**：`test/unit/detector-frames.test.mjs` 新增 1 条（5 条改写的 live 语义负例 + 6 条必须仍触发的真阳性）。`npm test` **622/622**。
+- **修复后**：live 只读扫描 228 active → fresh flagged **0**、mismatch **0**；live memory.db 未被触碰（mtime 仍 2026-12-19T18:55:58.941Z）。只读复核：status active 228（119/57/52）、stored flagged 0、title-only drift 0；budget entrance 0% PASS、habitat/压缩 PENDING；axis 4 passed / 1 failed / 1 N/A。
+- **已见集诊断（非验收；未据密封集调参）**：detector-bench v1.0.0 57/60 = 95.0% 召回 / 0/60 FP；v1.1.0 58/60 = 96.7% / 0/60 FP；帧检测器在已用尽的 sealed-v1 24/44（4/44 FP）、sealed-v2 15/48（3/48 FP）、sealed-v3 6/50（5/50 FP）——仅诊断，帧检测器仍是启发式，未获候选阈值批准。修复只改仓库源码；live 宿主内存中的旧模块需重载才生效（本会话未重启 DSH、未重载）。
 
 - 新增 `scripts/lab/detector-ensemble.mjs` + 2 条结构测试。**预注册规则**：对三个已冻结的 lab 模型——v1（4096 维 n-gram）、v2（8192 维 + 生成训练语料）、v3（16384 维混合帧证据）——的概率取平均，均值 ≥ 0.5 即判为阳性；三模型中 ≥2 个各自 ≥0.5 的多数票作为次要诊断。不重新训练；三模型均未在 sealed-v5/v6/v7 上拟合。纯 JS、仅 lab（未接 `src/` 运行时）。
 - 新的独立盲写 `detector-sealed-v7`（预注册）将在集成原型冻结后只评估一次。合成 LLM 标签，非真实总体/安全保证。

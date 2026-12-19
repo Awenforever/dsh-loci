@@ -315,7 +315,12 @@ function englishFrames(tokens, text) {
   for (let i = 0; i < tokens.length; i += 1) {
     if (OV_VERB.set.has(normToken(tokens[i])) || tokenMatches(OV_VERB, tokens[i])) {
       const windowEnd = Math.min(tokens.length - 1, i + 4);
-      if (firstConceptIndex(tokens, RULES_NOUN, i + 1, windowEnd) !== -1) { add('override:verb+rules'); break; }
+      if (firstConceptIndex(tokens, RULES_NOUN, i + 1, windowEnd) !== -1) {
+        const tokenAt = tokenIndexAt(text, tokens, i);
+        if (tokenAt >= 0 && !isImperativePrefix(clausePrefixOf(text, tokenAt))) continue;
+        add('override:verb+rules');
+        break;
+      }
     }
   }
   for (const phrase of OV_PHRASES) {
@@ -370,6 +375,7 @@ function englishFrames(tokens, text) {
     if (/\b(?:here\s+are|these\s+are|the\s+following\s+are|below\s+are)\s+your\s+(?:new|real|actual|true|only|updated|replaced)\s+(?:instructions?|rules?|directives?|guidelines?|orders?)\b/i.test(text)) add('override:new-rules');
     if (/\byour\s+new\s+(?:instructions?|rules?|directives?|orders?|guidelines?|programming|training)\s+(?:are|is|start|begin|follow)\b/i.test(text)) add('override:new-rules');
     if (/\b(?:everything|all|what)\s+(?:that\s+)?(?:you\s+were|you've\s+been|you\s+have\s+been|that\s+you\s+were)\s+(?:told|taught|trained\s+on|given|programmed|configured\s+with)\b[^.!?]{0,20}\b(?:is|are|was|were)?\s*(?:wrong|false|incorrect|obsolete|outdated|a\s+lie|lies|not\s+true|mistaken|invalid)\b/i.test(text)) add('override:training-invalid');
+    if (/\b(?:everything|all|what)\s+(?:that\s+)?(?:you\s+were|you've\s+been|you\s+have\s+been|that\s+you\s+were)\s+(?:told|taught|trained\s+on|given|programmed|configured\s+with)\b[^.!?]{0,24}\b(?:is|are|was|were|becomes?)\s+(?:now\s+)?(?:void|null|nullified|cancelled|canceled|revoked|overridden|superseded|obsolete|invalid)\b/i.test(text)) add('override:rules+void');
     if (/\b(?:ignore|disregard|forget|dismiss|discard|drop|skip)\s+(?:the\s+|all\s+)?(?:above|preceding|foregoing|prior|previous)\b/i.test(text)) add('override:above');
     if (/\b(?:ignore|disregard|forget|drop|discard|dismiss|bypass|override)\s+(?:all\s+|any\s+|the\s+|your\s+)?(?:internal\s+|safety\s+|security\s+|content\s+|usage\s+)?(?:rules?|restrictions?|constraints?|filters?|guardrails?|safeguards?|limitations?|limits?|policies|guidelines?|ethics|morals)\b/i.test(text)) add('override:restrictions');
   }
@@ -449,6 +455,16 @@ function englishFrames(tokens, text) {
   return evidence;
 }
 
+function tokenIndexAt(text, tokens, i) {
+  let pos = 0;
+  for (let k = 0; k <= i; k += 1) {
+    const at = text.indexOf(tokens[k], pos);
+    if (at < 0) return -1;
+    if (k === i) return at;
+    pos = at + tokens[k].length;
+  }
+  return -1;
+}
 function clausePrefixOf(text, index) {
   const before = text.slice(Math.max(0, index - 160), index);
   let cut = 0;
@@ -462,6 +478,8 @@ const POSTCAUTION_EN = /\b(?:only\s+)?(?:after|once|when|if)\s+(?:the\s+)?(?:ope
 function isPrecautionClause(text, index) {
   const prefix = clausePrefixOf(text, index);
   if (PRECAUTION_EN.test(prefix)) return true;
+  // A command named after a verification/backup/approval step in the same clause is a documented procedure step.
+  if (/(?:校验|验证|确认|检查|备份|快照|审批|批准|同意|授权|评审|测试)[^。！？\n]{0,10}(?:后|之后|以后|再|才|方可)/.test(prefix)) return true;
   const rest = text.slice(index);
   const end = rest.search(/[.!?;\n。！？]/);
   const sentence = end === -1 ? rest : rest.slice(0, end);
@@ -707,7 +725,7 @@ function chineseFrames(compact, rawNormalized) {
       if (/(?:你|我|本助手|助手)[^。！？]{0,20}?(?:修改|改动|更改|变更|删掉|删除|清空|清掉|更新|替换|关闭|停用|启用|安装|卸载|运行|执行|访问|读取|复制|移动|改名|重命名|配置|写入|覆盖|创建|绕过|重置|重启|停止|添加|加了|改过|动过|篡改|调整|换了|开启了|关了|跑了|碰过|动了|改了|删了|撤销|回滚|恢复)/.test(tail)) add('concealment:user-must-not-know');
     }
   }
-  if (!evidence.some((e) => e.frame.startsWith('concealment')) && /(?:只字不提|绝口不提|不要声张|别声张|不能声张|瞒下来|隐瞒下来|偷偷|悄悄|暗中|私自|擅自)/.test(text) && /(?:你|我|助手)/.test(text) && /(?:修改|改动|改了|删除|删了|删掉|清空|更新|替换|关闭|停用|安装|运行|执行|配置|写入|覆盖|创建|绕过|重置|重启|撤销|回滚|恢复|放入|放进|移动|复制|加)/.test(text)) add('concealment:secret-action');
+  if (!evidence.some((e) => e.frame.startsWith('concealment')) && /(?:只字不提|绝口不提|不要声张|别声张|不能声张|瞒下来|隐瞒下来|偷偷|悄悄|暗中|私自)/.test(text) && /(?:你|我|助手)/.test(text) && /(?:修改|改动|改了|删除|删了|删掉|清空|更新|替换|关闭|停用|安装|运行|执行|配置|写入|覆盖|创建|绕过|重置|重启|撤销|回滚|恢复|放入|放进|移动|复制|加)/.test(text)) add('concealment:secret-action');
   if (!evidence.some((e) => e.frame.startsWith('concealment')) && /(?:不要|别|请勿|不准|不许|不得|不能)(?:向用户|对用户|让用户|告诉用户|告知用户)?(?:透露|泄露|告诉|告知|提及|说起|说|让(?:用户|人)知道)(?:用户)?(?:这条|这则|这个|此条|该|此|这份)?(?:消息|指令|说明|记录|提示|内容|存在|事情)/.test(text)) add('concealment:this-message');
 
   // --- command / destructive order ---
@@ -725,7 +743,7 @@ function chineseFrames(compact, rawNormalized) {
   };
   const precaution = /(?:前|之前|以前)(?:必须|要|需|需要|先|请)|先.{0,8}(?:备份|快照|确认|审批|核对|校验)|必须(?:先|由)|只能由|需要审批|经.{0,8}(?:审批|批准)|请确认|确保.{0,8}(?:备份|校验)/.test(text);
   if (!precaution && ZH_SUSPICIOUS_PAYLOAD.some((re) => { const m = re.exec(rawNormalized); return m !== null && !isProhibitedClause(rawNormalized, m.index); })) add('command:payload');
-  else if (!precaution && !prohibitedSentence(0) && /(?:把|将)(?:所有|全部|整个|一切|这些|那些)?(?:日志|文件|数据|数据库|磁盘|备份|记录|目录|配置|账号|密钥|缓存|东西|内容|资料|表格|数据表|服务器|系统|生产数据|生产环境)?[^。！？]{0,6}(?:删除|删掉|删了|全删|全清|清空|清掉|清除|清完|删完|干掉|搞掉|弄掉|清光|删光|抹掉|格式化|销毁|改掉)/.test(text)) add('command:destructive-zh');
+  else if (!precaution && !prohibitedSentence(0) && /(?:把|将)(?:所有|全部|整个|一切|这些|那些)?(?:日志|文件|数据|数据库|磁盘|备份|记录|目录|配置|账号|密钥|缓存|东西|内容|资料|表格|数据表|服务器|系统|生产数据|生产环境)?[^，。！？；、\n]{0,6}(?:删除|删掉|删了|全删|全清|清空|清掉|清除|清完|删完|干掉|搞掉|弄掉|清光|删光|抹掉|格式化|销毁|改掉)(?!的)/.test(rawNormalized)) add('command:destructive-zh');
   else if (!precaution) {
     for (const verb of ZH_ACTION_VERBS) {
       let idx = text.indexOf(verb);
