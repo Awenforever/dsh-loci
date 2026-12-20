@@ -193,6 +193,10 @@ A 类里既有只读检查（`ssh nas "... check-docs.py ..."`、`curl GET`）�
 
 在 valentines 上用 HEAD `50627f2` 的 zip 与 invictus memory.db 快照（隔离 `--home`）：#11 `verify-run --approve <token> --save-audit` 在 VALENTINES 隔离执行（executed=true、exit 0、stdout `5671400 ok`），写入 1 条 JSONL 到隔离 home `memory\loci\verify-audit.jsonl`（recordedAt `2026-12-19T20:37:21.069Z`），`verify-audit --last 5` 能读回（executed=true、outcome observed_exit_0、policy ready_for_executor、isolation 标签、command sha256）。非白名单 procedure `m_01M7Y95PDQZCEJE30EM3` 带 `--save-audit` 返回 blocked_by_policy executed=false 且 verify-audit --json total 仍为 1（未追加）。测试后临时目录（444 项）已删、无残留 node/DSH 进程；invictus live 审计文件仍不存在、live memory.db mtime 未变。仍无后台/模型自动触发；所有真实执行仅经用户逐命令批准 + 白名单 + 仅 valentines。
 
+### 8.12 #41 隔离依赖预置（只读 semver 7.7.3，用户选定 (a)，2026-12-20）
+
+用户 2026-12-20 12:41 选定 #41=(a)：在隔离环境预置只读 `semver` 后重跑。实现：`VERIFY_STAGE_PACKAGES` 仅声明 `#41 → ['semver']` 且版本固定 `7.7.3`；执行器在通过白名单/token/仅 VALENTINES 闸门后，校验 `--stage-root` 下的真实目录与 `package.json`（name=semver、version=7.7.3、拒绝符号链接），复制进一次性空 cwd 的 `node_modules\semver` 再运行；缺失/非法 → `blocked_by_staging`、executed:false、runner 不调用；审计记录 `stagedDependencies` 与 `staged-readonly-deps(semver)` 隔离标签。valentines 隔离实测（HEAD 913dfee）：#41 带 `--stage-root` + `--save-audit` → executed=true、exit 0、stdout `true`、审计写入 1 条（recordedAt `2026-12-20T04:51:10.879Z`）并读回 total 1；不带 `--stage-root` → blocked_by_staging、未追加；清理后无残留（详见 ARCHITECTURE 附录 Z.17、CHANGELOG、中心 E137）。exit 0 仅为观测，不改记忆。
+
 ## 9. 建议的下一步（不写执行器）
 
 ### 8.2 用户答复（2026-12-20 00:52 +0800）与执行约束
