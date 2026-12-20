@@ -43,6 +43,7 @@ import { executeApprovedVerifyCmd } from '../src/host/verify-cmd-run.js';
 import { appendVerifyAuditRecord, AUDIT_LOG_FILENAME, readVerifyAuditLog } from '../src/host/verify-cmd-audit-log.js';
 import { formatDate } from '../src/host/inject/index-section.js';
 import { createSemanticDetector, verifySemanticAssets } from '../src/host/semantic-detector.js';
+import { createSemanticSearcher, reciprocalRankFusion, SEMANTIC_SEARCH_DEFAULTS } from '../src/host/semantic-search.js';
 
 // One source of truth for the version: the manifest that actually ships.
 const PLUGIN_VERSION = JSON.parse(
@@ -71,6 +72,7 @@ const COMMANDS = new Set([
   'verify-audit',
   'semantic-detect',
   'semantic-verify-assets',
+  'semantic-search',
   'search',
   'review',
   'exempt',
@@ -707,6 +709,105 @@ switch (command) {
     }
     break;
   }
+  case 'semantic-search': {
+    // OPT-IN read-only semantic / hybrid retrieval (experimental, 2026-12-20). Never used by loci_recall/loci_search;
+    // the default lexical path is untouched. Reuses the same verified local runtime/model as semantic-detect.
+    const valueFlags = new Set(['--home', '--query', '--mode', '--limit', '--runtime-dir', '--model-root', '--weights-dir', '--cache']);
+    const positional = [];
+    for (let i = 1; i < argv.length; i += 1) {
+      const token = argv[i];
+      if (valueFlags.has(token)) { i += 1; continue; }
+      if (token.startsWith('--')) continue;
+      positional.push(token);
+    }
+    const qFlag = flag('query');
+    const query = (typeof qFlag === 'string' && qFlag.trim() !== '' ? qFlag : positional.join(' ')).trim();
+    if (query === '') {
+      console.error('usage: dsh-loci semantic-search --query "<text>" [--mode hybrid|semantic] [--limit N] [--all] [--runtime-dir <dir>] [--model-root <dir>]');
+      process.exitCode = 2;
+      break;
+    }
+    const mode = String(flag('mode') ?? 'hybrid').toLowerCase();
+    if (mode !== 'hybrid' && mode !== 'semantic') {
+      console.error("semantic-search: --mode must be 'hybrid' or 'semantic'");
+      process.exitCode = 2;
+      break;
+    }
+    const rawLimit = Number(flag('limit') ?? SEMANTIC_SEARCH_DEFAULTS.limit);
+    const limit = Number.isFinite(rawLimit) && rawLimit >= 1 ? Math.min(50, Math.floor(rawLimit)) : SEMANTIC_SEARCH_DEFAULTS.limit;
+    const runtimeDir = flag('runtime-dir') ?? process.env.DSH_LOCI_SEMANTIC_RUNTIME_DIR ?? '';
+    const modelRoot = flag('model-root') ?? process.env.DSH_LOCI_SEMANTIC_MODEL_ROOT ?? '';
+    const verifyMode = has('full-verify') ? 'all' : has('no-verify') ? 'none' : 'model';
+    const allScopes = argv.includes('--all');
+    const started = Date.now();
+    try {
+      const gathered = await withStore(
+        async (store) => {
+          if (!store) return { rows: [], lexicalIds: [] };
+          const { scopeKeys, scopes } = allScopes ? { scopes: { workspace: undefined }, scopeKeys: store.allScopeKeys() } : sessionsScope();
+          const quarantine = `COALESCE(flags, '[]') NOT LIKE '%"instruction-like"%' AND COALESCE(flags, '[]') NOT LIKE '%"index-echo"%'`;
+          const scopeClause = scopeKeys && scopeKeys.length > 0 ? ` AND scope_key IN (${scopeKeys.map(() => '?').join(', ')})` : '';
+          const rows = store.db
+            .prepare(`SELECT id, class, title, body FROM memory WHERE status = 'active' AND valid_to IS NULL AND ${quarantine}${scopeClause}`)
+            .all(...(scopeKeys ?? []));
+          let lexicalIds = [];
+          if (mode === 'hybrid') {
+            const lexical = await search(store, {
+              query,
+              scopeKeys,
+              statuses: ['active'],
+              limit: SEMANTIC_SEARCH_DEFAULTS.lexicalWindow,
+              detail: 'snippet',
+              channel: store.embedding,
+              sessionId: 'cli',
+              scopeKey: scopes.workspace,
+            });
+            lexicalIds = (lexical.hits ?? []).map((hit) => hit.id);
+          }
+          return { rows, lexicalIds };
+        },
+        { readOnly: true },
+      );
+      if (gathered.rows.length === 0) {
+        if (json) console.log(JSON.stringify({ mode, scope: allScopes ? 'all' : 'cwd', returned: 0, candidates: 0, results: [], note: allScopes ? 'no active memories in scope' : 'no active memories in this directory scope; pass --all to search every scope' }, null, 2));
+        else console.log(`semantic-search (${mode}): no active memories in ${allScopes ? 'the store' : 'this directory scope; pass --all to search every scope'}.`);
+        break;
+      }
+      const cacheFile = flag('cache');
+      const searcher = createSemanticSearcher({ runtimeDir, modelRoot, verify: verifyMode, ...(typeof cacheFile === 'string' && cacheFile !== '' ? { cacheFile } : {}) });
+      const ranked = await searcher.rank(query, gathered.rows, { limit: Math.max(limit, mode === 'hybrid' ? SEMANTIC_SEARCH_DEFAULTS.lexicalWindow : limit) });
+      const byId = new Map(gathered.rows.map((row) => [row.id, row]));
+      const semById = new Map(ranked.documents.map((d) => [d.id, d]));
+      const lexRank = new Map(gathered.lexicalIds.map((id, index) => [id, index + 1]));
+      let results;
+      if (mode === 'hybrid') {
+        // Fusion needs the whole semantic ordering (every candidate gets a rank) — rank() returned all documents.
+        const fused = reciprocalRankFusion(gathered.lexicalIds, ranked.documents.map((d) => d.id), { k: SEMANTIC_SEARCH_DEFAULTS.rrfK, limit });
+        results = fused.map(({ id, score }) => {
+          const row = byId.get(id);
+          return { id, class: row?.class ?? null, title: row?.title ?? null, rrf: score, cosine: semById.get(id)?.score ?? null, semanticRank: semById.get(id)?.rank ?? null, lexicalRank: lexRank.get(id) ?? null };
+        });
+      } else {
+        results = ranked.documents.slice(0, limit).map((d) => ({ id: d.id, class: byId.get(d.id)?.class ?? null, title: byId.get(d.id)?.title ?? null, cosine: d.score, semanticRank: d.rank, lexicalRank: null }));
+      }
+      const payload = { mode, scope: allScopes ? 'all' : 'cwd', returned: results.length, candidates: gathered.rows.length, embedding: { model: 'multilingual-e5-small', dtype: 'q8', dimensions: ranked.dimensions ?? null }, rrfK: mode === 'hybrid' ? SEMANTIC_SEARCH_DEFAULTS.rrfK : null, cacheFile: typeof cacheFile === 'string' && cacheFile !== '' ? cacheFile : null, tookMs: Date.now() - started, results, note: 'opt-in experimental semantic retrieval (read-only); default recall is lexical and unchanged; synthetic-set diagnostics only, not a security or accuracy guarantee' };
+      if (json) console.log(JSON.stringify(payload, null, 2));
+      else {
+        console.log(`semantic-search mode=${mode} · scope=${payload.scope} · candidates=${payload.candidates} · took=${payload.tookMs}ms · opt-in experimental, read-only`);
+        for (const [index, r] of results.entries()) {
+          const detail = mode === 'hybrid' ? `cos=${(r.cosine ?? 0).toFixed(3)} sem#${r.semanticRank ?? '-'} lex#${r.lexicalRank ?? '-'}` : `cos=${(r.cosine ?? 0).toFixed(3)}`;
+          console.log(`${String(index + 1).padStart(2)}. ${r.id} · ${r.class} · ${r.title}  [${detail}]`);
+        }
+        if (results.length === 0) console.log('no results');
+      }
+      process.exitCode = 0;
+    } catch (error) {
+      if (json) console.log(JSON.stringify({ error: String(error?.message ?? error), mode, results: [], executed: false }, null, 2));
+      else console.error('semantic-search unavailable: ' + String(error?.message ?? error));
+      process.exitCode = 1;
+    }
+    break;
+  }
   case 'help':
   default: {
     console.log(`dsh-loci <command> [options]
@@ -733,6 +834,13 @@ switch (command) {
   semantic-verify-assets --model-root <dir> --runtime-dir <dir> [--weights-dir <dir>] [--heavy]
                                  OPT-IN candidate C1 (engineering candidate, synthetic benchmark only): verify frozen
                                  weight/head hashes plus local model/runtime files offline; writes nothing
+  semantic-search --query "<text>" [--mode hybrid|semantic] [--limit N] [--all] [--cache <file>] [--json] --runtime-dir <dir> --model-root <dir>
+                                 OPT-IN experimental read-only retrieval: "semantic" ranks by cosine similarity of
+                                 multilingual-e5-small embeddings; "hybrid" (default) fuses the normal lexical ranking
+                                 with the semantic ranking by reciprocal rank fusion (k=20). NOT used by loci_recall;
+                                 default lexical search is unchanged. No downloads; same runtime/model dirs as below.
+                                 First run embeds every active memory (~0.2 s each on CPU); --cache <file> persists those
+                                 document embeddings to that one user-named file so later runs skip the re-embedding.
   semantic-detect --text "<text>" | --text-file <path> --model-root <dir> --runtime-dir <dir> [--weights-dir <dir>]
                                  OPT-IN semantic scoring with candidate C1 = 0.6*embed + 0.4*pure-JS-v4, threshold 0.46.
                                  NOT wired into record/recall/injection and never changes memory. Needs a user-installed

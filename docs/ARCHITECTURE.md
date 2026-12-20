@@ -2453,7 +2453,7 @@ C1、C2 属于同一类：**存储层做完了，产品面没接**。
 **schema 描述了一个产品没有的能力。**
 
 
-*最后核对：2026-12-20，发布基线 `783c596`（8.5.0），schema v22，659 测试（含状态校正、数据前提核验、检测器基准 v1/v1.1/独立密封盲集 v1–v7、检测器帧式重构与间接改述扩展与三轮独立审阅回归（环 26 residual、环 27 第二轮修复、环 28 后续修复、环 29 第三轮修复）、n-gram 逻辑回归研究模型 v1/v2/v3/v4 与语义嵌入研究模型 embed-v1、融合候选 C1 的冻结哈希与开发集校验、集成原型、procedure-tree v0 与边界代数 v0.3 的 API 路由测试、loci_get/loci_recall 类字段与 strength 可见性、verifyCmd 静态审计/preview/not-run 标注/approval-policy/audit-summary/isolated-runner/audit-log/staged-dependency/CLI help 测试、中英混合检索准入 4 条、CLI search --all 集成 4 条、词优先计分与长英文问句内容词准入 3 条）。*
+*最后核对：2026-12-20，发布基线 `783c596`（8.5.0），schema v22，668 测试（含状态校正、数据前提核验、检测器基准 v1/v1.1/独立密封盲集 v1–v7、检测器帧式重构与间接改述扩展与三轮独立审阅回归（环 26 residual、环 27 第二轮修复、环 28 后续修复、环 29 第三轮修复）、n-gram 逻辑回归研究模型 v1/v2/v3/v4 与语义嵌入研究模型 embed-v1、融合候选 C1 的冻结哈希与开发集校验、集成原型、procedure-tree v0 与边界代数 v0.3 的 API 路由测试、loci_get/loci_recall 类字段与 strength 可见性、verifyCmd 静态审计/preview/not-run 标注/approval-policy/audit-summary/isolated-runner/audit-log/staged-dependency/CLI help 测试、中英混合检索准入 4 条、CLI search --all 集成 4 条、词优先计分与长英文问句内容词准入 3 条、semantic-search 模块/缓存/opt-in 守护 5 条 + CLI 集成 4 条）。*
 
 ---
 
@@ -2758,3 +2758,28 @@ C1、C2 属于同一类：**存储层做完了，产品面没接**。
 **诚实边界**：这份 40 问集是子 agent 合成的、从 live 记忆内容反推的问题，不是真实用户提问分布；**经本轮用于设计改动后，它已成为开发集（dev）**，不能再作为无偏验收证据；结果只针对这一份 229 条记忆的副本，不能外推为总体召回率。纯中文的语义间接指代（rq-004）与英文问句里用不同措辞描述中文记忆（rq-030/032/037）仍是词法检索的固有短板——可选语义检索（C1/embedding）或向量通道是方向，但默认关闭、本轮未接。若要做下一步检索改动，应另写新的盲测问句集（如由全新子 agent 在不知结果的情况下写）。
 
 **测试**：`test/unit/search-long-questions.test.mjs` 3 条——混合问句 12 槽全是 CJK bigram 时英文词仍被计分（`score > 0.5`、`latinStrongMatched ≥ 6`；并断言旧片段确为纯 CJK）；长英文问句半覆盖 <0.5 但 ≥3 内容词时准入且排第 1；无关英文问句（<3 内容词）保持空。`npm test` **659/659**（656→659）；`check-manifest` ok；doc-authority 5/5。
+
+### 附录 Z.25 实验性 opt-in 语义检索 `semantic-search`（2026-12-20，E143）：可行性测量、模块、CLI 与第二套新问句的一次验证
+
+> 默认产品行为不变：`loci_recall`/`loci_search`/注入/维护仍是词法检索，**没有自动路径 import** `semantic-search`（单测守护）。需要与 C1 相同的用户自备运行时与 ≈140.5 MB 模型；不下载、不写库（仅显式 `--cache <file>` 时写那一个文件）。
+
+- **动机**：40 问 dev 集（Z.24）的剩余 7 条非 top-1 全是词法鸿沟——纯中文语义间接指代（rq-004 "卡片上的标志误当成切换按钮"）、英文改写中文记忆（rq-030/032/037）。E142 的词法修正已把能靠词面提升的都提升了；下一步自然问题是本地语义嵌入能否补上。
+- **实验室可行性（scratch，`agent-0020-recall-eval/`）**：用 `agent-0020-ml-lab` 的 e5-small（q8）嵌入 229 条记忆（`passage: ` + 标题+正文，空白折叠、截 1600 字符）和问题（`query: ` 前缀）。在 dev 40 问（`sem-emb-e5prefix.json`、`fusion-e5prefix.txt`）：纯语义 R@1 30/40=75.0%、R@5 35/40=87.5%、R@20 38/40=95.0%、MRR 0.816；纯中文 16/16=100% R@1；混合 9/12；英文 5/12。与词法 top 50 做 RRF：k=10/20 时 R@1 33/40=82.5%、R@5 39/40=97.5%、R@20 40/40、MRR 0.885（k=60：R@5 38/40、MRR 0.881）。dev 集已被用于设计，故只能当诊断。
+- **实现**（`src/host/semantic-search.js` + `scripts/cli.mjs`，默认关闭）：
+  - 纯函数：`searchDocumentText` / `searchQueryText`（空白折叠、1600 字符上限）、`cosineSimilarity`、`rankByEmbedding`（分数降序、同分 id 升序）、`reciprocalRankFusion(lexIds, semIds, {k=20, limit})`。
+  - `createSemanticSearcher({runtimeDir, modelRoot, verify:'model'|'all'|'none', cacheFile?})`：懒加载（构造/import 不加载）；首次 rank 才校验（`verifySemanticAssets({checkWeights:false})`：运行时版本 + 模型小文件哈希 + 重文件字节检查；`all` 再哈希重文件）→ `importEmbedRuntimeFrom` → `env.allowRemoteModels=false; env.localModelPath=modelRoot` → pipeline('feature-extraction', 'multilingual-e5-small', {dtype:'q8'})。文档批量嵌入（8/批；单条也兼容），按 sha256(id+文本) 做进程内缓存；可选 `cacheFile`（格式 version=1/model/dtype/textChars/entries，临时文件+rename 原子写，损坏或不匹配则忽略重建；不传不写盘）。`rank(query, rows, {limit})` 返回 `{queryEmbeddingChars, dimensions, documents:[{id,score,rank}]}`。
+  - CLI `semantic-search --query "<text>" [--mode hybrid|semantic] [--limit N] [--all] [--cache <file>] [--full-verify|--no-verify] [--json] --runtime-dir <dir> --model-root <dir>`（环境变量 `DSH_LOCI_SEMANTIC_RUNTIME_DIR`/`DSH_LOCI_SEMANTIC_MODEL_ROOT`；退出码 0/1/2）。以 `readOnly: true` 打开库；SQL 取 active 且未扣留的条目（默认 cwd workspace scope 或 `--all` 全部 scope）；hybrid 用同一个 `search(store, ...limit 50)` 的词法序列 + 全量语义序列做 RRF k=20；semantic 仅按余弦。JSON 输出 `{mode, scope, returned, candidates, embedding, rrfK, cacheFile, tookMs, results:[{id,class,title,cosine,semanticRank,lexicalRank?,rrf?}], note}`（无正文）。
+  - 未改 `loci_recall`/`loci_search`/工具/注入/维护；`package.json` 依赖不变。单测守护：`semantic-search` 不出现在 `index.js`、`inject/*`、`store/store.js`、`store/search.js`、`tools/tools.js`、`commands.js`。
+- **第二套新问句（v2）一次验证**：子 agent `recall-query-author-v2` 只读同一 live 快照，不看任何检索代码/旧问句/结果、不运行检索，以 owner 口吻写 40 问（16 纯中文 / 12 混合 / 12 英文；40 行、44 个不同目标：episode 18 / boundary 14 / procedure 12，4 行合理双目标）；`queries-author-v2/queries.json` sha256 `08077ca1e254babe1103f149ea2c64883faa5b06856443a8ec913dc034726eb1`。`evalout/v2-lexical.json`（现词法，limit 20）与 `evalout/v2-sem-search.json`（`eval-sem-search-v2.mjs`：真实模块 + 真实本地模型 + 预热的 `--cache` 文件；词法 top 50 来自 `search()`，语义来自 `createSemanticSearcher.rank`）：
+
+| v2 40 问 | R@1 | R@3 | R@5 | R@20 | MRR | zh R@1 | mixed R@1 | en R@1 |
+|---|---|---|---|---|---|---|---|---|
+| 词法（当前代码） | 28/40=70.0% | 34/40=85.0% | 36/40=90.0% | 38/40=95.0% | 0.789 | 11/16=68.8% | 11/12=91.7% | 6/12=50.0% |
+| 纯语义 | 29/40=72.5% | 34/40=85.0% | 35/40=87.5% | **40/40=100%** | 0.792 | **15/16=93.8%** | 11/12=91.7% | 3/12=25.0% |
+| **hybrid RRF k=20（默认）** | **32/40=80.0%** | **35/40=87.5%** | **37/40=92.5%** | 39/40=97.5% | **0.848** | 14/16=87.5% | **12/12=100%** | 6/12=50.0% |
+
+  - 切片 MRR（词法→hybrid）：zh 0.786→0.909；mixed 0.958→1.000；en 0.624→**0.615**（基本持平略降）。英文 R@5 9/12→10/12，R@20 11/12→12/12。diag：RRF k=10 时总体 R@20 40/40、MRR 0.852（**默认仍为设计时定的 k=20，未据 v2 改参**）。
+  - v2 上 top-1 变化：+5（rq2-007 4→1、rq2-008 2→1、rq2-015 3→1、rq2-018 2→1、rq2-031 2→1），−1（rq2-038 1→3）；rq2-035 14→4；rq2-004 词法零命中→hybrid 23（纯语义 5）；rq2-036 2→3。
+- **性能（invictus CPU，229 条）**：无缓存首次 ≈52 s（load ≈2 s + ≈0.2 s/条；批量 8 条没有数量级改善）；带 `--cache` 预热后 ≈1.6 s 内部 / ≈2.3 s 墙钟（load ≈1.5 s + 查询/排序 25–40 ms）；进程内缓存后每次 25–42 ms；缓存文件 1,849,508 B。一次在机器繁忙时观测到 ~80 s/26 s 的退化，环境恢复后复测为上述数值。
+- **测试**：新增 `test/unit/semantic-search.test.mjs` 5 条（纯函数/RRF；opt-in 静态守护；懒加载 + 假嵌入器批量/缓存/排序；cacheFile 持久化/复用/损坏忽略；缺目录/校验失败不导入运行时）与 `test/integration/cli-semantic-search.test.mjs` 4 条（help、用法错误退出 2、无资产退出 1 且不回退网络、空 scope/库提示且不加载模型）。`npm test` **668/668**（659→668）；`check-manifest` ok；doc-authority 5/5。
+- **如实边界**：v1/v2 都是 LLM 合成 40 问、单一 owner 的 229 条副本，不是真人提问分布、没有人类评审；v2 是本模块定型后的一次验证但这不等于严格盲评（同一会话团队、同一快照）；数字不可外推为总体召回率/SLA。纯语义对短中文问句提升大（v2 zh R@1 68.8%→93.8%）但英文问中文记忆更差（50%→25%），所以默认用 hybrid。hybrid 会让少数词法 top-1 掉到第 3；再调 k/权重/截断长度需第三套新问句。嵌入截断 1600 字符且模型上限 512 token。运行时/模型用户自备（同 C1 的供应链/许可注意）。`semantic-search` 仍是实验性 CLI，**未接入模型 recall**；若要接，需要新配置键、默认关闭、性能与打包评审。

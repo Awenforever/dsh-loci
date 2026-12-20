@@ -145,6 +145,7 @@ node "$HOME/.dsh/profiles/<profile>/node_modules/dsh-loci/scripts/cli.mjs" docto
 | `doctor` | Health checks with a three-state verdict; exit code 1 on failure |
 | `stats` | Counts, budget use, channel health |
 | `search <text> [--all]` | The same engine the model uses, scoped to the current directory like recall; `--all` searches every scope in the store |
+| `semantic-search --query <text>` | Experimental **opt-in** semantic/hybrid retrieval (needs a user-supplied local runtime + ONNX model; never used by recall; read-only; see `docs/SEMANTIC-SEARCH.md`) |
 | `review` | **What the library withheld** plus **what a person archived** |
 | `export` / `import` | Markdown projection and reading it back |
 | `snapshot` / `snapshots` / `rollback` | Snapshots and restore |
