@@ -42,6 +42,13 @@ const DETAIL_CHARS = Object.freeze({ snippet: 240, overview: 800, full: 8192 });
 
 /** Milliseconds in a day. */
 const DAY = 86_400_000;
+/**
+ * English function words that are never evidence on their own in a mixed-language query. The store-frequency hub
+ * rule already covers words that dominate this store, but most memories here are Chinese, so "the"/"how"/"to"
+ * can be far below 15% and still carry no topic. A bilingual question is admitted on its word tokens only when at
+ * least one non-hub, non-function word matches (see the admission rule in search()).
+ */
+const EN_FUNCTION_WORDS = new Set(['a', 'an', 'the', 'and', 'or', 'but', 'if', 'then', 'so', 'of', 'to', 'in', 'on', 'at', 'by', 'for', 'with', 'from', 'into', 'about', 'as', 'is', 'are', 'was', 'were', 'be', 'been', 'being', 'am', 'do', 'does', 'did', 'done', 'have', 'has', 'had', 'can', 'could', 'will', 'would', 'shall', 'should', 'may', 'might', 'must', 'this', 'that', 'these', 'those', 'it', 'its', 'i', 'you', 'we', 'they', 'he', 'she', 'me', 'my', 'your', 'our', 'their', 'what', 'how', 'why', 'when', 'where', 'which', 'who', 'whom', 'whose', 'not', 'no', 'yes', 'ok', 'okay', 'please', 'just', 'also', 'very', 'too', 'any', 'some', 'all', 'more', 'most', 'there', 'here', 'than', 'up', 'out', 'off', 'over', 'again']);
 /** MU distance at which recency credit has fallen to 1/e. Uncalibrated, like the band edges. */
 const MU_RECENCY_SCALE = 50;
 
@@ -389,6 +396,22 @@ export function lexicalDetail(row, plan) {
   const body = String(row.body ?? '').toLowerCase();
   const tokens = plan.tokens.filter((token) => token.length >= 2).slice(0, 12);
   const runs = (plan.runs ?? []).filter((run) => run.length >= 3);
+  // Word (Latin/digit) tokens are evaluated on their own, not only as part of the 12-token slice above.
+  // A mixed bilingual question ("DSH 插件 engines.dsh 版本门禁 semver 怎么判") is full of CJK bigrams from
+  // filler words; without this a row matching every topical Latin word could still fail CJK-span admission.
+  const isHubToken = typeof plan.hub === 'function' ? plan.hub : () => false;
+  const latinTokens = [...new Set((plan.latinTokens ?? plan.tokens.filter((token) => /^[a-z0-9_]+$/.test(token))).filter((token) => /^[a-z0-9_]+$/.test(token) && token.length >= 2))];
+  let latinMatched = 0;
+  let latinStrongMatched = 0;
+  let latinStrongTokens = 0;
+  for (const token of latinTokens) {
+    const strong = isHubToken(token) === false && EN_FUNCTION_WORDS.has(token) === false;
+    if (strong) latinStrongTokens += 1;
+    if (title.includes(token) || body.includes(token) || secondary.includes(token)) {
+      latinMatched += 1;
+      if (strong) latinStrongMatched += 1;
+    }
+  }
   let score = 0;
   let matched = 0;
   for (const token of tokens) {
@@ -467,6 +490,11 @@ export function lexicalDetail(row, plan) {
     runSpanHub,
     runSpanInTitle,
     coverage,
+    latinTokens: latinTokens.length,
+    latinMatched,
+    latinCoverage: latinTokens.length === 0 ? 0 : latinMatched / latinTokens.length,
+    latinStrongTokens,
+    latinStrongMatched,
     hasRuns: runs.length > 0,
   };
 }
@@ -610,10 +638,17 @@ export async function search(store, request) {
   // that appears in a sixth of the store — `hub` is the existing frequency predicate, so
   // "回滚" passes and "我们" does not. Below 20 entries every token is a non-hub, which is
   // the right answer for a small store: missing a recall is worse than one extra candidate.
-  const lexicalAdmitted = lexical.hasRuns
+  const cjkAdmitted = lexical.hasRuns
     ? lexical.runHit || lexical.runSpan >= 3 || (lexical.runSpan === 2 && lexical.runSpanHub === false && lexical.runSpanInTitle)
     : lexical.coverage >= 0.5;
-    if (!lexicalAdmitted && entityHits === 0 && vectorScore === 0) continue;
+  // Bilingual queries may also be admitted by word evidence alone: at least one matched word that is neither a hub
+  // word of this store ("dsh" appears in >15% of entries) nor an English function word ("the", "how", "please"),
+  // and at least half of such content words in the query. A stray common English word in a Chinese question must
+  // not turn it into a match. Pure-CJK queries have no word tokens, so their span rule is unchanged; word-only
+  // queries keep their existing half-coverage rule.
+  const latinAdmitted = lexical.latinStrongMatched >= 1 && lexical.latinStrongMatched / Math.max(1, lexical.latinStrongTokens) >= 0.5;
+  const lexicalAdmitted = cjkAdmitted || latinAdmitted;
+  if (!lexicalAdmitted && entityHits === 0 && vectorScore === 0) continue;
     // Distance from the habitat on the signed axis, never calendar age.
     //
     // This used to be `exp(-age / (30 * DAY))`, which made a note written yesterday and never used
