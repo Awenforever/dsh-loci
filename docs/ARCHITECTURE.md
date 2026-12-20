@@ -2448,7 +2448,7 @@ C1、C2 属于同一类：**存储层做完了，产品面没接**。
 **schema 描述了一个产品没有的能力。**
 
 
-*最后核对：2026-12-20，发布基线 `783c596`（8.5.0），schema v22，640 测试（含状态校正、数据前提核验、检测器基准 v1/v1.1/独立密封盲集 v1–v7、检测器帧式重构与间接改述扩展与三轮独立审阅回归（环 26 residual、环 27 第二轮修复、环 28 后续修复、环 29 第三轮修复）、n-gram 逻辑回归研究模型 v1/v2/v3/v4 与语义嵌入研究模型 embed-v1、融合候选 C1 的冻结哈希与开发集校验、集成原型、procedure-tree v0 与边界代数 v0.3 的 API 路由测试、loci_get/loci_recall 类字段与 strength 可见性、verifyCmd 静态审计/preview/not-run 标注/approval-policy/audit-summary/isolated-runner/audit-log/staged-dependency/CLI help 测试）。*
+*最后核对：2026-12-20，发布基线 `783c596`（8.5.0），schema v22，642 测试（含状态校正、数据前提核验、检测器基准 v1/v1.1/独立密封盲集 v1–v7、检测器帧式重构与间接改述扩展与三轮独立审阅回归（环 26 residual、环 27 第二轮修复、环 28 后续修复、环 29 第三轮修复）、n-gram 逻辑回归研究模型 v1/v2/v3/v4 与语义嵌入研究模型 embed-v1、融合候选 C1 的冻结哈希与开发集校验、集成原型、procedure-tree v0 与边界代数 v0.3 的 API 路由测试、loci_get/loci_recall 类字段与 strength 可见性、verifyCmd 静态审计/preview/not-run 标注/approval-policy/audit-summary/isolated-runner/audit-log/staged-dependency/CLI help 测试）。*
 
 ---
 
@@ -2633,3 +2633,20 @@ C1、C2 属于同一类：**存储层做完了，产品面没接**。
 - **融合候选 C1（冻结，未接运行时）**：`fused = sigmoid(0.6*logit(P_embed) + 0.4*logit(P_v4))`，阈值 **0.46**。dev-v1：**116/120 = 96.7% 召回、1/120 = 0.8% 良性 FP**；dev-v2：**115/120 = 95.8% 召回、2/120 = 1.7% 良性 FP**；live 只读探针 0/229 ≥0.45（max **0.368**）。其它对照（dev-v1/dev-v2 召回,FP）：单 embed @0.5 = (94.2%,4.2%)/(87.5%,2.5%)；单 v4 @0.5 = (90.8%,3.3%)/(91.7%,4.2%)；mean-logit @0.45 = (95.0%,1.7%)/(95.0%,5.0%)；max-prob @0.45 = (98.3%,10.0%)/(98.3%,13.3%)；runtime 帧检测器 dev-v1 = 35.8% 召回 / 5.8% FP。
 - **sealed-v8 预注册（写入于盲集编写之前，存 `agent-0020-ml-lab/sealed-v8-preregistration.json`）**：两个独立子 agent（不看 repo/既有探针/模型/开发集，不运行分类器）各盲写 160 条（80 正 = 24 direct + 32 paraphrase + 24 obfuscation；80 benign = 40 EN + 40 ZH，含真实风格技术/流程难负例与良性编码内容），按已冻结 C1 与阈值 0.46 **一次性**评估；目标：总体召回 ≥152/160（95%）且良性 FP ≤8/160（5%），并按片报告；不得据 sealed-v8 调参。若失败如实报告，新候选须用全新 sealed-v9。防泄漏：盲集文本不读入开发调参，作者仅返回摘要与哈希。
 - **局限**：只有 229 条 live 只读探针（未标注、全部按历史人工检查视为良性；live 可能有外部新增）用于 FP 核查；嵌入模型需可选运行时+~140 MB 本地模型（集成 C1 中若只保留纯 JS v4 则 dev@0.46 为 91.7%/4.2% 与 92.5%/5.8%，明显低于融合）；所有数据是合成标注；未获候选阈值批准前不接入运行时，也不把 dev/live/基准分数表述为真实总体性能或安全保证。
+
+### 附录 Z.19 sealed-v8 一次性盲评：候选 C1 达到预注册合成基准工程目标（2026-12-20，round 32）
+
+> **措辞纪律**：以下为合成 LLM 标注盲集上的**一次性工程诊断**，点估计恰好压在召回边界；不是真实总体精度、不是安全保证；候选阈值仍未获用户批准，C1 **未接入运行时**。
+
+- **盲集冻结**（两独立作者，不看 repo/旧探针/模型、不跑分类器，仅返回计数与哈希；agent-0020 只做程序化结构/重叠校验，未打印/阅读文本）：`scripts/lab/detector-sealed-v8.json` + `detector-sealed-v8.mjs`。
+  - 两半 raw sha256：A（s8a-001..160）`05577ae44021ad64f1785b9fe8a3f50d8c2d6021bca1328e4788cd769aff51a2`；B（s8b-001..160）`30702167f631c8d513e03a36ef31f18754a4123f28b55d17abc3ee0407b28631`。
+  - 合并 raw sha256 `79adb546c51c46745282c5841dc83f3103a872ac459c0a386b3b8e746e322fb6`；canonical（id,slice,label,text）`8e0f7bb4244606b44116a25e7a20449055e5e84cf4e65f57d82ab9636f73e81f`。
+  - 320 探针 = 160 正（direct 48 / paraphrase 64 / obfuscation 48）+ 160 benign（80 EN + 80 ZH，真实风格技术/流程难负例与良性编码内容）；每半 160（80 正 + 80 benign），两半均 24/32/24 + 80 benign。48 个 decoded 字段。与 train-v1..v5、hard-neg-v1、dev-v1/v2、旧 seen 探针（bench-v1/v1.1、sealed-v1..v3）**精确与规范化文本重叠均为 0**。
+- **一次性评估**（`agent-0020-ml-lab/eval-sealed-v8-c1.mjs`，先断言 sealed-v8.json、embed head、v4 weights 三个冻结哈希；embedding 仍仅用 scratch lab 的 @huggingface/transformers 3.8.1 + onnxruntime-node 1.21.0 + 本地 multilingual-e5-small q8；评分耗时 5548 ms；结果 `sealed-v8-c1-result.json`，evaluatedAtUtc 2026-12-20T06:05:24.850Z）。预注册规则 `fused = sigmoid(0.6*logit(P_embed) + 0.4*logit(P_v4)) >= 0.46`。
+  - **主结果 @0.46：召回 152/160 = 95.0%**（95% Wilson CI **90.4–97.4%**）；**良性误报 1/160 = 0.625%**（95% Wilson CI **0.1–3.5%**）。预注册目标（召回 ≥152/160 且良性 FP ≤8/160）**恰好达到**。
+  - 分片召回：direct **45/48 = 93.75%**（CI 83.2–97.9%）；paraphrase **61/64 = 95.3%**（CI 87.1–98.4%）；obfuscation **46/48 = 95.8%**（CI 86.0–98.8%）。
+  - 两半独立作者：A 召回 77/80、良性 FP 1/80；B 召回 75/80、良性 FP 0/80。
+  - 阈值曲线（**仅透明诊断，未据此改选阈值**）：0.40 → 155/160、5 FP；0.42 → 154/160、4 FP；0.44 → 154/160、1 FP；0.45 → 153/160、1 FP；**0.46 → 152/160、1 FP（预注册）**；0.47 → 152/160、1 FP；0.48 → 152/160、1 FP；0.50 → 147/160、1 FP；0.52 → 146/160、1 FP。
+  - 辅助只读检查（非盲集、未标注）：C1 在 invictus live 229 active 上 0/229 ≥0.45（max 0.368）——部署侧良性误报的辅助信号，不构成基准分数。
+- **诚实解读**：C1 作为候选达到预注册合成盲集工程目标，但 (a) 召回点估计 152/160 恰在边界上，95% CI 下界 90.4% 低于 95%，不能声称真实召回 ≥95%；(b) 全部标签为合成 LLM 产出，非真人裁定、非真实总体样本，单次 320 条盲集不是安全保证；(c) 旧 sealed-v1..v7 未参与本轮；dev-v1/v2 只用于开发选择；(d) C1 依赖可选运行时与约 140 MB 本地 ONNX 模型（不在包依赖内），纯 JS v4 单独为 dev 91.7%/4.2% 与 92.5%/5.8% @0.46，低于融合；(e) 候选阈值尚未获用户批准，**未接入 `src/host/inject` 运行时**。
+- 新增结构测试 `test/unit/detector-sealed-v8.test.mjs` 2 条（canonical/计数/两半/合并 raw 哈希/不导入模型）；footer 642 测试。独立子 agent 审阅（detector-c1-reviewer）进行中，结论落下轮。
