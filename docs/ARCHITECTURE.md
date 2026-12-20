@@ -1,4 +1,4 @@
-# dsh-loci 架构（8.6.2 · schema v22）
+# dsh-loci 架构（8.6.3 · schema v22）
 
 > **这份文件的目的是让设计活过写它的人。**
 >
@@ -1231,7 +1231,7 @@ CHECK (status IN ('active','superseded','deleted'))
 | action | 做什么 |
 |---|---|
 | `keep` | 我看过了，仍然成立——**不改内容，只重置 drift**；这是最常用的答案 |
-| `modify` / `compress` / `prune` / `generalize` | 重写正文（需 `content`）。`modify` 另可传结构化字段（procedure `goal`/`steps`/`outcomeKey`/`verifyCmd`/`when`、boundary `constraint`、episode `when`/`attempt`/`outcome`/`next`）与正文一起更新；不传则旧字段保留，结果会提示 `structured fields unchanged`（见 Z.28）。`modify` 还可传 `title`（≤200）改名：同一 revision 原子写入；`change=wording` 把旧标题归一化为 alias 仍可搜索，`claim`/`reversal` 不继承旧标题（如需保留请显式传 `aliases`）；非 `modify` 带 `title` 写前拒绝（见 Z.30） |
+| `modify` / `compress` / `prune` / `generalize` | 重写正文（需 `content`）。`modify` 另可传结构化字段（procedure `goal`/`steps`/`outcomeKey`/`verifyCmd`/`when`、boundary `constraint`、episode `when`/`attempt`/`outcome`/`next`）与正文一起更新；不传则旧字段保留，结果会提示 `structured fields unchanged`（见 Z.28）。`modify` 还可传 `title`（≤200）改名：同一 revision 原子写入；`change=wording` 把旧标题归一化为 alias 仍可搜索，`claim`/`reversal` 不继承旧标题（如需保留请显式传 `aliases`）；非 `modify` 带 `title` 写前拒绝（见 Z.30）。`change=claim`/`reversal` 的 `modify` 只更新部分结构化字段时，结果给出 `structured fields not updated: … keep their previous values…` 提示并列出未改的 title（见 Z.31） |
 | `merge` | 把 `target` 的 id 折进 `id` |
 | `strengthen` | 记录重复使用确认了它 |
 | `delete` | 软删 |
@@ -1737,14 +1737,14 @@ npm test                                   # 401 条，必须全绿
 node scripts/check-coverage.mjs            # ≥80% 行 / 55% 分支 / 70% 函数
 node scripts/check-manifest.mjs            # package.json 与 dsh 块
 node scripts/diag/readiness.mjs            # 门禁 11 项
-npm pack --quiet                           # 产出 dsh-loci-8.6.2.tgz
+npm pack --quiet                           # 产出 dsh-loci-8.6.3.tgz
 ```
 
 安装进某个 profile（**只在测试 profile 里做**）：
 
 ```powershell
 $env:DSH_HOME = "$env:TEMP\loci-test"
-dsh plugin --profile web add <path>\dsh-loci-8.6.2.tgz
+dsh plugin --profile web add <path>\dsh-loci-8.6.3.tgz
 dsh --profile web --dump-config        # 应出现 - id: dsh-loci
 dsh --profile web --no-open --port N   # 启动，打印 URL
 ```
@@ -2050,7 +2050,7 @@ Phase 4  全部 residual 完成 → 正式版，功能标准开放
 
 | 项 | 现状 |
 |---|---|
-| 版本 / 分发 | **8.6.2** 已发布 npm `latest`（tag `v8.6.2`，OIDC provenance；在 8.6.1 基础上 `loci_revise modify` 新增可选 `title`：claim/reversal 改名不继承旧标题，wording 改名保留旧标题归一化为 alias；正文/结构化字段/title 同一 revision 原子写入；非 modify 带 title 写前拒绝；body-only 提示补充 title；附录 Z.30）；8.6.1 新增 `loci_revise modify` 更新结构化字段（procedure goal/steps/outcomeKey/verifyCmd/when、boundary constraint、episode when/attempt/outcome/next；body-only 保留旧字段并提示；附录 Z.28）；8.6.0 自 8.5.0 起包含：中英混合检索准入与词优先计分、CLI `search --all`、可选 opt-in 语义检测 `semantic-detect` / 实验性 `semantic-search`、verifyCmd 只读依赖预置（#41，仅 VALENTINES）、检测器帧式重构与三轮独立审阅修复、做法树 v0 与边界代数 v0.3；DSH 0.3.0-rc.4 真桌面与隔离宿主验收通过（补丁在 valentines dsh-testbench 隔离实例验装/真实模型/渲染） |
+| 版本 / 分发 | **8.6.3** 已发布 npm `latest`（tag `v8.6.3`，OIDC provenance；在 8.6.2 基础上 `loci_revise modify` 在 `change=claim`/`reversal` 且只更新部分结构化字段时返回 stale-fields 提示：`structured fields not updated: … keep their previous values…`，未传 title 时追加 `title was not changed…`；wording 或无字段更新维持原行为；附录 Z.31）；8.6.2 `loci_revise modify` 新增可选 `title`（≤200；claim/reversal 改名不继承旧标题，wording 改名保留旧标题归一化为 alias；同一 revision 原子写入；附录 Z.30）；8.6.1 新增 `loci_revise modify` 更新结构化字段（procedure goal/steps/outcomeKey/verifyCmd/when、boundary constraint、episode when/attempt/outcome/next；body-only 保留旧字段并提示；附录 Z.28）；8.6.0 自 8.5.0 起包含：中英混合检索准入与词优先计分、CLI `search --all`、可选 opt-in 语义检测 `semantic-detect` / 实验性 `semantic-search`、verifyCmd 只读依赖预置（#41，仅 VALENTINES）、检测器帧式重构与三轮独立审阅修复、做法树 v0 与边界代数 v0.3；DSH 0.3.0-rc.4 真桌面与隔离宿主验收通过（补丁在 valentines dsh-testbench 隔离实例验装/真实模型/渲染） |
 | 运行配置 | 仍守 §18.2 的保守姿态：`recallMode: 'off'`、`vectorMode: 'off'`、`allowHardDelete: false`、`muRetireAfter: 0` |
 | 真实使用数据 | 首条写入 2026-11-21 11:41:42；**2026-12-19 21:05 +0800 只读核对 228 条 live**（episode 119 / boundary 57 / procedure 52），末条 19:24:30，flag drift 0，schema v22 |
 | Phase 1 工程/功能门槛 | 触发面接 Prompt Registry、`loci_revise` `[该复查]`、扣留可见性与 `includeQuarantined`、真实模型端到端、compat-probe rc.4 9/9 均通过；核心闭环（三形状 + 五工具 + 面板 + 设置页）已上线 8.5.0。**不等于全部设计功能上线**：三本体未实现（§3.1）、子树 `within/excluding` 未对模型暴露（§16.2）；语义向量通道按 2026-11-18 决定搁置（代码默认关，非当前缺口；§6.5.1） |
@@ -2453,7 +2453,7 @@ C1、C2 属于同一类：**存储层做完了，产品面没接**。
 **schema 描述了一个产品没有的能力。**
 
 
-*最后核对：2026-12-21，发布基线 `aac6f63`（8.6.2），schema v22，673 测试（含状态校正、数据前提核验、检测器基准 v1/v1.1/独立密封盲集 v1–v7、检测器帧式重构与间接改述扩展与三轮独立审阅回归（环 26 residual、环 27 第二轮修复、环 28 后续修复、环 29 第三轮修复）、n-gram 逻辑回归研究模型 v1/v2/v3/v4 与语义嵌入研究模型 embed-v1、融合候选 C1 的冻结哈希与开发集校验、集成原型、procedure-tree v0 与边界代数 v0.3 的 API 路由测试、loci_get/loci_recall 类字段与 strength 可见性、verifyCmd 静态审计/preview/not-run 标注/approval-policy/audit-summary/isolated-runner/audit-log/staged-dependency/CLI help 测试、中英混合检索准入 4 条、CLI search --all 集成 4 条、词优先计分与长英文问句内容词准入 3 条、semantic-search 模块/缓存/opt-in 守护 5 条 + CLI 集成 4 条、revise 结构化字段 5 条）。*
+*最后核对：2026-12-21，发布基线 `aac6f63`（8.6.2）+ 8.6.3 补丁，schema v22，674 测试（含状态校正、数据前提核验、检测器基准 v1/v1.1/独立密封盲集 v1–v7、检测器帧式重构与间接改述扩展与三轮独立审阅回归（环 26 residual、环 27 第二轮修复、环 28 后续修复、环 29 第三轮修复）、n-gram 逻辑回归研究模型 v1/v2/v3/v4 与语义嵌入研究模型 embed-v1、融合候选 C1 的冻结哈希与开发集校验、集成原型、procedure-tree v0 与边界代数 v0.3 的 API 路由测试、loci_get/loci_recall 类字段与 strength 可见性、verifyCmd 静态审计/preview/not-run 标注/approval-policy/audit-summary/isolated-runner/audit-log/staged-dependency/CLI help 测试、中英混合检索准入 4 条、CLI search --all 集成 4 条、词优先计分与长英文问句内容词准入 3 条、semantic-search 模块/缓存/opt-in 守护 5 条 + CLI 集成 4 条、revise 结构化字段 6 条）。*
 
 ---
 
@@ -2853,3 +2853,12 @@ C1、C2 属于同一类：**存储层做完了，产品面没接**。
 - **测试**：`test/unit/revise-structured-fields.test.mjs` 增加第 5 条（procedure claim 改名：title 新、aliases 不含旧标题、fieldsUpdated=['title','goal']、render 含 `updated fields: title, goal`；boundary wording 改名：title 新、aliases 含旧标题归一化 `neveroverwritenodemodules`、fieldsUpdated=['title']；compress 带 title 被拒绝）。`npm test` **673 tests / 672 pass / 1 条件 skip（符号链接权限）/ 0 fail**；`check-manifest` ok；`check-coverage` lines 91.67% / branches 76.89% / functions 87.81%。
 - **真实模型复验（valentines dsh-testbench 隔离实例 `loci-862`，8.6.2 tgz 875,507 B、sha256 `2048174259ab520ee81b6fcc56f4b207477d1ffb0549250af8ddfd010bfa2912`、93 files，已 stop+delete 释放）**：真实模型 `deepseek-flash` 4 轮（`deepseek-flash`，共 206K tok）：① `loci_record` 写 procedure「发布暗号核对流程」（旧暗号 blue-lantern-42）→ 7s `OK`，audit write create rev1 ts 1797797256219 bytes 229（`m_01MAAH2701XGTSCCN9WS`）。② `loci_recall` 找 id → `loci_revise modify`（title「发布暗号核对流程二版」+ content 新正文 + goal 新值 blue-lantern-99 + change claim + reason「暗号轮换且改名」）→ 22s `CLAIM_RENAMED m_01MAAH2701XGTSCCN9WS`，audit write update rev2 ts 1797797277919 bytes 114/before 229（页面轮询 loci_recall,loci_revise 均捕获）。③ `loci_recall` 查「发布暗号核对流程二版」→ `loci_revise modify`（title「发布暗号核对流程终版」+ 仅 content + reason「统一命名」，change wording，不传其他字段）→ 5s `WORDING_RENAMED m_01MAAH2701XGTSCCN9WS`，audit write update rev3 ts 1797797292563 bytes 122/before 114。④ `loci_recall` 查旧标题「发布暗号核对流程二版」→ 6s 回答「当前标题是《发布暗号核对流程终版》，暗号是 blue-lantern-99，goal 是发布 dsh-loci 新版本前必须核对暗号 blue-lantern-99 并记录确认人。」（audit recall ts 1797797303618 queryChars 10 total 1 returned 1 tookMs 2 lexical）。**实例库只读**：active 1 行 `m_01MAAH2701XGTSCCN9WS`，**revision 3**、created_at 1797797256193、updated_at 1797797292560、supersedes `@2`、title/title_norm「发布暗号核对流程终版」、goal「发布 dsh-loci 新版本前必须核对暗号 blue-lantern-99 并记录确认人」、outcome_key「发布前核对过暗号」、verify_cmd `node scripts/cli.mjs --version`、when_condition「发布 dsh-loci 新版本前」、body「发布 dsh-loci 新版本前必须核对暗号 blue-lantern-99，并记录确认人签名。」、**aliases `["发布暗号核对流程二版"]`**（wording 自动并入 rev2 旧标题；原始标题不在 aliases，证明 claim 改名未继承旧标题）、lineage change=wording reason=统一命名 derivesFrom `memory:m_…`、revision_reason「统一命名」；memory_usage hit=3、mu_touched 0.6931…；mu_event 1 write。audit.jsonl **6 行**：write create rev1、recall（queryChars 8 total 1 tookMs 10）、write update rev2、recall（queryChars 10 total 1 tookMs 1）、write update rev3、recall（queryChars 10 total 1 tookMs 2）。**观察（按契约，不是 bug）**：本轮 ②③ 未传 steps，最终 `steps` 仍为 record 时的 `["读出暗号 blue-lantern-42","确认记录人签名"]`；`fieldsHint` 只在 modify 未传任何结构化字段时出现，本轮传了 goal/title 所以没有额外提示——模型改 claim 时仍需自行把所有受影响字段一并传入（见 Z.28/Z.30 的契约说明）。截图 `loci-862-final.png` 103,202 B 人工确认：`WORDING_RENAMED m_01MAAH2701XGTSCCN9WS`、最终回答、Memory 卡片 `v8.6.2 · updated 2026-12-21 04:08 · LATEST procedure entrance 92 B · 发布暗号核对流程终版 · 1 live · 1 kinds · used 0× · hit 3×`、底部 4 轮 10 步 110 tok/s 206K tok 缓存命中 95%。中心 TEST-WINDOWS 追加（`e4174538`）；证据 `plugin-developer/.scratch/agent-0020-recall-eval/loci862-*`、`loci-862-*`；中心 E151 报告。
 - **未改/限制**：不自动推断新标题；旧条目的标题不追溯改写；`title` 仅 `modify` 可改（`compress/prune/generalize` 不允许，避免压缩操作意外改名）。声称「改名」仍需调用方显式传 `title`。
+
+### 附录 Z.31 `loci_revise modify` 部分结构化更新时的 stale-fields 提示（goal round 42，2026-12-21，8.6.3）
+
+- **背景（来自 round 41 / E151 真机观察）**：真实模型对 procedure 做 `modify change=claim` 时传了 `title` 和 `goal`（新暗号 blue-lantern-99），但没有传 `steps`，结果旧 `steps`（blue-lantern-42）保留并与新 body/goal 并列；8.6.1 引入的 `fieldsHint` 只在 modify **完全没传任何结构化字段/标题**时出现，因此这种部分更新没有任何提示。这是契约（不传即保留、不自动推断）下的可用性缺口，不是数据损坏。
+- **改动（`src/host/tools/tools.js`）**：rewrite 分支在写完后计算提示——当 `action=modify` 且 `fieldsUpdated.length>0` 且 `change` 为 `claim` 或 `reversal` 时，按 class 列出**未更新**的结构化字段：procedure `goal / steps / outcomeKey / when / verifyCmd`、boundary `constraint`、episode `when / attempt / outcome / next`；若存在未传字段，`fieldsHint` 为 `structured fields not updated: <kept 以 / 连接> keep their previous values and recall shows them beside this new body; pass any that changed.`；若 `title` 也未更新，追加 `title was not changed; pass title if the old title no longer fits.`（`fieldsHint` 为两段用空格连接）。`renderRevise` 既有逻辑在 `fieldsHint` 非空时换行输出，因此模型可见。`action=modify` 且一个结构化字段/标题都没传时仍走原有 `structured fields unchanged: …` 提示；`change=wording`（以及省略 change 的默认 wording）的部分更新不报 stale 提示（wording 不表示主张变化）；所有列出的字段都传了且 title 也传了则无提示。非 modify 带字段的写前错误信息现在把 `title` 也列入。tool 描述末尾补充：claim/reversal modify 只更新部分结构化字段时，结果会列出仍保持旧值的字段，避免旧 goal/steps/constraint 悄无声息地留在新正文旁。
+- **不改变的行为**：不自动从新正文推断或覆盖任何字段；不阻止部分更新写入（write 仍成功，只是多一条提示）；`fieldsUpdated`、`renderRevise` 的 `updated fields:` 行、别名/title/revision/事务/存储 schema v22/`loci_record`/`loci_recall`/Store 层/C1 语义检测器均未改。
+- **测试**：`test/unit/revise-structured-fields.test.mjs` 第 6 条（procedure `change=claim` 只传 goal：`fieldsUpdated=['goal']`、旧 steps 保留、`fieldsHint` 以 `structured fields not updated: steps / outcomeKey / when / verifyCmd keep their previous values` 开头并含 `title was not changed`，render 同时输出 `updated fields: goal` 与 stale 提示；boundary `change=reversal` 只传 title：`fieldsUpdated=['title']`、`fieldsHint` 为 `structured fields not updated: constraint keep their previous values…` 且无 title 未改提示；episode `change=wording` 部分更新：`fieldsHint === undefined`；procedure `change=reversal` 传全六项含 title：`fieldsHint === undefined`、`fieldsUpdated=['title','goal','outcomeKey','verifyCmd','when','steps']`）。全套 `npm test` **674 tests / 673 pass / 1 条件 skip（符号链接权限）/ 0 fail**；`check-manifest` ok；`check-coverage` lines 91.67% / branches 76.9% / functions 87.82%；doc-authority 5/5。
+- **真实模型复验（valentines dsh-testbench，8.6.3 tgz）**：见中心 E152 报告（同轮后续记录）。
+- **未改/限制**：提示仅在 `change=claim`/`reversal` 且 `fieldsUpdated` 非空时出现；`change` 省略或 `wording` 时不会提醒；提示只是列出「未传的字段」，不判断其语义上是否真的过期（例如 goal 改了但 steps 仍然成立时也会列出）。调用方仍需自行判断是否补传。旧条目不追溯修改。

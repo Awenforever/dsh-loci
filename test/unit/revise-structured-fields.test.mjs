@@ -142,3 +142,42 @@ test('modify can rename the entry with title; claim does not inherit the old tit
   assert.ok(b.aliases.includes('neveroverwritenodemodules'), 'a wording change keeps the old title as an alias');
   await assert.rejects(() => h.call('loci_revise', { id: h.episode.id, action: 'compress', content: 'short', title: 'nope' }), /can only be updated with action modify/);
 });
+
+test('claim/reversal modify that updates only some structured fields reports the kept ones (stale-fields hint)', async (t) => {
+  const h = harness(t);
+  const partial = await h.call('loci_revise', {
+    id: h.procedure.id, action: 'modify', change: 'claim', reason: 'the code rotated to blue-lantern-99',
+    content: 'Before a release, read blue-lantern-99 and record who confirmed it.', goal: 'read blue-lantern-99 before release',
+  });
+  assert.deepEqual(partial.fieldsUpdated, ['goal']);
+  assert.equal(partial.entry.goal, 'read blue-lantern-99 before release');
+  assert.deepEqual(partial.entry.steps, ['read blue-lantern-42', 'sign the sheet'], 'steps not passed are kept, not guessed');
+  assert.match(partial.fieldsHint, /^structured fields not updated: steps \/ outcomeKey \/ when \/ verifyCmd keep their previous values/);
+  assert.match(partial.fieldsHint, /title was not changed; pass title if the old title no longer fits\.$/);
+  const rendered = h.text('loci_revise', {}, partial);
+  assert.match(rendered, /updated fields: goal/);
+  assert.match(rendered, /structured fields not updated: steps \/ outcomeKey \/ when \/ verifyCmd/);
+  // Boundary: renaming alone on a reversal still leaves the constraint; the hint names only the constraint.
+  const boundary = await h.call('loci_revise', {
+    id: h.boundary.id, action: 'modify', change: 'reversal', reason: 'the rule changed', title: 'never overwrite node_modules in a working profile',
+    content: 'Install through the plugin manager; scratch profiles are the only exception.',
+  });
+  assert.deepEqual(boundary.fieldsUpdated, ['title']);
+  assert.match(boundary.fieldsHint, /^structured fields not updated: constraint keep their previous values/);
+  assert.doesNotMatch(boundary.fieldsHint, /title was not changed/);
+  // Wording edits are not treated as a changed claim: a partial wording update gets no stale hint.
+  const wording = await h.call('loci_revise', {
+    id: h.episode.id, action: 'modify', change: 'wording', reason: 'clearer next step only',
+    content: 'A recall message was written with no id; include the request id next time.', next: 'include the request id',
+  });
+  assert.deepEqual(wording.fieldsUpdated, ['next']);
+  assert.equal(wording.fieldsHint, undefined);
+  // Every structured field plus title passed on a reversal: nothing kept, so no hint.
+  const full = await h.call('loci_revise', {
+    id: h.procedure.id, action: 'modify', change: 'reversal', reason: 'all fields revised', title: 'release code check v3',
+    content: 'For v3 releases, read blue-lantern-99, record the confirmer and sign.', goal: 'read blue-lantern-99 before release',
+    outcomeKey: 'release code 99 confirmed', verifyCmd: 'node --version', when: 'before releasing dsh-loci 8.6.x', steps: ['read blue-lantern-99', 'sign the sheet'],
+  });
+  assert.equal(full.fieldsHint, undefined);
+  assert.deepEqual(full.fieldsUpdated, ['title', 'goal', 'outcomeKey', 'verifyCmd', 'when', 'steps']);
+});

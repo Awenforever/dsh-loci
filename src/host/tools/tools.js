@@ -396,7 +396,9 @@ export function createTools(deps) {
       'outcomeKey / verifyCmd / when, boundary constraint, episode when / attempt / outcome / next. When a claim ' +
       'changed, pass the structured fields that changed too, otherwise recall will show the old goal or steps next ' +
       'to the new body. Pass title as well on action modify when the old title no longer describes the entry ' +
-      '(a wording change keeps the old title searchable as an alias; a claim/reversal does not).',
+      '(a wording change keeps the old title searchable as an alias; a claim/reversal does not). When a ' +
+      'claim/reversal modify updates only some structured fields, the result lists the ones that still hold ' +
+      'their previous values so a stale goal, steps or constraint is not left beside the new body unnoticed.',
     parameters: {
       type: 'object',
       properties: {
@@ -580,7 +582,7 @@ export function createTools(deps) {
         takeString('next', 'next', 1200, 'next');
       }
       if (fieldsUpdated.length > 0 && action !== 'modify') {
-        throw new Error('structured fields (goal, steps, outcomeKey, verifyCmd, when, constraint, attempt, outcome, next) can only be updated with action modify');
+        throw new Error('fields (title, goal, steps, outcomeKey, verifyCmd, when, constraint, attempt, outcome, next) can only be updated with action modify');
       }
       const updated = store.update(id, {
         body: content,
@@ -596,6 +598,16 @@ export function createTools(deps) {
         if (cls === 'procedure') fieldsHint = 'structured fields unchanged: goal / steps / outcomeKey / when / verifyCmd keep their previous values and recall shows them beside this new body — call loci_revise modify again with the changed ones (goal, steps, outcomeKey, when, verifyCmd) if the claim moved, and pass title too when the old title no longer fits.';
         else if (cls === 'boundary') fieldsHint = 'structured fields unchanged: the boundary constraint keeps its previous value and recall shows it as when; pass constraint if the rule itself changed, and title too when the old title no longer fits.';
         else fieldsHint = 'structured fields unchanged: when / attempt / outcome / next keep their previous values; pass them if they changed, and title too when the old title no longer fits.';
+      } else if (action === 'modify' && (change === 'claim' || change === 'reversal')) {
+        // A claim/reversal modify that passes only some fields leaves the rest showing the old claim beside the new
+        // body. Do not block the write, but say exactly which fields still hold previous values so the caller can
+        // review them (observed in the round-41 valentines run: goal was updated while steps kept blue-lantern-42).
+        const labels = { procedure: ['goal', 'steps', 'outcomeKey', 'when', 'verifyCmd'], boundary: ['constraint'], episode: ['when', 'attempt', 'outcome', 'next'] };
+        const kept = (labels[cls] ?? []).filter((label) => !fieldsUpdated.includes(label));
+        const notes = [];
+        if (kept.length > 0) notes.push(`structured fields not updated: ${kept.join(' / ')} keep their previous values and recall shows them beside this new body; pass any that changed.`);
+        if (!fieldsUpdated.includes('title')) notes.push('title was not changed; pass title if the old title no longer fits.');
+        if (notes.length > 0) fieldsHint = notes.join(' ');
       }
       return {
         action,

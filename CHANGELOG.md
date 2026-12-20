@@ -4,6 +4,26 @@ All notable changes to this project are documented here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/); the project follows
 [Semantic Versioning](https://semver.org/spec/v2.0.0.html) from 1.0.0.
 
+## [8.6.3] — 2026-12-21
+
+Patch release: a claim/reversal `loci_revise modify` that updates only some structured fields now says which ones kept their previous values.
+
+### Added
+- **Stale-fields hint for partial structured updates (round 42, follows the round-41 title change).** In round 41 a real
+  model on valentines updated a procedure's title, goal and body with `change: claim` but did not pass `steps`; the old
+  steps (blue-lantern-42) stayed beside the new body (goal blue-lantern-99). The existing `fieldsHint` only fired when
+  no structured field was passed at all. Now, when `action: modify` has `change: claim` or `reversal` and at least
+  one structured field/title was passed, the result includes `structured fields not updated: <fields> keep their
+  previous values and recall shows them beside this new body; pass any that changed.` for the untouched fields of the
+  entry's class (procedure goal/steps/outcomeKey/when/verifyCmd; boundary constraint; episode when/attempt/outcome/next),
+  and appends `title was not changed; pass title if the old title no longer fits.` when title was not passed.
+  Wording updates (the default) and fully-populated updates get no stale hint; body-only modify keeps the original
+  `structured fields unchanged: …` hint. Nothing is auto-inferred or overwritten, and the write still succeeds; the
+  hint only lists fields that were not passed and does not judge whether they are semantically stale. The non-modify
+  rejection message now also names `title`. Tool description updated; docs appendix Z.31. Tests: one added to
+  `test/unit/revise-structured-fields.test.mjs` (6 total); `npm test` 674 tests (673 pass + 1 host-conditional symlink
+  skip; 0 fail); `check-manifest` ok; coverage lines 91.67% / branches 76.9% / functions 87.82%.
+
 ## [8.6.2] — 2026-12-21
 
 Patch release: `loci_revise modify` can now rename an entry with the optional `title` argument.
