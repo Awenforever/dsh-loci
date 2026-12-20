@@ -1951,8 +1951,10 @@ mark.loci-hit { background: var(--pd-card-warn, var(--dsw-alias-state-warn-prima
       // read as bare text inside the sidebar rather than as a card — and the audit's own
       // "no dashboard" objection was about refusing to interrupt, not about hiding data.
       const sessionId = useUiSessionId();
-      const stats = useJson(`/stats${sessionQuery(sessionId, '?')}`, { intervalMs: 30_000 });
-      const knowledge = useJson(`/knowledge?limit=1${sessionQuery(sessionId, '&')}`, { intervalMs: 30_000 });
+      // Round 43 (E147 observation): a write could take up to 30s to appear on the card. Poll every 10s while the
+      // window is visible (useJson skips hidden tabs and reloads on visibilitychange); hidden work stays zero.
+      const stats = useJson(`/stats${sessionQuery(sessionId, '?')}`, { intervalMs: 10_000 });
+      const knowledge = useJson(`/knowledge?limit=1${sessionQuery(sessionId, '&')}`, { intervalMs: 10_000 });
       const config = useJson('/config');
       const update = useJson('/update');
       const [checking, setChecking] = useState(false);

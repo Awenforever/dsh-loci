@@ -4,6 +4,20 @@ All notable changes to this project are documented here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/); the project follows
 [Semantic Versioning](https://semver.org/spec/v2.0.0.html) from 1.0.0.
 
+## [8.6.4] — 2026-12-21
+
+Patch release: the sidebar Memory card refreshes sooner after a write (client-only).
+
+### Changed
+- **Memory card polling 30s → 10s (round 43, closes the round-37 refresh-delay observation).** In `client.js`, the
+  `MemoryBody` card now polls `/stats` and `/knowledge?limit=1` with `intervalMs: 10_000` instead of `30_000`, so a
+  fresh `loci_record` / `loci_revise` write appears on the card within roughly ten seconds instead of up to half a
+  minute. `useJson` is unchanged: hidden tabs skip polling, returning to the tab reloads immediately, and each
+  visible poll is two small read-only local GETs. No server, store, schema, tool or other panel intervals (15s/20s)
+  changed. New static guard test `test/unit/client-card-refresh.test.mjs`; `npm test` 675 tests (674 pass + 1
+  host-conditional symlink skip; 0 fail); `check-manifest` ok; coverage (src/host only) lines 91.67% / branches 76.9%
+  / functions 87.82%. Docs: ARCHITECTURE appendix Z.32.
+
 ## [8.6.3] — 2026-12-21
 
 Patch release: a claim/reversal `loci_revise modify` that updates only some structured fields now says which ones kept their previous values.

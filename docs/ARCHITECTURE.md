@@ -1,4 +1,4 @@
-# dsh-loci 架构（8.6.3 · schema v22）
+# dsh-loci 架构（8.6.4 · schema v22）
 
 > **这份文件的目的是让设计活过写它的人。**
 >
@@ -1737,14 +1737,14 @@ npm test                                   # 401 条，必须全绿
 node scripts/check-coverage.mjs            # ≥80% 行 / 55% 分支 / 70% 函数
 node scripts/check-manifest.mjs            # package.json 与 dsh 块
 node scripts/diag/readiness.mjs            # 门禁 11 项
-npm pack --quiet                           # 产出 dsh-loci-8.6.3.tgz
+npm pack --quiet                           # 产出 dsh-loci-8.6.4.tgz
 ```
 
 安装进某个 profile（**只在测试 profile 里做**）：
 
 ```powershell
 $env:DSH_HOME = "$env:TEMP\loci-test"
-dsh plugin --profile web add <path>\dsh-loci-8.6.3.tgz
+dsh plugin --profile web add <path>\dsh-loci-8.6.4.tgz
 dsh --profile web --dump-config        # 应出现 - id: dsh-loci
 dsh --profile web --no-open --port N   # 启动，打印 URL
 ```
@@ -2050,7 +2050,7 @@ Phase 4  全部 residual 完成 → 正式版，功能标准开放
 
 | 项 | 现状 |
 |---|---|
-| 版本 / 分发 | **8.6.3** 已发布 npm `latest`（tag `v8.6.3`，OIDC provenance；在 8.6.2 基础上 `loci_revise modify` 在 `change=claim`/`reversal` 且只更新部分结构化字段时返回 stale-fields 提示：`structured fields not updated: … keep their previous values…`，未传 title 时追加 `title was not changed…`；wording 或无字段更新维持原行为；附录 Z.31）；8.6.2 `loci_revise modify` 新增可选 `title`（≤200；claim/reversal 改名不继承旧标题，wording 改名保留旧标题归一化为 alias；同一 revision 原子写入；附录 Z.30）；8.6.1 新增 `loci_revise modify` 更新结构化字段（procedure goal/steps/outcomeKey/verifyCmd/when、boundary constraint、episode when/attempt/outcome/next；body-only 保留旧字段并提示；附录 Z.28）；8.6.0 自 8.5.0 起包含：中英混合检索准入与词优先计分、CLI `search --all`、可选 opt-in 语义检测 `semantic-detect` / 实验性 `semantic-search`、verifyCmd 只读依赖预置（#41，仅 VALENTINES）、检测器帧式重构与三轮独立审阅修复、做法树 v0 与边界代数 v0.3；DSH 0.3.0-rc.4 真桌面与隔离宿主验收通过（补丁在 valentines dsh-testbench 隔离实例验装/真实模型/渲染） |
+| 版本 / 分发 | **8.6.4** 已发布 npm `latest`（tag `v8.6.4`，OIDC provenance；在 8.6.3 基础上仅改 `client.js` Memory 侧边栏卡片轮询：`/stats` 与 `/knowledge?limit=1` 的 `intervalMs` 30s→10s，隐藏页仍不轮询、回到可见立即 reload，卡片从写入到可见的最坏延迟约 10s；附录 Z.32）；8.6.3 `loci_revise modify` 在 `change=claim`/`reversal` 且只更新部分结构化字段时返回 stale-fields 提示（附录 Z.31）；8.6.2 `loci_revise modify` 新增可选 `title` 改名（附录 Z.30）；8.6.1 新增 `loci_revise modify` 更新结构化字段（附录 Z.28）；8.6.0 自 8.5.0 起包含：中英混合检索准入与词优先计分、CLI `search --all`、可选 opt-in 语义检测 `semantic-detect` / 实验性 `semantic-search`、verifyCmd 只读依赖预置（#41，仅 VALENTINES）、检测器帧式重构与三轮独立审阅修复、做法树 v0 与边界代数 v0.3；DSH 0.3.0-rc.4 真桌面与隔离宿主验收通过（补丁在 valentines dsh-testbench 隔离实例验装/真实模型/渲染） |
 | 运行配置 | 仍守 §18.2 的保守姿态：`recallMode: 'off'`、`vectorMode: 'off'`、`allowHardDelete: false`、`muRetireAfter: 0` |
 | 真实使用数据 | 首条写入 2026-11-21 11:41:42；**2026-12-19 21:05 +0800 只读核对 228 条 live**（episode 119 / boundary 57 / procedure 52），末条 19:24:30，flag drift 0，schema v22 |
 | Phase 1 工程/功能门槛 | 触发面接 Prompt Registry、`loci_revise` `[该复查]`、扣留可见性与 `includeQuarantined`、真实模型端到端、compat-probe rc.4 9/9 均通过；核心闭环（三形状 + 五工具 + 面板 + 设置页）已上线 8.5.0。**不等于全部设计功能上线**：三本体未实现（§3.1）、子树 `within/excluding` 未对模型暴露（§16.2）；语义向量通道按 2026-11-18 决定搁置（代码默认关，非当前缺口；§6.5.1） |
@@ -2453,7 +2453,7 @@ C1、C2 属于同一类：**存储层做完了，产品面没接**。
 **schema 描述了一个产品没有的能力。**
 
 
-*最后核对：2026-12-21，发布基线 `f2d497b`（8.6.3），schema v22，674 测试（含状态校正、数据前提核验、检测器基准 v1/v1.1/独立密封盲集 v1–v7、检测器帧式重构与间接改述扩展与三轮独立审阅回归（环 26 residual、环 27 第二轮修复、环 28 后续修复、环 29 第三轮修复）、n-gram 逻辑回归研究模型 v1/v2/v3/v4 与语义嵌入研究模型 embed-v1、融合候选 C1 的冻结哈希与开发集校验、集成原型、procedure-tree v0 与边界代数 v0.3 的 API 路由测试、loci_get/loci_recall 类字段与 strength 可见性、verifyCmd 静态审计/preview/not-run 标注/approval-policy/audit-summary/isolated-runner/audit-log/staged-dependency/CLI help 测试、中英混合检索准入 4 条、CLI search --all 集成 4 条、词优先计分与长英文问句内容词准入 3 条、semantic-search 模块/缓存/opt-in 守护 5 条 + CLI 集成 4 条、revise 结构化字段 6 条）。*
+*最后核对：2026-12-21，发布基线 `f2d497b`（8.6.3）+ 8.6.4 补丁，schema v22，675 测试（含状态校正、数据前提核验、检测器基准 v1/v1.1/独立密封盲集 v1–v7、检测器帧式重构与间接改述扩展与三轮独立审阅回归（环 26 residual、环 27 第二轮修复、环 28 后续修复、环 29 第三轮修复）、n-gram 逻辑回归研究模型 v1/v2/v3/v4 与语义嵌入研究模型 embed-v1、融合候选 C1 的冻结哈希与开发集校验、集成原型、procedure-tree v0 与边界代数 v0.3 的 API 路由测试、loci_get/loci_recall 类字段与 strength 可见性、verifyCmd 静态审计/preview/not-run 标注/approval-policy/audit-summary/isolated-runner/audit-log/staged-dependency/CLI help 测试、中英混合检索准入 4 条、CLI search --all 集成 4 条、词优先计分与长英文问句内容词准入 3 条、semantic-search 模块/缓存/opt-in 守护 5 条 + CLI 集成 4 条、revise 结构化字段 6 条、Memory 卡片刷新轮询 1 条）。*
 
 ---
 
@@ -2862,3 +2862,11 @@ C1、C2 属于同一类：**存储层做完了，产品面没接**。
 - **测试**：`test/unit/revise-structured-fields.test.mjs` 第 6 条（procedure `change=claim` 只传 goal：`fieldsUpdated=['goal']`、旧 steps 保留、`fieldsHint` 以 `structured fields not updated: steps / outcomeKey / when / verifyCmd keep their previous values` 开头并含 `title was not changed`，render 同时输出 `updated fields: goal` 与 stale 提示；boundary `change=reversal` 只传 title：`fieldsUpdated=['title']`、`fieldsHint` 为 `structured fields not updated: constraint keep their previous values…` 且无 title 未改提示；episode `change=wording` 部分更新：`fieldsHint === undefined`；procedure `change=reversal` 传全六项含 title：`fieldsHint === undefined`、`fieldsUpdated=['title','goal','outcomeKey','verifyCmd','when','steps']`）。全套 `npm test` **674 tests / 673 pass / 1 条件 skip（符号链接权限）/ 0 fail**；`check-manifest` ok；`check-coverage` lines 91.67% / branches 76.9% / functions 87.82%；doc-authority 5/5。
 - **真实模型复验（valentines dsh-testbench 隔离实例 `loci-863`，8.6.3 tgz 878,816 B、sha256 `fcd86c9aaa389dac4c9f37b92aaf7420a82156faa708e0cff52435d7e004960d`、93 files，已 stop+delete 释放）**：真实模型 `deepseek-flash` 4 轮（共 182K tok；页面 observation + 实例库/audit）：① `loci_record` 写 procedure「发布暗号核对流程」（goal 旧暗号 blue-lantern-42、when、steps `["读出暗号 blue-lantern-42","确认记录人签名"]`、outcomeKey「发布前核对过暗号」、verifyCmd `node scripts/cli.mjs --version`、evidence）→ 7s `OK`；audit write create rev1 ts 1797798633751 bytes 149，created_at 1797798633725，id `m_01MAAJC87XE8VHPE6CV1`（工具观测 loci_record）。② `loci_recall` 找 id → `loci_revise modify`：title「发布暗号核对流程二版」、content 新正文、goal 新值（blue-lantern-99）、reason「暗号轮换且改名」、change claim，**只传 title/content/goal，不传其他字段** → 6s 回复 **`PARTIAL: steps / outcomeKey / when / verifyCmd`**（工具观测 loci_recall,loci_revise）——模型逐字列出工具输出 `structured fields not updated` 提示中未更新的字段；title 已传故无 title 未改提示。audit write update rev2 ts 1797798645705 bytes 114/before 149。③ 模型再次 `loci_revise modify` 同 id（未再 recall；工具观测 loci_revise）：title 同上、content 同上、**steps `["读出暗号 blue-lantern-99","确认记录人签名"]`**、reason「补传 steps」、change claim，不传其他字段 → 5s 回复 **`STEPS_FIXED m_01MAAJC87XE8VHPE6CV1`**；audit write update rev3 ts 1797798657029 bytes 114/before 114。④ `loci_recall` 查「发布暗号核对流程二版」→ 5s 回答「当前 title 是『发布暗号核对流程二版』，steps 第一条是『读出暗号 blue-lantern-99』，goal 里的暗号是 blue-lantern-99。」（audit recall ts 1797798667461 queryChars 10 total 1 returned 1 tookMs 4 lexical）。**实例库只读**：active 1 行 `m_01MAAJC87XE8VHPE6CV1`（procedure、scope workspace:6a33ecfaa4f4e694、trust_source tool）：**revision 3**、created_at 1797798633725、updated_at 1797798657027、supersedes `@2`、title/title_norm「发布暗号核对流程二版」、goal「发布 dsh-loci 新版本前必须核对暗号 blue-lantern-99 并记录确认人」、**steps `["读出暗号 blue-lantern-99","确认记录人签名"]`**（rev3 补传）、outcome_key「发布前核对过暗号」、verify_cmd `node scripts/cli.mjs --version`、when_condition「发布 dsh-loci 新版本前」、body「发布 dsh-loci 新版本前必须核对暗号 blue-lantern-99 并记录确认人。」、strength hard；lineage change=claim reason=补传 steps derivesFrom `memory:m_…`、aliases `[]`、revision_reason「补传 steps」；memory_usage hit=2、mu_touched 0.6931…；mu_event 1 write。audit.jsonl **5 行**：write create rev1（ts 1797798633751 bytes 149）、recall（ts 1797798644717 queryChars 8 total 1 returned 1 tookMs 3 lexical）、write update rev2（ts 1797798645705 bytes 114/before 149）、write update rev3（ts 1797798657029 bytes 114/before 114）、recall（ts 1797798667461 queryChars 10 total 1 returned 1 tookMs 4 lexical）。**观察**：第 ③ 轮只传 steps（+title/content）时工具也会提示 `goal / outcomeKey / when / verifyCmd` 未在本次调用更新、title 未改——该提示按「本次调用未传的字段」列出，不跟踪跨 revision 是否已是最新；所以第 ③ 轮模型只回复 `STEPS_FIXED` 属预期。截图 `loci-863-final.png` 105,269 B 人工确认：`STEPS_FIXED m_01MAAJC87XE8VHPE6CV1`、最终回答、Memory 卡片 `v8.6.3 · updated 2026-12-21 04:31 · LATEST procedure entrance 84 B · 发布暗号核对流程二版 · 1 live · 1 kinds · used 0× · hit 1×`（截图时 hit=1，库最终 hit=2 含末轮 recall）、底部 4 轮 9 步 224 tok/s 182K tok 缓存命中 94%。首次启动未就绪，两次 restart 后第三次启动（host 34896/Edge 38820）才正常；实例已 stop+delete 释放。中心 TEST-WINDOWS 追加（`7e3dbfe7`）；证据 `plugin-developer/.scratch/agent-0020-recall-eval/loci863-*`、`loci-863-*`；中心 E152 报告。
 - **未改/限制**：提示仅在 `change=claim`/`reversal` 且 `fieldsUpdated` 非空时出现；`change` 省略或 `wording` 时不会提醒；提示只是列出「未传的字段」，不判断其语义上是否真的过期（例如 goal 改了但 steps 仍然成立时也会列出）。调用方仍需自行判断是否补传。旧条目不追溯修改。
+
+### 附录 Z.32 Memory 卡片轮询间隔 30s → 10s（goal round 43，2026-12-21，8.6.4）
+
+- **背景（E147 观察，round 37 真实模型验收）**：`loci_record`/`loci_revise` 写入后，侧边栏 Memory 卡片仍可能显示「Nothing saved yet」或旧的 `updated` 时间，最多滞后约 30 秒。代码定位：`client.js` 的 `MemoryBody`（侧边栏卡片与展开前的卡片主体）用 `useJson('/stats…', { intervalMs: 30_000 })` 与 `useJson('/knowledge?limit=1…', { intervalMs: 30_000 })` 轮询；`useJson` 在 `document.hidden` 时跳过 tick、在 `visibilitychange` 回到可见时立即 reload，并有 30s 上限的空闲等待。面板统计页签用 15s、活动页 20s（未改）。这不是写入延迟或数据丢失，只是卡片刷新节拍。
+- **改动（`client.js`，仅 MemoryBody 两行 + 两行注释）**：`/stats` 与 `/knowledge?limit=1` 的 `intervalMs` 由 `30_000` 改为 `10_000`；其余 `useJson` 逻辑（首次加载、隐藏页不轮询、可见时立即 reload、非 200 错误处理、abort）未改。卡片从写入到可见的时间上界由 30s 降到 10s；可见窗口每 10s 两次本地只读 GET（`/stats`、`/knowledge`），隐藏窗口 0 次。无服务端/存储/工具 schema 改动；`client.js` 由 DSH 客户端热更新机制加载（真机 8.6.4 tgz 实例验证）。
+- **测试**：新增 `test/unit/client-card-refresh.test.mjs`（静态守护：`MemoryBody` 内 `/stats` 与 `/knowledge?limit=1` 均 `intervalMs: 10_000`、MemoryBody 前 1600 字符不再出现 `intervalMs: 30_000`、`useJson` 仍保留 `document.hidden` 跳过与 `visibilitychange` 立即 reload 与 `setInterval(tick, intervalMs)`）。全套 `npm test` **675 tests / 674 pass / 1 条件 skip（符号链接权限）/ 0 fail**；`check-manifest` ok；`check-coverage`（只统计 src/host）lines 91.67% / branches 76.9% / functions 87.82%；doc-authority 5/5。
+- **真机验证（valentines dsh-testbench 隔离实例，8.6.4 tgz）**：见中心 E153 报告（同轮后续记录）。
+- **未改/限制**：卡片仍是轮询（非服务器推送/事件驱动）；写入后最坏约 10s 才更新，隐藏窗口期间不刷新（回到可见时立即 reload）。10s 是经验取值，未做性能剖析；每次轮询两个本地只读请求，开销很小。Memory 面板内的其他页签轮询间隔（15s/20s）未改。真机验证只能证明该实例/浏览器上的时间上界与页面表现，不代表所有宿主环境。
