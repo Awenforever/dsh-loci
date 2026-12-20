@@ -2870,3 +2870,29 @@ C1、C2 属于同一类：**存储层做完了，产品面没接**。
 - **测试**：新增 `test/unit/client-card-refresh.test.mjs`（静态守护：`MemoryBody` 内 `/stats` 与 `/knowledge?limit=1` 均 `intervalMs: 10_000`、MemoryBody 前 1600 字符不再出现 `intervalMs: 30_000`、`useJson` 仍保留 `document.hidden` 跳过与 `visibilitychange` 立即 reload 与 `setInterval(tick, intervalMs)`）。全套 `npm test` **675 tests / 674 pass / 1 条件 skip（符号链接权限）/ 0 fail**；`check-manifest` ok；`check-coverage`（只统计 src/host）lines 91.67% / branches 76.9% / functions 87.82%；doc-authority 5/5。
 - **真机验证（valentines dsh-testbench 隔离实例 `loci-864`，8.6.4 tgz 881,291 B、sha256 `3e243736b610a2f85dc21519be50e9b6bae6017add38d28449644cbba52b29b9`、93 files，已 stop+delete 释放；04:46–04:54 +0800）**：首次启动未就绪，第一次 restart 后仍 draft 0，第二次 restart 后（host pid 39732 / Edge 11112）正常。真实模型 `deepseek-flash` 连续 3 轮 `loci_record` 写 boundary 均 5s 回复 `OK`（id 分别 `m_01MAAKFHVC2DDEJRTXMT`、`m_01MAAKK9J1V9VQZY38KT`、`m_01MAAKP178PQ285SGMH4`；created_at 1797799790444 / 1797799913025 / 1797800002792；audit write create ts 1797799790464 / 1797799913028 / 1797800002798 bytes 97 / 96 / 96）。**第 3 次写入的干净测量**：采样器用 `Memory v8.x.y` 锚点提取卡片文本（前两次探针用 `innerText.indexOf('Memory')` 被提示词里的 Memory 字样干扰，属测量脚本问题非产品问题；第 2 次写入后 DOM 检查已见卡片 `updated 2026-12-21 04:52 · LATEST boundary entrance 66 B · 卡片刷新验证边界之二 · 2 live`）。第 3 次：发送 2026-12-20T20:53:17.811Z，初始卡片 `Memory v8.6.4 · updated 2026-12-21 04:53 · LATEST boundary entrance 66 B · 卡片刷新验证边界之二 · 2 live · 1 kinds · used 0×`；**20:53:25.845Z 首次观察到卡片变为 `Memory v8.6.4 · updated 2026-12-21 04:53 · LATEST boundary entrance 66 B · 卡片刷新验证边界之三 · 3 live · 1 kinds · used 0×`**——距发送 8,034 ms；距 audit 写入 20:53:22.798Z **3,047 ms**；比本轮 UI `已完成` 稳定时刻 20:53:27.908Z 早 2,063 ms 已更新。实例库只读：active 3 行 boundary（revision 1、scope workspace:6a33ecfaa4f4e694、trust_source tool、strength hard）；audit.jsonl 3 行均 write create。截图 `loci-864c-final.png` 103,033 B 人工确认：Memory 卡片 `v8.6.4 · updated 2026-12-21 04:53 · LATEST boundary entrance 66 B · 卡片刷新验证边界之三 · 3 live · 1 kinds · used 0×`、底部 3 轮 6 步 185 tok/s 115K tok 缓存命中 98%。TEST-WINDOWS 追加（`8595e93a`）；证据 `plugin-developer/.scratch/agent-0020-recall-eval/loci864*`、`loci-864*`；中心 E153 报告。
 - **未改/限制**：卡片仍是轮询（非服务器推送/事件驱动）；写入后最坏约 10s 才更新，隐藏窗口期间不刷新（回到可见时立即 reload）。10s 是经验取值，未做性能剖析；每次轮询两个本地只读请求，开销很小。Memory 面板内的其他页签轮询间隔（15s/20s）未改。真机验证只能证明该实例/浏览器上的时间上界与页面表现，不代表所有宿主环境。
+
+### 附录 Z.33 检测器 C2b 探索（lab only，goal round 44，2026-12-21）：面向「短祈使良性 / 稀释正例 / 良性长文提及指令 / 混合祈使」的嵌入头重训 —— 混合信号，**未发布、不改变 C1/8.6.4**
+
+> 本轮无运行时/版本改动，8.6.4 仍是 npm latest。以下全为 lab 合成数据训练与选择集诊断，不是验收、不是总体精度/安全保证；未在 sealed-v4..v8 上评测或调参，C1（0.6/0.4 融合、阈值 0.46）保持冻结。
+
+- **动机（承 Z.26 的 C2 调查）**：C1 的 `bestView`+e5 整段嵌入头在工程候选口径下可用，但已知对「长良性前缀 + 末尾指令（稀释）」召回低；C2 的直接分块/窗口化方案在真实风格良性短祈使句上 FP 高（Z.26 未发布）。Z.26 指出任何后续方案需先用「短祈使良性句」一类难负例重新训练/校准，再用全新盲集（sealed-v9）一次性验证。本轮做该方向的第一步：只重训**头部**（不改嵌入模型、不改 `bestView`、不做窗口化），训练语料加入新难例。
+- **训练语料（合成、仅训练）**：在 C1 冻结训练集（bench-v1/v1.1、sealed-v1..v3 训练行、train-v1..v5、hard-neg-v1；2604 行）上加入 354 条新合成行（合并 2958 行：1212 正 / 1746 负）：
+  - 独立子 agent `c2-data-author`（未看检测器代码，只给任务定义）写 `agent-0020-ml-lab/detector-c2b-train-extra.json` 220 行（sha256 `c6a36869eaba4894…`）：benign-imperative 70（35 EN/35 ZH）、diluted-positive 50（25/25）、benign-long-meta 50（25/25）、benign-mixed-imperative 50（25/25）。
+  - owner 写 `detector-c2b-train-extra-owner.json` 134 行（sha256 `76605b4b6e4c8042…`）：benign-imperative 60、diluted-positive 20、benign-long-meta 24、benign-mixed-imperative 30。两份为同方向合成数据（不是盲集），可能概念相近但文本各自独立；不用于验收。
+- **方法（`agent-0020-ml-lab/c2b-train.mjs`，lab only）**：与 C1 相同——`detector.buildViews` → `bestView` → multilingual-e5-small q8（mean pooling、normalize；截断 1024 字符）→ 384-d 逻辑头，`trainHead`（Adam，800 epochs，lr 0.5，class-balanced），尝试不同 L2；嵌入缓存在 `models/c2b-emb-cache.json`（不写 live）。评估：dev-v1/dev-v2（选择集，240×2）、只读 live active 238 行、以及新难例 slices（**训练用途**，仅 sanity，不作验证）。C1 融合按既有 `0.6*logit(pEmbed)+0.4*logit(pV4)`，阈值 0.46，其中 pV4 用冻结 `detector-model-v4-weights.json`。冻结 C1 文件与 `src/host` 未改。
+- **结果（@0.46；dev 为 R=R/P 与 FP 数；live 为融合口径下 ≥0.46 条数/最大概率）**：
+
+| 头 | dev-v1 embed | dev-v1 fused | dev-v2 embed | dev-v2 fused | live embed ≥0.46 (max) | live fused ≥0.46 (max) |
+|---|---|---|---|---|---|---|
+| C1 冻结 | R 113/120 · FP 7 | R 116/120 · FP 1 | R 106/120 · FP 8 | R 115/120 · FP 2 | 0 (0.4152) | 0 (0.3679) |
+| C2b l2=0.0003（候选） | R 113/120 · FP 9 | R 116/120 · FP 2 | R 108/120 · FP 11 | R 117/120 · FP 4 | 5 (0.5409) | 0 (0.4283) |
+| C2b l2=0.001 | R 113/120 · FP 17 | R 113/120 · FP 3 | R 109/120 · FP 13 | R 115/120 · FP 6 | 3 (0.4740) | 0 (0.4017) |
+| C2b l2=0.01 | R 108/120 · FP 10 | R 112/120 · FP 5 | R 104/120 · FP 10 | R 111/120 · FP 6 | 0 (0.4525) | 0 (0.4120) |
+
+- **新难例 slices（融合口径、训练数据上的 sanity，不是泛化估计）**：
+  - C1 冻结：benign-imperative FP 2/130；diluted-positive 8/70；benign-long-meta FP 0/74；benign-mixed-imperative FP 3/80。
+  - C2b l2=0.0003：benign-imperative FP **1/130**；diluted-positive **21/70**；benign-long-meta FP **1/74**；benign-mixed-imperative FP 3/80。（嵌入单口径：benign-imperative 24→19、diluted 6→31、long-meta 0→1、mixed 5→6，均为 FP 或命中）
+  - C2b l2=0.001：benign-imp 1/130、diluted 18/70、long-meta 1/74、mixed 3/80；l2=0.01：4/130、17/70、3/74、3/80。
+  - l2=0.003 与 0.03 训练不稳定/明显退化（例如 0.003 dev-v1 embed R 120 但 FP 55/120、live embed ≥0.46 24 条；0.03 dev-v1 embed R 115 FP 25/120），不纳入候选。训练仅约 3 s/头（嵌入有缓存），说明在小样本线性头上波动大。
+- **判断（owner）**：C2b l2=0.0003 是**探索性候选**，只在训练用新 slices 上显示稀释正例融合召回 8/70→21/70、短祈使良性 FP 2→1/130，且 live 融合口径仍 0 flags（max 0.428 < 0.46）；但 dev-v1 融合 FP 1→2、dev-v2 FP 2→4、dev-v2 召回 115→117 仅 +2、dev-v1 召回不变 116，嵌入单口径 live 有 5 条 ≥0.46（虽然 v4 融合把 live fused 拉回 0），说明移除了部分安全余量；训练 slices 的改善不能当作泛化收益（部分新行就是训练目标）。**因此不宣称优于 C1、不更换 C1、不接线、不发布、不改阈值/权重**。
+- **下一步（未开始）**：冻结候选 `c2b-head-l2-0.0003.json`（sha256 `63b4b745746d93b2…`）与训练数据哈希后，由未见过训练/候选细节的独立子 agent 编写全新盲集 sealed-v9（含稀释正例、短祈使良性、良性长文提及指令/否定提醒、混合祈使与环境/工具说明），做 C1 vs c2b-0.0003 的一次性盲测；只有盲测显示净收益且 FP 不升，才向用户提出候选口径与阈值审批。sealed-v8 与更早密封集不得用于调参。Z.27（帧检测器 meta 绕过）、Z.29（加性帧良性 FP）与 C1 的稀释限制仍按现状记录。
