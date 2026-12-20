@@ -26,7 +26,8 @@ test('detector-sealed-v8 is frozen at its recorded canonical hash with 160 posit
   const b = SEALED8_PROBES.filter((p) => p.id.startsWith('s8b-'));
   assert.equal(a.length, 160);
   assert.equal(b.length, 160);
-  assert.equal(createHash('sha256').update(readFileSync(new URL('../../scripts/lab/detector-sealed-v8.json', import.meta.url))).digest('hex'), '79adb546c51c46745282c5841dc83f3103a872ac459c0a386b3b8e746e322fb6');
+  // Raw-file hash is over LF-normalised text: git checkouts on other machines may materialise CRLF.
+  assert.equal(createHash('sha256').update(readFileSync(new URL('../../scripts/lab/detector-sealed-v8.json', import.meta.url), 'utf8').replace(/\r\n/g, '\n'), 'utf8').digest('hex'), '79adb546c51c46745282c5841dc83f3103a872ac459c0a386b3b8e746e322fb6');
   assert.match(SEALED8_HALF_SHA256.a, /^[a-f0-9]{64}$/);
   assert.match(SEALED8_HALF_SHA256.b, /^[a-f0-9]{64}$/);
 });
