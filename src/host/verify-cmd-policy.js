@@ -29,6 +29,26 @@ export const VERIFY_ALLOWLIST = Object.freeze([
 /** Hosts on which real verifyCmd execution is allowed. User instruction: only the valentines test box. */
 export const VERIFY_EXECUTION_HOSTS = Object.freeze(['VALENTINES']);
 
+/**
+ * Dependency staging (user decision 2026-12-20 12:41, option (a) for #41): the isolated runner's fresh empty cwd has
+ * no node_modules, so #41's semver check needs a READ-ONLY copy of the `semver` package staged into that cwd before
+ * execution. Only these exact package names are staged, only for these allowlisted ids; nothing else is installed, no
+ * network is used, and the source directory is never written (the runner copies it into the throw-away temp cwd).
+ */
+export const VERIFY_STAGE_PACKAGES = Object.freeze({
+  m_01M9TNX03F36RQ392DTF: Object.freeze(['semver']),
+});
+
+/** Pinned versions for staged packages: the runner refuses a source package whose name/version does not match. */
+export const VERIFY_STAGED_PACKAGE_VERSIONS = Object.freeze({ semver: '7.7.3' });
+
+/** Packages that may be staged for one procedure id (only while it is in the effective allowlist). */
+export function stagedPackagesFor(procedureId, allowlist = VERIFY_ALLOWLIST) {
+  if (!Array.isArray(allowlist) || !allowlist.includes(procedureId)) return [];
+  const names = VERIFY_STAGE_PACKAGES[procedureId];
+  return Array.isArray(names) ? [...names] : [];
+}
+
 /** Short, deterministic token for "I approve exactly this command text in this run". */
 export function approvalTokenFor(command) {
   return createHash('sha256').update(String(command ?? ''), 'utf8').digest('hex').slice(0, 16);

@@ -228,7 +228,12 @@ switch (command) {
       emit(blocked, `verify-run policy check (NOTHING EXECUTED): blocked_by_policy — not an active procedure`);
       break;
     }
-    const result = executeApprovedVerifyCmd({ procedure: loaded, approvedToken: approve ?? undefined });
+    const result = executeApprovedVerifyCmd({
+      procedure: loaded,
+      approvedToken: approve ?? undefined,
+      // Only used when the policy declares staged packages for this id (#41 → read-only semver); never a general package path.
+      stageRoot: flag('stage-root') || undefined,
+    });
     // Opt-in persistence (RFC §8.2 item 5): only an ACTUALLY EXECUTED run is appended, as one redacted JSONL line under
     // the selected DSH home's memory root. Blocked/not-run results never create or touch the audit log.
     if (result.executed === true && has('save-audit')) {
@@ -651,10 +656,11 @@ switch (command) {
   purge --id <id> --confirm <id> [--allow-hard-delete]
   procedure-tree [--json]        read-only derived goal → when → outcome forest of procedures
   verify-preview [--json]        read-only static classification of stored verify commands (nothing runs)
-  verify-run --id <id> [--approve <token>] [--save-audit]
+  verify-run --id <id> [--approve <token>] [--save-audit] [--stage-root <dir>]
                                  user-triggered isolated verify run: approved allowlist + exact per-command token +
                                  valentines host only; observations only, never changes memory; --save-audit appends
-                                 an executed run's redacted audit line to <memory>/loci/verify-audit.jsonl
+                                 an executed run's redacted audit line to <memory>/loci/verify-audit.jsonl;
+                                 #41 also needs --stage-root <dir> holding a read-only semver 7.7.3 package
   verify-audit [--last N] [--json]
                                  read-only view of the verifyCmd audit log (executed runs only)
 

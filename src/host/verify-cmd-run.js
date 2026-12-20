@@ -17,10 +17,10 @@
  * @module dsh-loci/verify-cmd-run
  */
 import { spawnSync } from 'node:child_process';
-import { mkdtempSync, rmSync, mkdirSync } from 'node:fs';
+import { copyFileSync, lstatSync, mkdtempSync, readFileSync, readdirSync, rmSync, mkdirSync, statSync } from 'node:fs';
 import { tmpdir, hostname } from 'node:os';
-import { join } from 'node:path';
-import { planVerifyRun, VERIFY_ALLOWLIST, VERIFY_EXECUTION_HOSTS } from './verify-cmd-policy.js';
+import { join, resolve, sep } from 'node:path';
+import { planVerifyRun, stagedPackagesFor, VERIFY_ALLOWLIST, VERIFY_EXECUTION_HOSTS, VERIFY_STAGED_PACKAGE_VERSIONS } from './verify-cmd-policy.js';
 import { buildVerifyAuditSummary, renderVerifyAuditSummary } from './verify-cmd-audit.js';
 
 export const RUN_DEFAULTS = Object.freeze({ timeoutMs: 15000, maxBufferBytes: 1024 * 1024 });
@@ -36,6 +36,40 @@ function minimalEnv(tempDir) {
   };
   if (process.env.windir) env.windir = process.env.windir;
   return env;
+}
+
+/**
+ * Validate a read-only dependency staged for a declared procedure: a real directory (not a symlink) inside the stage
+ * root whose package.json declares the expected name and pinned version. Returns `{source}` or `{error}`.
+ */
+function validateStagedPackage(stageRoot, name) {
+  if (typeof stageRoot !== 'string' || stageRoot.trim().length === 0) return { error: 'a stage root directory is required for staged dependency: ' + name };
+  const root = resolve(stageRoot);
+  const source = resolve(root, name);
+  if (source === root || !source.startsWith(root + sep)) return { error: 'staged package path escapes the stage root' };
+  try {
+    if (lstatSync(source).isSymbolicLink() || !statSync(source).isDirectory()) return { error: 'staged package must be a real directory: ' + name };
+    const manifest = JSON.parse(readFileSync(join(source, 'package.json'), 'utf8'));
+    if (manifest.name !== name) return { error: 'staged package name mismatch: expected ' + name };
+    const expected = VERIFY_STAGED_PACKAGE_VERSIONS[name];
+    if (expected && manifest.version !== expected) return { error: 'staged package ' + name + ' must be version ' + expected + ' (found ' + String(manifest.version) + ')' };
+    return { source };
+  } catch (error) {
+    return { error: 'staged package is missing or unreadable: ' + name + ' (' + String(error?.message ?? error).slice(0, 120) + ')' };
+  }
+}
+
+/** Copy a validated package tree into the throw-away cwd; regular files/directories only, symlinks rejected. */
+function copyPackageTree(sourceDir, targetDir) {
+  mkdirSync(targetDir, { recursive: true });
+  for (const entry of readdirSync(sourceDir, { withFileTypes: true })) {
+    const from = join(sourceDir, entry.name);
+    const to = join(targetDir, entry.name);
+    if (entry.isSymbolicLink()) throw new Error('staged package contains a symbolic link: ' + entry.name);
+    if (entry.isDirectory()) copyPackageTree(from, to);
+    else if (entry.isFile()) copyFileSync(from, to);
+    else throw new Error('unsupported entry in staged package: ' + entry.name);
+  }
 }
 
 /** Real process runner used only on an approved test host. Never called from tests on invictus. */
@@ -81,23 +115,47 @@ export function executeApprovedVerifyCmd(request = {}, options = {}) {
   const timeoutMs = Number.isFinite(options.timeoutMs) && options.timeoutMs > 0 ? options.timeoutMs : RUN_DEFAULTS.timeoutMs;
   const maxBuffer = Number.isFinite(options.maxBuffer) && options.maxBuffer > 0 ? options.maxBuffer : RUN_DEFAULTS.maxBufferBytes;
   const runner = options.runner ?? defaultRunner;
+  const stagedNames = stagedPackagesFor(plan.id, allowlist);
   let tempDir = null;
   let result;
   let errorText = '';
+  let stagingError = null;
+  let spawned = false;
   const started = Date.now();
   try {
     tempDir = mkdtempSync(join(tmpdir(), 'dsh-loci-verify-'));
-    mkdirSync(join(tempDir, 'empty-cwd'), { recursive: true });
-    result = runner(procedure.verifyCmd, { cwd: join(tempDir, 'empty-cwd'), timeoutMs, maxBuffer });
+    const cwd = join(tempDir, 'empty-cwd');
+    mkdirSync(cwd, { recursive: true });
+    for (const name of stagedNames) {
+      const checked = validateStagedPackage(options.stageRoot, name);
+      if (checked.error) { stagingError = checked.error; break; }
+      copyPackageTree(checked.source, join(cwd, 'node_modules', name));
+    }
+    if (stagingError === null) {
+      spawned = true;
+      result = runner(procedure.verifyCmd, { cwd, timeoutMs, maxBuffer });
+    }
   } catch (error) {
     errorText = String(error?.message ?? error);
     result = null;
+    if (!spawned && stagedNames.length > 0) stagingError = errorText;
   }
   const durationMs = Date.now() - started;
   try {
     if (tempDir) rmSync(tempDir, { recursive: true, force: true });
   } catch {
     /* cleanup is best effort; no store is touched */
+  }
+  if (stagingError !== null) {
+    return {
+      status: 'blocked_by_staging',
+      executed: false,
+      reason: stagingError,
+      token: plan.token,
+      host,
+      isolation: 'none',
+      audit: buildVerifyAuditSummary({ procedureId: plan.id, title: plan.title, command: procedure.verifyCmd, executed: false, policyStatus: 'blocked_by_staging' }),
+    };
   }
   const timedOut = result?.error?.code === 'ETIMEDOUT' || result?.signal === 'SIGTERM' && result?.status === null;
   const exitCode = Number.isInteger(result?.status) ? result.status : null;
@@ -113,9 +171,10 @@ export function executeApprovedVerifyCmd(request = {}, options = {}) {
     signal: typeof result?.signal === 'string' ? result.signal : null,
     timedOut,
     durationMs,
-    isolation: 'fresh-temp-cwd + minimal-env + timeout + no-persistence',
+    isolation: stagedNames.length > 0 ? 'fresh-temp-cwd + minimal-env + timeout + no-persistence + staged-readonly-deps(' + stagedNames.join(',') + ')' : 'fresh-temp-cwd + minimal-env + timeout + no-persistence',
+    stagedDependencies: stagedNames,
     stdout: result?.stdout ?? '',
     stderr: (result?.stderr ?? '') + (errorText ? `\nrunner error: ${errorText}` : ''),
   });
-  return { status: 'ran', executed: true, reason: 'command ran in isolated temp cwd on approved test host; exit status is an observation only', token: plan.token, host, isolation: 'fresh-temp-cwd + minimal-env + timeout + no-persistence', timedOut, audit, text: renderVerifyAuditSummary(audit) };
+  return { status: 'ran', executed: true, reason: 'command ran in isolated temp cwd on approved test host; exit status is an observation only', token: plan.token, host, isolation: audit.isolation, stagedDependencies: stagedNames, timedOut, audit, text: renderVerifyAuditSummary(audit) };
 }

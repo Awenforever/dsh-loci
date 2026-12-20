@@ -57,6 +57,8 @@ export function buildVerifyAuditSummary(run = {}) {
     durationMs: Number.isFinite(run.durationMs) && run.durationMs >= 0 ? Math.round(run.durationMs) : null,
     cwd: typeof run.cwd === 'string' ? redactSecrets(run.cwd).slice(0, 240) : null,
     isolation: typeof run.isolation === 'string' ? run.isolation : 'none',
+    // Read-only dependencies staged into the throw-away cwd for this run (names only; empty for ordinary runs).
+    stagedDependencies: Array.isArray(run.stagedDependencies) ? run.stagedDependencies.filter((name) => typeof name === 'string').slice(0, 8) : [],
     stdout,
     stderr,
     recordedAt: null,
@@ -71,6 +73,7 @@ export function renderVerifyAuditSummary(summary) {
     `verify audit summary (NOT a pass/fail verdict): ${s.procedureId ?? '(no procedure)'} · executed=${s.executed === true}`,
     `policy: ${s.policyStatus ?? 'not_run'} · outcome: ${s.outcome ?? 'not_run'} · isolation: ${s.isolation ?? 'none'}`,
     s.commandHash ? `command sha256: ${s.commandHash}` : 'command sha256: —',
+    ...(Array.isArray(s.stagedDependencies) && s.stagedDependencies.length > 0 ? [`staged read-only deps: ${s.stagedDependencies.join(', ')}`] : []),
   ];
   if (s.exitCode !== null && s.exitCode !== undefined) lines.push(`exitCode: ${s.exitCode}${s.timedOut ? ' · timedOut' : ''}`);
   if (s.stdout && s.stdout.text) lines.push(`stdout${s.stdout.truncated ? ' (truncated)' : ''}: ${s.stdout.text}`);
