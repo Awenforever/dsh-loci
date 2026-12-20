@@ -4,6 +4,25 @@ All notable changes to this project are documented here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/); the project follows
 [Semantic Versioning](https://semver.org/spec/v2.0.0.html) from 1.0.0.
 
+## [8.6.1] — 2026-12-21
+
+Patch release: `loci_revise modify` can update the structured fields that recall renders beside the body.
+
+### Fixed
+- **Revising a procedure (or boundary / episode) with `loci_revise` no longer leaves stale structured fields next to
+  the rewritten body (round 38, observed in the round-37 valentines real-model run).** `loci_revise` with
+  `action: modify` now accepts, besides `content`: procedure `goal`, `steps`, `outcomeKey`, `verifyCmd`, `when`;
+  boundary `constraint`; episode `when`, `attempt`, `outcome`, `next`. The values are validated per class and
+  written atomically with the new body in the same revision. Class mismatches, empty steps and structured fields on
+  non-modify actions are refused before any write. Body-only modify still works as before and keeps the old fields,
+  but the tool result now says `structured fields unchanged` and lists the arguments to pass. The tool description
+  tells the model to pass the changed structured fields when a claim moved. Before this patch, `loci_revise` passed
+  only body/change/reason/aliases, so the old goal and steps stayed in recall beside the new body (a real-model run
+  changed a procedure's body to `blue-lantern-99` while its goal column still said `blue-lantern-42`).
+  Storage schema (v22), the store layer, `loci_record` / `loci_recall` schemas and the C1 semantic detector are
+  unchanged. New tests `test/unit/revise-structured-fields.test.mjs` (4); `npm test` 672 tests (671 pass + 1
+  host-conditional symlink skip; 0 fail). Docs: ARCHITECTURE tool table + appendix Z.28.
+
 ## [8.6.0] — 2026-12-20
 
 Release since 8.5.0. User-facing summary:

@@ -391,7 +391,11 @@ export function createTools(deps) {
       'Change an existing memory: pick an action and say why. keep means "I looked and it still holds" — it changes ' +
       'nothing and resets the drift, and it is the right answer more often than any other action. contest records a ' +
       'doubt with its evidence and leaves the decision to a person. For rewrites, change says whether the claim ' +
-      'survived: wording keeps the old title searchable, claim does not.',
+      'survived: wording keeps the old title searchable, claim does not. For action modify, content is the new body, ' +
+      'and the structured fields recall also shows are kept unless passed explicitly: procedure goal / steps / ' +
+      'outcomeKey / verifyCmd / when, boundary constraint, episode when / attempt / outcome / next. When a claim ' +
+      'changed, pass the structured fields that changed too, otherwise recall will show the old goal or steps next ' +
+      'to the new body.',
     parameters: {
       type: 'object',
       properties: {
@@ -424,6 +428,19 @@ export function createTools(deps) {
           items: { type: 'string' },
           description: 'Old terms that still fairly describe the new claim, when change is claim or reversal.',
         },
+        goal: { type: 'string', description: 'Procedure only (action modify): updated goal.' },
+        steps: {
+          type: 'array',
+          items: { type: 'string' },
+          description: 'Procedure only (action modify): updated ordered steps; must be non-empty.',
+        },
+        outcomeKey: { type: 'string', description: 'Procedure only (action modify): updated observable outcome.' },
+        verifyCmd: { type: 'string', description: 'Procedure only (action modify): updated verification command (stored and rendered, never run by loci_revise).' },
+        when: { type: 'string', description: 'Procedure or episode only (action modify): updated applicability condition / situation.' },
+        constraint: { type: 'string', description: 'Boundary only (action modify): the updated rule itself, stated as must or must-not.' },
+        attempt: { type: 'string', description: 'Episode only (action modify): updated attempt.' },
+        outcome: { type: 'string', description: 'Episode only (action modify): updated outcome.' },
+        next: { type: 'string', description: 'Episode only (action modify): updated next step.' },
       },
       required: ['id', 'action'],
       additionalProperties: false,
@@ -509,18 +526,77 @@ export function createTools(deps) {
       // compress / prune / generalize / modify all end in a rewritten body.
       const content = requiredText(args, 'content', { maxChars: 8000 });
       if (content === undefined) throw new Error(`${action} requires content`);
+      // Round 38: content is the new body; the structured fields recall renders beside it (goal / steps / outcomeKey /
+      // when / verifyCmd on a procedure, constraint on a boundary, when / attempt / outcome / next on an episode)
+      // stay as they were unless the caller passes them. Updating the body alone used to leave the old goal and steps
+      // on screen next to the new claim. Only `modify` may change them; a class mismatch or empty value is refused
+      // before any write, so a rejected revise leaves the entry at its previous revision.
+      const currentEntry = store.get(id).entry;
+      const cls = currentEntry.class;
+      const structured = {};
+      const fieldsUpdated = [];
+      const takeString = (arg, key, maxChars, label = arg) => {
+        if (args[arg] === undefined) return;
+        structured[key] = str(args, arg, { required: true, maxChars });
+        if (!fieldsUpdated.includes(label)) fieldsUpdated.push(label);
+      };
+      const takeOnly = (allowed, fieldLabel) => {
+        if (args[fieldLabel] === undefined) return;
+        if (!allowed.includes(cls)) throw new Error(`${fieldLabel} can only be set on a ${allowed.join(' or ')}`);
+      };
+      for (const [arg, allowed] of [
+        ['goal', ['procedure']],
+        ['outcomeKey', ['procedure']],
+        ['verifyCmd', ['procedure']],
+        ['constraint', ['boundary']],
+        ['attempt', ['episode']],
+        ['outcome', ['episode']],
+        ['next', ['episode']],
+      ]) takeOnly(allowed, arg);
+      if (args.when !== undefined && !['procedure', 'episode'].includes(cls)) throw new Error('when can only be set on a procedure or episode');
+      if (cls === 'procedure') {
+        takeString('goal', 'goal', 300);
+        takeString('outcomeKey', 'outcomeKey', 300);
+        takeString('verifyCmd', 'verifyCmd', 500);
+        takeString('when', 'whenCondition', 1000, 'when');
+        if (args.steps !== undefined) {
+          const steps = strList(args, 'steps', { maxItems: 30, maxChars: 500 }) ?? [];
+          if (steps.length === 0) throw new Error('steps cannot be empty: a procedure needs steps');
+          structured.steps = steps;
+          fieldsUpdated.push('steps');
+        }
+      } else if (cls === 'boundary') {
+        takeString('constraint', 'whenCondition', 500, 'constraint');
+      } else if (cls === 'episode') {
+        takeString('when', 'whenCondition', 1000, 'when');
+        takeString('attempt', 'attempt', 1200, 'attempt');
+        takeString('outcome', 'outcome', 1000, 'outcome');
+        takeString('next', 'next', 1200, 'next');
+      }
+      if (fieldsUpdated.length > 0 && action !== 'modify') {
+        throw new Error('structured fields (goal, steps, outcomeKey, verifyCmd, when, constraint, attempt, outcome, next) can only be updated with action modify');
+      }
       const updated = store.update(id, {
         body: content,
         change,
         revisionReason: reason ?? action,
         aliases: strList(args, 'aliases', { maxItems: 16, maxChars: 120 }),
+        ...structured,
       });
       const entry = withClock(updated.entry, store.muNow());
       const position = store.muPositions().entries.find((row) => row.id === id);
+      let fieldsHint;
+      if (action === 'modify' && fieldsUpdated.length === 0) {
+        if (cls === 'procedure') fieldsHint = 'structured fields unchanged: goal / steps / outcomeKey / when / verifyCmd keep their previous values and recall shows them beside this new body — call loci_revise modify again with the changed ones (goal, steps, outcomeKey, when, verifyCmd) if the claim moved.';
+        else if (cls === 'boundary') fieldsHint = 'structured fields unchanged: the boundary constraint keeps its previous value and recall shows it as when; pass constraint if the rule itself changed.';
+        else fieldsHint = 'structured fields unchanged: when / attempt / outcome / next keep their previous values; pass them if they changed.';
+      }
       return {
         action,
         entry,
         changed: true,
+        fieldsUpdated,
+        ...(fieldsHint === undefined ? {} : { fieldsHint }),
         size: {
           before: priorBytes,
           after: utf8Bytes(entry.body),
@@ -1065,6 +1141,12 @@ function renderRevise(value) {
   }
   if (Array.isArray(value.merged) && value.merged.length > 0) {
     lines.push(`folded in: ${value.merged.join(', ')} (kept as superseded, not deleted)`);
+  }
+  if (Array.isArray(value.fieldsUpdated) && value.fieldsUpdated.length > 0) {
+    lines.push(`updated fields: ${value.fieldsUpdated.join(', ')}`);
+  }
+  if (typeof value.fieldsHint === 'string' && value.fieldsHint.length > 0) {
+    lines.push(value.fieldsHint);
   }
   if (entry.lineage?.change && entry.lineage.change !== 'wording') {
     lines.push(`change kind: ${entry.lineage.change} — the old wording was not inherited, because it no longer describes this`);

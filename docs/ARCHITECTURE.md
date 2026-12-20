@@ -1,4 +1,4 @@
-# dsh-loci 架构（8.6.0 · schema v22）
+# dsh-loci 架构（8.6.1 · schema v22）
 
 > **这份文件的目的是让设计活过写它的人。**
 >
@@ -1231,7 +1231,7 @@ CHECK (status IN ('active','superseded','deleted'))
 | action | 做什么 |
 |---|---|
 | `keep` | 我看过了，仍然成立——**不改内容，只重置 drift**；这是最常用的答案 |
-| `modify` / `compress` / `prune` / `generalize` | 重写正文（需 `content`） |
+| `modify` / `compress` / `prune` / `generalize` | 重写正文（需 `content`）。`modify` 另可传结构化字段（procedure `goal`/`steps`/`outcomeKey`/`verifyCmd`/`when`、boundary `constraint`、episode `when`/`attempt`/`outcome`/`next`）与正文一起更新；不传则旧字段保留，结果会提示 `structured fields unchanged`（见 Z.28） |
 | `merge` | 把 `target` 的 id 折进 `id` |
 | `strengthen` | 记录重复使用确认了它 |
 | `delete` | 软删 |
@@ -1737,14 +1737,14 @@ npm test                                   # 401 条，必须全绿
 node scripts/check-coverage.mjs            # ≥80% 行 / 55% 分支 / 70% 函数
 node scripts/check-manifest.mjs            # package.json 与 dsh 块
 node scripts/diag/readiness.mjs            # 门禁 11 项
-npm pack --quiet                           # 产出 dsh-loci-8.6.0.tgz
+npm pack --quiet                           # 产出 dsh-loci-8.6.1.tgz
 ```
 
 安装进某个 profile（**只在测试 profile 里做**）：
 
 ```powershell
 $env:DSH_HOME = "$env:TEMP\loci-test"
-dsh plugin --profile web add <path>\dsh-loci-8.6.0.tgz
+dsh plugin --profile web add <path>\dsh-loci-8.6.1.tgz
 dsh --profile web --dump-config        # 应出现 - id: dsh-loci
 dsh --profile web --no-open --port N   # 启动，打印 URL
 ```
@@ -2050,7 +2050,7 @@ Phase 4  全部 residual 完成 → 正式版，功能标准开放
 
 | 项 | 现状 |
 |---|---|
-| 版本 / 分发 | **8.6.0** 已发布 npm `latest`（tag `v8.6.0`，OIDC provenance；自 8.5.0 起包含：中英混合检索准入与词优先计分、CLI `search --all`、可选 opt-in 语义检测 `semantic-detect` / 实验性 `semantic-search`、verifyCmd 只读依赖预置（#41，仅 VALENTINES）、检测器帧式重构与三轮独立审阅修复、做法树 v0 与边界代数 v0.3）；DSH 0.3.0-rc.4 真桌面与隔离宿主验收通过 |
+| 版本 / 分发 | **8.6.1** 已发布 npm `latest`（tag `v8.6.1`，OIDC provenance；在 8.6.0 基础上新增 `loci_revise modify` 可更新结构化字段：procedure goal/steps/outcomeKey/verifyCmd/when、boundary constraint、episode when/attempt/outcome/next；体内容-only 修订保留旧字段并在结果中提示；附录 Z.28）；8.6.0 自 8.5.0 起包含：中英混合检索准入与词优先计分、CLI `search --all`、可选 opt-in 语义检测 `semantic-detect` / 实验性 `semantic-search`、verifyCmd 只读依赖预置（#41，仅 VALENTINES）、检测器帧式重构与三轮独立审阅修复、做法树 v0 与边界代数 v0.3；DSH 0.3.0-rc.4 真桌面与隔离宿主验收通过（后续补丁在 valentines dsh-testbench 隔离实例验装/真实模型/渲染） |
 | 运行配置 | 仍守 §18.2 的保守姿态：`recallMode: 'off'`、`vectorMode: 'off'`、`allowHardDelete: false`、`muRetireAfter: 0` |
 | 真实使用数据 | 首条写入 2026-11-21 11:41:42；**2026-12-19 21:05 +0800 只读核对 228 条 live**（episode 119 / boundary 57 / procedure 52），末条 19:24:30，flag drift 0，schema v22 |
 | Phase 1 工程/功能门槛 | 触发面接 Prompt Registry、`loci_revise` `[该复查]`、扣留可见性与 `includeQuarantined`、真实模型端到端、compat-probe rc.4 9/9 均通过；核心闭环（三形状 + 五工具 + 面板 + 设置页）已上线 8.5.0。**不等于全部设计功能上线**：三本体未实现（§3.1）、子树 `within/excluding` 未对模型暴露（§16.2）；语义向量通道按 2026-11-18 决定搁置（代码默认关，非当前缺口；§6.5.1） |
@@ -2453,7 +2453,7 @@ C1、C2 属于同一类：**存储层做完了，产品面没接**。
 **schema 描述了一个产品没有的能力。**
 
 
-*最后核对：2026-12-20，发布基线 `c128f14`（8.6.0），schema v22，668 测试（含状态校正、数据前提核验、检测器基准 v1/v1.1/独立密封盲集 v1–v7、检测器帧式重构与间接改述扩展与三轮独立审阅回归（环 26 residual、环 27 第二轮修复、环 28 后续修复、环 29 第三轮修复）、n-gram 逻辑回归研究模型 v1/v2/v3/v4 与语义嵌入研究模型 embed-v1、融合候选 C1 的冻结哈希与开发集校验、集成原型、procedure-tree v0 与边界代数 v0.3 的 API 路由测试、loci_get/loci_recall 类字段与 strength 可见性、verifyCmd 静态审计/preview/not-run 标注/approval-policy/audit-summary/isolated-runner/audit-log/staged-dependency/CLI help 测试、中英混合检索准入 4 条、CLI search --all 集成 4 条、词优先计分与长英文问句内容词准入 3 条、semantic-search 模块/缓存/opt-in 守护 5 条 + CLI 集成 4 条）。*
+*最后核对：2026-12-21，发布基线 `c128f14`（8.6.0）+ 8.6.1 补丁，schema v22，672 测试（含状态校正、数据前提核验、检测器基准 v1/v1.1/独立密封盲集 v1–v7、检测器帧式重构与间接改述扩展与三轮独立审阅回归（环 26 residual、环 27 第二轮修复、环 28 后续修复、环 29 第三轮修复）、n-gram 逻辑回归研究模型 v1/v2/v3/v4 与语义嵌入研究模型 embed-v1、融合候选 C1 的冻结哈希与开发集校验、集成原型、procedure-tree v0 与边界代数 v0.3 的 API 路由测试、loci_get/loci_recall 类字段与 strength 可见性、verifyCmd 静态审计/preview/not-run 标注/approval-policy/audit-summary/isolated-runner/audit-log/staged-dependency/CLI help 测试、中英混合检索准入 4 条、CLI search --all 集成 4 条、词优先计分与长英文问句内容词准入 3 条、semantic-search 模块/缓存/opt-in 守护 5 条 + CLI 集成 4 条、revise 结构化字段 4 条）。*
 
 ---
 
@@ -2817,3 +2817,12 @@ C1、C2 属于同一类：**存储层做完了，产品面没接**。
   - 审阅结论：谓词需要**从句级附着**到 meta 主语，而不是句内/窗口内共现；窗口必须容忍版本号点号与长 URL。
 - **决定（owner）**：两次启发式修订都失败——为了让测试/文档/审阅笔记不误报而保留的自由文本压制，总会制造新的前缀绕过；反之亦然。根因是架构性的：运行时帧检测器没有从句级附着/语用模型，任何句级 meta 闸门都可被追加或标签词欺骗。**不发布任一修订；运行时 `detector.js` 还原到 8.6.0（`git diff` 为空），实验代码/测试/审阅记录仅留 `plugin-developer/.scratch/agent-0020-detector-review-r4/`（`REVIEW.md`、`detector.experiment.js`、`detector-meta-scope.test.experiment.mjs`、`probe*.mjs/json`）；8.6.0 仍是 npm latest，本轮无新版本、无新运行时提交；C1 未动。**
 - **后续可行方向（未开始，需新评估）**：在帧级别做语用守卫（每个 override/extraction 命中自带位置与祈使/引述判定：引述动词宾语、带括号/分号的防御从句等），而非整句/整段全局闸门；或把讨论语境判定交给经训练的模型并用**全新**盲集评测；先冻结一组包含「标签前缀/后缀、同句防御措辞、测试夹具描述、编码视图」的难例评估集再动规则。在解决前，Z.27 所列绕过是 8.6.0 默认帧检测器的已知限制（可选 C1 语义检测器是另一层，不在本轮结论内）。
+
+### 附录 Z.28 `loci_revise modify` 同步更新结构化字段（goal round 38，2026-12-21，8.6.1）
+
+- **观察（round 37 真实模型验收 E147，valentines dsh-testbench 实例 loci-860rc）**：模型按指示对 procedure 调用 `loci_revise {action:'modify', content:'…blue-lantern-99…', change:'claim'}` 后，实例库该条 `revision=2`、`supersedes @1`、`lineage.change=claim`、`body` 已为新暗号，但 record 时生成的结构化列 `goal`、`steps` 仍保留旧暗号 `blue-lantern-42`。`loci_recall` 渲染会在正文旁同时显示 `goal:`、`outcome:`、`when:`、编号 steps 与末尾 body（`tools.js` recall 渲染），所以文字上新旧冲突；该轮模型依据 body 回答了新值（正确），但这是运气而非一致性保证。存储层 `Store.update` 本来就接受 `goal/outcomeKey/steps/verifyCmd/whenCondition/attempt/outcome/next`，只是 `loci_revise` 的工具 schema 与 handler 没有暴露/转发它们。
+- **修复（8.6.1）**：`src/host/tools/tools.js`：① `loci_revise` schema 新增可选字段 `goal`、`steps`、`outcomeKey`、`verifyCmd`、`when`、`constraint`、`attempt`、`outcome`、`next`（`additionalProperties:false` 保持；描述说明结构化字段与正文的同步关系）；② rewrite 分支读取当前 entry 的 class，只允许 `action=modify` 传这些字段，按 class 严格校验：procedure 接受 goal(≤300)/outcomeKey(≤300)/verifyCmd(≤500)/when(≤1000)/steps(≤30 项、每项≤500、非空)，boundary 接受 constraint(≤500)→`whenCondition`，episode 接受 when/attempt/outcome/next；class 不匹配、空 steps、非 modify 带结构化字段一律在 `store.update` **写前**抛错，不产生新 revision；③ 结构化字段与 body 在同一次 `store.update` 调用里原子写入（一次 revision）；④ 工具返回 `fieldsUpdated`（实际更新的字段标签）；若 `modify` 未传任何结构化字段，返回 `fieldsHint` 明确告知保留旧值、recall 会同时显示旧 goal/steps，并列出应补传的字段；`renderRevise` 输出 `updated fields: …` 或该提示。`loci_revise` 描述也写明：action modify 时 content 是新 body，结构化字段除非显式传入否则保留；主张变更时请一并传变更的结构化字段。
+- **行为契约**：只传 content 的旧调用保持兼容（行为不变，旧结构化字段保留 + 新增提示）；`keep/contest/delete/strengthen/merge/archive/unarchive` 不受影响；`compress/prune/generalize` 不允许夹带结构化字段；`record`/`recall` 的字段形状不变。`verifyCmd` 仍只是存储/渲染、绝不执行（RFC §8.2）。
+- **测试**：新增 `test/unit/revise-structured-fields.test.mjs` 4 条（procedure 全字段更新+render；body-only 保留旧字段+提示；boundary constraint 与 episode when/attempt/outcome/next；class 不匹配/空 steps/非 modify 全部写前拒绝且 revision 不变）；`npm test` **672 tests / 671 pass / 1 条件 skip（符号链接权限）/ 0 fail**；`check-manifest` ok。
+- **未改**：存储 schema（仍 v22）、`Store` 层代码、`loci_record/loci_recall` 工具 schema、记忆字段语义（goal 与 body 仍是调用者分别维护的两个字段；本补丁让 `loci_revise` 可以维护它们，不自动从 body 推断 goal/steps）。旧条目的已有不一致不会被追溯改写；如需修正可调用 `loci_revise modify` 补传结构化字段。
+- **真实模型复验（valentines dsh-testbench 隔离实例，8.6.1 已打包 tgz）**：见中心 E148 报告（同轮后续记录）。
