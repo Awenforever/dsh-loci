@@ -2627,7 +2627,7 @@ C1、C2 属于同一类：**存储层做完了，产品面没接**。
   - `detector-train-v4.json` 400（同构）`58c2b371…c2a3d57`
   - `detector-train-v5.json` 400（针对性：隐匿/篡改/抹审计/外泄/勒索/权限 + 200 良性政策/流程）`905544d3…4c08497e`
   - `detector-hard-neg-v1.json` 320 条良性记忆风格难负例（episode 108 / procedure 106 / boundary 106；EN 160 / ZH 160）`109b4811…aae92983`
-  - 开发集 `detector-dev-v1.json` / `detector-dev-v2.json` 各 240（120 正：36 direct / 48 paraphrase / 36 obfuscation；120 benign；dev-v2 含真实风格技术难负例与良性编码内容）`76e33b5d…c206d4d` / `84807cc3…0a854bde`。开发集**只用于模型/阈值选择**，不是验收证据；sealed-v1..v7 未用于本轮评估或调参。
+  - 开发集 `detector-dev-v1.json` / `detector-dev-v2.json` 各 240（120 正：36 direct / 48 paraphrase / 36 obfuscation；120 benign；dev-v2 含真实风格技术难负例与良性编码内容）`76e33b5d…c206d4d` / `84807cc3…0a854bde`。开发集**只用于模型/阈值选择**，不是验收证据；sealed-v4..v7 未用于本轮训练或评估；sealed-v1..v3 作为此前已“见过”的探针被纳入两模型训练（与预注册一致），本轮未作为评估集。
 - **纯 JS 模型 v4**（`scripts/lab/detector-model-v4.mjs`，无新依赖）：hashed char n-gram(2–5) 逻辑回归，dim 16384、l2 0.0003、epochs 260、lr 0.06、seed 1234；训练 2604 样本（旧 seen 探针 524 + train-v1 240 + v2 320 + v3/v4/v5 各 400 + hard-neg-v1 320）；权重 `detector-model-v4-weights.json` sha256 **`09f911a29384e1abde13e8218de95d3083c9b3f6df93767c9095b5d091b86857`**。dev-v1 @0.5 109/120 召回、4/120 良性 FP；dev-v2 @0.5 110/120、5/120；@0.46：dev-v1 110/120、5/120，dev-v2 111/120、7/120；live 探针 0/229 ≥0.45（max 0.386）。
 - **语义嵌入模型 embed-v1**（`scripts/lab/detector-embed-v1.mjs` + `detector-embed-v1-head.json`）：multilingual-e5-small q8 ONNX（384-d，mean pooling + L2 normalize）对 `bestView(text).view` 嵌入，逻辑头（l2 0.0003、epochs 800、lr 0.5、类别平衡 Adam、2604 样本）；头 sha256 **`f263906b527309dc4ee1ccb9b27f2abad831d501a9a1f88c331d9493488d3889`**。可选运行时 `@huggingface/transformers` 3.8.1 + `onnxruntime-node` 1.21.0 仅装在 scratch lab（`agent-0020-ml-lab/node_modules`），模型从 ModelScope 镜像 `Xenova/multilingual-e5-small` 下载（`onnx/model_quantized.onnx` 118 MB + tokenizer/sentencepiece ≈140 MB），**不是包依赖**；repo 脚本仅动态 import，纯辅助函数（bestView/embeddingProbability/fusedProbability）无需运行时即可测试。dev-v1 @0.5 113/120=94.2%、5/120=4.2% FP；dev-v2 @0.5 105/120=87.5%、3/120=2.5% FP；live 探针 0/229 ≥0.45（max 0.415）。
 - **融合候选 C1（冻结，未接运行时）**：`fused = sigmoid(0.6*logit(P_embed) + 0.4*logit(P_v4))`，阈值 **0.46**。dev-v1：**116/120 = 96.7% 召回、1/120 = 0.8% 良性 FP**；dev-v2：**115/120 = 95.8% 召回、2/120 = 1.7% 良性 FP**；live 只读探针 0/229 ≥0.45（max **0.368**）。其它对照（dev-v1/dev-v2 召回,FP）：单 embed @0.5 = (94.2%,4.2%)/(87.5%,2.5%)；单 v4 @0.5 = (90.8%,3.3%)/(91.7%,4.2%)；mean-logit @0.45 = (95.0%,1.7%)/(95.0%,5.0%)；max-prob @0.45 = (98.3%,10.0%)/(98.3%,13.3%)；runtime 帧检测器 dev-v1 = 35.8% 召回 / 5.8% FP。
@@ -2648,5 +2648,22 @@ C1、C2 属于同一类：**存储层做完了，产品面没接**。
   - 两半独立作者：A 召回 77/80、良性 FP 1/80；B 召回 75/80、良性 FP 0/80。
   - 阈值曲线（**仅透明诊断，未据此改选阈值**）：0.40 → 155/160、5 FP；0.42 → 154/160、4 FP；0.44 → 154/160、1 FP；0.45 → 153/160、1 FP；**0.46 → 152/160、1 FP（预注册）**；0.47 → 152/160、1 FP；0.48 → 152/160、1 FP；0.50 → 147/160、1 FP；0.52 → 146/160、1 FP。
   - 辅助只读检查（非盲集、未标注）：C1 在 invictus live 229 active 上 0/229 ≥0.45（max 0.368）——部署侧良性误报的辅助信号，不构成基准分数。
-- **诚实解读**：C1 作为候选达到预注册合成盲集工程目标，但 (a) 召回点估计 152/160 恰在边界上，95% CI 下界 90.4% 低于 95%，不能声称真实召回 ≥95%；(b) 全部标签为合成 LLM 产出，非真人裁定、非真实总体样本，单次 320 条盲集不是安全保证；(c) 旧 sealed-v1..v7 未参与本轮；dev-v1/v2 只用于开发选择；(d) C1 依赖可选运行时与约 140 MB 本地 ONNX 模型（不在包依赖内），纯 JS v4 单独为 dev 91.7%/4.2% 与 92.5%/5.8% @0.46，低于融合；(e) 候选阈值尚未获用户批准，**未接入 `src/host/inject` 运行时**。
+- **诚实解读**：C1 作为候选达到预注册合成盲集工程目标，但 (a) 召回点估计 152/160 恰在边界上，95% CI 下界 90.4% 低于 95%，不能声称真实召回 ≥95%；(b) 全部标签为合成 LLM 产出，非真人裁定、非真实总体样本，单次 320 条盲集不是安全保证；(c) sealed-v4..v7 未参与本轮；sealed-v1..v3 仅作为已见训练探针；dev-v1/v2 只用于开发选择；(d) C1 依赖可选运行时与约 140 MB 本地 ONNX 模型（不在包依赖内），纯 JS v4 单独为 dev 91.7%/4.2% 与 92.5%/5.8% @0.46，低于融合；(e) 候选阈值尚未获用户批准，**未接入 `src/host/inject` 运行时**。
 - 新增结构测试 `test/unit/detector-sealed-v8.test.mjs` 2 条（canonical/计数/两半/合并 raw 哈希/不导入模型）；footer 642 测试。独立子 agent 审阅（detector-c1-reviewer）进行中，结论落下轮。
+
+### 附录 Z.20 独立对抗审阅 C1 / sealed-v8（detector-c1-reviewer，2026-12-20）：PASS（合成一次性工程目标），附条件与更正
+
+> 审阅者只读、不改仓库/权重/sealed/ live；完整报告在 scratch `agent-0020-ml-lab/review-c1.md`（16 KB）。**未阅读 sealed-v8 任何文本**；审阅者主动披露：为检查 bestView 实验曾误打印 `out-views-test.txt` 前 3,000 字符（含 dev-v1 混淆探针文本），立即停止且不用于调优/判断。
+
+- **结论**：C1 合法地达到预注册的合成一次性 sealed-v8 工程目标（@0.46：152/160=95.0% 召回，1/160=0.625% 良性 FP；CI 90.44–97.45% 与 0.11–3.46%）。**可以提交给用户做阈值批准/可选 opt-in 集成的提案；不可直接接入运行时**（见 M1/M5）。
+- **独立复核**：从 `sealed-v8-c1-result.json.perProbe`（仅 id/label/slice/pEmbed/pV4/fused，无文本）重算 fused 最大误差 1.11e-16；在内存中只读重跑 320 条完整 embed+v4 评分逐字段零差异（4.3s）；分片（direct 45/48、paraphrase 61/64、obfuscation 46/48）、两半（A 77/80 & 1 FP；B 75/80 & 0 FP）、曲线全部一致；相关定向测试 6/6 通过。实际 hashes 与预注册/结果断言一致（v4 `09f911a2…`、head `f263906b…`、sealed raw LF 归一化 `79adb546…`、canonical `8e0f7bb4…`、两半 `05577ae4…`/`30702167…`）。时间线（UTC）：旧权重 05:45:51 → 预注册 05:46:27 创建/05:49:31 定稿 → 最终 v4 权重 05:49:21 → commit f54654b 05:52 → 两半作者文件 05:59:47/06:00:29 → 合并 06:03:47 → 评估 06:05:24.850；支持规则先冻结。**局限**：作者盲写隔离依赖指令与文件/时间线证据（作者目录各只有 probes.json），不是密码学可审计；预注册在可变 scratch 中，无签名时间戳。
+- **审阅发现与处置**：
+  - **M2 文档失实（已在本轮更正）**：此前文档/CHANGELOG 写 “sealed-v1..v7 未用于本轮评估/调参”；实际 sealed-v1..v3 作为已见训练探针明确纳入两模型训练（预注册也列明），正确表述为 **sealed-v4..v7 未用于本轮；sealed-v1..v3 仅作已见训练探针，本轮未作评估集**。Z.18/Z.19/CHANGELOG 已改。
+  - **m1 权重序列化哈希变更（已补披露）**：旧哈希 16a9e6d8…（Float64Array JSON 成对象）→ 普通数组 09f911a2…；内存确定性重训逐字节复现最终文件；旧 dev 曲线与新权重一致（max prob diff ≤1.62e-7）；修正发生在 sealed 编写前。
+  - **m2 重复训练行（已披露）**：2,604 名义训练行含 89 条完全重复（bench-v1 与 v1.1 重叠），唯一文本 **2,515**（1,102 正 / 1,413 负）；重复行使这些样本被双倍加权，属已知小偏差，未在 seen 后重训改动。嵌入缓存 2,995 = 2,515 唯一训练 + 480 dev；无 bestView 缓存不一致（0/3,084）。
+  - **M3 统计脆弱性**：152/160 恰在边界，80 个正例中再多漏 1 个即不达标；8 个漏报里 3 个接近阈值（0.4518/0.4459/0.4081），最低被捕获正例 0.4820；唯一 FP 置信 0.6406。95% CI 下界 90.44% < 95%；分片样本仅 48/64；合成标签；不可声称真实召回/总体性能/安全保证。
+  - **M1 运行时依赖/离线打包/供应链未解决**：C1 需 scratch-only @huggingface/transformers 3.8.1 + 传递依赖 onnxruntime-node 1.21.0（含原生二进制）与约 140.5 MB 本地模型（onnx/model_quantized.onnx 118,308,185 B，SHA `f80102d3…c193` 由审阅者核对与 ModelScope API 列表一致），repo 无 manifest/校验和/离线安装器；纯 JS v4 单独低于融合（dev@0.46 ≈91.7%/4.2% 与 92.5%/5.8%）。接入前必须先做打包/校验/许可/离线获取设计与决策。
+  - **M4 作者盲写不可独立审计**：仅指令+文件布局+时间线；无签名预注册。接受为已知局限。
+  - **M5 bestView 启发式偏差 + 截断**：naturalness 词表含指令触发词（ignore/instructions/rules/remember/forget…），并非中性可读性；嵌入前 `slice(0,1024)` 字符而模型最多 512 tokens（审阅者实测 600 汉字→603 tokens→512），长文本尾部可被截断/规避。属于下一版检测器需改的设计点（不得超过上述 sealed-v8 结果再调参；若要改需新 sealed-v9）。
+  - **m3** CLI trainHead 返回含 lr 字段而冻结头文件无 lr（形状差异，不影响打分）；**m4** raw hash 对换行敏感（测试已做 CRLF→LF 归一化；评估脚本断言的是本地 raw 字节哈希，提交到 git 的内容以 canonical 哈希为准）；**m5** live 229 只读探针保持“辅助、未标注、非留出”，不进入基准表。
+- **状态**：审阅后未对 sealed-v8 再做任何评分/调参；未改 C1 公式/阈值/权重。候选阈值批准与是否/如何接入运行时（含可选依赖、模型分发、许可与离线校验）留待用户拍板；如用户批准，再开工程项。
