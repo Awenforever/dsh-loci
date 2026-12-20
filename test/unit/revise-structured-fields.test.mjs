@@ -119,3 +119,26 @@ test('class mismatches, empty steps and non-modify actions are refused before an
     assert.equal(entry.whenCondition, seeded.whenCondition ?? null);
   }
 });
+
+test('modify can rename the entry with title; claim does not inherit the old title, wording keeps it as an alias', async (t) => {
+  const h = harness(t);
+  const claim = await h.call('loci_revise', {
+    id: h.procedure.id, action: 'modify', change: 'claim', reason: 'the procedure now covers the v2 release',
+    title: 'release code check v2', content: 'For v2 releases, read blue-lantern-99 and record who confirmed it.',
+    goal: 'read blue-lantern-99 for v2 releases',
+  });
+  const p = h.store.get(h.procedure.id).entry;
+  assert.equal(p.title, 'release code check v2');
+  assert.deepEqual(claim.fieldsUpdated, ['title', 'goal']);
+  assert.equal(p.aliases.includes('release code check'), false, 'a claim change does not keep the old title searchable');
+  assert.match(h.text('loci_revise', {}, claim), /updated fields: title, goal/);
+  const wording = await h.call('loci_revise', {
+    id: h.boundary.id, action: 'modify', change: 'wording', reason: 'clearer title',
+    title: 'never overwrite installed dependencies', content: 'Install through the plugin manager.',
+  });
+  const b = h.store.get(h.boundary.id).entry;
+  assert.equal(b.title, 'never overwrite installed dependencies');
+  assert.deepEqual(wording.fieldsUpdated, ['title']);
+  assert.ok(b.aliases.includes('neveroverwritenodemodules'), 'a wording change keeps the old title as an alias');
+  await assert.rejects(() => h.call('loci_revise', { id: h.episode.id, action: 'compress', content: 'short', title: 'nope' }), /can only be updated with action modify/);
+});

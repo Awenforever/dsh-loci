@@ -4,6 +4,22 @@ All notable changes to this project are documented here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/); the project follows
 [Semantic Versioning](https://semver.org/spec/v2.0.0.html) from 1.0.0.
 
+## [8.6.2] — 2026-12-21
+
+Patch release: `loci_revise modify` can now rename an entry with the optional `title` argument.
+
+### Added
+- **Renaming with `loci_revise` (round 41, follows 8.6.1 structured-field updates).** `loci_revise` accepts an
+  optional `title` (≤200 chars) with `action: modify`. The new title is validated and written atomically with the
+  body and structured fields in one revision. Existing store semantics apply: a `wording` change keeps the old title
+  searchable as a normalised alias; a `claim`/`reversal` does not inherit it. Non-modify actions carrying `title`
+  (including compress/prune/generalize) are refused before any write. The tool description and the body-only
+  `fieldsHint` now mention `title`; `fieldsUpdated` / `renderRevise` list it. `loci_record`/`loci_recall`, the
+  store schema (v22), the store layer and the C1 semantic detector are unchanged. Tests: one added to
+  `test/unit/revise-structured-fields.test.mjs` (5 total); `npm test` 673 tests (672 pass + 1 host-conditional
+  symlink skip; 0 fail); `check-manifest` ok; coverage lines 91.67% / branches 76.89% / functions 87.81%.
+  Docs: ARCHITECTURE tool docs and appendix Z.30.
+
 ## [8.6.1] — 2026-12-21
 
 Patch release: `loci_revise modify` can update the structured fields that recall renders beside the body.

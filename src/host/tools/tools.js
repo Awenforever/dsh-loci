@@ -395,7 +395,8 @@ export function createTools(deps) {
       'and the structured fields recall also shows are kept unless passed explicitly: procedure goal / steps / ' +
       'outcomeKey / verifyCmd / when, boundary constraint, episode when / attempt / outcome / next. When a claim ' +
       'changed, pass the structured fields that changed too, otherwise recall will show the old goal or steps next ' +
-      'to the new body.',
+      'to the new body. Pass title as well on action modify when the old title no longer describes the entry ' +
+      '(a wording change keeps the old title searchable as an alias; a claim/reversal does not).',
     parameters: {
       type: 'object',
       properties: {
@@ -428,6 +429,7 @@ export function createTools(deps) {
           items: { type: 'string' },
           description: 'Old terms that still fairly describe the new claim, when change is claim or reversal.',
         },
+        title: { type: 'string', description: 'New title (action modify only). Use when the old title no longer describes the entry; wording changes keep the old title as a searchable alias.' },
         goal: { type: 'string', description: 'Procedure only (action modify): updated goal.' },
         steps: {
           type: 'array',
@@ -535,6 +537,10 @@ export function createTools(deps) {
       const cls = currentEntry.class;
       const structured = {};
       const fieldsUpdated = [];
+      if (args.title !== undefined) {
+        structured.title = str(args, 'title', { required: true, maxChars: 200 });
+        fieldsUpdated.push('title');
+      }
       const takeString = (arg, key, maxChars, label = arg) => {
         if (args[arg] === undefined) return;
         structured[key] = str(args, arg, { required: true, maxChars });
@@ -587,9 +593,9 @@ export function createTools(deps) {
       const position = store.muPositions().entries.find((row) => row.id === id);
       let fieldsHint;
       if (action === 'modify' && fieldsUpdated.length === 0) {
-        if (cls === 'procedure') fieldsHint = 'structured fields unchanged: goal / steps / outcomeKey / when / verifyCmd keep their previous values and recall shows them beside this new body — call loci_revise modify again with the changed ones (goal, steps, outcomeKey, when, verifyCmd) if the claim moved.';
-        else if (cls === 'boundary') fieldsHint = 'structured fields unchanged: the boundary constraint keeps its previous value and recall shows it as when; pass constraint if the rule itself changed.';
-        else fieldsHint = 'structured fields unchanged: when / attempt / outcome / next keep their previous values; pass them if they changed.';
+        if (cls === 'procedure') fieldsHint = 'structured fields unchanged: goal / steps / outcomeKey / when / verifyCmd keep their previous values and recall shows them beside this new body — call loci_revise modify again with the changed ones (goal, steps, outcomeKey, when, verifyCmd) if the claim moved, and pass title too when the old title no longer fits.';
+        else if (cls === 'boundary') fieldsHint = 'structured fields unchanged: the boundary constraint keeps its previous value and recall shows it as when; pass constraint if the rule itself changed, and title too when the old title no longer fits.';
+        else fieldsHint = 'structured fields unchanged: when / attempt / outcome / next keep their previous values; pass them if they changed, and title too when the old title no longer fits.';
       }
       return {
         action,
