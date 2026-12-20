@@ -93,6 +93,16 @@ test('missing, wrong-name or wrong-version stage sources refuse to run (blocked_
   assert.equal(calls.length, 0, 'the runner must never be invoked when staging fails');
 });
 
+test('stageRoot may arrive in the single CLI request object (the CLI passes one object)', (t) => {
+  const { root } = makeStage(t);
+  let stagedSeen = null;
+  const fake = (command, opts) => { stagedSeen = readFileSync(join(opts.cwd, 'node_modules', 'semver', 'package.json'), 'utf8'); return { status: 0, stdout: 'true', stderr: '' }; };
+  const result = executeApprovedVerifyCmd({ procedure: proc41, approvedToken: approvalTokenFor(COMMAND41), stageRoot: root }, { host: 'VALENTINES', runner: fake });
+  assert.equal(result.status, 'ran');
+  assert.equal(result.executed, true);
+  assert.equal(JSON.parse(String(stagedSeen)).version, '7.7.3');
+});
+
 test('staging never bypasses the policy/host gates and is not used for procedures without declared packages', (t) => {
   const { root } = makeStage(t);
   const wrongHost = executeApprovedVerifyCmd({ procedure: proc41, approvedToken: approvalTokenFor(COMMAND41) }, { host: 'INVICTUS', runner: () => { throw new Error('must not run'); }, stageRoot: root });

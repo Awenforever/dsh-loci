@@ -115,6 +115,8 @@ export function executeApprovedVerifyCmd(request = {}, options = {}) {
   const timeoutMs = Number.isFinite(options.timeoutMs) && options.timeoutMs > 0 ? options.timeoutMs : RUN_DEFAULTS.timeoutMs;
   const maxBuffer = Number.isFinite(options.maxBuffer) && options.maxBuffer > 0 ? options.maxBuffer : RUN_DEFAULTS.maxBufferBytes;
   const runner = options.runner ?? defaultRunner;
+  // CLI passes one request object ({procedure, approvedToken, stageRoot}); programmatic callers may pass stageRoot in options.
+  const stageRoot = options.stageRoot !== undefined ? options.stageRoot : request.stageRoot;
   const stagedNames = stagedPackagesFor(plan.id, allowlist);
   let tempDir = null;
   let result;
@@ -127,7 +129,7 @@ export function executeApprovedVerifyCmd(request = {}, options = {}) {
     const cwd = join(tempDir, 'empty-cwd');
     mkdirSync(cwd, { recursive: true });
     for (const name of stagedNames) {
-      const checked = validateStagedPackage(options.stageRoot, name);
+      const checked = validateStagedPackage(stageRoot, name);
       if (checked.error) { stagingError = checked.error; break; }
       copyPackageTree(checked.source, join(cwd, 'node_modules', name));
     }
