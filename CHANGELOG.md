@@ -4,7 +4,33 @@ All notable changes to this project are documented here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/); the project follows
 [Semantic Versioning](https://semver.org/spec/v2.0.0.html) from 1.0.0.
 
-## [Unreleased]
+## [8.6.0] — 2026-12-20
+
+Release since 8.5.0. User-facing summary:
+
+- **Search & CLI.** Mixed-language questions (Chinese framing + English technical terms) are now admitted on their
+  English content words; word tokens are scored before CJK bigrams so long bilingual questions no longer bury their
+  match; long English questions are admitted on three matched content words; `dsh-loci search <query>` gains
+  `--all` (search every scope) and no longer folds flag values such as `--as-of 2099-01-01` into the query text.
+  Default scope behaviour is unchanged.
+- **Optional semantic tools (off by default; you supply a local runtime + ~140 MB ONNX model).**
+  `semantic-detect` / `semantic-verify-assets` expose the ratified engineering candidate C1 (fused pure-JS n-gram
+  model + multilingual-e5-small embedding head, threshold 0.46; synthetic sealed-v8 benchmark 152/160 recall,
+  1/160 benign FP — an engineering diagnostic, not a real-population accuracy or security guarantee), with offline
+  asset verification and lazy loading. Experimental `semantic-search` offers read-only semantic/hybrid retrieval
+  over the local memory store with an optional explicit embedding cache. Neither is wired into `loci_recall` /
+  `loci_search`; default product behaviour is unchanged.
+- **verifyCmd.** Staged read-only dependency support for procedure #41 (semver 7.7.3, only #41, only on the
+  VALENTINES test host, `--stage-root`), verified in isolation on valentines: exit 0 / stdout `true`, audit record
+  written and read back.
+- **Detector & memory model.** Frame-based instruction detector regression fixes from three independent adversarial
+  reviews; recall renders boundary strength/exceptions/lineage and procedure outcome/verify-not-run; procedure tree
+  v0 and boundary algebra v0.3 (transactional operations, up-front merge validation) with route tests.
+- **Known limits.** Semantic tools need a user-supplied runtime and model; optional features remain opt-in
+  experiments; detector candidate thresholds are an engineering baseline only. Lab appendix Z.26 records the
+  round-34 C2 robustness investigation (neutral readability list, token chunking, long-text dilution) — no C2 shipped.
+
+The detailed entries below are kept as recorded.
 
 ### Added
 - **Opt-in semantic / hybrid search: `semantic-search` CLI + `src/host/semantic-search.js` (experimental, read-only, default-off; 2026-12-20, E143).** Lab feasibility first: multilingual-e5-small q8 ONNX embeddings over the 229-memory scratch copy of the live store, evaluated on two independently authored 40-question sets (16 pure-Chinese / 12 mixed / 12 English each). On the design set (v1): pure semantic R@1 75.0% / R@5 87.5% / MRR 0.816 (zh 16/16 at rank 1) vs lexical R@1 82.5% / R@5 90.0% / MRR 0.867; RRF hybrid (k=20) R@1 82.5% / R@5 97.5% / MRR 0.885. On a fresh unseen set (v2, sha256 08077ca1…; 40 rows, 44 targets; evaluated once with the final module): lexical R@1 28/40=70.0%, R@5 36/40=90.0%, R@20 38/40=95.0%, MRR 0.789; pure semantic R@1 29/40=72.5%, R@5 35/40=87.5%, R@20 40/40=100%, MRR 0.792 (zh R@1 15/16=93.8%, en R@1 3/12=25.0%); **RRF hybrid k=20 R@1 32/40=80.0%, R@3 35/40=87.5%, R@5 37/40=92.5%, R@20 39/40=97.5%, MRR 0.848** (zh R@1 14/16, mixed R@1 12/12, en R@5 10/12). 5 questions rose to rank 1, rq2-035 14→4, rq2-004 zero-hit→23 (semantic 5); rq2-038 1→3 and rq2-036 2→3 regressed. Implementation: src/host/semantic-search.js — pure helpers searchDocumentText/searchQueryText (whitespace collapsed, 1600-char bound), cosineSimilarity, rankByEmbedding (score desc, id asc), reciprocalRankFusion (k=20 default); lazy createSemanticSearcher({runtimeDir, modelRoot, verify:'model'|'all'|'none', cacheFile?}) reusing the C1 asset verification (verifySemanticAssets/importEmbedRuntimeFrom/SEMANTIC_MANIFEST from semantic-detector.js), batching up to 8 texts per pipeline call, in-process document cache keyed by sha256(id + bounded text), optional explicit cacheFile (version/model/dtype/textChars tagged, atomic tmp+rename, corrupt file ignored; ~1.85 MB for 229 memories; nothing written without --cache). Embeddings use e5 prefixes 'query: ' / 'passage: '. CLI `semantic-search --query "<text>" [--mode hybrid|semantic] [--limit N] [--all] [--cache <file>] [--full-verify|--no-verify] [--json] --runtime-dir <dir> --model-root <dir>` (env DSH_LOCI_SEMANTIC_RUNTIME_DIR/MODEL_ROOT supported; exit 0/1/2); hybrid fuses the existing lexical top-50 list with the semantic ranking, semantic mode ranks by cosine alone; readOnly store open, quarantined rows excluded, no schema/config changes; output JSON lists id/class/title/cosine/semanticRank/lexicalRank/rrf and never body text. NOT wired into loci_recall/loci_search/tools/injection/maintenance (opt-in guard tests); package.json dependencies unchanged; optional runtime (~tens of MB native) and ~140.5 MB model are user-supplied (same as C1). Performance on invictus CPU: first run embeds all 229 memories ≈52 s (~0.2 s each; batching gave no order-of-magnitude gain), warm --cache run ≈1.6 s internal / ≈2.3 s wall, in-process cached queries 25–42 ms. Docs: docs/SEMANTIC-SEARCH.md (measurement record; usage, assets, performance, limits), ARCHITECTURE appendix Z.25, README command table. 5 unit tests (test/unit/semantic-search.test.mjs) + 4 integration tests (test/integration/cli-semantic-search.test.mjs, fake embedder / no real model); npm test 668/668. Honest limits: synthetic question sets, single owner store; lexical top-1 on English can slip a few ranks under fusion; embedding truncates at 1600 chars and the model has a 512-token limit; not a population recall estimate or SLA.
