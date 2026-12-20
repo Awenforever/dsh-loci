@@ -394,7 +394,13 @@ export function lexicalDetail(row, plan) {
   // is about it now, so it should admit and rank the row without letting old wording outrank current wording.
   const secondary = `${aliasText} ${tags}`;
   const body = String(row.body ?? '').toLowerCase();
-  const tokens = plan.tokens.filter((token) => token.length >= 2).slice(0, 12);
+  // Word tokens are scored before CJK bigrams. In a mixed query a Chinese sentence alone yields ten-plus bigrams
+  // that filled the whole 12-slot slice, so Latin technical terms — the strongest evidence in a question like
+  // "PowerShell 里写 $pid = Get-Content web.pid 为什么没赋上值" — were never scored and the target, though
+  // admitted, scored 0.000. Pure-CJK and word-only queries keep exactly the order they had before.
+  const scoredWordTokens = plan.tokens.filter((token) => token.length >= 2 && /^[a-z0-9_]+$/.test(token));
+  const scoredCjkTokens = plan.tokens.filter((token) => token.length >= 2 && !/^[a-z0-9_]+$/.test(token));
+  const tokens = [...scoredWordTokens, ...scoredCjkTokens].slice(0, 12);
   const runs = (plan.runs ?? []).filter((run) => run.length >= 3);
   // Word (Latin/digit) tokens are evaluated on their own, not only as part of the 12-token slice above.
   // A mixed bilingual question ("DSH 插件 engines.dsh 版本门禁 semver 怎么判") is full of CJK bigrams from
@@ -645,9 +651,14 @@ export async function search(store, request) {
   // word of this store ("dsh" appears in >15% of entries) nor an English function word ("the", "how", "please"),
   // and at least half of such content words in the query. A stray common English word in a Chinese question must
   // not turn it into a match. Pure-CJK queries have no word tokens, so their span rule is unchanged; word-only
-  // queries keep their existing half-coverage rule.
+  // queries keep their existing half-coverage rule and gain the stronger-evidence route below.
   const latinAdmitted = lexical.latinStrongMatched >= 1 && lexical.latinStrongMatched / Math.max(1, lexical.latinStrongTokens) >= 0.5;
-  const lexicalAdmitted = cjkAdmitted || latinAdmitted;
+  // A long English question ("When renumbering seq in a DSH v4 session log, which nested references…") carries
+  // many words that no short memory repeats; half of all tokens is unreachable even when several distinctive content
+  // words match. Word-only queries (no CJK run) are therefore also admitted on strong content evidence: at least
+  // three distinct matched content words (non-hub, non-function). Ranking still decides the order afterwards.
+  const wordOnlyStrongAdmitted = lexical.hasRuns === false && lexical.latinStrongMatched >= 3;
+  const lexicalAdmitted = cjkAdmitted || latinAdmitted || wordOnlyStrongAdmitted;
   if (!lexicalAdmitted && entityHits === 0 && vectorScore === 0) continue;
     // Distance from the habitat on the signed axis, never calendar age.
     //
