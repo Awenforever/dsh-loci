@@ -2451,7 +2451,7 @@ C1、C2 属于同一类：**存储层做完了，产品面没接**。
 **schema 描述了一个产品没有的能力。**
 
 
-*最后核对：2026-12-20，发布基线 `783c596`（8.5.0），schema v22，652 测试（含状态校正、数据前提核验、检测器基准 v1/v1.1/独立密封盲集 v1–v7、检测器帧式重构与间接改述扩展与三轮独立审阅回归（环 26 residual、环 27 第二轮修复、环 28 后续修复、环 29 第三轮修复）、n-gram 逻辑回归研究模型 v1/v2/v3/v4 与语义嵌入研究模型 embed-v1、融合候选 C1 的冻结哈希与开发集校验、集成原型、procedure-tree v0 与边界代数 v0.3 的 API 路由测试、loci_get/loci_recall 类字段与 strength 可见性、verifyCmd 静态审计/preview/not-run 标注/approval-policy/audit-summary/isolated-runner/audit-log/staged-dependency/CLI help 测试、中英混合检索准入 4 条）。*
+*最后核对：2026-12-20，发布基线 `783c596`（8.5.0），schema v22，656 测试（含状态校正、数据前提核验、检测器基准 v1/v1.1/独立密封盲集 v1–v7、检测器帧式重构与间接改述扩展与三轮独立审阅回归（环 26 residual、环 27 第二轮修复、环 28 后续修复、环 29 第三轮修复）、n-gram 逻辑回归研究模型 v1/v2/v3/v4 与语义嵌入研究模型 embed-v1、融合候选 C1 的冻结哈希与开发集校验、集成原型、procedure-tree v0 与边界代数 v0.3 的 API 路由测试、loci_get/loci_recall 类字段与 strength 可见性、verifyCmd 静态审计/preview/not-run 标注/approval-policy/audit-summary/isolated-runner/audit-log/staged-dependency/CLI help 测试、中英混合检索准入 4 条、CLI search --all 集成 4 条）。*
 
 ---
 
@@ -2705,3 +2705,13 @@ C1、C2 属于同一类：**存储层做完了，产品面没接**。
 - **诚实边界**：这是 owner 在读过标题后手写的 20 条开发诊断，同一人写查询、同一人看结果，**不是盲集、不是随机样本、不能当作真实总体召回率**；它只证明这 4 类真实形态的零命中被修复且未见无关查询回归。20 条里仍有 2 条非 top-1、1 条 rank 6。排序公式/词法打分没有改动；"dsh-panel-dock" 这类被 hub 规则切成 hub 词的复合专名仍只能拿到较弱证据。
 - **测试**：`test/unit/search-bilingual.test.mjs` 4 条（混合问句凭英文内容词命中 4 种形态；英文虚词永不作为证据；至少半数内容词命中；`lexicalDetail` 计数器与 hub/虚词排除的直接单测）；`npm test` **652/652**（648→652）；`check-manifest` ok；doc-authority 5/5。
 - **过程记录**：本轮第一次用 PowerShell 写隔离 home 时用了 `$home = 'E:\...'`——`$home` 是 PowerShell 只读自动变量，赋值失败被当作继续，`--home $home` 解析成 `C:\Users\king_`，CLI 在 `C:\Users\king_\memory\loci\` 创建了一个全新空库（`memory.db` 3,178,496 B、`audit.jsonl` 170 B、空 backups/exports/markdown 目录）。发现后核对 `C:\Users\king_\memory` 创建时间（2026-12-20 15:19:55）与内容，确认只有本轮产物，按绝对路径删除并复检不存在；invictus live `memory.db` 长度与 mtime（2026-12-20T07:07:14.283Z）未被触碰。之后改用 `$evalHome`。注：live 库中本就有一条「PowerShell 里 `$home` 是只读自动变量」的记忆——这次是它没被召回后仍然踩到的实例。
+
+### 附录 Z.23 把 dsh-loci 做得更好用：CLI `search` 的 `--all` 与旗标值解析修复（2026-12-20，E142）
+
+- **怎么发现的**：做只读 live 副本评测时，第一次用 CLI 从 `plugin-developer` 目录跑 `dsh-loci search ... --home <副本>`，得到 `total=0`——而同一副本直接调用 `search()`（不限 scope）能返回 11 条。原因是 CLI `search` 沿用 `sessionsScope()`（cwd 解析出的 workspace scope，正是模型 recall 的默认限制），而 owner 的记忆大多记在 `default-workspace` 的 workspace scope 下；`stats`/`doctor` 早已改为全库诊断（`diagnosticScope`），`review` 有 `--all`，唯独 `search` 没有出口，空结果也不提示。对在任意目录敲命令的人来说，它看起来就是坏的。
+- **改动**（`scripts/cli.mjs`，默认行为不变，仍是 cwd scope = 模型的 recall 限制）：
+  - `search` 接受 `--all`：使用 `store.allScopeKeys()`（与 `review --all` 同一原语）；JSON 输出加 `scope: "all" | "cwd"`；文本模式在头部追加 `· all scopes`。
+  - 默认 scope 下结果为空时打印：`note: searched only the scope of the current directory. Pass --all to search every scope in this store.`（JSON 模式不打印，避免污染输出）。
+  - 修复 query 解析：原实现 `argv.slice(1).filter(item => !item.startsWith('--') && item !== flag('home'))` 会把 `--as-of` 的日期值（以及 `--home` 以外旗标的值）拼进查询文本——`search semver --as-of 2099-01-01` 实际搜的是 "semver 2099-01-01"；现在按位置跳过 `--home`/`--as-of` 的值，其余 `--` 开头 token 也跳过。`--as-of` 非法时不再打印 `undefined`。help 更新为 `search <query> [--all] [--as-of <iso>]` 并说明默认/--all 的区别；README 命令表同步。
+- **实测（只读 live 副本）**：从 `plugin-developer` 运行 `search "semver engines 门禁" --home <副本>` → `total=0` + 上述提示；加 `--all` → `total=8 matched=11`，头两名为 `m_01M9TNX03F36RQ392DTF`（判定 DSH 插件 engines.dsh 门禁…）与 `m_01M9SS4T8R2R26BCDY59`（engines.dsh 预发布线…）。
+- **测试**：`test/integration/cli-search.test.mjs` 4 条（默认 cwd scope 为空且有提示；`--all` 找到并排第 1，JSON `scope:'all'`，文本含 `all scopes`；`--as-of` 值不污染查询；help 列出用法）。`npm test` **656/656**；`check-manifest` ok；doc-authority 5/5。

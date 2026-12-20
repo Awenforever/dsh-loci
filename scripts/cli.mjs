@@ -403,14 +403,29 @@ switch (command) {
     break;
   }
   case 'search': {
-    const query = argv.slice(1).filter((item) => !item.startsWith('--') && item !== flag('home')).join(' ').trim();
+    // Query text = every positional token. Flag values (--home <dir>, --as-of <date>) must not leak into the query:
+    // before this, `search semver --as-of 2026-12-20` searched for "semver 2026-12-20".
+    const queryTokens = [];
+    for (let i = 1; i < argv.length; i += 1) {
+      const token = argv[i];
+      if (token === '--home' || token === '--as-of') { i += 1; continue; }
+      if (token.startsWith('--')) continue;
+      queryTokens.push(token);
+    }
+    const query = queryTokens.join(' ').trim();
     if (query.length === 0) {
-      console.error('usage: dsh-loci search <query>');
+      console.error('usage: dsh-loci search <query> [--all] [--as-of <iso>]');
       process.exitCode = 2;
       break;
     }
+    const searchAllScopes = argv.includes('--all');
     const result = await withStore(async (store) => {
-      const { scopeKeys, scopes } = sessionsScope();
+      // Default stays the current directory's scope (the same restriction the model's recall has). --all searches
+      // every scope in the store, like `review --all`; without it a person running the CLI from an unrelated folder
+      // used to get "total=0" with no hint that their memories lived in another workspace scope.
+      const { scopeKeys, scopes } = searchAllScopes
+        ? { scopes: { workspace: undefined }, scopeKeys: store.allScopeKeys() }
+        : sessionsScope();
       // `verified` and `candidate` were statuses before migration 17 collapsed them into `active`; a filter naming values
       // that no longer exist matches nothing, so `search` from the CLI returned an empty list for any non-empty store.
       const asOfRaw = flag('as-of');
@@ -434,13 +449,15 @@ switch (command) {
         scopeKey: scopes.workspace,
       });
     });
-    if (json) console.log(JSON.stringify(result, null, 2));
+    if (result === undefined) break;
+    if (json) console.log(JSON.stringify({ ...result, scope: searchAllScopes ? 'all' : 'cwd' }, null, 2));
     else {
-      console.log(`total=${result.total} matched=${result.matchedTotal} partial=${result.partial} took=${result.tookMs}ms`);
+      console.log(`total=${result.total} matched=${result.matchedTotal} partial=${result.partial} took=${result.tookMs}ms${searchAllScopes ? ' · all scopes' : ''}`);
       for (const hit of result.hits) {
         console.log(`${hit.id} · ${formatDate(hit.validFrom)} · ${hit.title}`);
         if (hit.snippet) console.log(`   ${hit.snippet.replace(/\s+/g, ' ').slice(0, 200)}`);
       }
+      if (result.total === 0 && !searchAllScopes) console.log('note: searched only the scope of the current directory. Pass --all to search every scope in this store.');
     }
     break;
   }
@@ -696,7 +713,8 @@ switch (command) {
 
   journal [--days=N]   人类的视图：最近记了什么 / 什么在反复出现 / 什么沉了
   doctor | stats | review | export | export-import | reindex | maintenance | snapshots
-  search <query>
+  search <query> [--all] [--as-of <iso>]   ranked hits; default scope = this directory (the model's recall scope),
+                                          --all searches every scope in the store
   import --dir <path> [--from auto-memory|claude] [--scope-key <key>] [--dry-run]
   snapshot [--label <name>]
   migrate [--target <n>]
