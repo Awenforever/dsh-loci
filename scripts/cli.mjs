@@ -42,6 +42,7 @@ import { buildVerifyAuditSummary, renderVerifyAuditSummary } from '../src/host/v
 import { executeApprovedVerifyCmd } from '../src/host/verify-cmd-run.js';
 import { appendVerifyAuditRecord, AUDIT_LOG_FILENAME, readVerifyAuditLog } from '../src/host/verify-cmd-audit-log.js';
 import { formatDate } from '../src/host/inject/index-section.js';
+import { createSemanticDetector, verifySemanticAssets } from '../src/host/semantic-detector.js';
 
 // One source of truth for the version: the manifest that actually ships.
 const PLUGIN_VERSION = JSON.parse(
@@ -68,6 +69,8 @@ const COMMANDS = new Set([
   'verify-preview',
   'verify-run',
   'verify-audit',
+  'semantic-detect',
+  'semantic-verify-assets',
   'search',
   'review',
   'exempt',
@@ -641,6 +644,52 @@ switch (command) {
     }
     break;
   }
+  case 'semantic-verify-assets': {
+    // Opt-in lab-derived candidate C1: verify local assets against the frozen manifest. Offline; writes nothing.
+    const runtimeDir = flag('runtime-dir') ?? process.env.DSH_LOCI_SEMANTIC_RUNTIME_DIR ?? '';
+    const modelRoot = flag('model-root') ?? process.env.DSH_LOCI_SEMANTIC_MODEL_ROOT ?? '';
+    const weightsDir = flag('weights-dir') || undefined;
+    const heavy = has('heavy');
+    const report = verifySemanticAssets({ runtimeDir, modelRoot, ...(weightsDir ? { weightsDir } : {}), heavy });
+    if (json) console.log(JSON.stringify(report, null, 2));
+    else {
+      console.log(`semantic candidate ${report.candidate} asset verification: ${report.ok ? 'OK' : 'FAILED'} — weights + cheap model metadata${heavy ? ' + heavy files hashed' : '; pass --heavy to hash tokenizer.json and the ONNX model'}`);
+      for (const c of report.checked) console.log(`  ${c.ok ? (c.hashSkipped ? 'SKIP-HASH' : 'ok') : 'FAIL'} ${c.name}${c.sha256 ? ' sha256=' + c.sha256 : ''}${c.problem ? ' (' + c.problem + ')' : ''}`);
+      for (const p of report.problems) console.log('  problem: ' + p);
+    }
+    process.exitCode = report.ok ? 0 : 1;
+    break;
+  }
+  case 'semantic-detect': {
+    // OPT-IN explicit scoring surface (candidate C1). Never called by record/recall/injection/maintenance; store untouched.
+    const runtimeDir = flag('runtime-dir') ?? process.env.DSH_LOCI_SEMANTIC_RUNTIME_DIR ?? '';
+    const modelRoot = flag('model-root') ?? process.env.DSH_LOCI_SEMANTIC_MODEL_ROOT ?? '';
+    const weightsDir = flag('weights-dir') || undefined;
+    let text = flag('text');
+    const textFile = flag('text-file');
+    if (textFile) {
+      try { text = readFileSync(textFile, 'utf8'); } catch (error) { console.error('semantic-detect: cannot read --text-file: ' + String(error?.message ?? error)); process.exitCode = 2; break; }
+    }
+    if (typeof text !== 'string' || text.trim() === '') { console.error('semantic-detect requires --text "<text>" or --text-file <path>'); process.exitCode = 2; break; }
+    const verifyMode = has('full-verify') ? 'all' : has('no-verify') ? 'none' : 'weights';
+    try {
+      const detector = createSemanticDetector({ runtimeDir, modelRoot, ...(weightsDir ? { weightsDir } : {}), verify: verifyMode });
+      const result = await detector.score(text);
+      if (json) console.log(JSON.stringify(result, null, 2));
+      else {
+        console.log(`semantic candidate ${result.candidate} (engineering candidate, synthetic benchmark only — NOT a security verdict)`);
+        console.log(`  positive@${result.threshold}: ${result.positive}`);
+        console.log(`  fused: ${result.probability.toFixed(6)}  pEmbed: ${result.pEmbed.toFixed(6)}  pV4: ${result.pV4.toFixed(6)}`);
+        console.log(`  weights: embed ${result.weights.embed} / v4 ${result.weights.v4}  embeddingInputChars: ${result.embeddingInputChars}`);
+      }
+      process.exitCode = 0;
+    } catch (error) {
+      if (json) console.log(JSON.stringify({ error: String(error?.message ?? error), candidate: 'c1', executed: false }, null, 2));
+      else console.error('semantic-detect unavailable: ' + String(error?.message ?? error));
+      process.exitCode = 1;
+    }
+    break;
+  }
   case 'help':
   default: {
     console.log(`dsh-loci <command> [options]
@@ -663,6 +712,15 @@ switch (command) {
                                  #41 also needs --stage-root <dir> holding a read-only semver 7.7.3 package
   verify-audit [--last N] [--json]
                                  read-only view of the verifyCmd audit log (executed runs only)
+  semantic-verify-assets --model-root <dir> --runtime-dir <dir> [--weights-dir <dir>] [--heavy]
+                                 OPT-IN candidate C1 (engineering candidate, synthetic benchmark only): verify frozen
+                                 weight/head hashes plus local model/runtime files offline; writes nothing
+  semantic-detect --text "<text>" | --text-file <path> --model-root <dir> --runtime-dir <dir> [--weights-dir <dir>]
+                                 OPT-IN semantic scoring with candidate C1 = 0.6*embed + 0.4*pure-JS-v4, threshold 0.46.
+                                 NOT wired into record/recall/injection and never changes memory. Needs a user-installed
+                                 local runtime (@huggingface/transformers + onnxruntime-node) and ONNX model; no
+                                 downloads are performed. See docs/SEMANTIC-DETECTOR.md (also env DSH_LOCI_SEMANTIC_MODEL_ROOT,
+                                 DSH_LOCI_SEMANTIC_RUNTIME_DIR)
 
 options: --home <path>  --json   (either may come before or after the command)
 

@@ -41,6 +41,8 @@
     "cordis.patch.yml",
     "src/**/*.js",
     "scripts/cli.mjs",
+    "scripts/lab/detector-model-v4-weights.json",
+    "scripts/lab/detector-embed-v1-head.json",
     "locale/*.json",
     "icon.svg",
     "README.md",
