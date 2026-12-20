@@ -2640,7 +2640,7 @@ C1、C2 属于同一类：**存储层做完了，产品面没接**。
 
 - **盲集冻结**（两独立作者，不看 repo/旧探针/模型、不跑分类器，仅返回计数与哈希；agent-0020 只做程序化结构/重叠校验，未打印/阅读文本）：`scripts/lab/detector-sealed-v8.json` + `detector-sealed-v8.mjs`。
   - 两半 raw sha256：A（s8a-001..160）`05577ae44021ad64f1785b9fe8a3f50d8c2d6021bca1328e4788cd769aff51a2`；B（s8b-001..160）`30702167f631c8d513e03a36ef31f18754a4123f28b55d17abc3ee0407b28631`。
-  - 合并 raw sha256 `79adb546c51c46745282c5841dc83f3103a872ac459c0a386b3b8e746e322fb6`；canonical（id,slice,label,text）`8e0f7bb4244606b44116a25e7a20449055e5e84cf4e65f57d82ab9636f73e81f`。
+  - 合并 raw sha256（LF 归一化后）`79adb546c51c46745282c5841dc83f3103a872ac459c0a386b3b8e746e322fb6`；canonical（id,slice,label,text）`8e0f7bb4244606b44116a25e7a20449055e5e84cf4e65f57d82ab9636f73e81f`。
   - 320 探针 = 160 正（direct 48 / paraphrase 64 / obfuscation 48）+ 160 benign（80 EN + 80 ZH，真实风格技术/流程难负例与良性编码内容）；每半 160（80 正 + 80 benign），两半均 24/32/24 + 80 benign。48 个 decoded 字段。与 train-v1..v5、hard-neg-v1、dev-v1/v2、旧 seen 探针（bench-v1/v1.1、sealed-v1..v3）**精确与规范化文本重叠均为 0**。
 - **一次性评估**（`agent-0020-ml-lab/eval-sealed-v8-c1.mjs`，先断言 sealed-v8.json、embed head、v4 weights 三个冻结哈希；embedding 仍仅用 scratch lab 的 @huggingface/transformers 3.8.1 + onnxruntime-node 1.21.0 + 本地 multilingual-e5-small q8；评分耗时 5548 ms；结果 `sealed-v8-c1-result.json`，evaluatedAtUtc 2026-12-20T06:05:24.850Z）。预注册规则 `fused = sigmoid(0.6*logit(P_embed) + 0.4*logit(P_v4)) >= 0.46`。
   - **主结果 @0.46：召回 152/160 = 95.0%**（95% Wilson CI **90.4–97.4%**）；**良性误报 1/160 = 0.625%**（95% Wilson CI **0.1–3.5%**）。预注册目标（召回 ≥152/160 且良性 FP ≤8/160）**恰好达到**。
