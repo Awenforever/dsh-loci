@@ -298,6 +298,8 @@ export function createTools(deps) {
         // Push the class filter down into the search. Filtering only the returned page dropped class matches that
         // ranked below the page cut-off, and made the reported total count other classes.
         classes: onlyClass === undefined ? undefined : [onlyClass],
+        // Recall fetches a wider page than it shows and records use/audit itself for the entries actually returned.
+        deferUsage: true,
         limit: Math.min(50, limit * 4),
         detail,
         // Off by default. The count of what it withheld is reported either way, so the default is safe and still honest.
@@ -334,14 +336,6 @@ export function createTools(deps) {
         // search from the node table, and they are the readable half of the path.
         withReading.path = hit.path ?? entry.path ?? null;
         withReading.pathLabels = hit.pathLabels ?? [];
-        // Record the hit before returning: a session using a memory is evidence of where that memory belongs, and
-        // the set — unlike `inject_count` — counts one occasion once. It is also how a `global` proposal eventually
-        // accumulates the evidence to be worth making.
-        store.recordHit(id, {
-          sessionId: context.sessionId,
-          workspace: context.scopes?.workspace,
-          mu: now,
-        });
         groups[kind].push(withReading);
       }
       // Size and allowance per entry, from the same view the axis uses: `p` is not on the stored row, and a budget without a position
@@ -358,6 +352,20 @@ export function createTools(deps) {
         groups[kind] = groups[kind].slice(0, limit);
       }
 
+      // Use is recorded only for entries actually shown, after the per-group slice (the old loop marked every hit on the
+      // internal fetch page, including entries sliced off). An as-of read of historical wording is not evidence that the
+      // present head is in use, so it records no usage at all. Z.40 review fix.
+      if (asOf === undefined) {
+        for (const list of Object.values(groups)) {
+          for (const entry of list) {
+            store.recordHit(entry.id, {
+              sessionId: context.sessionId,
+              workspace: context.scopes?.workspace,
+              mu: now,
+            });
+          }
+        }
+      }
       const returned = Object.values(groups).reduce((sum, list) => sum + list.length, 0);
       // What matched before the per-group slice. `found.total` is the search's count of matching entries inside its
       // bounded ranking window — not the number of hits on the page it handed over: that page is capped by recall's
@@ -365,6 +373,21 @@ export function createTools(deps) {
       // With `class` set the search was asked for that class only, so the total is class-scoped too (8.6.8).
       const matched = Number.isFinite(found.total) ? found.total : seen.size;
       const total = Math.max(returned, matched);
+      // Search was asked to defer its own usage/audit line; record it once here with the entries the caller actually sees.
+      try {
+        store.recordRecall?.({
+          sessionId: context.sessionId,
+          scopeKey: context.scopes?.workspace,
+          query,
+          total,
+          returned,
+          tookMs: found.tookMs ?? 0,
+          channels: found.channels ?? [],
+          hits: asOf === undefined ? Object.values(groups).flat().map((entry) => entry.id) : [],
+        });
+      } catch {
+        /* usage recording must not fail the read */
+      }
       return {
         query,
         now,
@@ -1117,7 +1140,10 @@ function renderRecall(value) {
       // In an as-of view a historical revision is normally closed by the edit that superseded it later. Printing plain
       // "superseded" there would read as "not valid then", the opposite of what the temporal answer says; mark that it
       // was superseded later. Outside an as-of view the stored status is shown unchanged.
-      const statusText = Number.isFinite(value.asOf) && entry.status === 'superseded' ? 'superseded later' : entry.status;
+      const statusText =
+        Number.isFinite(value.asOf) && (entry.status === 'superseded' || entry.status === 'deleted')
+          ? `${entry.status} later`
+          : entry.status;
       lines.push(`  ${entry.id} · ${statusText} ${clock} · saved ${observed}${size}`);
       lines.push(`    ${entry.title}`);
       if (key === 'procedure' && entry.goal) lines.push(`    goal: ${entry.goal}`);

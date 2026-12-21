@@ -95,6 +95,9 @@ function queryHash(request) {
     [...(request.classes ?? [])].sort().join(','),
     [...(request.tags ?? [])].sort().join(','),
     request.asOf ?? '',
+    // Whether archived / quarantined rows belong to this result set: toggling either changes the rows a cursor walks.
+    request.includeArchived === true ? 'archived' : '',
+    request.includeQuarantined === true ? 'quarantined' : '',
   ];
   return createHash('sha1').update(parts.join('\u0000'), 'utf8').digest('hex').slice(0, 16);
 }
@@ -198,17 +201,26 @@ function filterSql(base, alias = 'm') {
   }
   // Archived entries are deliberately out of the way, so recall does not return them. They are not hidden — `loci_get`
   // reads one by id and the panel lists them — because "I know this exists and I am not using it" is a state a person
-  // chose, not a fact to erase.
-  if (base.includeArchived !== true) parts.push(`${alias}.archived_at IS NULL`);
+  // chose, not a fact to erase. In an as-of view the archive instant is compared with `asOf`: an entry archived later
+  // was still in use then (Z.40 review fix).
+  if (base.includeArchived !== true) {
+    if (base.asOf !== undefined) {
+      parts.push(`(${alias}.archived_at IS NULL OR ${alias}.archived_at > ?)`);
+      params.push(base.asOf);
+    } else {
+      parts.push(`${alias}.archived_at IS NULL`);
+    }
+  }
 
   // Optional class filter (`episode` / `boundary` / `procedure`). It runs before the withheld count is derived, so
-  // "matched but withheld" is scoped to the class the caller asked for. `classes` is the surviving taxonomy;
-  // the older `kinds` key below refers to the retired memory.kind column (schema v20 dropped it).
-  if (Array.isArray(base.classes) && base.classes.length > 0) {
-    const classes = base.classes.filter((c) => typeof c === 'string' && c !== '');
-    if (classes.length > 0) {
-      parts.push(`${alias}.class IN (${classes.map(() => '?').join(', ')})`);
-      params.push(...classes);
+  // "matched but withheld" is scoped to the class the caller asked for. `classes` is the surviving taxonomy; the older
+  // `kinds` key from the HTTP routes is mapped onto the same `m.class` column (schema v20 dropped memory.kind; Store.list()
+  // already maps kinds → m.class the same way). Z.40 review fix: kinds used to emit m.kind IN (...) and crash.
+  for (const key of ['kinds', 'classes']) {
+    const requested = Array.isArray(base[key]) ? base[key].filter((c) => typeof c === 'string' && c !== '') : [];
+    if (requested.length > 0) {
+      parts.push(`${alias}.class IN (${requested.map(() => '?').join(', ')})`);
+      params.push(...requested);
     }
   }
 
@@ -228,18 +240,18 @@ function filterSql(base, alias = 'm') {
   if (base.includeQuarantined !== true) {
     parts.push(`NOT ${quarantineCondition}`);
   }
-  withheldSql = quarantinedCountSql(alias, parts, params, quarantineCondition, base.includeQuarantined === true);
-  if (Array.isArray(base.kinds) && base.kinds.length > 0) {
-    parts.push(`${alias}.kind IN (${base.kinds.map(() => '?').join(', ')})`);
-    params.push(...base.kinds);
-  }
   if (base.asOf !== undefined) {
-    parts.push(`${alias}.valid_from <= ? AND (${alias}.valid_to IS NULL OR ${alias}.valid_to > ?) AND ${alias}.recorded_at <= ?`);
-    params.push(base.asOf, base.asOf, base.asOf);
+    // Deleted-later rows: soft delete writes status='deleted' and deleted_at without closing valid_to, so the as-of
+    // predicate has to compare deleted_at with the instant; otherwise a deleted entry answers past queries forever.
+    parts.push(`${alias}.valid_from <= ? AND (${alias}.valid_to IS NULL OR ${alias}.valid_to > ?) AND ${alias}.recorded_at <= ? AND (${alias}.deleted_at IS NULL OR ${alias}.deleted_at > ?)`);
+    params.push(base.asOf, base.asOf, base.asOf, base.asOf);
   } else {
     parts.push(`(${alias}.valid_to IS NULL OR ${alias}.valid_to > ?)`);
     params.push(base.now);
   }
+  // Derived after every filter (including the as-of/deleted predicate), so "matched but withheld" describes exactly
+  // the rows this query could have returned. Z.40 review fix: it used to snapshot `parts` before as-of filters.
+  withheldSql = quarantinedCountSql(alias, parts, params, quarantineCondition, base.includeQuarantined === true);
   return { sql: parts.join(' AND '), params, withheldSql };
 }
 
@@ -342,29 +354,37 @@ async function vectorCandidates(store, base, ids) {
   // could only reorder lexical hits, so it could never fix the paraphrase miss it was configured for;
   // a test that asks a wordless question would have found nothing with the channel on.
   const marks = ids.map(() => '?').join(', ');
-  const rows =
-    ids.length === 0
-      ? store.db
-          .prepare(
-            `SELECT e.ord, e.vec, m.id FROM embedding e JOIN memory m ON m.ord = e.ord
-              JOIN memory_head h ON h.ord = m.ord
-             WHERE e.model = ? AND h.status = 'active' AND m.valid_to IS NULL
-               AND m.scope_key IN (${(base.scopeKeys ?? []).map(() => '?').join(', ') || "''"})
-             LIMIT ?`,
-          )
-          .all(channel.model, ...(base.scopeKeys ?? []), MAX_VECTOR_SCAN)
-      : store.db
-          .prepare(
-            `SELECT e.ord, e.vec, m.id FROM embedding e JOIN memory m ON m.ord = e.ord
-              WHERE e.model = ? AND m.id IN (${marks})`,
-          )
-          .all(channel.model, ...ids);
+  let rows;
+  if (ids.length === 0) {
+    // Vector-only recall must obey the same filters as every other channel: legacy scope ∩ within/excluding, status /
+    // as-of temporal + deleted_at, archived, quarantine gate, and class. It also needs the full row shape so a hit can be
+    // hydrated with its real revision/class/provenance (the old partial SELECT re-fetched rows by id and produced
+    // revision NaN, class null, status undefined, while its hand-written WHERE ignored within/excluding, class, archive,
+    // quarantine and as-of). Embeddings exist for rows indexed while head; an as-of instant selects only rows whose
+    // embedding exists AND whose temporal predicates hold, so a historical revision without an embedding is simply not
+    // vector-recalled (better than answering with the present head).
+    const filter = filterSql(base, 'm');
+    rows = store.db
+      .prepare(
+        `SELECT ${ROW_COLUMNS}, e.vec FROM embedding e JOIN memory m ON m.ord = e.ord
+          WHERE e.model = ? AND ${filter.sql}
+          LIMIT ?`,
+      )
+      .all(channel.model, ...filter.params, MAX_VECTOR_SCAN);
+  } else {
+    rows = store.db
+      .prepare(
+        `SELECT e.ord, e.vec, m.id FROM embedding e JOIN memory m ON m.ord = e.ord
+          WHERE e.model = ? AND m.id IN (${marks})`,
+      )
+      .all(channel.model, ...ids);
+  }
 
   for (const row of rows) {
     const score = cosine(target, blobToVector(row.vec));
     if (score >= channel.minScore) scores.set(row.id, score);
   }
-  return { scores, recalled: ids.length === 0 };
+  return { scores, recalled: ids.length === 0, rows: ids.length === 0 ? rows : [] };
 }
 
 /**
@@ -610,14 +630,9 @@ export async function search(store, request) {
   timings.vector = Date.now() - mark; mark = Date.now();
   if (vector.scores.size > 0) channels.push('vector');
   if (vector.recalled === true) {
-    // Hydrate what recall found, since nothing else contributed those rows.
-    const found = store.db
-      .prepare(
-        `SELECT m.id, m.title, m.body, m.updated_at FROM memory m
-          WHERE m.id IN (${[...vector.scores.keys()].map(() => '?').join(', ')})`,
-      )
-      .all(...vector.scores.keys());
-    for (const row of found) add(row);
+    // The vector-only query already selected full ROW_COLUMNS under the shared filters; reuse those exact rows (the
+    // old re-select by id was partial and could pick an arbitrary revision per id). Z.40 review fix.
+    for (const row of vector.rows ?? []) add(row);
   }
 
   const now = base.now;
@@ -727,16 +742,21 @@ export async function search(store, request) {
     timings,
     hits,
   };
-  store.recordRecall?.({
-    sessionId: scoped.sessionId,
-    scopeKey: scoped.scopeKey,
-    query,
-    total,
-    returned: hits.length,
-    tookMs,
-    channels: result.channels,
-    hits: hits.map((hit) => hit.id),
-  });
+  // Internal callers (loci_recall) fetch a wider page than they show and record use for the entries they actually return;
+  // `deferUsage` lets them do that once, with the real shown ids. An as-of read is not evidence that the present head is
+  // in use, so direct as-of searches keep the audit line but do not bump usage for present rows.
+  if (scoped.deferUsage !== true) {
+    store.recordRecall?.({
+      sessionId: scoped.sessionId,
+      scopeKey: scoped.scopeKey,
+      query,
+      total,
+      returned: hits.length,
+      tookMs,
+      channels: result.channels,
+      hits: base.asOf === undefined ? hits.map((hit) => hit.id) : [],
+    });
+  }
   return result;
 }
 
@@ -895,6 +915,12 @@ function listRecent(store, request, options) {
   if (request.cursor !== undefined && cursor === undefined) {
     return { total: 0, matchedTotal: 0, partial: false, returned: 0, limit, hasMore: false, cursor: null, channels: [], tookMs: 0, hits: [], error: 'cursor-invalid' };
   }
+  // A listing only continues a listing with the same filters: decodeCursor alone accepted a cursor from any other
+  // search/flag combination and applied its offset to a different row set. Z.40 review fix.
+  const listingHash = hashForListing({ ...request, kinds: request.kinds });
+  if (cursor !== undefined && cursor.hash !== listingHash) {
+    return { total: 0, matchedTotal: 0, partial: false, returned: 0, limit, hasMore: false, cursor: null, channels: [], tookMs: Date.now() - started, hits: [], error: 'cursor-mismatch' };
+  }
   const offset = cursor?.offset ?? 0;
   const rows = store.db
     .prepare(
@@ -912,21 +938,23 @@ function listRecent(store, request, options) {
     withheld: withheldCount(store, filter),
     limit,
     hasMore,
-    cursor: hasMore ? encodeCursor({ offset: offset + hits.length, hash: hashForListing({ ...request, kinds: request.kinds }) }) : null,
+    cursor: hasMore ? encodeCursor({ offset: offset + hits.length, hash: listingHash }) : null,
     channels: ['recent'],
     tookMs: Date.now() - started,
     hits,
   };
-  store.recordRecall?.({
-    sessionId: request.sessionId,
-    scopeKey: request.scopeKey,
-    query: '',
-    total,
-    returned: hits.length,
-    tookMs: result.tookMs,
-    channels: ['recent'],
-    hits: hits.map((hit) => hit.id),
-  });
+  if (request.deferUsage !== true) {
+    store.recordRecall?.({
+      sessionId: request.sessionId,
+      scopeKey: request.scopeKey,
+      query: '',
+      total,
+      returned: hits.length,
+      tookMs: result.tookMs,
+      channels: ['recent'],
+      hits: Number.isFinite(request.asOf) ? [] : hits.map((hit) => hit.id),
+    });
+  }
   return result;
 }
 
@@ -946,5 +974,7 @@ function hashForListing(request) {
     excluding: request.excluding,
     tags: request.tags,
     asOf: Number.isFinite(request.asOf) ? request.asOf : undefined,
+    includeArchived: request.includeArchived === true,
+    includeQuarantined: request.includeQuarantined === true,
   });
 }
