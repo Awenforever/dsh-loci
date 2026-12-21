@@ -440,7 +440,7 @@ switch (command) {
     console.log('\n需要你留意的  ·  下面这些不会出现在 loci_recall 的结果里');
     console.log(`  被安全闸门扣留（withheld） ${report.withheld} 条 · 已归档（archived） ${report.archived} 条`);
     if (report.withheld > 0 || report.archived > 0) {
-      console.log('  dsh-loci review 列出当前目录 scope 的清单（--all 全部 scope）；已归档的可在面板 Memory → Archive 恢复。');
+      console.log('  dsh-loci review 列出当前目录 scope 的清单（--all 全部 scope）；已归档的可在面板 Memory → Archive 恢复，被扣留的可在那里 Release from quarantine 释放。');
     }
 
     console.log('\n怎么读');
@@ -557,7 +557,7 @@ switch (command) {
         for (const item of archived.entries) console.log(`  archived  ${item.id} · ${item.class ?? 'entry'} · ${item.title}`);
         if (withheld.total === 0 && archived.total === 0) console.log('nothing withheld or archived in this scope');
         if (withheld.total > withheld.entries.length || archived.total > archived.entries.length) console.log('(listing the first 50 of each; totals are complete)');
-        if (withheld.total > 0) console.log('withheld entries stay out of recall and injection; they are listed here and in the panel Archive tab');
+        if (withheld.total > 0) console.log('withheld entries stay out of recall and injection; they are listed here and in the panel Archive tab, where a person can release one from quarantine (Release from quarantine)');
         if (archived.total > 0) console.log('archived entries are kept aside; restore one from the panel (Memory → Archive) or POST /api/loci/archive');
       }
     });

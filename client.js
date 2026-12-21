@@ -773,8 +773,10 @@ window.__ModuleLoader__.load({
       'panel.unarchive': 'Restore',
       'panel.archivedOn': 'set aside',
       'panel.noDisputed': 'Nothing quarantined.',
+      'panel.releaseQuarantine': 'Release from quarantine',
+      'panel.confirmReleaseQuarantine': 'Release it into recall?',
       'panel.quarantined': 'Quarantined (withheld from recall)',
-      'panel.quarantinedHint': 'Entries the safety gate keeps out of recall and injection because their text reads like an instruction to a model or echoes the stored index. They are not awaiting approval.',
+      'panel.quarantinedHint': 'Entries the safety gate keeps out of recall and injection because their text reads like an instruction to a model or echoes the stored index. They are not awaiting approval: if you have read one and judge it benign, Release from quarantine lifts that gate for the current text (a later edit is sanitised again).',
       'panel.clearDispute': 'Clear',
       'panel.open': 'Open',
       'panel.reviewHint': 'Only entries that could be injected are listed. A summary of a past session is history, not a claim.',
@@ -3360,12 +3362,40 @@ mark.loci-hit { background: var(--pd-card-warn, var(--dsw-alias-state-warn-prima
               ),
             ];
 
-      // The second half of this tab: what the safety gate withheld. The response's additive `quarantined` key feeds it;
-      // these rows have no Restore button (they were never archived) — Evidence and Open remain.
+      // The second half of this tab: what the safety gate withheld. The response's additive `quarantined` key feeds it.
+      // These rows were never archived, so they have no Restore button; they have Release instead (8.6.16) — the one
+      // human action that lifts the gate for a false positive. It takes two clicks, because releasing instruction-shaped
+      // text into recall is a decision someone should make deliberately.
       const quarantined = {
         data: archived.data === undefined ? undefined : { entries: archived.data.quarantined?.entries ?? [], total: archived.data.quarantined?.total ?? 0 },
         error: archived.error,
       };
+      const releaseActions = (item) =>
+        confirming === `release:${item.id}`
+          ? [
+              h(
+                'button',
+                {
+                  key: 'yes',
+                  type: 'button',
+                  className: 'loci-btn is-primary',
+                  disabled: busy !== undefined,
+                  onClick: () => {
+                    setConfirming(undefined);
+                    act('/release-quarantine', { id: item.id, reason: 'released from quarantine in the archive tab' });
+                  },
+                },
+                t('panel.confirmReleaseQuarantine'),
+              ),
+              h('button', { key: 'no', type: 'button', className: 'loci-btn', onClick: () => setConfirming(undefined) }, t('panel.cancel')),
+            ]
+          : [
+              h(
+                'button',
+                { key: 'r', type: 'button', className: 'loci-btn', disabled: busy !== undefined, onClick: () => setConfirming(`release:${item.id}`) },
+                t('panel.releaseQuarantine'),
+              ),
+            ];
       return h(
         'div',
         null,
@@ -3374,7 +3404,7 @@ mark.loci-hit { background: var(--pd-card-warn, var(--dsw-alias-state-warn-prima
         h('div', { className: 'loci-muted' }, t('panel.archiveHint')),
         block(t('panel.archived'), archived, t('panel.noArchived'), archivedActions),
         h('div', { className: 'loci-muted', style: { marginTop: '16px' } }, t('panel.quarantinedHint')),
-        block(t('panel.quarantined'), quarantined, t('panel.noDisputed'), () => []),
+        block(t('panel.quarantined'), quarantined, t('panel.noDisputed'), releaseActions),
       );
     }
     /**

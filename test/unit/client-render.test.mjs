@@ -2096,3 +2096,69 @@ test('settings defaultScope: an unrecognised stored value stays visible instead 
     mounted.restore();
   }
 });
+
+test("the archive tab's quarantined rows offer a two-step Release from quarantine that posts the id", async () => {
+  // Round 58: the gate was a dead end — nothing in the product could lift it. The panel Archive tab's quarantined
+  // section now has a Release button; the first click only asks for confirmation, the second posts to the human-only
+  // endpoint with the entry id and a reason.
+  OVERRIDES.unshift([
+    /\/archived/,
+    () => ({
+      entries: [],
+      total: 0,
+      quarantined: { entries: [{ id: 'm_q', title: 'quarantined rule', class: 'episode', archivedAt: null, evidence: { quote: 'withheld quote' } }], total: 1 },
+    }),
+  ]);
+  const { renderer, registrations, restore } = await mountClient({ dock: null });
+  const calls = [];
+  const feed = globalThis.fetch;
+  globalThis.fetch = (url, init) => {
+    calls.push({ url: String(url), init });
+    return feed(url, init);
+  };
+  try {
+    const panel = registrations.find((entry) => entry.slot === 'main');
+    const props = { t: (key) => key };
+    const render = async () => {
+      renderer.reset();
+      const tree = renderer.render(panel.component, props);
+      await renderer.runEffects();
+      return tree;
+    };
+    const textOf = (node) => (Array.isArray(node.children) ? node.children.join('') : String(node.children ?? ''));
+    await render();
+    let tree = await render();
+    const tab = collect(tree, (node) => {
+      const kids = Array.isArray(node.children) ? node.children : [node.children];
+      return kids.some((child) => child === 'panel.archive') && typeof node.props?.onClick === 'function';
+    })[0];
+    assert.ok(tab, 'the archive tab control must be reachable');
+    tab.props.onClick();
+    await render();
+    tree = await render();
+    const buttons = () => collect(tree, (node) => node.type === 'button');
+    const release = buttons().find((button) => textOf(button) === 'panel.releaseQuarantine');
+    assert.ok(release, 'a quarantined row offers Release from quarantine');
+    assert.equal(calls.some((call) => call.url.includes('/release-quarantine')), false, 'nothing is sent before any click');
+
+    release.props.onClick();
+    tree = await render();
+    assert.ok(buttons().some((button) => textOf(button) === 'panel.confirmReleaseQuarantine'), 'the first click only asks for confirmation');
+    assert.equal(buttons().some((button) => textOf(button) === 'panel.releaseQuarantine'), false, 'the plain Release button is replaced by the confirm/cancel pair');
+    assert.equal(calls.some((call) => call.url.includes('/release-quarantine')), false, 'still no POST before the confirmation');
+
+    buttons().find((button) => textOf(button) === 'panel.confirmReleaseQuarantine').props.onClick();
+    tree = await render();
+    const post = calls.find((call) => call.url.includes('/release-quarantine'));
+    assert.ok(post, 'confirming posts to the release endpoint');
+    assert.match(post.url, /\/api\/loci\/release-quarantine$/);
+    assert.equal(post.init.method, 'POST');
+    assert.equal(post.init.headers['content-type'], 'application/json');
+    assert.deepEqual(JSON.parse(post.init.body), { id: 'm_q', reason: 'released from quarantine in the archive tab' });
+    assert.equal(buttons().some((button) => textOf(button) === 'panel.confirmReleaseQuarantine'), false, 'the confirmation pair closes after the action');
+  } finally {
+    globalThis.fetch = feed;
+    OVERRIDES.length = 0;
+    restore();
+  }
+});

@@ -102,7 +102,7 @@ export function registerCommands(ctx, deps) {
             for (const item of archived.entries) lines.push(`  archived  ${item.id} · ${item.class ?? 'entry'} · ${item.title}`);
             if (withheld.total === 0 && archived.total === 0) lines.push('nothing withheld or archived in this project');
             lines.push('');
-            lines.push('withheld entries stay out of recall: they are listed here and in the panel Archive tab; search never returns them (only loci_recall with includeQuarantined does)');
+            lines.push('withheld entries stay out of recall: they are listed here and in the panel Archive tab, where a person can release one from quarantine (Release from quarantine); search never returns them');
             lines.push('archived entries are kept aside: restore them from the panel (Memory → Archive) or the API');
             return { kind: 'success', text: lines.join('\n') };
           }

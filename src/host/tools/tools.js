@@ -1266,7 +1266,7 @@ function renderWrite(value) {
   const withheldFlags = (entry.flags ?? []).filter((f) => f === 'instruction-like' || f === 'index-echo');
   if (withheldFlags.length > 0) {
     lines.push(
-      `status: withheld (${withheldFlags.join(', ')}) — recall will not return this until it is reviewed in Memory → Archive`,
+      `status: withheld (${withheldFlags.join(', ')}) — recall will not return this until a person releases it from quarantine in Memory → Archive`,
     );
   }
   if (entry.flags?.includes('secret-redacted')) lines.push('a credential-like string was redacted before storage');

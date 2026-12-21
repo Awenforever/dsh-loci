@@ -380,6 +380,9 @@ export const INJECTABLE_STATUSES = Object.freeze(['active']);
 // The classes the panel can list. Every class the store writes is one of these.
 export const REVIEWABLE_KINDS = Object.freeze(['episode', 'boundary', 'procedure']);
 
+/** Flags the quarantine gate reads, and the only ones a human release removes (8.6.16). */
+export const QUARANTINE_FLAGS = Object.freeze(['instruction-like', 'index-echo']);
+
 /** The phrase a caller must echo before the whole store is forgotten. */
 export const CONFIRM_ALL = 'forget everything';
 
@@ -1085,6 +1088,47 @@ export class Store {
       .all(now, ...scopeKeys, limit, offset)
       .map((row) => row.id);
     return { entries: ids.map((id) => this.get(id).entry), total };
+  }
+
+  /**
+   * Release an entry from the quarantine gate — a person's decision, never the model's.
+   *
+   * `instruction-like` and `index-echo` are flags the sanitiser writes when text reads like an order to a model or
+   * like an echo of the stored index. They keep the entry out of recall and injection. A gate is not a verdict: someone
+   * who has read the entry and judges it benign must be able to lift it, or a false positive would be permanent. Only
+   * those two flags are removed; everything else on the entry (for example `secret-redacted`, `imported`) stays. The
+   * change is recorded in the audit log. An edit made later re-runs the sanitiser, so turning the text back into
+   * instruction-shaped wording quarantines that new revision again — this releases this revision, not future ones.
+   *
+   * There is deliberately no `loci_*` tool for this: the model can neither quarantine itself out of the gate nor grant
+   * itself a release. The human doors are the panel's Archive tab (`POST /api/loci/release-quarantine`) and this store
+   * API. Releasing an entry that is not quarantined changes nothing and records nothing.
+   *
+   * @param id - memory id.
+   * @param options - `actor`, `reason`.
+   * @returns the entry.
+   */
+  releaseQuarantine(id, options = {}) {
+    this.#assertWritable();
+    const head = this.#headRow(id);
+    if (head === undefined) throw new MemoryNotFoundError(id);
+    const flags = parseJsonArray(head.row.flags);
+    const removed = flags.filter((flag) => QUARANTINE_FLAGS.includes(flag));
+    if (removed.length === 0) return this.get(id).entry;
+    const remaining = flags.filter((flag) => !QUARANTINE_FLAGS.includes(flag));
+    const now = this.now();
+    withTransaction(this.db, () => {
+      this.db
+        .prepare('UPDATE memory SET flags = ?, updated_at = ? WHERE id = ? AND revision = ?')
+        .run(JSON.stringify(remaining), now, id, Number(head.row.revision));
+      this.bumpIndexRev();
+    });
+    this.audit.append(
+      'release-quarantine',
+      { id, rev: Number(head.row.revision), removed, actor: options.actor ?? 'panel', reason: options.reason ?? null },
+      { sync: true },
+    );
+    return this.get(id).entry;
   }
 
   recordHit(id, input = {}) {

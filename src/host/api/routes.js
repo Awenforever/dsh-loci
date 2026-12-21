@@ -498,6 +498,18 @@ export function registerApiRoutes(ctx, deps) {
     return json({ entry: store.archive(id, archived !== false, { actor: 'panel', reason }) });
   });
 
+  // Lifting the safety gate is a person's decision. The gate flags are written by the sanitiser when text reads like an
+  // order to a model or an echo of the stored index; a false positive must not be permanent, so the panel's Archive tab
+  // offers this explicit release (two clicks: the button then the confirmation). Only the two gate flags are cleared;
+  // no model-facing tool reaches this route, and a later edit is sanitised again.
+  route('/api/loci/release-quarantine', ['POST'], async (request) => {
+    const parsed = await readJson(request);
+    if (parsed.error !== undefined) return parsed.error;
+    const { id, reason } = parsed.value;
+    if (typeof id !== 'string' || id.length === 0) return json({ error: 'id is required' }, 400);
+    return json({ entry: store.releaseQuarantine(id, { actor: 'panel', reason }) });
+  });
+
   route('/api/loci/delete', ['POST'], async (request) => {
     const parsed = await readJson(request);
     if (parsed.error !== undefined) return parsed.error;
