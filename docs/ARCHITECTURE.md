@@ -1178,7 +1178,7 @@ CHECK (status IN ('active','superseded','deleted'))
 
 ## 8. 工具面
 
-**注册五个，schema 合计 6930 字符**（预算 ≤7000——这个数字每轮都要付，所以它是个硬约束）。
+**注册五个，schema 合计 6981 字符**（预算 ≤7000——这个数字每轮都要付，所以它是个硬约束）。
 
 **每个工具都必须有明确的触发条件**，且写在协议块里。没有触发条件的工具，模型不会想起来用它。
 
@@ -2052,7 +2052,7 @@ Phase 4  全部 residual 完成 → 正式版，功能标准开放
 
 | 项 | 现状 |
 |---|---|
-| 版本 / 分发 | **8.6.6** 已发布 npm `latest`（tag `v8.6.6`，OIDC provenance；在 8.6.5 基础上 `loci_recall` 向模型暴露 provenance 子树过滤 `within` / `excluding`（≤8 个节点 id，每个 ≤160 字符；union / subtract；仅当前 scope 内收窄，不越过 scope 放大），并把 `from:` 行的 session 与 workspace 节点 id 以 `[session:…]` / `[workspace:…]` 打印出来供过滤使用；工具 schema 参数合计 6547→6930 字符（≤7000）；附录 Z.36）；8.6.5 opt-in `semantic-detect` 候选 C2b 头（同 0.6/0.4 融合、阈值 0.46；附录 Z.34）；8.6.4 Memory 卡片轮询 30s→10s（Z.32）；8.6.3 部分结构化更新 stale-fields 提示（Z.31）；8.6.2 modify 可选 `title` 改名（Z.30）；8.6.1 modify 更新结构化字段（Z.28）；8.6.0 起包含检索准入/词优先计分、CLI `search --all`、实验性 `semantic-search`、verifyCmd 只读依赖预置（#41，仅 VALENTINES）、检测器帧式重构与三轮独立审阅修复、做法树 v0 与边界代数 v0.3；DSH 0.3.0-rc.4 真桌面与隔离宿主验收通过 |
+| 版本 / 分发 | **8.6.6** 已发布 npm `latest`（tag `v8.6.6`，OIDC provenance；在 8.6.5 基础上 `loci_recall` 向模型暴露 provenance 子树过滤 `within` / `excluding`（≤8 个节点 id，每个 ≤160 字符；union / subtract；仅当前 scope 内收窄，不越过 scope 放大），并把 `from:` 行的 session 与 workspace 节点 id 以 `[session:…]` / `[workspace:…]` 打印出来供过滤使用；工具 schema 参数合计 6547→6981 字符（≤7000）；附录 Z.36）；8.6.5 opt-in `semantic-detect` 候选 C2b 头（同 0.6/0.4 融合、阈值 0.46；附录 Z.34）；8.6.4 Memory 卡片轮询 30s→10s（Z.32）；8.6.3 部分结构化更新 stale-fields 提示（Z.31）；8.6.2 modify 可选 `title` 改名（Z.30）；8.6.1 modify 更新结构化字段（Z.28）；8.6.0 起包含检索准入/词优先计分、CLI `search --all`、实验性 `semantic-search`、verifyCmd 只读依赖预置（#41，仅 VALENTINES）、检测器帧式重构与三轮独立审阅修复、做法树 v0 与边界代数 v0.3；DSH 0.3.0-rc.4 真桌面与隔离宿主验收通过 |
 | 运行配置 | 仍守 §18.2 的保守姿态：`recallMode: 'off'`、`vectorMode: 'off'`、`allowHardDelete: false`、`muRetireAfter: 0` |
 | 真实使用数据 | 首条写入 2026-11-21 11:41:42；**2026-12-19 21:05 +0800 只读核对 228 条 live**（episode 119 / boundary 57 / procedure 52），末条 19:24:30，flag drift 0，schema v22 |
 | Phase 1 工程/功能门槛 | 触发面接 Prompt Registry、`loci_revise` `[该复查]`、扣留可见性与 `includeQuarantined`、真实模型端到端、compat-probe rc.4 9/9 均通过；核心闭环（三形状 + 五工具 + 面板 + 设置页）已上线 8.5.0。**不等于全部设计功能上线**：三本体未实现（§3.1）、子树 `within/excluding` 未对模型暴露（§16.2）；语义向量通道按 2026-11-18 决定搁置（代码默认关，非当前缺口；§6.5.1） |
@@ -2949,7 +2949,7 @@ C1、C2 属于同一类：**存储层做完了，产品面没接**。
 - **背景/缺口**：`src/host/store/search.js` 的 `partitionSql` 早已实现 provenance 树的集合过滤——`within` 取若干子树并集、`excluding` 从结果中减去这些子树（`(∪ within) − ∪ excluding`，无 path 的旧行既不被 `within` 纳入也不被 `excluding` 排除）。`src/host/tools/tools.js` 的 `loci_recall` handler 也早已把 `args.within` / `args.excluding` 经 `strList`（≤8 项、每项 1..160 字符）传给 `search()`。但 `loci_recall` 的公开 schema 没有声明这两个参数（且 `additionalProperties:false`），模型无法合法传入；同时 `from:` 行只显示人类标签（session「…」/workspace「…」等），不显示过滤所需的节点 id，所以即使暴露了参数，模型也无从得知可用值。ARCHITECTURE 的 Phase 3 表把「`within/excluding` 工具 schema 未暴露（§16.2、C2）」列为仍在表内的缺口；本轮补上「模型可见性」这一半。live 当前 `multiBranchGoalCount 0`、boundary `exceptions` 0，故做法树/边界代数其它前提仍照旧以只读复核为准，本轮不涉及其它语义。
 - **改动（`src/host/tools/tools.js`）**：
   - `loci_recall.description` 末尾把 narrowing 说明改为：`Narrow with scope, class or provenance (within / excluding, node ids in from: [brackets]) and call again rather than expecting one perfect query.`。
-  - `loci_recall.parameters.properties` 新增两个可选参数（压缩措辞以留在工具 schema 字符预算内）：`within`（`type:'array'`, `items:{type:'string'}`, description「Include only entries under these provenance node ids from a from: line [session:…] or [workspace:…]; union; narrows within the current scope.」）与 `excluding`（同形状；「Leave out entries under these provenance node ids from a from: line [brackets]; applied after within.」）。`additionalProperties:false` 保留。实测工具 schema 参数字符数：本轮前 6547 → 本轮后 **6930**（≤7000 硬预算；文档行同步更新）。
+  - `loci_recall.parameters.properties` 新增两个可选参数（压缩措辞以留在工具 schema 字符预算内）：`within`（`type:'array'`, `items:{type:'string'}`, description「Include only entries under these provenance node ids, copied whole from a from: line [session:…] or [workspace:…] (keep the kind: prefix); union; narrows within the current scope.」）与 `excluding`（同形状；「Leave out entries under these provenance node ids copied whole from a from: line [brackets]; applied after within.」）。`additionalProperties:false` 保留。实测工具 schema 参数字符数：本轮前 6547 → 本轮后 **6980**（≤7000 硬预算；文档行同步更新）。
   - handler 的转发代码未改（原本已有）；空数组/未传仍走既有无过滤路径；非法形状仍由 `strList` 明确报错：`within must be an array of strings`、`within must have at most 8 items`、`within items must be 1..160 characters`（`excluding` 同理）。
   - `renderOrigin(entry)`：在 `from:` 行的人读标签后，对 **session** 与 **workspace** 两级的节点追加 ` [<nodeId>]`（例如 `session「排查代理端口」 [session:session-author] ← workspace「default-workspace」 [workspace:…] ← agent「DeepSeek Harness …」 ← device「invictus」`）；`user` 级仍跳过；当节点无 label（`text===id`）时不重复打印；id 经 `renderSafe`。agent/device 级不打印 id（它们的标签已足够辨认）；如果调用者从别处知道 agent/device id 仍可传入（search.js 语义接受任意节点 id）。`from:` 行之外无其它渲染改动。
 - **语义（不改 `search.js`，如实）**：`within` / `excluding` 与现有 `scope` 同时生效——`scope`（或当前会话上下文解析出的 `scopeKeys`）先限定可读范围，子树过滤再收窄；**只能收窄，不能越过 scope 放大**。两者可同时给出：先取 `within` 并集再减去 `excluding` 并集（集合差）。`excluding` 对无 path 的旧行无效（它们不被排除，也不被 `within` 纳入）。`query` 省略（列出需关注条目）时过滤同样适用。scope/class/limit/详情/分组/预算等其它 recall 行为未变；`search.js`、`store`、schema v22、默认帧检测器、语义检测器（C2b）均未改。
