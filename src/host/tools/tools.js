@@ -9,7 +9,7 @@
  */
 import { readScopeKeys, resolveScopes, selectScope, effectiveWriteScope } from '../scope.js';
 import { resolveChain } from '../provenance.js';
-import { search } from '../store/search.js';
+import { search, attachPathLabels } from '../store/search.js';
 import { indexTitle, renderSafe } from '../inject/sanitize.js';
 import { MemoryNotFoundError, MemoryRejectedError, RevisionConflictError } from '../store/store.js';
 import { formatDate } from '../inject/index-section.js';
@@ -875,6 +875,10 @@ export function createTools(deps) {
       const context = execContext(exec, deps);
       assertInScope(store, id, readScopeKeys(context.scopes, { includeGlobal: config('includeGlobal') }), 'loci_get');
       const result = store.get(id, { revision, includeHistory });
+      // The readable labels for the entry's provenance path. Recall hits already carry them; a get by id used to
+      // print none — attaching them here lets `loci_get` show the same `from:` origin as a recall result. The
+      // helper is best effort: a missing node table (old database mid-migration) leaves the entry untouched.
+      if (result?.entry !== undefined) attachPathLabels(store, [result.entry]);
       // A read counter is what separates "the index line was enough" from "the model
       // had to open it". It must never fail the read itself.
       if (result?.entry !== undefined) {
@@ -1110,6 +1114,13 @@ function renderRecall(value) {
       }
       if (key === 'procedure' && entry.outcomeKey) lines.push(`    outcome: ${entry.outcomeKey}`);
       if (entry.whenCondition) lines.push(`    when: ${entry.whenCondition}`);
+      // The stale-fields hint and the loci_revise description both promise recall shows an episode's structured
+      // shape beside its body, but only `when` was printed. Show attempt / next / outcome as loci_get does.
+      if (key === 'episode') {
+        if (entry.attempt) lines.push(`    attempt: ${renderSafe(entry.attempt)}`);
+        if (entry.next) lines.push(`    next: ${renderSafe(entry.next)}`);
+        if (entry.outcome) lines.push(`    outcome: ${renderSafe(entry.outcome)}`);
+      }
       const body = String(entry.body ?? '').replace(/\n{2,}/g, '\n').trim();
       for (const line of body.split('\n')) lines.push(`    ${line}`);
       if (Array.isArray(entry.steps) && entry.steps.length > 0) {
@@ -1277,6 +1288,10 @@ function renderGet(value) {
     `saved: ${formatDate(entry.recordedAt ?? entry.createdAt, true)}`,
     `valid: ${formatDate(entry.validFrom)} → ${entry.validTo === null ? 'now' : formatDate(entry.validTo)}`,
   ];
+  // Where it came from, in the same form recall prints it: readable labels with the session and workspace node ids
+  // bracketed so a reader can judge applicability here and narrow with within / excluding there.
+  const origin = renderOrigin(entry);
+  if (origin !== '') lines.push(`from: ${origin}`);
   if (entry.pinned) lines.push('pinned');
   if (entry.tags.length > 0) lines.push(`tags: ${entry.tags.join(', ')}`);
   // A citation is only useful if the reader can see it next to the claim.

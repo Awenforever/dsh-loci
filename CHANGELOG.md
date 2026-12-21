@@ -4,6 +4,29 @@ All notable changes to this project are documented here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/); the project follows
 [Semantic Versioning](https://semver.org/spec/v2.0.0.html) from 1.0.0.
 
+## [8.6.7] — 2026-12-21
+
+Patch release: provenance and structured fields are now visible wherever an entry is read — `loci_get` prints the same `from:` origin line as recall, and `loci_recall` prints an episode's `attempt` / `next` / `outcome`.
+
+### Added
+- **`loci_get` shows where the memory came from (round 48).** 8.6.6 made recall print `from:` with readable labels and
+  bracketed session/workspace node ids, but opening the entry with `loci_get` dropped the origin entirely. `attachPathLabels`
+  is now exported from `src/host/store/search.js`; `loci_get` calls it on the single entry returned by `store.get` (best effort —
+  a missing node table leaves the entry untouched) and `renderGet` prints `from: <origin>` after `valid:` when provenance exists.
+  The line is byte-for-byte the one recall prints for the same entry; entries written before the provenance tree (no path) get no
+  `from:` line rather than a fabricated origin. No storage, parameter or schema change (tool parameter chars stay 6981).
+- **`loci_recall` renders episode structured fields.** The `loci_revise` description and the 8.6.3 stale-fields hint both said
+  recall shows an episode's `when / attempt / outcome / next` beside its body, but recall printed only `when`. It now also
+  prints `attempt:`, `next:` and `outcome:` when present (via `renderSafe`, same order as `loci_get`). Procedure and boundary
+  rendering is unchanged.
+
+### Tests
+- New `test/unit/get-origin-episode-fields.test.mjs` (3): `loci_get` prints the identical `from:` line as recall with the
+  session label + bracketed node id and workspace label + bracketed node id, leaf first; a legacy entry with no path gets no
+  `from:` line; recall prints `when / attempt / next / outcome` for an episode while `loci_get` keeps printing them.
+  `npm test` 680 tests (679 pass + 1 host-conditional symlink skip, 0 fail); `check-manifest` ok; coverage over `src/host`
+  lines 91.69% / branches 77.14% / functions 87.82%; doc-authority 5/5. Docs: ARCHITECTURE Z.37, tool sections; READMEs 8.6.7.
+
 ## [8.6.6] — 2026-12-21
 
 Patch release: `loci_recall` exposes provenance-subtree narrowing (`within` / `excluding`) to the model and prints the node ids they accept.

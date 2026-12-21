@@ -743,7 +743,7 @@ export async function search(store, request) {
  * @param store - the store, for its database handle.
  * @param hits - hydrated hits, mutated in place.
  */
-function attachPathLabels(store, hits) {
+export function attachPathLabels(store, hits) {
   const ids = new Set();
   for (const hit of hits) {
     for (const id of String(hit.path ?? '').split('/')) if (id !== '') ids.add(id);

@@ -1,4 +1,4 @@
-# dsh-loci 架构（8.6.6 · schema v22）
+# dsh-loci 架构（8.6.7 · schema v22）
 
 > **这份文件的目的是让设计活过写它的人。**
 >
@@ -1199,6 +1199,8 @@ CHECK (status IN ('active','superseded','deleted'))
 
 **省略 query 时列出 drift 最大的**：这是"我不确定该问什么，先看看有什么该处理"的入口。
 
+**每条渲染**：procedure 显示 goal/outcome/when/steps/verify（not run yet）；boundary 显示 strength/when/exceptions/lineage；episode 显示 when 与 attempt/next/outcome；每条带 `from:` 出处（session/workspace 标签 + 方括号节点 id，见 Z.36/Z.37）。
+
 ### `loci_record`
 
 必填 `class` `title` `body`，其余按 class（见 §3）。
@@ -1207,7 +1209,7 @@ CHECK (status IN ('active','superseded','deleted'))
 
 ### `loci_get`
 
-`id`（必填）、`revision`、`includeHistory`。读出全文、修订史、逐字证据。
+`id`（必填）、`revision`、`includeHistory`。读出全文、修订史、逐字证据，以及与 recall 相同格式的 `from:` 出处行（session/workspace 标签 + 方括号节点 id；无 provenance 的旧条目省略该行；附录 Z.37）。
 
 **触发**：recall 给了摘要，需要看全文或证据原文时。它是"降落"，不是独立查询。
 
@@ -1739,14 +1741,14 @@ npm test                                   # 401 条，必须全绿
 node scripts/check-coverage.mjs            # ≥80% 行 / 55% 分支 / 70% 函数
 node scripts/check-manifest.mjs            # package.json 与 dsh 块
 node scripts/diag/readiness.mjs            # 门禁 11 项
-npm pack --quiet                           # 产出 dsh-loci-8.6.6.tgz
+npm pack --quiet                           # 产出 dsh-loci-8.6.7.tgz
 ```
 
 安装进某个 profile（**只在测试 profile 里做**）：
 
 ```powershell
 $env:DSH_HOME = "$env:TEMP\loci-test"
-dsh plugin --profile web add <path>\dsh-loci-8.6.6.tgz
+dsh plugin --profile web add <path>\dsh-loci-8.6.7.tgz
 dsh --profile web --dump-config        # 应出现 - id: dsh-loci
 dsh --profile web --no-open --port N   # 启动，打印 URL
 ```
@@ -2052,7 +2054,7 @@ Phase 4  全部 residual 完成 → 正式版，功能标准开放
 
 | 项 | 现状 |
 |---|---|
-| 版本 / 分发 | **8.6.6** 已发布 npm `latest`（tag `v8.6.6`，OIDC provenance；在 8.6.5 基础上 `loci_recall` 向模型暴露 provenance 子树过滤 `within` / `excluding`（≤8 个节点 id，每个 ≤160 字符；union / subtract；仅当前 scope 内收窄，不越过 scope 放大），并把 `from:` 行的 session 与 workspace 节点 id 以 `[session:…]` / `[workspace:…]` 打印出来供过滤使用；工具 schema 参数合计 6547→6981 字符（≤7000）；附录 Z.36）；8.6.5 opt-in `semantic-detect` 候选 C2b 头（同 0.6/0.4 融合、阈值 0.46；附录 Z.34）；8.6.4 Memory 卡片轮询 30s→10s（Z.32）；8.6.3 部分结构化更新 stale-fields 提示（Z.31）；8.6.2 modify 可选 `title` 改名（Z.30）；8.6.1 modify 更新结构化字段（Z.28）；8.6.0 起包含检索准入/词优先计分、CLI `search --all`、实验性 `semantic-search`、verifyCmd 只读依赖预置（#41，仅 VALENTINES）、检测器帧式重构与三轮独立审阅修复、做法树 v0 与边界代数 v0.3；DSH 0.3.0-rc.4 真桌面与隔离宿主验收通过 |
+| 版本 / 分发 | **8.6.7** 已发布 npm `latest`（tag `v8.6.7`，OIDC provenance；在 8.6.6 基础上：`loci_get` 现在渲染与 recall 相同格式的 `from:` 出处行（session/workspace 标签 + 方括号节点 id；`attachPathLabels` 从 search.js 导出，get 单条读时尽力附着；无 path 旧行不伪造出处）；`loci_recall` 渲染 episode 的 `attempt` / `next` / `outcome`（原只打印 `when`），使 `loci_revise` 描述与 stale-fields 提示中「recall shows them」成立；附录 Z.37）；8.6.6 `loci_recall` 暴露 provenance 过滤 `within`/`excluding` 并打印 `from:` 节点 id（Z.36）；8.6.5 opt-in `semantic-detect` 候选 C2b 头（0.6/0.4、阈值 0.46；Z.34）；8.6.4 Memory 卡片轮询 30s→10s（Z.32）；8.6.3 stale-fields 提示（Z.31）；8.6.2 modify 可选 `title`（Z.30）；8.6.1 modify 结构化字段（Z.28）；8.6.0 起检索准入/词优先计分、CLI `search --all`、实验性 `semantic-search`、verifyCmd 只读依赖预置（#41，仅 VALENTINES）、帧式检测器重构与三轮审阅修复、做法树 v0 与边界代数 v0.3；DSH 0.3.0-rc.4 真桌面与隔离宿主验收通过 |
 | 运行配置 | 仍守 §18.2 的保守姿态：`recallMode: 'off'`、`vectorMode: 'off'`、`allowHardDelete: false`、`muRetireAfter: 0` |
 | 真实使用数据 | 首条写入 2026-11-21 11:41:42；**2026-12-19 21:05 +0800 只读核对 228 条 live**（episode 119 / boundary 57 / procedure 52），末条 19:24:30，flag drift 0，schema v22 |
 | Phase 1 工程/功能门槛 | 触发面接 Prompt Registry、`loci_revise` `[该复查]`、扣留可见性与 `includeQuarantined`、真实模型端到端、compat-probe rc.4 9/9 均通过；核心闭环（三形状 + 五工具 + 面板 + 设置页）已上线 8.5.0。**不等于全部设计功能上线**：三本体未实现（§3.1）、子树 `within/excluding` 未对模型暴露（§16.2）；语义向量通道按 2026-11-18 决定搁置（代码默认关，非当前缺口；§6.5.1） |
@@ -2957,3 +2959,17 @@ C1、C2 属于同一类：**存储层做完了，产品面没接**。
 - **文档**：ARCHITECTURE 标题/§15/状态行、工具表 `loci_recall` 行、footer 677 测试、本附录；CHANGELOG `## [8.6.6] — 2026-12-21`；README/README.zh 版本与 tgz 名，并补上 `semantic-detect` / `semantic-verify-assets`（英文表）与更新 README 表格（见提交）；`docs/SEMANTIC-DETECTOR.md` 追加 sealed-v10 观察（C2b 基线 117/160 FP 1 diluted 18/60；C3a 被拒，见 Z.35）。
 - **真实模型复验（valentines dsh-testbench 隔离实例 `loci-866`，8.6.6 最终 tgz 900,681 B、sha256 c525ffcbcab7204d10a83f8c22c5662a3789318449f7a04ad64b8e0fe80e60c1，host pid 49888 / Edge pid 11640；11:17–11:18 +0800）**：新建实例装包启动，页面 Memory 卡片显示 `Memory v8.6.6`。4 轮真实模型（deepseek-flash High）对话：① 调用 `loci_record` 记录 procedure「跨境发布核对流程」→ 成功（审计 `write/create`，条目 m_01MAB9PCKCGKFMR1S3PE，`node_id=session:session-1c752814-199a-492f-bd64-e2c9ca401cfc`，`path=user:local/device:…/agent:dsh@0.3.0-rc.4/workspace:6a33ecfaa4f4e694/session:session-1c752814-…/`）；② 调用 `loci_recall` 查询并抄下 `from:` 行方括号内整段字符串 → 模型回复 `IDS session:session-1c752814-199a-492f-bd64-e2c9ca401cfc | workspace:6a33ecfaa4f4e694`（说明 `from:` 行确实把 session 与 workspace 两级节点 id 渲染给了模型）；③ 同一查询传 `excluding=[workspace:6a33ecfaa4f4e694]` → 模型回复 `EXCLUDED=0`（审计 recall total 1→0）；④ 同一查询传 `within=[session:session-1c752814-199a-492f-bd64-e2c9ca401cfc]` → 模型回复 `WITHIN=1 跨境发布核对流程`（审计 recall total 0→1）。三条 recall 审计时间戳（ms）：1797823096591 total 1、1797823107574 total 0、1797823119394 total 1；与三轮模型回复完全对应。测试后 `stop+delete loci-866`：instance_exists_after=False、host 49888 / Edge 11640 已退，list 仅 baseline stopped、mv105 stopped、baseline-v1；tgz 留在 valentines ops 目录，未触碰共享 ~/.dsh 或 live。**观察与修正**：第一版探针提示词未强调「整段抄写、保留 kind: 前缀」，模型第一次把 id 写成 `session-0443…` / `6a33…`（丢掉 `session:` / `workspace:` 前缀），于是 excluding/within 匹配不到条目（工具正常执行，分别返回 1 条与 0 条——也反证了过滤确实按完整 id 匹配）；据此把 schema 描述收紧为「copied whole … (keep the kind: prefix)」（提交 `b320c59`），并在提示词中明确要求后复测通过。这提示真实使用时模型可能漏抄前缀；节点 id 必须原样包含 `kind:` 前缀，未来可考虑让渲染格式更防歧义（本轮未改渲染格式）。
 - **未改/限制**：只打印 session/workspace 两级 id（为控制 token 开销；每条约多 70–110 字符）；`within`/`excluding` 不超过 8 个 id、每个 ≤160 字符；它们不是权限边界（recall 本身默认可见其它分支；只是读者主动收窄）。`scope` 之外的分支要读取仍需合适的 scope/`all` 语义，本轮未改 scope 规则。Z.27/Z.29 帧检测器限制未动；C2b 仍是 opt-in 候选，阈值/权重未变。
+
+### 附录 Z.37 `loci_get` 打印 `from:` 出处行（与 recall 同格式）+ `loci_recall` 渲染 episode 的 attempt / next / outcome（8.6.7，goal round 48，2026-12-21）
+
+- **动机（两处已承诺/已半成但未兑现的模型可见性）**：
+  1. 8.6.6 让 `loci_recall` 的 `from:` 行打印人读标签 + session/workspace 两级方括号节点 id，但「打开一条看全文」的 `loci_get` 不打印出处：模型从 recall 打开一条后，出处从眼前消失；从别处拿到 id 再 get 时更完全看不到来源。provenance 应当**在哪读就在哪可见**，且两处格式一致（get 打印出的方括号 id 可直接用于 recall 的 `within`/`excluding`）。
+  2. `loci_revise` 的描述（「the structured fields recall also shows … episode when / attempt / outcome / next」）与 8.6.3 的 stale-fields 提示（`structured fields not updated: … recall shows them beside this new body`）都声称 recall 会显示 episode 的结构化字段，但 `renderRecall` 实际只打印 `when`；`attempt` / `next` / `outcome` 只有 `loci_get` 打印。模型更新 episode 字段后读 recall，提示所说的字段并不出现——提示与渲染不一致。
+- **改动（`src/host/tools/tools.js` + 一行导出 `src/host/store/search.js`）**：
+  - `search.js`：`attachPathLabels(store, hits)` 加 `export`（实现未改；仍是对 `node` 表一次 `IN` 查询、失败静默返回的 best-effort 函数）。`tools.js` 导入它。
+  - `loci_get` 的 `execute`：`const result = store.get(id, { revision, includeHistory });` 之后，若 `result?.entry !== undefined`，调用 `attachPathLabels(store, [result.entry])`，使返回的条目带 `pathLabels`（存储层/`Store.get` 不变；不带 path 的旧行 `pathLabels` 为空）。不新增参数、不改 schema（参数字符合计仍 **6981** ≤7000）、不改 `loci_get` 的 `id`/`revision`/`includeHistory` 语义。对历史 revision 的 `path` 若存在同样附着标签。
+  - `renderGet(value)`：在 `valid:` 行之后、`pinned` 之前，若 `renderOrigin(entry) !== ''` 则 `lines.push(\`from: ${origin}\`)`。`renderOrigin` 与 recall 完全共用：叶子在前 `session「标题」 [session:…] ← workspace「标签」 [workspace:…] ← agent「…」 ← device「…」`（`user` 跳过；节点无 label 时 `text===id` 不重复打印括号；`id` 经 `renderSafe`；agent/device 级不打印 id）。无 path 的旧条目 `pathLabels` 为空 → `origin===''` → **不打印 from 行，不伪造出处**。
+  - `renderRecall(value)`：在 `when:` 行之后新增——当 `key === 'episode'` 时，若 `entry.attempt` / `entry.next` / `entry.outcome` 非空分别追加 `    attempt: …`、`    next: …`、`    outcome: …`（经 `renderSafe`，顺序与 `loci_get` 的 `attempt → next → outcome → when` 一致；`when` 仍由原有 `whenCondition` 行打印）。procedure / boundary 渲染、body、steps、verify（not run yet）、from 行等均未改；非 episode 不打印这三行。
+- **测试**：新增 `test/unit/get-origin-episode-fields.test.mjs` 3 条——(1) 以 `loci_record` 写一条 episode（session `session-get-origin`、`sessionTitle`「出处验证会话」）后 `loci_get`：返回 `entry.pathLabels` 至少 5 级、渲染含 `from:` 行、含 `session「出处验证会话」 [session:session-get-origin]`、含 `workspace「<标签>」 [workspace:…]` 且 session 在前；与同一条目经 `loci_recall` 渲染的 `from:` 行**逐字符相同**；(2) `store.write` 写一条无 path 的旧式 episode（workspace scope 仍在读范围）：`loci_get` 正常返回且不打印 `from:` 行；(3) episode 经 `loci_recall` 渲染同时含 `when: 触发条件-77`、`attempt: 尝试动作-77`、`next: 下次做法-77`、`outcome: 观察结果-77`，且 `loci_get` 仍显示同样四行。全套 `npm test` **680 tests / 679 pass / 0 fail / 1 条件 skip**（符号链接权限，设计内）；`check-manifest` ok；`check-coverage`（仅 src/host）lines **91.69%** / branches **77.14%** / functions **87.82%**；doc-authority 5/5；工具 schema 参数字符 **6981**（未变）。
+- **真实模型复验**：待补（本轮 valentines 真机复验后的文档提交写入）。
+- **未改/限制**：存储 schema v22、`Store.get`、检索、scope 规则、`within`/`excluding`、默认帧检测器（Z.27/Z.29 限制照旧）、opt-in 语义检测器 C2b（0.6/0.4、阈值 0.46 未变，Z.34/Z.35）、verifyCmd 只读预置 / 做法树 / 边界代数状态均未改。`from:` 行使每次 get 多约 70–110 字符；只打印 session/workspace 两级 id；`loci_get` 仍只按 id 读单条（不做检索）；新 episode 行仅在字段非空时出现。既有 procedure/boundary 字段在 recall 中仍按原样输出（本轮未改它们的转义方式）。
