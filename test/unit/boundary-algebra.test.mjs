@@ -94,6 +94,28 @@ test('synthesize and split create children with lineage and archive sources, res
   assert.throws(() => applyBoundaryOperation(store, 'resolve', { winnerId: x.id, loserIds: [x.id], reason: 'bad' }), /winner cannot/);
 });
 
+test('boundary algebra refuses to change an archived boundary until it is restored', (t) => {
+  const { store, scopes } = openTestStore(t);
+  const b = boundary(store, scopes, { title: 'archived boundary guard', constraint: 'must not operate on archived boundaries' });
+  store.archive(b.id, true, { actor: 'panel', reason: 'set aside by a person' });
+  assert.throws(
+    () => applyBoundaryOperation(store, 'relax', { id: b.id, strength: 'soft', reason: 'try to edit a retired boundary' }),
+    /is archived; restore it before changing it with boundary algebra/,
+  );
+  assert.throws(
+    () => applyBoundaryOperation(store, 'retire', { id: b.id, reason: 'already retired' }),
+    /is archived; restore it before changing it with boundary algebra/,
+  );
+  const unchanged = store.get(b.id).entry;
+  assert.equal(unchanged.revision, 1, 'the refused operations wrote no revision');
+  assert.equal(unchanged.strength, 'hard');
+  assert.notEqual(unchanged.archivedAt, null);
+  store.archive(b.id, false, { actor: 'panel' });
+  const relaxed = applyBoundaryOperation(store, 'relax', { id: b.id, strength: 'soft', reason: 'active again, weaker is fine' });
+  assert.equal(relaxed.entry.strength, 'soft');
+  assert.equal(relaxed.entry.revision, 2);
+});
+
 test('boundary operations refuse non-boundaries and unknown ops', (t) => {
   const { store, scopes } = openTestStore(t);
   const episode = store.write({

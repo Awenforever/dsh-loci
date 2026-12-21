@@ -36,6 +36,7 @@ import { migrate, newestBackup, restoreDatabaseFile } from '../src/host/store/mi
 import { search } from '../src/host/store/search.js';
 import { Store } from '../src/host/store/store.js';
 import { readProcedureForest, formatProcedureForest } from '../src/host/store/procedure-tree.js';
+import { applyBoundaryOperation, boundaryView, BOUNDARY_OPERATIONS } from '../src/host/store/boundary-algebra.js';
 import { parseAsOfInstant } from '../src/host/asof.js';
 import { buildVerifyPreview } from '../src/host/verify-cmd-preview.js';
 import { planVerifyRun } from '../src/host/verify-cmd-policy.js';
@@ -68,6 +69,7 @@ const COMMANDS = new Set([
   'journal',
   'stats',
   'procedure-tree',
+  'boundary-op',
   'verify-preview',
   'verify-run',
   'verify-audit',
@@ -205,6 +207,92 @@ switch (command) {
   case 'procedure-tree': {
     const forest = await withStore((store) => readProcedureForest(store.db), { readOnly: true });
     emit(forest, formatProcedureForest(forest));
+    break;
+  }
+  case 'boundary-op': {
+    // Explicit caller-driven boundary algebra (v0, 2026-12-20; tool-layer CLI entry added 2026-12-22 round 70). The
+    // payload is the same object POST /api/loci/boundary-op accepts: content (titles, constraints, exceptions, patches)
+    // always comes from the caller; the module only records the structural move and provenance. Every operation needs a
+    // non-empty reason; `--reason` is a convenience override for the payload's reason field.
+    const valueFlags = new Set(['--home', '--input', '--input-file', '--reason']);
+    let op = '';
+    for (let i = 1; i < argv.length; i += 1) {
+      const token = argv[i];
+      if (valueFlags.has(token)) { i += 1; continue; }
+      if (token.startsWith('--')) continue;
+      op = token;
+      break;
+    }
+    const usage = () =>
+      console.error(
+        `usage: dsh-loci boundary-op <${BOUNDARY_OPERATIONS.join('|')}> --input '<json>' | --input-file <path> | --input - [--reason '<text>'] [--json]`,
+      );
+    if (!BOUNDARY_OPERATIONS.includes(op)) {
+      usage();
+      if (op) console.error(`unknown boundary operation: ${op}`);
+      process.exitCode = 2;
+      break;
+    }
+    const inputFlag = argv.includes('--input') ? flag('input') : undefined;
+    const inputFile = flag('input-file');
+    const reasonFlag = flag('reason');
+    let raw;
+    try {
+      if (inputFile !== undefined && inputFile !== '') raw = readFileSync(inputFile, 'utf8');
+      else if (inputFlag === '-') raw = readFileSync(0, 'utf8');
+      else if (inputFlag !== undefined && inputFlag !== '') raw = inputFlag;
+    } catch (error) {
+      console.error('boundary-op: cannot read input: ' + String(error?.message ?? error));
+      process.exitCode = 2;
+      break;
+    }
+    if (raw === undefined) {
+      usage();
+      process.exitCode = 2;
+      break;
+    }
+    let payload;
+    try {
+      payload = JSON.parse(raw);
+    } catch (error) {
+      console.error('boundary-op: invalid JSON input: ' + String(error?.message ?? error));
+      process.exitCode = 2;
+      break;
+    }
+    if (payload === null || typeof payload !== 'object' || Array.isArray(payload)) {
+      console.error('boundary-op: input must be a JSON object with the operation fields (for example {"id":"m_...","reason":"..."})');
+      process.exitCode = 2;
+      break;
+    }
+    if (reasonFlag !== undefined && reasonFlag !== '') payload = { ...payload, reason: reasonFlag };
+    try {
+      const result = await withStore((store) => applyBoundaryOperation(store, op, payload));
+      const views = Array.isArray(result.entries) ? result.entries.map(boundaryView) : result.entry ? [boundaryView(result.entry)] : [];
+      const out = {
+        op: result.op,
+        id: result.id ?? null,
+        archived: result.archived ?? [],
+        ...(result.created ? { created: result.created } : {}),
+        ...(Array.isArray(result.entries) ? { entries: views } : result.entry ? { entry: views[0] } : {}),
+      };
+      if (json) console.log(JSON.stringify(out, null, 2));
+      else {
+        const parts = [`boundary-op ${out.op}`, `${out.id ?? '(none)'}`, `archived ${out.archived.length > 0 ? out.archived.join(', ') : 'none'}`];
+        if (out.created) parts.push(`created ${out.created.join(', ')}`);
+        console.log(parts.join(' · '));
+        for (const view of views) {
+          console.log(`  ${view.id}@${view.revision} · strength ${view.strength}${view.archived ? ' · archived' : ''}`);
+          console.log(`    title: ${view.title}`);
+          console.log(`    constraint: ${view.constraint ?? '(none)'}`);
+          if (view.exceptions.length > 0) console.log(`    exceptions: ${view.exceptions.join('; ')}`);
+          if (Object.keys(view.lineage).length > 0) console.log(`    lineage: ${JSON.stringify(view.lineage).slice(0, 300)}`);
+        }
+      }
+    } catch (error) {
+      if (json) console.log(JSON.stringify({ error: String(error?.message ?? error), op }, null, 2));
+      else console.error('boundary-op failed: ' + String(error?.message ?? error));
+      process.exitCode = 1;
+    }
     break;
   }
   case 'verify-run': {
@@ -879,6 +967,10 @@ switch (command) {
   verify --id <id> [--unpin]      pin an entry (or lift the pin); the old trust grades were removed
   purge --id <id> --confirm <id> [--allow-hard-delete]
   procedure-tree [--json]        read-only derived goal → when → outcome forest of procedures
+  boundary-op <op> --input '<json>' | --input-file <path> | --input - [--reason '<text>'] [--json]
+                                 explicit boundary algebra operation (op: synthesize|split|relax|tighten|merge|resolve|retire);
+                                 the JSON object holds the op's fields and a non-empty reason (--reason overrides it);
+                                 writes revisions/archives; use --json for the structured views
   verify-preview [--json]        read-only static classification of stored verify commands (nothing runs)
   verify-run --id <id> [--approve <token>] [--save-audit] [--stage-root <dir>]
                                  user-triggered isolated verify run: approved allowlist + exact per-command token +

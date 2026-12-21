@@ -47,6 +47,12 @@ function getBoundary(store, id) {
   const entry = store.get(id).entry;
   if (entry.class !== 'boundary') throw new Error(`${id} is ${entry.class ?? 'not a boundary'}; boundary algebra only applies to boundaries`);
   if (entry.status !== 'active') throw new Error(`${id} is not active`);
+  // Archived boundaries are set aside (retired, synthesized into, split from, resolved away). They keep status
+  // 'active', so the status check above does not catch them; an operation here would write revisions onto a boundary
+  // nobody uses. Restore it first (store.archive(id, false) / panel Restore), then operate (round 70).
+  if (entry.archivedAt !== null && entry.archivedAt !== undefined) {
+    throw new Error(`${id} is archived; restore it before changing it with boundary algebra`);
+  }
   return entry;
 }
 

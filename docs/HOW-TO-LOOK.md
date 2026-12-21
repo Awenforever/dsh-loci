@@ -20,7 +20,7 @@
 
 ## 1. 五个入口，各自回答一个问题
 
-面板：对话里的 **Memory** 卡片 → 展开。命令行：安装后可直接用 `dsh-loci <命令>`；在源码目录里等价于 `node scripts/cli.mjs <命令>`。`journal` / `doctor` / `stats` / `review` / `procedure-tree` / `search` 都是只读的。
+面板：对话里的 **Memory** 卡片 → 展开。命令行：安装后可直接用 `dsh-loci <命令>`；在源码目录里等价于 `node scripts/cli.mjs <命令>`。`journal` / `doctor` / `stats` / `review` / `procedure-tree` / `search` 都是只读的；`boundary-op` 是显式写操作（见 §3 ⑤），不在只读之列。
 
 | 你想知道 | 用这个 | 一句话 |
 |---|---|---|
@@ -95,6 +95,7 @@ procedure 里的 `verifyCmd` 永远只显示为 `verify (not run yet): …`。�
 - MCP 门面的 `loci_search` 命中 procedure 时也会在命中标题下打印**同样一行**分支提示（与宿主 `loci_recall` 的措辞相同；独立 procedure 或只剩一条活分支时不打印），完整列表仍用 `loci_get` 看。
 - `dsh-loci procedure-tree` 打印整棵在用做法森林（goal → when → outcome；`verify: not run`）。
 - boundary 在 `loci_recall` / `loci_get` 里会显示 `strength`、`exceptions` 与 `lineage`（哪些操作从哪条规则派生/合并而来）。
+- 边界操作（`relax` / `tighten` / `merge` / `synthesize` / `split` / `resolve` / `retire`）由人或调用者显式驱动：CLI `dsh-loci boundary-op <op> --input '<json>'`（也支持 `--input-file <path>`、`--input -` 从标准输入读，`--reason '<text>'` 覆盖 payload 的 reason，`--json` 输出结构化结果）与 API `POST /api/loci/boundary-op`。内容（标题、约束、例外、补丁）总由调用者给出，每次操作必须带非空 `reason`；v0.2 起整个操作在一个 SQLite 事务内（失败回滚数据库改动）。对已归档（set aside / retired 等）的边界，边界代数操作会被拒绝（`<id> is archived; restore it before changing it with boundary algebra`）：先在面板 Archive 或 `store.archive(id, false)` 恢复，再操作。系统没有给模型的边界代数工具，也不自动判定自然语言约束的语义等价。
 
 ## 4. 什么时候该你动手
 

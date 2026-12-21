@@ -36,8 +36,8 @@ _截至 2026-12-19（Asia/Shanghai）。_
 
 | 项 | 现在 |
 |---|---|
-| 版本 | **8.6.27**，schema v23 |
-| 发布 | **已发布 npm `latest`**——tag `v8.6.27`，带 OIDC provenance；仓库内也可安装 |
+| 版本 | **8.6.28**，schema v23 |
+| 发布 | **已发布 npm `latest`**——tag `v8.6.28`，带 OIDC provenance；仓库内也可安装 |
 | DSH 兼容 | **已在 DSH 0.3.0-rc.4 验证**——官方桌面安装 + 隔离宿主：dock 内 Memory 卡、真实 `loci_record`/`loci_recall` 回合、无 dock 三卡 fallback、Memory 五页 + Refresh、dock 位置切换；`engines.dsh` `>=0.2.2-rc.1 <0.4.0-0` |
 | 真实模型端到端 | **已验证**——在提示词不点名任何工具的隔离 profile 里，真实模型自己记录了一条约束（2026-11-21）；rc.4 上真实 `loci_record` → `loci_recall` 回合返回了写入的条目（2026-12-18） |
 | 触发面 | **system prompt 具名段**，经 `dsh-prompt-registry`（`loci-rules`）投递；`AGENTS.md` 协议块只在注册表条目缺席时作为回退 |
@@ -60,7 +60,7 @@ dsh plugin --profile <profile> add dsh-loci
 ```powershell
 npm pack --quiet
 $env:DSH_HOME = "$env:TEMP\loci-test"
-dsh plugin --profile web add <path>\dsh-loci-8.6.27.tgz
+dsh plugin --profile web add <path>\dsh-loci-8.6.28.tgz
 dsh --profile web --dump-config      # 应出现 - id: dsh-loci
 ```
 
@@ -138,6 +138,8 @@ node "$HOME/.dsh/profiles/<profile>/node_modules/dsh-loci/scripts/cli.mjs" docto
 | `snapshot` / `snapshots` / `rollback` | 快照与恢复 |
 | `migrate` / `reindex` / `maintenance` | 迁移 / 重建索引 / 一次维护 |
 | `purge` | 硬删（需 `allowHardDelete: true`） |
+| `procedure-tree` | 只读：在用 procedure 的 goal → when → outcome 森林（已归档的不列出） |
+| `boundary-op <op> --input '<json>'` | 显式边界代数（`synthesize` / `split` / `relax` / `tighten` / `merge` / `resolve` / `retire`）：单事务写修订与归档，每次必须带非空 `reason`；也支持 `--input-file <path>`、`--input -`（标准输入）、`--reason <text>`、`--json` |
 
 **聊天里的零 token 命令**：`/loci`、`/loci stats`、`/loci doctor`、`/loci search <q>`、
 `/loci review`、`/loci export`、`/loci maintenance`。它们不产生模型消息——查看记忆不该花 token。
