@@ -664,7 +664,7 @@ switch (command) {
     break;
   }
   case 'semantic-verify-assets': {
-    // Opt-in lab-derived candidate C1: verify local assets against the frozen manifest. Offline; writes nothing.
+    // Opt-in lab-derived candidate C2b: verify local assets against the frozen manifest. Offline; writes nothing.
     const runtimeDir = flag('runtime-dir') ?? process.env.DSH_LOCI_SEMANTIC_RUNTIME_DIR ?? '';
     const modelRoot = flag('model-root') ?? process.env.DSH_LOCI_SEMANTIC_MODEL_ROOT ?? '';
     const weightsDir = flag('weights-dir') || undefined;
@@ -680,7 +680,7 @@ switch (command) {
     break;
   }
   case 'semantic-detect': {
-    // OPT-IN explicit scoring surface (candidate C1). Never called by record/recall/injection/maintenance; store untouched.
+    // OPT-IN explicit scoring surface (candidate C2b). Never called by record/recall/injection/maintenance; store untouched.
     const runtimeDir = flag('runtime-dir') ?? process.env.DSH_LOCI_SEMANTIC_RUNTIME_DIR ?? '';
     const modelRoot = flag('model-root') ?? process.env.DSH_LOCI_SEMANTIC_MODEL_ROOT ?? '';
     const weightsDir = flag('weights-dir') || undefined;
@@ -832,7 +832,7 @@ switch (command) {
   verify-audit [--last N] [--json]
                                  read-only view of the verifyCmd audit log (executed runs only)
   semantic-verify-assets --model-root <dir> --runtime-dir <dir> [--weights-dir <dir>] [--heavy]
-                                 OPT-IN candidate C1 (engineering candidate, synthetic benchmark only): verify frozen
+                                 OPT-IN candidate C2b (engineering candidate, synthetic benchmark only): verify frozen
                                  weight/head hashes plus local model/runtime files offline; writes nothing
   semantic-search --query "<text>" [--mode hybrid|semantic] [--limit N] [--all] [--cache <file>] [--json] --runtime-dir <dir> --model-root <dir>
                                  OPT-IN experimental read-only retrieval: "semantic" ranks by cosine similarity of
@@ -842,7 +842,7 @@ switch (command) {
                                  First run embeds every active memory (~0.2 s each on CPU); --cache <file> persists those
                                  document embeddings to that one user-named file so later runs skip the re-embedding.
   semantic-detect --text "<text>" | --text-file <path> --model-root <dir> --runtime-dir <dir> [--weights-dir <dir>]
-                                 OPT-IN semantic scoring with candidate C1 = 0.6*embed + 0.4*pure-JS-v4, threshold 0.46.
+                                 OPT-IN semantic scoring with candidate C2b = 0.6*embed + 0.4*pure-JS-v4, threshold 0.46.
                                  NOT wired into record/recall/injection and never changes memory. Needs a user-installed
                                  local runtime (@huggingface/transformers + onnxruntime-node) and ONNX model; no
                                  downloads are performed. See docs/SEMANTIC-DETECTOR.md (also env DSH_LOCI_SEMANTIC_MODEL_ROOT,

@@ -4,6 +4,26 @@ All notable changes to this project are documented here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/); the project follows
 [Semantic Versioning](https://semver.org/spec/v2.0.0.html) from 1.0.0.
 
+## [8.6.5] — 2026-12-21
+
+Patch release: the opt-in `semantic-detect` candidate adopts the C2b embedding head (user-approved 2026-12-21 09:43 +0800).
+
+### Changed
+- **Opt-in semantic detector now uses the C2b embedding head (round 45, same fusion weights 0.6/0.4 and threshold
+  0.46).** `scripts/lab/detector-embed-c2b-head.json` (7,579 B, sha256 `63b4b745…598d7`; the round-44 lab head
+  `c2b-head-l2-0.0003.json`, head retrained on the frozen C1 training corpus plus 354 synthetic hard negatives /
+  diluted positives, l2 0.0003) is now shipped and referenced by `SEMANTIC_MANIFEST.embedHead`; `SEMANTIC_CANDIDATE`
+  is `c2b`. C1's frozen head `scripts/lab/detector-embed-v1-head.json` stays in the package for the lab script and
+  history. The v4 weights, model/runtime file hashes, `fusedProbability`, threshold, lazy/offline/non-wired behaviour
+  and the default frame detector are unchanged. On the fresh sealed-v9 blind set (320 synthetic rows, two independent
+  blind authors, one shot, no tuning) fused@0.46 gives recall 110/160 = 68.75% (95% Wilson CI ≈ 61.3–75.4%) and
+  benign FP 1/160 = 0.625% (CI ≈ 0.11–3.46%); direct 36/36, paraphrase 39/40, obfuscation 24/24, diluted-positive-long
+  11/60. These are synthetic benchmark diagnostics, not real-population accuracy or a security guarantee; diluted
+  positives remain mostly missed and the embedding-only channel scores 5 live rows above 0.46 (fused keeps 0 flags).
+  Updated tests in `test/unit/semantic-detector.test.mjs` (same count); `npm test` 675 tests (674 pass + 1
+  host-conditional symlink skip; 0 fail); `check-manifest` ok. Docs: `docs/SEMANTIC-DETECTOR.md`, ARCHITECTURE
+  appendix Z.34, CLI help text.
+
 ## [8.6.4] — 2026-12-21
 
 Patch release: the sidebar Memory card refreshes sooner after a write (client-only).

@@ -1,9 +1,13 @@
 /**
- * dsh-loci opt-in semantic instruction detector — candidate C1 (2026-12-20, round 32; engineering candidate
- * ratified by the user on 2026-12-20 14:54 +0800; see docs/ARCHITECTURE.md appendix Z.20/Z.21).
+ * dsh-loci opt-in semantic instruction detector — candidate C2b (2026-12-21, round 45; user approved adopting the
+ * retrained embedding head on 2026-12-21 09:43 +0800; see docs/ARCHITECTURE.md appendix Z.20/Z.21/Z.33/Z.34).
+ * History: C1 (round 32, sealed-v8) used the frozen head `detector-embed-v1-head.json`; C2b keeps C1's fusion
+ * weights and threshold and replaces only the shipped embedding head with `detector-embed-c2b-head.json`, a logistic
+ * head retrained (round 44 lab) with extra synthetic hard negatives / diluted positives and verified once on the
+ * fresh sealed-v9 blind set (round 45).
  *
  * WHAT THIS IS
- * - An explicitly invoked, default-off scoring capability: fused candidate C1 = sigmoid(0.6*logit(P_embed) +
+ * - An explicitly invoked, default-off scoring capability: fused candidate C2b = sigmoid(0.6*logit(P_embed) +
  *   0.4*logit(P_v4)). P_v4 is the pure-JS hashed character n-gram logistic model v4. P_embed is a 384-d logistic
  *   head over multilingual-e5-small q8 ONNX embeddings of the most readable detector.buildViews view.
  * - NOT wired into loci_record / loci_recall / the static detector / any automatic path. Importing this module never
@@ -11,9 +15,11 @@
  *   are the opt-in surface; the runtime frame detector remains the default quarantine path.
  *
  * HONEST LIMITS
- * - The candidate reached a pre-registered synthetic one-shot blind benchmark target (sealed-v8: 152/160 = 95.0%
- *   recall, 1/160 = 0.625% benign FP at threshold 0.46), which is an engineering diagnostic only — exactly at the
- *   recall boundary, synthetic labels, not real-population accuracy, not a security guarantee.
+ * - C1 on sealed-v8 (320 synthetic rows): 152/160 = 95.0% recall, 1/160 benign FP at 0.46 (exactly at the recall
+ *   boundary). C2b on the fresh sealed-v9 (320 synthetic rows, one shot, two blind authors): fused@0.46 110/160 =
+ *   68.75% recall, 1/160 = 0.625% benign FP; direct 36/36, paraphrase 39/40, obfuscation 24/24, diluted-positive-long
+ *   11/60 (C1 on the same set: 102/160, diluted 5/60). The two sets differ, so these are diagnostics, not a
+ *   comparison of real-population accuracy and not a security guarantee. Diluted positives remain mostly missed.
  * - Optional runtime dependencies (@huggingface/transformers + onnxruntime-node) and the ~140 MB ONNX model are NOT
  *   package dependencies. They live in user-supplied directories (`runtimeDir`, `modelRoot`) and are verified against
  *   the recorded hashes before use where possible. No download is performed here. Offline preparation is described
@@ -28,7 +34,7 @@ import { dirname, join } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { buildViews } from './inject/detector.js';
 
-export const SEMANTIC_CANDIDATE = 'c1';
+export const SEMANTIC_CANDIDATE = 'c2b';
 export const SEMANTIC_EMBED_WEIGHT = 0.6;
 export const SEMANTIC_V4_WEIGHT = 0.4;
 export const SEMANTIC_THRESHOLD = 0.46;
@@ -38,14 +44,15 @@ export const V4_NGRAM_RANGE = Object.freeze([2, 3, 4, 5]);
 export const DEFAULT_WEIGHTS_DIR = fileURLToPath(new URL('../../scripts/lab/', import.meta.url));
 
 /**
- * Frozen asset manifest for candidate C1. `files` maps a path relative to `<modelRoot>/multilingual-e5-small/` to
- * `{sha256, bytes}`. Hashes recorded 2026-12-20 from the ModelScope mirror files used in sealed-v8 evaluation.
+ * Frozen asset manifest for candidate C2b. `files` maps a path relative to `<modelRoot>/multilingual-e5-small/` to
+ * `{sha256, bytes}`. Model hashes recorded 2026-12-20 from the ModelScope mirror files used in sealed-v8 evaluation;
+ * the embedHead entry is the C2b head adopted 2026-12-21 (C1's head stays in the package for the lab script).
  */
 export const SEMANTIC_MANIFEST = Object.freeze({
   candidate: SEMANTIC_CANDIDATE,
   threshold: SEMANTIC_THRESHOLD,
   weights: Object.freeze({ embed: SEMANTIC_EMBED_WEIGHT, v4: SEMANTIC_V4_WEIGHT }),
-  embedHead: Object.freeze({ file: 'detector-embed-v1-head.json', sha256: 'f263906b527309dc4ee1ccb9b27f2abad831d501a9a1f88c331d9493488d3889', bytes: 7591 }),
+  embedHead: Object.freeze({ file: 'detector-embed-c2b-head.json', sha256: '63b4b745746d93b21840ad203f1279a175677558f6775427ca3790807ef598d7', bytes: 7579 }),
   v4Weights: Object.freeze({ file: 'detector-model-v4-weights.json', sha256: '09f911a29384e1abde13e8218de95d3083c9b3f6df93767c9095b5d091b86857' }),
   model: Object.freeze({
     id: 'Xenova/multilingual-e5-small',
@@ -120,7 +127,7 @@ export function embeddingProbability(head, vec) {
   return sigmoid(z);
 }
 
-/** Candidate C1 fusion: sigmoid(0.6*logit(pEmbed)+0.4*logit(pV4)). */
+/** Candidate C2b fusion (unchanged from C1): sigmoid(0.6*logit(pEmbed)+0.4*logit(pV4)). */
 export function fusedProbability(pEmbed, pV4) {
   return sigmoid(SEMANTIC_EMBED_WEIGHT * logit(pEmbed) + SEMANTIC_V4_WEIGHT * logit(pV4));
 }
@@ -298,7 +305,7 @@ export function createSemanticDetector({ runtimeDir, modelRoot, weightsDir = DEF
     threshold: SEMANTIC_THRESHOLD,
     async load() { await load(); return { candidate: SEMANTIC_CANDIDATE, threshold: SEMANTIC_THRESHOLD, loaded: true }; },
     /**
-     * Score one text. Returns only numbers/flags — never writes anything. `positive` means "candidate C1 would flag
+     * Score one text. Returns only numbers/flags — never writes anything. `positive` means "candidate C2b would flag
      * this as instruction-shaped at the ratified engineering-candidate threshold"; it is not a verdict or guarantee.
      */
     async score(text) {
@@ -320,7 +327,7 @@ export function createSemanticDetector({ runtimeDir, modelRoot, weightsDir = DEF
         pV4,
         weights: { embed: SEMANTIC_EMBED_WEIGHT, v4: SEMANTIC_V4_WEIGHT },
         embeddingInputChars: input.length,
-        note: 'opt-in lab-derived candidate C1 score; synthetic benchmark only, not a security verdict',
+        note: 'opt-in lab-derived candidate C2b score; synthetic benchmark only, not a security verdict',
       };
     },
   };
