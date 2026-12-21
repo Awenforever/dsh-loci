@@ -4,6 +4,36 @@ All notable changes to this project are documented here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/); the project follows
 [Semantic Versioning](https://semver.org/spec/v2.0.0.html) from 1.0.0.
 
+## [8.6.8] — 2026-12-21
+
+Patch release: `loci_recall` reports the real number of matched entries and applies its filters in the search instead of on the page afterwards.
+
+### Fixed
+- **`total` no longer equals the internal fetch page size.** `loci_recall` fetches at most `limit * 4` hits (capped at 50) from `search()`
+  and then slices each class to `limit`. It used to set `total = seen.size` — the number of hits on that internal page. Twelve
+  matching episodes with `limit: 1` were reported as "4 matched, 1 shown". `total` now uses `found.total` (the search's count of
+  matching entries in its bounded ranking window; an exact `COUNT(*)` on the no-query listing path), floored at `returned`.
+- **`class` is pushed into the search.** Filtering only the returned page could starve the requested class when other classes ranked
+  above it, and the total counted those other classes. `search()` gains an optional `classes` filter on `m.class` (the surviving
+  taxonomy; v20 dropped `memory.kind`), applied before the withheld count is derived, and included in the query hash. `loci_recall`
+  passes `classes: [class]` when `class` is set, so totals are class-scoped and matches cannot be crowded out.
+- **No-query listing honours the filters.** `listRecent()` only passed scope/status/kinds/now/asOf to `filterSql`, ignoring
+  `within`, `excluding`, `classes`, `includeArchived` and `includeQuarantined`; `loci_recall({ excluding: [workspaceId] })` with no
+  query still returned entries in that workspace. It now passes all of them, and the listing cursor hash includes `classes`,
+  `within` and `excluding`.
+- **`within` / `excluding` intersect the selected scope instead of replacing it.** `filterSql` used the provenance partition
+  *instead of* the legacy `scopeKeys` when both were present, so naming a subtree could reach outside the selected scope. Both are
+  now ANDed: naming a subtree only narrows. Callers that supply no `scopeKeys` (direct `search()` use, store tests) still get the
+  partition as the only filter. The tool schema descriptions ("narrows within the current scope") are now true; parameter chars stay 6981.
+
+### Tests
+- New `test/unit/recall-count-and-filters.test.mjs` (4): 12 matches with `limit: 1` report `total: 12`, `returned: 1`;
+  12 procedures + 2 episodes sharing a token report class-scoped totals (12 / 2) and find episodes despite being outnumbered;
+  no-query recall honours `within`, `excluding` and `class`; `scope: 'global'` + `within: [workspace entry's session]` returns 0
+  (query and no-query), while `scope: 'workspace'` + `within` returns it. `npm test` 684 tests (683 pass + 1 host-conditional
+  symlink skip, 0 fail); `check-manifest` ok; coverage over `src/host` lines 92% / branches 77.02% / functions 87.88%;
+  doc-authority 5/5. Docs: ARCHITECTURE Z.38, §6.5 exposure note, Phase 3 table, C2 row; READMEs 8.6.8.
+
 ## [8.6.7] — 2026-12-21
 
 Patch release: provenance and structured fields are now visible wherever an entry is read — `loci_get` prints the same `from:` origin line as recall, and `loci_recall` prints an episode's `attempt` / `next` / `outcome`.

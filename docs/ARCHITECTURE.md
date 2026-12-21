@@ -1,4 +1,4 @@
-# dsh-loci 架构（8.6.7 · schema v22）
+# dsh-loci 架构（8.6.8 · schema v22）
 
 > **这份文件的目的是让设计活过写它的人。**
 >
@@ -1037,16 +1037,14 @@ excluding 非空 → AND NOT (多子树的 OR)
 
 **不传就是整棵树。**"我能看见什么"由结果决定，不需要另设边界。
 
-> ### 当前暴露状态：存储层完整，工具层只有粗粒度
+> ### 当前暴露状态：已对模型暴露（8.6.6），8.6.8 起与 scope 取交集
 >
-> `within` / `excluding` 在 `search.js` 里完整实现且有测试，但**没有出现在任何工具的声明参数里**
-> （`loci_recall` 的 schema 是 `query/scope/class/limit/detail`，`additionalProperties: false`）。
-> `execute` 仍读这两个参数，直接传进去是生效的——所以它是"能工作但拿不到"。
->
-> 模型侧当前唯一能收窄的是 `scope`（四个枚举）。**`scope` 本身就是一种子树选择**，只是粒度粗：
-> 它被翻译成 `scope_key IN (...)`，而不是路径前缀。
->
-> **这是一个刻意的取舍，不是遗漏。** 理由见 §16.2。
+> `loci_recall` 的 schema 已声明 `within` / `excluding`（8.6.6；≤8 个节点 id，每个 1..160 字符；
+> `additionalProperties: false` 保留），`from:` 行打印 session/workspace 两级方括号节点 id 供抄写。
+> `scope`（四个枚举）仍被翻译成 `scope_key IN (...)`。**两者同时给出时取交集**（8.6.8）：
+> 命名子树只能收窄、不能越过 scope 放大；省略 query 的列出路径同样遵守二者（以及 `class` 过滤）。
+> 不带 `scopeKeys` 的直接 `search()` 调用仍以 partition 为唯一过滤（整棵树 ∩ within = within）。
+> 原始取舍背景见 §16.2。
 
 ### 6.5.1 词法通道的天花板：60%，调参救不回来
 
@@ -1741,14 +1739,14 @@ npm test                                   # 401 条，必须全绿
 node scripts/check-coverage.mjs            # ≥80% 行 / 55% 分支 / 70% 函数
 node scripts/check-manifest.mjs            # package.json 与 dsh 块
 node scripts/diag/readiness.mjs            # 门禁 11 项
-npm pack --quiet                           # 产出 dsh-loci-8.6.7.tgz
+npm pack --quiet                           # 产出 dsh-loci-8.6.8.tgz
 ```
 
 安装进某个 profile（**只在测试 profile 里做**）：
 
 ```powershell
 $env:DSH_HOME = "$env:TEMP\loci-test"
-dsh plugin --profile web add <path>\dsh-loci-8.6.7.tgz
+dsh plugin --profile web add <path>\dsh-loci-8.6.8.tgz
 dsh --profile web --dump-config        # 应出现 - id: dsh-loci
 dsh --profile web --no-open --port N   # 启动，打印 URL
 ```
@@ -2054,7 +2052,7 @@ Phase 4  全部 residual 完成 → 正式版，功能标准开放
 
 | 项 | 现状 |
 |---|---|
-| 版本 / 分发 | **8.6.7** 已发布 npm `latest`（tag `v8.6.7`，OIDC provenance；在 8.6.6 基础上：`loci_get` 现在渲染与 recall 相同格式的 `from:` 出处行（session/workspace 标签 + 方括号节点 id；`attachPathLabels` 从 search.js 导出，get 单条读时尽力附着；无 path 旧行不伪造出处）；`loci_recall` 渲染 episode 的 `attempt` / `next` / `outcome`（原只打印 `when`），使 `loci_revise` 描述与 stale-fields 提示中「recall shows them」成立；附录 Z.37）；8.6.6 `loci_recall` 暴露 provenance 过滤 `within`/`excluding` 并打印 `from:` 节点 id（Z.36）；8.6.5 opt-in `semantic-detect` 候选 C2b 头（0.6/0.4、阈值 0.46；Z.34）；8.6.4 Memory 卡片轮询 30s→10s（Z.32）；8.6.3 stale-fields 提示（Z.31）；8.6.2 modify 可选 `title`（Z.30）；8.6.1 modify 结构化字段（Z.28）；8.6.0 起检索准入/词优先计分、CLI `search --all`、实验性 `semantic-search`、verifyCmd 只读依赖预置（#41，仅 VALENTINES）、帧式检测器重构与三轮审阅修复、做法树 v0 与边界代数 v0.3；DSH 0.3.0-rc.4 真桌面与隔离宿主验收通过 |
+| 版本 / 分发 | **8.6.8** 已发布 npm `latest`（tag `v8.6.8`，OIDC provenance；在 8.6.7 基础上修复 `loci_recall` 的计数与过滤：`total` 改用 search 的 `found.total`（不再等于内部抓取页大小 limit*4）；`class` 下推到 search 新增的 `classes` 过滤（`m.class`，总数与命中都按类限定，不再被其它类挤掉）；省略 query 的列出路径 `listRecent` 也遵守 `within`/`excluding`/`classes`/`includeArchived`/`includeQuarantined`；`within`/`excluding` 与 `scope` 由取代改为交集（只能收窄不能放大；无 `scopeKeys` 的直接 search 语义不变）；工具 schema 参数仍 6981；附录 Z.38）；8.6.7 `loci_get` 的 `from:` 出处行 + `loci_recall` 渲染 episode `attempt`/`next`/`outcome`（Z.37）；8.6.6 `loci_recall` 暴露 provenance 过滤 `within`/`excluding` 并打印 `from:` 节点 id（Z.36）；8.6.5 opt-in `semantic-detect` 候选 C2b 头（0.6/0.4、阈值 0.46；Z.34）；8.6.4 Memory 卡片轮询 30s→10s（Z.32）；8.6.3 stale-fields 提示（Z.31）；8.6.2 modify 可选 `title`（Z.30）；8.6.1 modify 结构化字段（Z.28）；8.6.0 起检索准入/词优先计分、CLI `search --all`、实验性 `semantic-search`、verifyCmd 只读依赖预置（#41，仅 VALENTINES）、帧式检测器重构与三轮审阅修复、做法树 v0 与边界代数 v0.3；DSH 0.3.0-rc.4 真桌面与隔离宿主验收通过 |
 | 运行配置 | 仍守 §18.2 的保守姿态：`recallMode: 'off'`、`vectorMode: 'off'`、`allowHardDelete: false`、`muRetireAfter: 0` |
 | 真实使用数据 | 首条写入 2026-11-21 11:41:42；**2026-12-19 21:05 +0800 只读核对 228 条 live**（episode 119 / boundary 57 / procedure 52），末条 19:24:30，flag drift 0，schema v22 |
 | Phase 1 工程/功能门槛 | 触发面接 Prompt Registry、`loci_revise` `[该复查]`、扣留可见性与 `includeQuarantined`、真实模型端到端、compat-probe rc.4 9/9 均通过；核心闭环（三形状 + 五工具 + 面板 + 设置页）已上线 8.5.0。**不等于全部设计功能上线**：三本体未实现（§3.1）、子树 `within/excluding` 未对模型暴露（§16.2）；语义向量通道按 2026-11-18 决定搁置（代码默认关，非当前缺口；§6.5.1） |
@@ -2188,7 +2186,7 @@ Prompt Registry 是 dsh-loci 的**外部依赖**。它在另一个会话里开�
 | ~~**做法是一棵树**~~ | **2026-12-20 用户令先做：v0 已实现**（`procedure-tree.js` 派生树 + CLI/API；词法归一；无 node/edge 自动分裂）；数据门不再阻塞 | 后续仅评估是否扩展图级结构 | — |
 | ~~**边界是一个代数**~~ | **2026-12-20 用户令先做：v0 已实现**（`boundary-algebra.js` 七显式操作 + POST `/api/loci/boundary-op`；调用者给语义内容；v0.2 起单事务（失败回滚）；retire=archive） | 后续补工具层入口/UI 与语义辅助 | — |
 | **`verify_cmd` 执行** | `procedure` 里真实可执行的 `verifyCmd` 占比 | 能跑、失败能降级 | 只依赖 procedure 记忆 |
-| **`within/excluding` 对模型暴露** | 有证据表明模型需要比 `scope` 更细的收窄 | 工具 schema 暴露子树并/差，且在字符预算内 | 只依赖检索调用证据；存储层已实现、工具层未暴露（§16.2） |
+| ~~**`within/excluding` 对模型暴露**~~ | **已完成（8.6.6 暴露；8.6.8 交集/列出行修正）**：`loci_recall` schema 声明 `within`/`excluding`（union/subtract，≤8 个节点 id，每个 ≤160 字符；schema 6981 ≤7000），`from:` 行打印 session/workspace 方括号节点 id；8.6.8 起两者与 `scope` 取交集、不越权放大，无 query 的列出路径也遵守 `within`/`excluding`/`class`；`class` 下推到 search（`classes`），`total` 用 `found.total`。见 Z.36/Z.38 | — | — |
 | ~~**`toolCallSeq` 证据锚**~~ | **不需要数据（原判断有误）** | **已完成（2026-11-22）**：`evidence.callId` 取自宿主 `ToolExecutionInput.callId` | — |
 | ~~`loci_revise` 触发规则~~ | **不需要数据** | **已完成（2026-11-21）** | — |
 | ~~**字节预算标定**~~ | **2026-12-20 用户令先做：经验先验 v0 已设**（anchor 1850 B、decay 349、floors boundary 300/episode 400/procedure 500、hardRatio 4/3）；`budget:report` entrance 1/228 over-suggested（0%）PASS，habitat 无条目 / 预算触发压缩 0 次 / 压缩后仍用仍 PENDING；不再作阻塞门槛，阈值仍待真实使用重拟合 | 后续按真实压缩使用数据重拟合 | — |
@@ -2429,7 +2427,7 @@ model」一句，没有定义与反例；正文只给前 100 字符（标题前 
 | # | 能力 | 状态 | 缺什么 / 代价 |
 |---|---|---|---|
 | C1 | 双时间 `asOf`（"那时我们怎么认为"） | **已出口（2026-11-22）** | `loci_recall.asOf`、`GET /api/loci/list?asOf=`、`dsh-loci search --as-of`。修了一个会让它变成假功能的 bug：`status IN (…)` 把历史版本挡在外面（被取代的条目永远是 `superseded`），所以过去只能查到最新一条——`asOf` 存在时跳过 status 过滤 |
-| C2 | `total` / `hasMore` / `cursor` / `partial` | **已出口（2026-11-22）** | `loci_recall` 现在分三个数：`total`（匹配多少）、`returned`（显示多少）、`hasMore`/`partial`（是否被截断）；recall 不分页，`cursor` 显式 `null` 并说明"缩小查询或加大每组上限"。`renderSearch` 仍用它自己的 cursor 文案 |
+| C2 | `total` / `hasMore` / `cursor` / `partial` | **已出口（2026-11-22）** | `loci_recall` 现在分三个数：`total`（匹配多少）、`returned`（显示多少）、`hasMore`/`partial`（是否被截断）；recall 不分页，`cursor` 显式 `null` 并说明"缩小查询或加大每组上限"。`renderSearch` 仍用它自己的 cursor 文案；8.6.8 修正：`total` 用 `found.total`（不再是内部抓取页大小），`class` 下推 search，`partial`/`hasMore` 仍按 `returned < total`（Z.38） |
 | C3 | 轴的六条验收判据 | **已测（2026-11-22）** | `npm run axis:acceptance`：冻结性/入口缓冲区/时间只向前/无深渊 **4 条 PASS**；消化区收敛 **N/A**（没有自动消化动作，第二次穿过无可比对）；三档分布 **PENDING**（27 条全在入口，时钟 16.8 μ 对 R=400，形状还不可能存在） |
 | C4 | "召回"的外延（注入 + 读取，写入不算） | **需注意** | 若实现成"召回=注入"，轴只往左走、`habitat` 永远为空——**不报错，静默失效** |
 | C5 | 位置迁移按"是否被用过"分叉 | **已实现** | 第一版只一条规则，实测 45 条里 35 条挤入口，含一条被注入 442 次的规则 |
@@ -2973,3 +2971,17 @@ C1、C2 属于同一类：**存储层做完了，产品面没接**。
 - **测试**：新增 `test/unit/get-origin-episode-fields.test.mjs` 3 条——(1) 以 `loci_record` 写一条 episode（session `session-get-origin`、`sessionTitle`「出处验证会话」）后 `loci_get`：返回 `entry.pathLabels` 至少 5 级、渲染含 `from:` 行、含 `session「出处验证会话」 [session:session-get-origin]`、含 `workspace「<标签>」 [workspace:…]` 且 session 在前；与同一条目经 `loci_recall` 渲染的 `from:` 行**逐字符相同**；(2) `store.write` 写一条无 path 的旧式 episode（workspace scope 仍在读范围）：`loci_get` 正常返回且不打印 `from:` 行；(3) episode 经 `loci_recall` 渲染同时含 `when: 触发条件-77`、`attempt: 尝试动作-77`、`next: 下次做法-77`、`outcome: 观察结果-77`，且 `loci_get` 仍显示同样四行。全套 `npm test` **680 tests / 679 pass / 0 fail / 1 条件 skip**（符号链接权限，设计内）；`check-manifest` ok；`check-coverage`（仅 src/host）lines **91.69%** / branches **77.14%** / functions **87.82%**；doc-authority 5/5；工具 schema 参数字符 **6981**（未变）。
 - **真实模型复验（valentines dsh-testbench 隔离实例 `loci-867`，8.6.7 最终 tgz 904,797 B、sha256 5361cd431e98ba3063ccbcce83995dd9fde5cd5eabbfcbe1cc92a59e72e3c2e8，host pid 31048 / Edge pid 40320；12:41–12:44 +0800，已 stop+delete）**：新建实例装包启动，页面 Memory 卡片显示 `Memory v8.6.7`。3 轮真实模型（deepseek-flash High）：① 调用 `loci_record` 记录 episode「出处行可见性验收」（situation「验收触发条件-77」、attempt「验收尝试动作-77」、outcome「验收观察结果-77」、next「验收下次做法-77」）→ 回复 OK；DB 条目 m_01MABEGM2HQ56WF0KJ0T，attempt/next_step/outcome/when_condition 与四个值一致，node_id=session:session-e6a3…（UUID 脱敏），path 末两级 workspace:6a33ecfaa4f4e694 → session:session-e6a3…，审计 write/create ts 1797828137061。② 调用 `loci_recall` 查询「出处行可见性验收」→ 模型回复 `FIELDS attempt=验收尝试动作-77 outcome=验收观察结果-77 next=验收下次做法-77 when=验收触发条件-77`（四行来自本次新增的 episode 渲染；审计 recall returned 1 total 1 ts 1797828149004）。③ 调用 `loci_get`（id 来自上一轮 recall）→ 模型回复 `FROM [session:session-e6a3…] 与 [workspace:6a33ecfaa4f4e694]`，即 `from:` 行打印了 session「出处行可见性验收 episode」与 workspace「default-workspace」的标签及方括号节点 id（保留 kind: 前缀）；该 workspace id 与 DB node 表 label default-workspace 对应，session id 与条目 node_id 一致。3 轮均 finished=true；DOM 观测工具分别为 loci_record / loci_recall / loci_get。首轮前为关预览弹窗做过一次 warm（弹窗已点掉、composer focus 成功、输入 ping 后清空），随后探针一次通过（preview modal dismissed: false，focus true）。**释放/清理（12:44:07 +0800）**：`bench.ps1 stop loci-867` + `delete loci-867` → instance_exists_after=False、host pid 31048 alive=False、Edge pid 40320 alive=False；`bench.ps1 list` 仅 baseline stopped、mv105 stopped、snapshots baseline-v1；本次仅向 valentines 传 904 KB tgz（留 dsh-ops）与小探针脚本/结果（dsh-ops、dsh-testbench），未传大体积资产、未触碰共享 ~/.dsh 或他人实例、未写 invictus live。证据副本在 `plugin-developer/.scratch/agent-0020-recall-eval/loci867-*`（out-loci867-probe.txt、loci-867-probe-result.json、loci-867-final.png、loci867-*.cjs/ps1）。
 - **未改/限制**：存储 schema v22、`Store.get`、检索、scope 规则、`within`/`excluding`、默认帧检测器（Z.27/Z.29 限制照旧）、opt-in 语义检测器 C2b（0.6/0.4、阈值 0.46 未变，Z.34/Z.35）、verifyCmd 只读预置 / 做法树 / 边界代数状态均未改。`from:` 行使每次 get 多约 70–110 字符；只打印 session/workspace 两级 id；`loci_get` 仍只按 id 读单条（不做检索）；新 episode 行仅在字段非空时出现。既有 procedure/boundary 字段在 recall 中仍按原样输出（本轮未改它们的转义方式）。
+
+### 附录 Z.38 `loci_recall` 计数与过滤修复：`total` 不再等于内部抓取页大小；`class` 下推到检索；无查询列出也遵守 `within` / `excluding`；`within` / `excluding` 与 `scope` 取交集（8.6.8，goal round 49，2026-12-21）
+
+- **发现（3 个相互关联的 recall 正确性问题，均先复现再修）**：
+  1. **`total` 被截成内部抓取页大小**：`loci_recall` 调用 search 时传 `limit: Math.min(50, limit * 4)`，search 返回的 `hits` 只含该页；但旧代码 `const total = seen.size` 统计的是这页命中数，不是 search 的 `found.total`。复现：在临时测试库写 12 条都含「发布窗口核查」的 episode，`loci_recall({ query:'发布窗口核查', limit:1 })` 头部显示 `clock 4.0 · 4 matched, 1 shown`（内部页 4 条），实际 12 条匹配。模型的 `total`/`hasMore`/`partial` 与渲染的「matched/shown」都建立在错误基数上。
+  2. **`class` 只在拿到搜索页后内存过滤**：`limit` 是每组条数，内部页 `limit*4`（≤50）条按排名截取；若其他类占了页，目标类可能一条也看不到；且旧 `total` 在 class 过滤**之前**计入（`seen.add` 早于 `kind !== onlyClass` 的 continue），`class='episode'` 的「matched」也把 procedure 算进去。另：schema v20 已删除 `memory.kind` 列，search 里旧的 `kinds` 过滤键（`m.kind IN (...)`）已无列可查且无调用者；存活的分类列是 `m.class`。
+  3. **省略 query 的列出路径漏过滤 + `within`/`excluding` 取代而非收窄 scope**：省略 query 时 search 走 `listRecent`，其 `filterSql` 只传 `scopeKeys/statuses/kinds/now/asOf`，漏掉 `within/excluding/classes/includeArchived/includeQuarantined`。复现：一条 episode 属于 `workspace:…`，`loci_recall({ excluding:[workspaceId] })`（无 query）仍返回它（total 1），带同一 query 时才返回 0。同时 `filterSql` 原来在 partition（`within`/`excluding`）非空时用 partition **取代** legacy `scopeKeys`（`else if`）——所以 8.6.6 起工具描述/文档所说的「在当前 scope 内再收窄、不能放大」并不成立：例如 `scope:'global', within:[某 workspace 条目的 session]` 会把条目拉进 global-only 读取。
+- **改动（`src/host/store/search.js`、`src/host/tools/tools.js`）**：
+  - `search.js`：`queryHash` 增加 `classes` 一段（与 `within`/`excluding`/`kinds` 一样属于结果集身份）；`filterSql` 的 partition 与 `scopeKeys` 由 `else if` 改为两个独立 AND 条件——**两者同时给出取交集**；调用者不给 `scopeKeys`（直接 search API/测试）时仍只按 partition 过滤（整棵树 ∩ within = within），原有搜索语义保持。新增可选 `classes` 过滤：`m.class IN (...)`（过滤非字符串/空串，放在 quarantine/withheldSql 计算之前，使「匹配但被扣留」的计数也按 class 限定）。`search()` 的 base 增 `classes: Array.isArray(scoped.classes) ? scoped.classes : []`。`listRecent` 的 `filterSql` 传入 `classes`、`within`、`excluding`、`includeArchived`、`includeQuarantined`；`hashForListing` 的 `queryHash` 传入 `classes`、`within`、`excluding`，保持列出游标身份。
+  - `tools.js` 的 `loci_recall`：search 请求加 `classes: onlyClass === undefined ? undefined : [onlyClass]`（把 class 下推给检索）；总数改为 `const matched = Number.isFinite(found.total) ? found.total : seen.size; const total = Math.max(returned, matched);`——`found.total` 是 search 在其有界排名窗口内的匹配数（省略 query 时是过滤后的精确 `COUNT(*)`），设 class 时该总数即类内匹配数。
+  - **未改**：`loci_recall` 工具 schema 描述与字符数（仍 **6981** ≤7000；描述里「narrows within the current scope」现在与实现一致）；无存储 schema/迁移；无新工具/新参数；旧 `kinds` 键未动（v20 后无调用者）；CLI/面板搜索未改；默认帧检测器（Z.27/Z.29 限制照旧）、C2b 检测器（0.6/0.4、0.46 未变）、verifyCmd / 做法树 / 边界代数状态未改。
+- **测试**：新增 `test/unit/recall-count-and-filters.test.mjs` 4 条——(1) 12 条 episode 匹配、`limit:1`：`total=12`、`returned=1`、`hasMore/partial=true`，渲染含 `12 matched, 1 shown` 与 `Showing 1 of 12.`；(2) 12 条 procedure + 2 条 episode 共享 token：`class:'procedure', limit:1` → `total=12, returned=1`（仅 procedure 组）；`class:'episode', limit:1` → `total=2, returned=1`（episode 不被 12 条 procedure 挤掉）；无 class `limit:1` → `total=14`、`returned` 1..3、`hasMore=true`；(3) 省略 query：默认 `total=2, returned=2`；`class:'procedure'` → `total=1, returned=1` 仅 procedure 组；`excluding:[workspaceId]` → `total=0, returned=0` 且渲染 `nothing remembered`；`within:[episode session node]` → `total=1, returned=1` 仅 episode 组（procedure 记在另一 session）；(4) scope 交集：`scope:'global', within:[episode.nodeId]` → `total=0`（带 query 与省略 query 都为 0）；`scope:'global'` → 0；`scope:'workspace', within:[nodeId]` → 1；`scope:'workspace', excluding:[nodeId]` → 0。全套 `npm test` **684 tests / 683 pass / 0 fail / 1 条件 skip**（符号链接权限，设计内）；`check-manifest` ok；`check-coverage`（仅 src/host）lines **92%** / branches **77.02%** / functions **87.88%**；doc-authority 5/5；工具 schema 参数字符 **6981** 未变。
+- **真实模型复验**：待补（本轮 valentines 真机复验后的文档提交写入）。
+- **未改/限制（如实）**：`total` 是 search 在其有界排名窗口（`RANK_WINDOW` 600）内的匹配数；`partial`/`hasMore` 仍按 `returned < total`（未额外并入 `found.partial`）；无 class 参数时三个分组仍从同一页命中（`limit*4`≤50）取，某类在排名页内无命中时该组为空——显式传 `class` 已可避免（class 下推到检索）；`asOf` 历史查询与渲染前按当前行过滤的交互未改；旧 `kinds` 过滤键在 v20 删列后仍不可用（无调用者）——均为已知 residual，未在本轮扩大改动面。

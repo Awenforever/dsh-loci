@@ -92,6 +92,7 @@ function queryHash(request) {
     [...(request.excluding ?? [])].sort().join(','),
     [...request.statuses].sort().join(','),
     [...(request.kinds ?? [])].sort().join(','),
+    [...(request.classes ?? [])].sort().join(','),
     [...(request.tags ?? [])].sort().join(','),
     request.asOf ?? '',
   ];
@@ -175,13 +176,15 @@ function filterSql(base, alias = 'm') {
   const parts = [];
   let withheldSql;
   const params = [];
-  // Either the reader named a place in the tree, or the caller still partitions by the legacy scope. When it named
-  // neither, the search covers the whole tree — that is the new default, and it is the point: a lesson from another
-  // session is visible unless the reader says otherwise.
+  // Two independent narrowing filters. The provenance partition (`within` / `excluding`) names places in the tree;
+  // `scopeKeys` is the legacy coarse scope. When both are present the result is their intersection: naming a subtree
+  // must never widen what the caller's scope already restricts (8.6.8). A caller that supplies no scopeKeys searches
+  // the whole tree by default, so a bare `within` still acts as the partition it always was.
   if (partition.sql !== '1=1') {
     parts.push(partition.sql);
     params.push(...partition.params);
-  } else if (base.scopeKeys.length > 0) {
+  }
+  if (base.scopeKeys.length > 0) {
     parts.push(`${alias}.scope_key IN (${base.scopeKeys.map(() => '?').join(', ')})`);
     params.push(...base.scopeKeys);
   }
@@ -197,6 +200,17 @@ function filterSql(base, alias = 'm') {
   // reads one by id and the panel lists them — because "I know this exists and I am not using it" is a state a person
   // chose, not a fact to erase.
   if (base.includeArchived !== true) parts.push(`${alias}.archived_at IS NULL`);
+
+  // Optional class filter (`episode` / `boundary` / `procedure`). It runs before the withheld count is derived, so
+  // "matched but withheld" is scoped to the class the caller asked for. `classes` is the surviving taxonomy;
+  // the older `kinds` key below refers to the retired memory.kind column (schema v20 dropped it).
+  if (Array.isArray(base.classes) && base.classes.length > 0) {
+    const classes = base.classes.filter((c) => typeof c === 'string' && c !== '');
+    if (classes.length > 0) {
+      parts.push(`${alias}.class IN (${classes.map(() => '?').join(', ')})`);
+      params.push(...classes);
+    }
+  }
 
   // Instruction-shaped text and index echoes are withheld, and this is the only gate left.
   //
@@ -549,6 +563,7 @@ export async function search(store, request) {
     includeQuarantined: request.includeQuarantined === true,
     statuses: scoped.statuses ?? ['active'],
     kinds: scoped.kinds,
+    classes: Array.isArray(scoped.classes) ? scoped.classes : [],
     now: scoped.now ?? Date.now(),
     asOf: Number.isFinite(scoped.asOf) ? scoped.asOf : undefined,
     plan,
@@ -858,6 +873,11 @@ function listRecent(store, request, options) {
     scopeKeys: request.scopeKeys,
     statuses: request.statuses ?? ['active'],
     kinds: request.kinds,
+    classes: request.classes,
+    within: request.within,
+    excluding: request.excluding,
+    includeArchived: request.includeArchived === true,
+    includeQuarantined: request.includeQuarantined === true,
     now: request.now ?? Date.now(),
     asOf: Number.isFinite(request.asOf) ? request.asOf : undefined,
   });
@@ -921,6 +941,9 @@ function hashForListing(request) {
     scopeKeys: request.scopeKeys,
     statuses: request.statuses ?? ['active'],
     kinds: request.kinds,
+    classes: request.classes,
+    within: request.within,
+    excluding: request.excluding,
     tags: request.tags,
     asOf: Number.isFinite(request.asOf) ? request.asOf : undefined,
   });

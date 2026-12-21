@@ -295,6 +295,9 @@ export function createTools(deps) {
         within: strList(args, 'within', { maxItems: 8, maxChars: 160 }),
         excluding: strList(args, 'excluding', { maxItems: 8, maxChars: 160 }),
         statuses: ['active'],
+        // Push the class filter down into the search. Filtering only the returned page dropped class matches that
+        // ranked below the page cut-off, and made the reported total count other classes.
+        classes: onlyClass === undefined ? undefined : [onlyClass],
         limit: Math.min(50, limit * 4),
         detail,
         // Off by default. The count of what it withheld is reported either way, so the default is safe and still honest.
@@ -347,8 +350,12 @@ export function createTools(deps) {
       }
 
       const returned = Object.values(groups).reduce((sum, list) => sum + list.length, 0);
-      // What matched, before the per-group slice. `returned` is what the caller is shown; `total` is what exists.
-      const total = seen.size;
+      // What matched before the per-group slice. `found.total` is the search's count of matching entries inside its
+      // bounded ranking window — not the number of hits on the page it handed over: that page is capped by recall's
+      // internal fetch size (`limit * 4`, at most 50), so counting it under-reported "matched" whenever more existed.
+      // With `class` set the search was asked for that class only, so the total is class-scoped too (8.6.8).
+      const matched = Number.isFinite(found.total) ? found.total : seen.size;
+      const total = Math.max(returned, matched);
       return {
         query,
         now,
