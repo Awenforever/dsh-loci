@@ -19,7 +19,7 @@ Patch release: `loci_recall` exposes provenance-subtree narrowing (`within` / `e
   filters take. The filter only narrows within the already-selected scope; it never widens beyond scope. `search.js`, the store,
   schema v22, default frame detector and semantic detector are unchanged. Tool schema chars grow 6547 → 6981 (budget ≤7000).
   Tests: new `test/unit/recall-tool-partition.test.mjs` (2); `npm test` 677 tests (676 pass + 1 host-conditional symlink skip;
-  0 fail); `check-manifest` ok; coverage lines 91.68% / branches 77.04% / functions 87.82%. Docs: ARCHITECTURE Z.36, tool table and
+  0 fail); `check-manifest` ok; coverage lines 91.68% / branches 77.08% / functions 87.82%. Docs: ARCHITECTURE Z.36, tool table and
   budget line; README/README.zh now also list `semantic-detect` / `semantic-verify-assets` and the experimental
   `semantic-search`; SEMANTIC-DETECTOR.md adds the sealed-v10 observation.
 
