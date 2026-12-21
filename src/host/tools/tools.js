@@ -285,7 +285,8 @@ export function createTools(deps) {
         return ms;
       })();
 
-      const found = await search(store, {
+      // Query-level filters shared by every page this recall asks for.
+      const request = {
         query,
         scopeKeys,
         asOf,
@@ -295,9 +296,6 @@ export function createTools(deps) {
         within: strList(args, 'within', { maxItems: 8, maxChars: 160 }),
         excluding: strList(args, 'excluding', { maxItems: 8, maxChars: 160 }),
         statuses: ['active'],
-        // Push the class filter down into the search. Filtering only the returned page dropped class matches that
-        // ranked below the page cut-off, and made the reported total count other classes.
-        classes: onlyClass === undefined ? undefined : [onlyClass],
         // Recall fetches a wider page than it shows and records use/audit itself for the entries actually returned.
         deferUsage: true,
         limit: Math.min(50, limit * 4),
@@ -308,35 +306,45 @@ export function createTools(deps) {
         scopeKey: context.scopes.workspace,
         channel: store.embedding,
         now: Date.now(),
-      });
+      };
+      // With no class named, each group is drawn from its own ranked page (8.6.12). One shared page used to let the
+      // dominant class fill the whole fetch window (limit × 4, at most 50) and leave the other groups empty even though
+      // they matched — the caller saw "9 matched, 1 shown" with only one section. Every class now gets the same fetch
+      // window under identical filters; a named class still runs one class-scoped search, so its total stays class-scoped.
+      const classPages =
+        onlyClass === undefined
+          ? await Promise.all(['procedure', 'boundary', 'episode'].map((cls) => search(store, { ...request, classes: [cls] })))
+          : [await search(store, { ...request, classes: [onlyClass] })];
 
       const now = store.muNow();
       const groups = { procedure: [], boundary: [], episode: [] };
       const seen = new Set();
-      for (const hit of found.hits ?? []) {
-        const id = hit.id ?? hit.entry?.id;
-        if (typeof id !== 'string' || seen.has(id)) continue;
-        seen.add(id);
-        // An `asOf` answer must be the revision that was current then. `store.get(id)` returns the head — the present
-        // wording — which is exactly the failure `asOf` exists to prevent. The search already selected the historical
-        // revision and carries its revision number on the hit, so read that row instead. For "now" queries the head is
-        // the right row, and the old guard (skip rows that have been closed) stays in force only for those queries:
-        // a historical revision is normally closed by the edit that superseded it and must not be dropped.
-        const entry =
-          asOf !== undefined
-            ? store.get(id, { revision: Number.isSafeInteger(hit.revision) ? hit.revision : undefined }).entry
-            : store.get(id).entry;
-        if (entry === undefined) continue;
-        if (asOf === undefined && entry.validTo !== null) continue;
-        const kind = entry.class ?? 'episode';
-        if (onlyClass !== undefined && kind !== onlyClass) continue;
-        if (groups[kind] === undefined) continue;
-        const withReading = withClock(entry, now);
-        // Carry the provenance onto the grouped entry. `store.get` returns the row, but the labels are assembled by the
-        // search from the node table, and they are the readable half of the path.
-        withReading.path = hit.path ?? entry.path ?? null;
-        withReading.pathLabels = hit.pathLabels ?? [];
-        groups[kind].push(withReading);
+      for (const page of classPages) {
+        for (const hit of page.hits ?? []) {
+          const id = hit.id ?? hit.entry?.id;
+          if (typeof id !== 'string' || seen.has(id)) continue;
+          seen.add(id);
+          // An `asOf` answer must be the revision that was current then. `store.get(id)` returns the head — the present
+          // wording — which is exactly the failure `asOf` exists to prevent. The search already selected the historical
+          // revision and carries its revision number on the hit, so read that row instead. For "now" queries the head is
+          // the right row, and the old guard (skip rows that have been closed) stays in force only for those queries:
+          // a historical revision is normally closed by the edit that superseded it and must not be dropped.
+          const entry =
+            asOf !== undefined
+              ? store.get(id, { revision: Number.isSafeInteger(hit.revision) ? hit.revision : undefined }).entry
+              : store.get(id).entry;
+          if (entry === undefined) continue;
+          if (asOf === undefined && entry.validTo !== null) continue;
+          const kind = entry.class ?? 'episode';
+          if (onlyClass !== undefined && kind !== onlyClass) continue;
+          if (groups[kind] === undefined) continue;
+          const withReading = withClock(entry, now);
+          // Carry the provenance onto the grouped entry. `store.get` returns the row, but the labels are assembled by the
+          // search from the node table, and they are the readable half of the path.
+          withReading.path = hit.path ?? entry.path ?? null;
+          withReading.pathLabels = hit.pathLabels ?? [];
+          groups[kind].push(withReading);
+        }
       }
       // Size and allowance per entry, from the same view the axis uses: `p` is not on the stored row, and a budget without a position
       // would give every memory the entrance's allowance.
@@ -367,12 +375,21 @@ export function createTools(deps) {
         }
       }
       const returned = Object.values(groups).reduce((sum, list) => sum + list.length, 0);
-      // What matched before the per-group slice. `found.total` is the search's count of matching entries inside its
+      // What matched before the per-group slice. Each page's `total` is the search's count of matching entries inside its
       // bounded ranking window — not the number of hits on the page it handed over: that page is capped by recall's
       // internal fetch size (`limit * 4`, at most 50), so counting it under-reported "matched" whenever more existed.
-      // With `class` set the search was asked for that class only, so the total is class-scoped too (8.6.8).
-      const matched = Number.isFinite(found.total) ? found.total : seen.size;
+      // With `class` set there is one class-scoped page (8.6.8); with no class, each class page contributes its own
+      // window (8.6.12), so the total is the sum across classes instead of one dominant class's shared window.
+      const allPagesCounted = classPages.every((page) => Number.isFinite(page.total));
+      const matched = allPagesCounted ? classPages.reduce((sum, page) => sum + page.total, 0) : seen.size;
       const total = Math.max(returned, matched);
+      // `partial` / `hasMore` must also carry the search's own partial signal: the full-text window can be full, or
+      // matchedTotal can exceed the admitted hits, while every page's total still equals what was returned. Checking
+      // only `returned < total` reported a complete answer when the search had already said it was partial (8.6.12).
+      const incomplete = returned < total || classPages.some((page) => page.partial === true);
+      const withheld = classPages.reduce((sum, page) => sum + Number(page.withheld ?? 0), 0);
+      const tookMs = classPages.reduce((sum, page) => sum + Number(page.tookMs ?? 0), 0);
+      const channels = [...new Set(classPages.flatMap((page) => page.channels ?? []))];
       // Search was asked to defer its own usage/audit line; record it once here with the entries the caller actually sees.
       try {
         store.recordRecall?.({
@@ -381,8 +398,8 @@ export function createTools(deps) {
           query,
           total,
           returned,
-          tookMs: found.tookMs ?? 0,
-          channels: found.channels ?? [],
+          tookMs,
+          channels,
           hits: asOf === undefined ? Object.values(groups).flat().map((entry) => entry.id) : [],
         });
       } catch {
@@ -397,12 +414,12 @@ export function createTools(deps) {
         returned,
         // No cursor: recall answers one question and does not paginate. Saying so explicitly is better than omitting the field,
         // because a caller that sees only `hasMore` would go looking for a cursor that does not exist.
-        hasMore: returned < total,
+        hasMore: incomplete,
         cursor: null,
-        partial: returned < total,
+        partial: incomplete,
         // Reported through the structured value as well as the rendered text: the renderer is the only consumer today, but a
         // value-only field is what the panel and any future caller read, and one that exists in neither is not a feature.
-        withheld: Number(found.withheld ?? 0),
+        withheld,
         groups,
         note:
           total === 0
@@ -1103,12 +1120,17 @@ function renderRecall(value) {
   const returned = Number(value.returned ?? value.total);
   // An answer about the past must say so; otherwise it reads as the present.
   const asOfNote = Number.isFinite(value.asOf) ? ` as of ${new Date(value.asOf).toISOString()}` : '';
-  const truncated = value.hasMore === true || value.partial === true;
+  // Two different truncations. "N matched, M shown" means there are more results than the groups display; "search window
+  // partial" means the search itself could only count part of what matched (its window filled, or the full-text index
+  // matched more than admission let through) even though everything it counted is shown. Saying "Showing 1 of 1" for the
+  // second case reads like a complete answer, so it gets its own wording (8.6.12).
+  const short = returned < Number(value.total ?? 0);
+  const partialOnly = !short && value.partial === true;
   const head = value.total === 0
     ? `nothing remembered for "${value.query}" (clock ${value.now.toFixed(1)})`
-    : truncated
+    : short
       ? `clock ${value.now.toFixed(1)}${asOfNote} · ${value.total} matched, ${returned} shown`
-      : `clock ${value.now.toFixed(1)}${asOfNote} · ${value.total} entr${value.total === 1 ? 'y' : 'ies'}`;
+      : `clock ${value.now.toFixed(1)}${asOfNote} · ${value.total} entr${value.total === 1 ? 'y' : 'ies'}${partialOnly ? ' · search window partial' : ''}`;
   const lines = [head];
 
   const sections = [
@@ -1184,10 +1206,15 @@ function renderRecall(value) {
   }
   // Never let a bounded window look like a complete answer. Recall has no cursor, so the way to see more is a narrower
   // question or a bigger per-group limit — saying that is more useful than leaving the caller to guess.
-  if (truncated) {
+  if (short) {
     lines.push(
       '',
       `Showing ${returned} of ${value.total}. Recall does not paginate: narrow the query, or raise the per-group limit (max 20).`,
+    );
+  } else if (partialOnly) {
+    lines.push(
+      '',
+      `The search window was partial: more entries may match than the ${value.total} counted. Recall does not paginate: narrow the query, or raise the per-group limit (max 20).`,
     );
   }
 
