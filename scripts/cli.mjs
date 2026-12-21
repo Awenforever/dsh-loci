@@ -9,10 +9,10 @@
  *   doctor                 health checks, exit code 1 when failing
  *   stats                  counters and budget use
  *   search <query>         print ranked hits
- *   review                 candidates and disputed entries
+ *   review                 withheld (quarantined) and archived entries
  *   exempt                 sessions that never receive a memory section (--session, --allow)
  *   export                 write the Markdown projection
- *   import --dir <path> [--from auto-memory|claude] [--scope-key <key>] [--dry-run]    import Markdown as candidates
+ *   import --dir <path> [--from auto-memory|claude] [--scope-key <key>] [--dry-run]    import Markdown entries
  *   reindex                rebuild the full-text index
  *   maintenance            run one maintenance pass
  *   migrate --target <n>   run available migrations
@@ -186,12 +186,14 @@ switch (command) {
     if (json) console.log(JSON.stringify(result, null, 2));
     else {
       const statuses = Object.entries(result.byStatus).map(([key, count]) => `${key}=${count}`).join(' ') || 'empty';
-      const kinds = Object.entries(result.byKind).map(([key, count]) => `${key}=${count}`).join(' ') || 'empty';
+      // The counts are by class (episode / boundary / procedure). The response key is still `byKind` for compatibility
+      // with existing consumers; the label a person reads must name what the numbers are (8.6.13).
+      const classes = Object.entries(result.byKind).map(([key, count]) => `${key}=${count}`).join(' ') || 'empty';
       console.log(`store       ${result.memoryRoot}`);
       console.log(`schema      v${result.schemaVersion} · index rev ${result.indexRev}`);
       console.log(`rows        ${result.revisions} revisions · ${result.heads} entries · ${result.dbBytes} bytes`);
       console.log(`status      ${statuses}`);
-      console.log(`kind        ${kinds}`);
+      console.log(`class       ${classes}`);
       console.log(`withheld    ${result.withheld} instruction-shaped (kept out of recall)`);
       console.log(
         `injection   ${result.lastInjection === null ? 'none yet' : `${result.lastInjection.bytes} bytes (${result.lastInjection.listed} listed, ${result.lastInjection.hidden} hidden)`}`,
@@ -421,6 +423,17 @@ switch (command) {
       break;
     }
     const searchAllScopes = argv.includes('--all');
+    // `verified` and `candidate` were statuses before migration 17 collapsed them into `active`; a filter naming values
+    // that no longer exist matches nothing, so `search` from the CLI returned an empty list for any non-empty store.
+    const asOfRaw = flag('as-of');
+    const asOf = asOfRaw === undefined || asOfRaw === true ? undefined : Date.parse(/^\d{4}-\d{2}-\d{2}$/.test(String(asOfRaw)) ? String(asOfRaw) + 'T00:00:00Z' : String(asOfRaw));
+    if (asOfRaw !== undefined && asOfRaw !== true && !Number.isFinite(asOf)) {
+      // This is inside the withStore callback, not the switch: `break` here is a syntax error, and returning undefined tells
+      // the caller below to print nothing.
+      console.error('--as-of must be an ISO 8601 date or timestamp');
+      process.exitCode = 2;
+      break;
+    }
     const result = await withStore(async (store) => {
       // Default stays the current directory's scope (the same restriction the model's recall has). --all searches
       // every scope in the store, like `review --all`; without it a person running the CLI from an unrelated folder
@@ -428,17 +441,6 @@ switch (command) {
       const { scopeKeys, scopes } = searchAllScopes
         ? { scopes: { workspace: undefined }, scopeKeys: store.allScopeKeys() }
         : sessionsScope();
-      // `verified` and `candidate` were statuses before migration 17 collapsed them into `active`; a filter naming values
-      // that no longer exist matches nothing, so `search` from the CLI returned an empty list for any non-empty store.
-      const asOfRaw = flag('as-of');
-      const asOf = asOfRaw === undefined || asOfRaw === true ? undefined : Date.parse(/^\d{4}-\d{2}-\d{2}$/.test(String(asOfRaw)) ? String(asOfRaw) + 'T00:00:00Z' : String(asOfRaw));
-      if (asOfRaw !== undefined && asOfRaw !== true && !Number.isFinite(asOf)) {
-        // This is inside the withStore callback, not the switch: `break` here is a syntax error, and returning undefined tells
-        // the caller below to print nothing.
-        console.error('--as-of must be an ISO 8601 date or timestamp');
-        process.exitCode = 2;
-        return undefined;
-      }
       return search(store, {
         query,
         scopeKeys,
@@ -452,11 +454,13 @@ switch (command) {
       });
     });
     if (result === undefined) break;
-    if (json) console.log(JSON.stringify({ ...result, scope: searchAllScopes ? 'all' : 'cwd' }, null, 2));
+    const asOfNote = Number.isFinite(asOf) ? `as of ${new Date(asOf).toISOString()}` : undefined;
+    if (json) console.log(JSON.stringify({ ...result, asOf: asOf ?? null, scope: searchAllScopes ? 'all' : 'cwd' }, null, 2));
     else {
-      console.log(`total=${result.total} matched=${result.matchedTotal} partial=${result.partial} took=${result.tookMs}ms${searchAllScopes ? ' · all scopes' : ''}`);
+      // An answer about the past must say so, and every hit line names its class like loci_recall / loci_search do.
+      console.log(`total=${result.total} matched=${result.matchedTotal} partial=${result.partial} took=${result.tookMs}ms${asOfNote === undefined ? '' : ` · ${asOfNote}`}${searchAllScopes ? ' · all scopes' : ''}`);
       for (const hit of result.hits) {
-        console.log(`${hit.id} · ${formatDate(hit.validFrom)} · ${hit.title}`);
+        console.log(`${hit.id} · ${hit.class ?? 'entry'} · ${formatDate(hit.validFrom)} · ${hit.title}`);
         if (hit.snippet) console.log(`   ${hit.snippet.replace(/\s+/g, ' ').slice(0, 200)}`);
       }
       if (result.total === 0 && !searchAllScopes) console.log('note: searched only the scope of the current directory. Pass --all to search every scope in this store.');
@@ -491,32 +495,31 @@ switch (command) {
 
   case 'review': {
     await withStore((store) => {
-      // A terminal command describes the directory it runs in, so say which one. Otherwise
-      // "0 candidates" cannot be told apart from "wrong directory".
+      // A terminal command describes the directory it runs in, so say which one. Otherwise "0 withheld" cannot be told
+      // apart from "wrong directory". The v1 candidate / disputed queue was retired (status is lifecycle only:
+      // active | superseded | deleted), so those queries always returned 0 and the "approve with --status" advice was
+      // refused by verify. What a person can actually review now is what the safety gate withheld and what was set aside.
       const { scopes, scopeKeys } = argv.includes('--all')
         ? { scopes: { labels: { workspace: '(all scopes)' } }, scopeKeys: store.allScopeKeys() }
         : sessionsScope();
-      const candidates = store.list({ scopeKeys, statuses: ['candidate'], limit: 50, offset: 0 });
-      const disputed = store.list({ scopeKeys, statuses: ['disputed'], limit: 50, offset: 0 });
-      if (json) console.log(JSON.stringify({ candidates, disputed }, null, 2));
+      const withheld = store.quarantinedEntries({ scopeKeys, limit: 50 });
+      const archived = store.archivedEntries({ scopeKeys, limit: 50 });
+      if (json) console.log(JSON.stringify({ scope: scopes.labels.workspace, withheld, archived }, null, 2));
       else {
         console.log(`scope ${scopes.labels.workspace}`);
-        console.log(`candidates ${candidates.total} · disputed ${disputed.total}`);
-        for (const item of candidates.items) console.log(`  candidate ${item.id} · ${item.title}`);
-        for (const item of disputed.items) console.log(`  disputed  ${item.id} · ${item.title}`);
-        if (candidates.total > 0 || disputed.total > 0) {
-          console.log('');
-          console.log('approve with: dsh-loci verify --id <id>            (or in the panel: Memory → Review)');
-          console.log('reject  with: dsh-loci verify --id <id> --status disputed');
-        }
+        console.log(`withheld (quarantined) ${withheld.total} · archived ${archived.total}`);
+        for (const item of withheld.entries) console.log(`  withheld  ${item.id} · ${item.class ?? 'entry'} · ${item.title}`);
+        for (const item of archived.entries) console.log(`  archived  ${item.id} · ${item.class ?? 'entry'} · ${item.title}`);
+        if (withheld.total === 0 && archived.total === 0) console.log('nothing withheld or archived in this scope');
+        if (withheld.total > withheld.entries.length || archived.total > archived.entries.length) console.log('(listing the first 50 of each; totals are complete)');
+        if (withheld.total > 0) console.log('withheld entries stay out of recall and injection; they are listed here and in the panel Archive tab');
+        if (archived.total > 0) console.log('archived entries are kept aside; restore one from the panel (Memory → Archive) or POST /api/loci/archive');
       }
     });
     break;
   }
-  // A person approving a candidate. The tool surface deliberately has no equivalent —
-  // the model must never be able to grant trust — so before this command a terminal-only
-  // or MCP user could create candidates forever and never promote one. The panel is the
-  // GUI door; this is the other one, and both are human-typed.
+  // A person pinning an entry (or lifting the pin). The tool surface deliberately has no equivalent — the model must
+  // never be able to grant trust — the panel is the GUI door, this is the other one, and both are human-typed.
   case 'verify': {
     const id = flag('id');
     if (id === undefined || id === '') {
@@ -813,14 +816,15 @@ switch (command) {
     console.log(`dsh-loci <command> [options]
 
   journal [--days=N]   人类的视图：最近记了什么 / 什么在反复出现 / 什么沉了
-  doctor | stats | review | export | export-import | reindex | maintenance | snapshots
+  doctor | stats | journal | export | reindex | maintenance | snapshots
   search <query> [--all] [--as-of <iso>]   ranked hits; default scope = this directory (the model's recall scope),
                                           --all searches every scope in the store
   import --dir <path> [--from auto-memory|claude] [--scope-key <key>] [--dry-run]
   snapshot [--label <name>]
   migrate [--target <n>]
   rollback [--from <snapshot>]
-  verify --id <id> [--status verified|disputed|candidate]
+  review [--all] [--json]         withheld (quarantined) and archived entries in this scope (or every scope)
+  verify --id <id> [--unpin]      pin an entry (or lift the pin); the old trust grades were removed
   purge --id <id> --confirm <id> [--allow-hard-delete]
   procedure-tree [--json]        read-only derived goal → when → outcome forest of procedures
   verify-preview [--json]        read-only static classification of stored verify commands (nothing runs)

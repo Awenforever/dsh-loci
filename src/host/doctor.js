@@ -394,13 +394,21 @@ export function runDoctor(options) {
   // history is the failure this row exists to name.
   try {
     const last = store.lastInjection();
-    const verified = store.db
-      .prepare(
-        `SELECT COUNT(*) AS n FROM memory m JOIN memory_head h ON h.ord = m.ord
-          WHERE h.status = 'active' AND m.valid_to IS NULL`,
-      )
-      .get().n;
+    // What loci_recall would actually consider: active, live, not deleted, not archived, not quarantined. The old
+    // count was every active head, so archived entries and withheld (instruction-like) text were reported as
+    // "available to loci_recall" even though retrieval never returns them (8.6.13).
     const pending = store.countAttention(store.allScopeKeys(), { archived: false });
+    const recallable = Number(
+      store.db
+        .prepare(
+          `SELECT COUNT(*) AS n FROM memory m JOIN memory_head h ON h.ord = m.ord
+            WHERE h.status = 'active' AND m.deleted_at IS NULL AND m.archived_at IS NULL
+              AND (m.valid_to IS NULL OR m.valid_to > ?)
+              AND COALESCE(m.flags, '[]') NOT LIKE '%"instruction-like"%'
+              AND COALESCE(m.flags, '[]') NOT LIKE '%"index-echo"%'`,
+        )
+        .get(Date.now())?.n ?? 0,
+    );
     // Nothing injects any more, so "no prompt assembly" is the expected state rather than evidence of a fault. What the
     // row can still usefully say is whether the store is reachable and what a recall would find.
     if (last === undefined) {
@@ -408,10 +416,10 @@ export function runDoctor(options) {
         check(
           'injection',
           'ok',
-          verified > 0
-            ? `injection is off by design; ${verified} verified entr${verified === 1 ? 'y' : 'ies'} available to loci_recall` +
+          recallable > 0
+            ? `injection is off by design; ${recallable} active entr${recallable === 1 ? 'y' : 'ies'} available to loci_recall` +
                 (pending > 0 ? ` · ${pending} withheld (quarantined)` : '')
-            : 'nothing verified yet, and injection is off by design',
+            : 'nothing active yet, and injection is off by design',
         ),
       );
     } else {
@@ -422,7 +430,7 @@ export function runDoctor(options) {
           'injection',
           'ok',
           `injection is off by design; last record was ${last.bytes} bytes at ${when} (${last.source})` +
-            ` · ${verified} verified · ${pending} withheld`,
+            ` · ${recallable} active · ${pending} withheld`,
         ),
       );
     }

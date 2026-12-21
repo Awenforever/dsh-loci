@@ -65,7 +65,7 @@ test('an expired quarantined entry stops being counted', (t) => {
     scopeLabel: scopes.labels.workspace,
     config: (key) => effectiveConfig({})[key],
   });
-  assert.match(rendered.text, /1 item\(s\) await review/);
+  assert.match(rendered.text, /1 item\(s\) withheld by the safety gate/);
 });
 
 test('a store whose candidates all expired goes back to zero injected bytes', (t) => {

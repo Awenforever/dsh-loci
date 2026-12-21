@@ -25,7 +25,7 @@ test('with no assembly yet it says so instead of pretending', (t) => {
   const injection = row(run(store, paths), 'injection');
   assert.ok(injection !== undefined, 'the row must exist');
   assert.equal(injection.status, 'ok');
-  assert.match(injection.detail, /nothing verified yet|no prompt assembly recorded/);
+  assert.match(injection.detail, /nothing active yet|no prompt assembly recorded/);
 });
 
 test('a stale injection record is reported as history, not as a fault', (t) => {
@@ -55,7 +55,7 @@ test('verified entries and no assembly is the designed state, not a fault', (t) 
   // empty section is what "injection is off by design" means.
   assert.equal(injection.status, 'ok');
   assert.match(injection.detail, /injection is off by design/);
-  assert.match(injection.detail, /verified entr(y|ies) available to loci_recall/);
+  assert.match(injection.detail, /active entr(y|ies) available to loci_recall/);
 });
 
 

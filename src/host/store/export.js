@@ -106,7 +106,7 @@ export function fromMarkdown(text) {
 }
 
 /**
- * Write every current entry as Markdown under `<root>/markdown/<scope>/<kind>/`.
+ * Write every current entry as Markdown under `<root>/markdown/<scope>/<class>/`.
  * Closed history is written once as `history-<timestamp>.md` in the export dir.
  * @param store - open store.
  * @param paths - layout paths.
@@ -124,7 +124,8 @@ export function exportMarkdown(store, paths) {
     } catch {
       continue;
     }
-    const dir = assertInside(paths.markdown, join(paths.markdown, safeName(entry.scope), safeName(entry.kind)));
+    // Entry field is `class` (schema v20 renamed kind); reading entry.kind wrote every file under `unknown/`.
+    const dir = assertInside(paths.markdown, join(paths.markdown, safeName(entry.scope), safeName(entry.class ?? 'episode')));
     mkdirSync(dir, { recursive: true });
     const file = join(dir, `${safeName(entry.id)}.md`);
     const text = toMarkdown(entry);

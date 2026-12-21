@@ -483,7 +483,11 @@ export function registerApiRoutes(ctx, deps) {
     const url = new URL(request.url ?? '/', 'http://localhost');
     const offset = Math.max(0, Number(url.searchParams.get('offset') ?? 0) || 0);
     const result = store.archivedEntries({ limit: PANEL_PAGE, offset });
-    return json({ ...result, offset, limit: PANEL_PAGE, hasMore: offset + result.entries.length < result.total });
+    // The panel has always described its Archive tab as "things you set aside, and entries the store quarantined", but
+    // this response only carried the archived half, so quarantined entries were never listed anywhere for a person.
+    // Additive key: existing consumers read `entries` / `total` exactly as before (8.6.13).
+    const quarantined = store.quarantinedEntries({ scopeKeys: store.allScopeKeys(), limit: PANEL_PAGE, offset });
+    return json({ ...result, quarantined, offset, limit: PANEL_PAGE, hasMore: offset + result.entries.length < result.total });
   });
 
   route('/api/loci/archive', ['POST'], async (request) => {

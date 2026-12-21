@@ -121,3 +121,22 @@ test('exported front matter keeps the scope key so a re-import lands in the same
   assert.match(text, /scope: "project"/);
   assert.ok(text.includes(scopes.project), 'the original scope key is written into the front matter');
 });
+
+test('export writes each entry under its class directory, not under unknown/', (t) => {
+  const { store, paths, home } = freshStore(t);
+  const scopes = resolveScopes({ sessionId: 'export-class', cwd: join(home, 'project-c') });
+  const fields = { scope: 'workspace', scopeKey: scopes.workspace, scopeLabel: scopes.labels.workspace, trustSource: 'user', evidence: 'e' };
+  const boundary = store.write({ ...fields, class: 'boundary', title: '边界导出', body: '正文', constraint: '必须导出' });
+  const episode = store.write({ ...fields, class: 'episode', title: '经过导出', body: '正文' });
+  const procedure = store.write({ ...fields, class: 'procedure', title: '流程导出', body: '正文', goal: 'g', steps: ['一'], outcomeKey: 'o', verifyCmd: 'node --version' });
+  const exported = exportMarkdown(store, paths);
+  assert.equal(exported.files, 3);
+  const scopeDir = readdirSync(paths.markdown);
+  assert.equal(scopeDir.includes('unknown'), false, 'the retired kind field must not turn every class into unknown/');
+  const scopeName = scopeDir.find((name) => !name.startsWith('.'));
+  const classes = readdirSync(join(paths.markdown, scopeName)).sort();
+  assert.deepEqual(classes, ['boundary', 'episode', 'procedure']);
+  assert.ok(existsSync(join(paths.markdown, scopeName, 'boundary', `${boundary.entry.id}.md`)));
+  assert.ok(existsSync(join(paths.markdown, scopeName, 'episode', `${episode.entry.id}.md`)));
+  assert.ok(existsSync(join(paths.markdown, scopeName, 'procedure', `${procedure.entry.id}.md`)));
+});

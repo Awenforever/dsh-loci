@@ -626,6 +626,55 @@ test('co-located memories are drawn as one clustered symbol on the panel axis, n
   }
 });
 
+test("the archive tab lists quarantined entries beside archived ones, without a restore button on them", async () => {
+  // The tab has always described itself as "things you set aside, and entries the store quarantined", but only the
+  // archived half was requested and rendered. The API now adds `quarantined`, and the tab must show both lists.
+  OVERRIDES.unshift([
+    /\/archived/,
+    () => ({
+      entries: [{ id: 'm_a', title: 'archived rule', class: 'episode', archivedAt: 1_700_000_000_000, evidence: { quote: 'archived quote' } }],
+      total: 1,
+      quarantined: {
+        entries: [{ id: 'm_q', title: 'quarantined rule', class: 'episode', archivedAt: null, evidence: { quote: 'withheld quote' } }],
+        total: 1,
+      },
+    }),
+  ]);
+  const { renderer, registrations, restore } = await mountClient({ dock: null });
+  try {
+    const panel = registrations.find((entry) => entry.slot === 'main');
+    const props = { t: (key) => key };
+    const render = async () => {
+      renderer.reset();
+      const tree = renderer.render(panel.component, props);
+      await renderer.runEffects();
+      return tree;
+    };
+    await render();
+    let tree = await render();
+    const tab = collect(tree, (node) => {
+      const kids = Array.isArray(node.children) ? node.children : [node.children];
+      return kids.some((child) => child === 'panel.archive') && typeof node.props?.onClick === 'function';
+    })[0];
+    assert.ok(tab, 'the archive tab control must be reachable');
+    tab.props.onClick();
+    await render();
+    tree = await render();
+    const textOf = (node) => (Array.isArray(node.children) ? node.children.join('') : String(node.children ?? ''));
+    const names = collect(tree, (node) => node.props?.className === 'loci-name').map(textOf);
+    assert.ok(names.includes('archived rule'), 'the archived list still renders');
+    assert.ok(names.includes('quarantined rule'), 'the quarantined list renders beside it');
+    const titles = collect(tree, (node) => node.props?.className === 'loci-section').map(textOf);
+    assert.ok(titles.some((title) => title.startsWith('panel.quarantined (1)')), 'a titled section carries the quarantined count');
+    const buttons = collect(tree, (node) => node.type === 'button').map(textOf);
+    assert.equal(buttons.filter((label) => label === 'panel.unarchive').length, 1, 'only the archived row offers Restore');
+    assert.ok(tree, 'tree renders');
+  } finally {
+    OVERRIDES.length = 0;
+    restore();
+  }
+});
+
 test('the index tab renders the section it was given, not a loading placeholder', async () => {
   OVERRIDES.unshift([
     /\/preview/,

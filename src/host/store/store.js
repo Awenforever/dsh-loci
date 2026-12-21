@@ -1564,6 +1564,11 @@ export class Store {
 
   /**
    * The entries the injected index may show, in stable order.
+   *
+   * Archived entries are excluded: archiving is "I know this exists and I am deliberately not using it", and a prompt
+   * line is use. The retrieval path (search.filterSql) has always excluded them; this injection path did not, so an
+   * entry a person set aside kept arriving in every turn's Index and Rules block (8.6.13).
+   *
    * @param options - `scopeKeys`, `now`, `limit`.
    * @returns rows ordered by tier then creation time.
    */
@@ -1581,6 +1586,7 @@ export class Store {
       AND COALESCE(m.flags, '[]') NOT LIKE '%"instruction-like"%'
       AND COALESCE(m.flags, '[]') NOT LIKE '%"index-echo"%'
            AND m.deleted_at IS NULL
+           AND m.archived_at IS NULL
            AND (m.valid_to IS NULL OR m.valid_to > ?)
            AND m.scope_key IN (${placeholders})
          ORDER BY m.pinned DESC, m.created_at ASC, m.ord ASC
@@ -1618,6 +1624,7 @@ export class Store {
              AND COALESCE(m.flags, '[]') NOT LIKE '%"instruction-like"%'
              AND COALESCE(m.flags, '[]') NOT LIKE '%"index-echo"%'
              AND m.deleted_at IS NULL
+             AND m.archived_at IS NULL
              AND (m.valid_to IS NULL OR m.valid_to > ?) AND m.scope_key IN (${marks})`,
         )
         .get(now, ...scopeKeys)?.n ?? 0,
@@ -1698,6 +1705,7 @@ export class Store {
       AND COALESCE(m.flags, '[]') NOT LIKE '%"instruction-like"%'
       AND COALESCE(m.flags, '[]') NOT LIKE '%"index-echo"%'
            AND m.deleted_at IS NULL
+           AND m.archived_at IS NULL
            AND (m.valid_to IS NULL OR m.valid_to > ?)
            AND m.scope_key IN (${placeholders})
          ORDER BY m.pinned DESC, m.created_at ASC

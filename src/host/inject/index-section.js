@@ -105,7 +105,7 @@ export function renderIndexBody(options) {
   const headLines = [FENCE_OPEN];
   const ruleLines = [];
   if (rules.length > 0) {
-    ruleLines.push('Rules (verified, must follow):');
+    ruleLines.push('Rules (must follow):');
     let ruleBytes = 0;
     for (const rule of rules.slice(0, 12)) {
       const line = `- ${renderSafe(indexTitle(rule.title, lineChars))}`;
@@ -114,7 +114,7 @@ export function renderIndexBody(options) {
       ruleLines.push(line);
       ruleBytes += lineBytes;
     }
-    if (ruleLines.length === 1) ruleLines.push(`- (${rules.length} verified rules; see loci_stats)`);
+    if (ruleLines.length === 1) ruleLines.push(`- (${rules.length} rules; see loci_stats)`);
     else if (ruleLines.length - 1 < rules.length) ruleLines.push(`- (+${rules.length - (ruleLines.length - 1)} more rules)`);
     ruleLines.push('');
   }
@@ -150,12 +150,13 @@ export function renderIndexBody(options) {
     const hidden = Math.max(0, total - listed);
     const parts = [];
     if (hidden > 0) parts.push(`… +${hidden} more (loci_recall finds the rest; this section shows ${listed} of ${total})`);
-    // The one line that makes verified-only injection legible from inside the
-    // conversation. Without it "you never saved that" and "I saved it but it is
-    // waiting for you" are indistinguishable to the model and to the user.
+    // The one line that makes a withheld entry legible from inside the conversation. Without it "you never saved that"
+    // and "I saved it but the safety gate kept it away from the model" are indistinguishable. These are not candidates
+    // awaiting approval: v19 removed that queue, and the entries counted here are quarantined by flags
+    // (instruction-like / index-echo). They are listed in the panel's Archive tab and by /loci review (8.6.13).
     if (pending > 0) {
       parts.push(
-        `${pending} item(s) await review and are deliberately absent here — a person approves them in Memory → Review (/loci review); say so if the user expects them.`,
+        `${pending} item(s) withheld by the safety gate and deliberately absent here — inspect them in the panel's Archive tab or with /loci review; mention it if the user expects them.`,
       );
     }
     parts.push(FULL_TEXT_HINT);
@@ -205,7 +206,7 @@ export function renderIndexBody(options) {
     // Rule lines are injected too, and they are the ones a person most wants usage
     // data for, so both blocks report their ids.
     // Rule lines are injected too, and they are the ones a person most wants usage
-    // data for, so both blocks report their ids. `ruleEntries` is already verified-only.
+    // data for, so both blocks report their ids. `ruleEntries` returns active, unarchived boundaries only.
     ids: [...rules.slice(0, 12).map((rule) => rule.id), ...visible.slice(0, listed).map((entry) => entry.id)],
   };
 }

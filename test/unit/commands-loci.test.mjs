@@ -81,6 +81,8 @@ test('/loci review lists what the quarantine gate withheld and what a person arc
   assert.equal(out.text.includes('candidates:'), false);
   assert.equal(out.text.includes('disputed:'), false);
   assert.equal(out.text.includes('Memory → Review'), false, 'the retired Review tab is no longer advertised');
+  assert.ok(out.text.includes('Memory → Archive'), 'archived entries name the tab that actually lists them');
+  assert.equal(out.text.includes('/loci search'), false, 'withheld rows cannot be found by /loci search, so the hint must not suggest it');
 
   // Store reads behind the command.
   assert.deepEqual(h.store.quarantinedEntries({}), { entries: [], total: 0 }, 'quarantine listing never widens to all scopes implicitly');

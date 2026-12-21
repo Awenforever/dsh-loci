@@ -773,6 +773,8 @@ window.__ModuleLoader__.load({
       'panel.unarchive': 'Restore',
       'panel.archivedOn': 'set aside',
       'panel.noDisputed': 'Nothing quarantined.',
+      'panel.quarantined': 'Quarantined (withheld from recall)',
+      'panel.quarantinedHint': 'Entries the safety gate keeps out of recall and injection because their text reads like an instruction to a model or echoes the stored index. They are not awaiting approval.',
       'panel.clearDispute': 'Clear',
       'panel.open': 'Open',
       'panel.reviewHint': 'Only entries that could be injected are listed. A summary of a past session is history, not a claim.',
@@ -3358,6 +3360,12 @@ mark.loci-hit { background: var(--pd-card-warn, var(--dsw-alias-state-warn-prima
               ),
             ];
 
+      // The second half of this tab: what the safety gate withheld. The response's additive `quarantined` key feeds it;
+      // these rows have no Restore button (they were never archived) — Evidence and Open remain.
+      const quarantined = {
+        data: archived.data === undefined ? undefined : { entries: archived.data.quarantined?.entries ?? [], total: archived.data.quarantined?.total ?? 0 },
+        error: archived.error,
+      };
       return h(
         'div',
         null,
@@ -3365,6 +3373,8 @@ mark.loci-hit { background: var(--pd-card-warn, var(--dsw-alias-state-warn-prima
         failed !== undefined ? h('div', { className: 'loci-error' }, `${t('panel.actionFailed')} ${failed}`) : null,
         h('div', { className: 'loci-muted' }, t('panel.archiveHint')),
         block(t('panel.archived'), archived, t('panel.noArchived'), archivedActions),
+        h('div', { className: 'loci-muted', style: { marginTop: '16px' } }, t('panel.quarantinedHint')),
+        block(t('panel.quarantined'), quarantined, t('panel.noDisputed'), () => []),
       );
     }
     /**
