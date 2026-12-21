@@ -20,7 +20,13 @@ import { resolveChain, renderOrigin } from '../host/provenance.js';
 import { attachPathLabels } from '../host/store/search.js';
 import { readScopeKeys, resolveScopes } from '../host/scope.js';
 import { parseAsOfInstant } from '../host/asof.js';
-import { procedureBranchContext, formatProcedureBranchLines } from '../host/store/procedure-tree.js';
+import {
+  branchContextFromForest,
+  formatProcedureBranchHint,
+  formatProcedureBranchLines,
+  procedureBranchContext,
+  readProcedureForest,
+} from '../host/store/procedure-tree.js';
 
 const argv = process.argv.slice(2);
 const flagValue = (name) => {
@@ -124,6 +130,9 @@ function renderSearch(result) {
   const lines = [`total=${result.total} returned=${result.returned} hasMore=${result.hasMore}${result.partial ? ' partial=true' : ''}`];
   for (const hit of result.hits) {
     lines.push(`${hit.id} · ${hit.class ?? 'entry'} · ${hit.title}`);
+    // One-line procedure branch hint (8.6.27), identical wording to the host recall hint: a procedure with live siblings
+    // under the same normalized goal says how many there are and how many are interchangeable alternatives.
+    if (typeof hit.procedureBranchHint === 'string' && hit.procedureBranchHint.length > 0) lines.push(`  ${hit.procedureBranchHint}`);
     // The same origin line MCP `loci_get` (8.6.15) and the host's recall print: readable labels with the session and
     // workspace node ids bracketed, so an external agent can judge applicability by the same fact the host model sees.
     // Hits already carry pathLabels from `search()`; an entry that predates the provenance tree yields no line.
@@ -204,6 +213,24 @@ async function callTool(name, args) {
         cursor: typeof args?.cursor === 'string' ? args.cursor : undefined,
         detail: ['snippet', 'overview', 'full'].includes(args?.detail) ? args.detail : 'snippet',
       });
+      // Procedure branch hints on MCP search hits (8.6.27), matching the hint host loci_recall prints (8.6.26). The live
+      // forest is read lazily once per search, in the caller's readable scopes; only procedure hits are looked up; best
+      // effort so a hint can never fail a search. Hits are present-time only (MCP search has no asOf), and archived
+      // entries are already outside its result set.
+      if (result.hits.some((hit) => hit.class === 'procedure')) {
+        try {
+          const branchForest = readProcedureForest(store.db, { scopeKeys });
+          for (const hit of result.hits) {
+            if (hit.class !== 'procedure') continue;
+            const found = store.get(hit.id, { revision: Number.isSafeInteger(hit.revision) ? hit.revision : undefined }).entry;
+            if (found === undefined) continue;
+            const hint = formatProcedureBranchHint(branchContextFromForest(branchForest, found), hit.id);
+            if (hint !== null) hit.procedureBranchHint = hint;
+          }
+        } catch {
+          /* branch hints are optional context; the search result itself is complete without them */
+        }
+      }
       return renderSearch(result);
     }
     case 'loci_get': {

@@ -92,6 +92,7 @@ procedure 里的 `verifyCmd` 永远只显示为 `verify (not run yet): …`。�
 
 - 用 `loci_get` 打开一条**当前** procedure（宿主工具或 MCP 门面）时，会同时列出同一 goal 下的**在用**分支，并标记与你同 outcome 的可互换路线；已归档（set aside）的 procedure 不再作为活分支出现，取消归档后重新出现。历史读取（`revision` / `asOf`）只谈过去，不混入今天的树。
 - 模型先走 `loci_recall` 时：如果召回的 procedure 在同一 goal 下还有别的**在用**分支，它旁边会多一行 `branches: N live under this goal · M interchangeable with this · loci_get <id> lists them`（没有可互换路线时写 `no interchangeable alternative`）；完整分支列表仍用 `loci_get` 看。只有一条活分支、或 `asOf` 历史读取时不显示这一行。
+- MCP 门面的 `loci_search` 命中 procedure 时也会在命中标题下打印**同样一行**分支提示（与宿主 `loci_recall` 的措辞相同；独立 procedure 或只剩一条活分支时不打印），完整列表仍用 `loci_get` 看。
 - `dsh-loci procedure-tree` 打印整棵在用做法森林（goal → when → outcome；`verify: not run`）。
 - boundary 在 `loci_recall` / `loci_get` 里会显示 `strength`、`exceptions` 与 `lineage`（哪些操作从哪条规则派生/合并而来）。
 

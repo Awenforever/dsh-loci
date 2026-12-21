@@ -17,7 +17,7 @@ import { runAnswerEval } from './answer-eval.js';
 import { writeFeedback } from './write-feedback.js';
 import { budgetFor, utf8Bytes } from '../budget.js';
 import { parseAsOfInstant } from '../asof.js';
-import { procedureBranchContext, formatProcedureBranchLines, readProcedureForest, branchContextFromForest } from '../store/procedure-tree.js';
+import { procedureBranchContext, formatProcedureBranchLines, readProcedureForest, branchContextFromForest, formatProcedureBranchHint } from '../store/procedure-tree.js';
 
 const KINDS = ['working', 'episodic', 'semantic', 'procedural', 'rule'];
 const SCOPES = ['session', 'workspace', 'project', 'global'];
@@ -1124,23 +1124,6 @@ function renderGraduate(value) {
 }
 
 
-/**
- * One-line hint for a procedure listed by recall: how many live branches share its goal and how many of them reach the
- * same normalized outcome (interchangeable with this one). Null when there is no alternative to point at (a single live
- * branch, no branch context, or an entry that is not itself a live branch). The full list stays in loci_get.
- */
-function renderRecallBranchHint(entry) {
-  const context = entry?.procedureBranches;
-  if (!context || context.entryListed !== true) return null;
-  const live = Array.isArray(context.branches) ? context.branches : [];
-  if (live.length <= 1) return null;
-  const alternatives = live.filter((branch) => branch.current !== true && branch.interchangeable === true).length;
-  const tail = `· loci_get ${entry.id} lists them`;
-  return alternatives > 0
-    ? `branches: ${live.length} live under this goal · ${alternatives} interchangeable with this ${tail}`
-    : `branches: ${live.length} live under this goal · no interchangeable alternative ${tail}`;
-}
-
 function renderRecall(value) {
   // Three numbers, not one: how many matched, how many are shown, and whether that is everything. A single count that always
   // equals the visible rows cannot tell "there is nothing" from "the window filled".
@@ -1208,9 +1191,10 @@ function renderRecall(value) {
         lines.push(`    lineage: ${renderSafe(JSON.stringify(entry.lineage).slice(0, 200))}`);
       }
       if (key === 'procedure' && entry.outcomeKey) lines.push(`    outcome: ${entry.outcomeKey}`);
-      // A procedure that has live siblings under the same goal says so in one line (8.6.26). The full branch list
-      // (when/outcome/title of each sibling) stays behind loci_get <id>, exactly the block 8.6.24 added there.
-      const branchHint = key === 'procedure' ? renderRecallBranchHint(entry) : null;
+      // A procedure that has live siblings under the same goal says so in one line (8.6.26; wording shared with the MCP
+      // search renderer through formatProcedureBranchHint). The full branch list (when/outcome/title of each sibling)
+      // stays behind loci_get <id>, exactly the block 8.6.24 added there.
+      const branchHint = key === 'procedure' ? formatProcedureBranchHint(entry.procedureBranches, entry.id) : null;
       if (branchHint !== null) lines.push(`    ${renderSafe(branchHint)}`);
       if (entry.whenCondition) lines.push(`    when: ${entry.whenCondition}`);
       // The stale-fields hint and the loci_revise description both promise recall shows an episode's structured

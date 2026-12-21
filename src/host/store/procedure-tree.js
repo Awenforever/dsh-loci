@@ -231,3 +231,19 @@ export function formatProcedureBranchLines(context, safe = (value) => String(val
   if (!context.entryListed) lines.push('  - (this procedure is not among the live branches now: archived, soft-deleted or closed)');
   return lines;
 }
+
+/**
+ * The one-line branch hint used wherever a procedure is listed rather than opened: the host `loci_recall` renderer and
+ * the MCP `loci_search` renderer (8.6.27). Null when there is nothing to point at — the entry is not itself a live
+ * branch, or it is the only live branch under its goal. `id` is the id printed in the "loci_get <id>" pointer.
+ */
+export function formatProcedureBranchHint(context, id) {
+  if (!context || context.entryListed !== true) return null;
+  const live = Array.isArray(context.branches) ? context.branches : [];
+  if (live.length <= 1) return null;
+  const alternatives = live.filter((branch) => branch.current !== true && branch.interchangeable === true).length;
+  const tail = `· loci_get ${id} lists them`;
+  return alternatives > 0
+    ? `branches: ${live.length} live under this goal · ${alternatives} interchangeable with this ${tail}`
+    : `branches: ${live.length} live under this goal · no interchangeable alternative ${tail}`;
+}

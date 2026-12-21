@@ -566,3 +566,75 @@ test('MCP loci_get shows the procedure goal branches and interchangeable outcome
   assert.ok(archivedText.includes(`- ${a.id}: when: staging · outcome: service healthy · title: staging route`), archivedText);
   assert.ok(archivedText.includes('this procedure is not among the live branches now: archived, soft-deleted or closed'));
 });
+
+/**
+ * Round 69 — MCP `loci_search` hits carry the same one-line procedure branch hint the host `loci_recall` prints
+ * (8.6.26): a procedure with live siblings under the same normalized goal says how many there are and how many are
+ * interchangeable alternatives. Solo procedures, boundaries and archived alternatives get none; the wording is shared.
+ */
+test('MCP loci_search prints the procedure branch hint under each hit with live siblings, identical to host recall', async (t) => {
+  const { createTools } = await import('../../src/host/tools/tools.js');
+  const { DEFAULTS } = await import('../../src/host/config.js');
+  const home = mkdtempSync(join(tmpdir(), 'loci-mcp-search-branches-'));
+  const root = ensureMemoryRoot(join(home, 'memory', 'loci'));
+  const paths = layout(root);
+  const store = new Store({ memoryRoot: root, paths, config: effectiveConfig({ home }), pluginVersion: '8.6.27' });
+  const scopes = resolveScopes({ sessionId: 'mcp-search-branches-session', cwd: home });
+  const mk = (title, when, outcome, goal = 'mcp search rollout goal') => store.write({
+    scope: 'workspace', scopeKey: scopes.workspace, scopeLabel: scopes.labels.workspace, class: 'procedure', trustSource: 'tool',
+    title, body: `branchhintmcp fixture body for ${title}`, goal, whenCondition: when, outcomeKey: outcome,
+    steps: ['one', 'two'], verifyCmd: 'node --check example.js', evidence: { quote: 'observed' }, status: 'active',
+  }).entry;
+  const a = mk('search staging route', 'staging', 'service healthy');
+  const b = mk('search production route', 'production', 'Service Healthy');
+  const c = mk('search canary route', 'canary', 'canary metrics green');
+  const d = mk('search solo route', 'monthly', 'maintenance done', 'mcp solo goal');
+  store.write({
+    scope: 'workspace', scopeKey: scopes.workspace, scopeLabel: scopes.labels.workspace, class: 'boundary', trustSource: 'tool',
+    title: 'search branchhintmcp boundary', body: 'branchhintmcp boundary body', whenCondition: 'branchhintmcp must stay a rule',
+    strength: 'hard', evidence: { quote: 'observed' }, status: 'active',
+  });
+  store.close();
+  t.after(() => rmSync(home, { recursive: true, force: true }));
+
+  const { messages } = await withServer(
+    home,
+    [hello, rpc(2, 'loci_search', { query: 'branchhintmcp', detail: 'snippet', limit: 10 })],
+    { args: ['--cwd', home] },
+  );
+  const mcpText = textOf(messages, 2);
+  const hintLines = (text) => text.split('\n').map((line) => line.trim()).filter((line) => line.startsWith('branches: '));
+  const mcpHints = hintLines(mcpText);
+  assert.equal(mcpHints.length, 3, mcpText);
+  assert.ok(mcpText.includes(`  branches: 3 live under this goal · 1 interchangeable with this · loci_get ${a.id} lists them`), mcpText);
+  assert.ok(mcpText.includes(`  branches: 3 live under this goal · 1 interchangeable with this · loci_get ${b.id} lists them`), mcpText);
+  assert.ok(mcpText.includes(`  branches: 3 live under this goal · no interchangeable alternative · loci_get ${c.id} lists them`), mcpText);
+  assert.equal(mcpText.includes(`loci_get ${d.id} lists them`), false, 'a solo procedure under its own goal gets no hint');
+  assert.ok(mcpText.includes('search branchhintmcp boundary'), 'the boundary hit is returned but carries no branch hint line');
+
+  // Parity with the host recall hint wording for the same entries.
+  const reopened = new Store({ memoryRoot: root, paths, config: effectiveConfig({ home }), pluginVersion: '8.6.27' });
+  const defs = new Map(createTools({ store: reopened, config: (key) => DEFAULTS[key], log: undefined }).map((definition) => [definition.name, definition]));
+  const recalled = await defs.get('loci_recall').execute({ query: 'branchhintmcp', detail: 'snippet', limit: 10 }, {
+    agent: { session: { id: 'reader-search-branches', header: { cwd: home } } },
+    signal: { aborted: false },
+  });
+  const hostText = defs.get('loci_recall').output.render({}, recalled)[0].text;
+  const hostHints = hintLines(hostText);
+  assert.equal(hostHints.length, 3);
+  for (const hint of mcpHints) assert.ok(hostHints.includes(hint), `host recall prints the identical hint: ${hint}`);
+
+  // Archiving both alternatives: MCP search shows no hint lines while still returning the remaining staging route.
+  reopened.archive(b.id, true, { actor: 'panel', reason: 'retired route' });
+  reopened.archive(c.id, true, { actor: 'panel', reason: 'retired route' });
+  reopened.close();
+  const archivedRun = await withServer(
+    home,
+    [hello, rpc(2, 'loci_search', { query: 'branchhintmcp', detail: 'snippet', limit: 10 })],
+    { args: ['--cwd', home] },
+  );
+  const archivedText = textOf(archivedRun.messages, 2);
+  assert.equal(hintLines(archivedText).length, 0, archivedText);
+  assert.ok(archivedText.includes(a.id), 'the remaining staging route is still returned');
+  assert.equal(archivedText.includes(b.id), false, 'the archived production route is outside MCP search results');
+});
