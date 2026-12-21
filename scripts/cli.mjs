@@ -299,24 +299,37 @@ switch (command) {
     break;
   }
   case 'journal': {
-    // The human-facing view: what was remembered lately, what keeps appearing, what has sunk.
+    // The human-facing view: what was remembered lately, what is being used, what has sunk.
     //
     // It lives in the CLI rather than in a standalone script because only `scripts/cli.mjs` ships in the
     // published package — a script in `scripts/diag/` is useful to whoever has the checkout and invisible to
     // everyone who installed the plugin. A view nobody can reach is not a feature.
+    //
+    // Rewritten for the v22 vocabulary (8.6.14). The previous version still spoke the retired trust grades: it
+    // filtered "sunk" on `status === 'verified'` (nothing has that status, so the list and its "still fresh" count
+    // were always 0), counted `candidate` / `disputed` heads (always 0), read an `applies` column that no longer
+    // exists (every entry was labelled "相关时才出现"), and ranked usage by `inject_count` — the prompt-section
+    // counter, which is 0 on a default store because recallMode defaults to off. What the product records now is
+    // `memory_usage.hit` (each time loci_recall returned the entry to the model) and `read_count` (each loci_get on
+    // it), so "in use" ranks by those; `inject_count` is still carried and named for stores that ran index mode.
     const daysFlag = argv.find((item) => item.startsWith('--days='));
-    const days = daysFlag === undefined ? 7 : Math.max(1, Number(daysFlag.slice('--days='.length)));
+    const daysAsked = daysFlag === undefined ? 7 : Math.max(1, Number(daysFlag.slice('--days='.length)));
+    const days = Number.isFinite(daysAsked) ? daysAsked : 7;
     const report = await withStore((store) => {
-      const { scopeKeys } = diagnosticScope();
+      // A whole-library diary, like stats and doctor: it deliberately does not narrow to the shell's cwd. (The old
+      // version captured diagnosticScope()'s scopeKeys into the JSON but never applied them, so --scope / --session
+      // silently returned every scope; the field is gone rather than pretending to scope the view.)
       const rows = store.db
         .prepare(
-          `SELECT m.id, m.title, m.created_at,
+          `SELECT m.id, m.title, m.class, m.created_at, m.flags, m.archived_at,
                   COALESCE(u.inject_count, 0) AS injections,
+                  COALESCE(u.read_count, 0) AS reads,
+                  COALESCE(u.hit, 0) AS hits,
                   u.p_base, u.mu_base,
                   h.status
              FROM memory m JOIN memory_head h ON h.ord = m.ord
              LEFT JOIN memory_usage u ON u.id = m.id
-            WHERE m.valid_to IS NULL AND h.status <> 'deleted'
+            WHERE m.valid_to IS NULL AND h.status <> 'deleted' AND m.deleted_at IS NULL
               -- The answer-eval fixture writes invented facts into a scope of its own. They are test data,
               -- not memories, and must never appear in a view a person reads.
               AND m.scope_key NOT LIKE 'session:answer-eval%'
@@ -326,9 +339,10 @@ switch (command) {
       return {
         rows: rows.map((row) => ({ ...row })),
         muNow: store.muNow(),
-        pending: store.db.prepare("SELECT COUNT(*) AS n FROM memory_head WHERE status = 'candidate'").get().n,
-        disputed: store.db.prepare("SELECT COUNT(*) AS n FROM memory_head WHERE status = 'disputed'").get().n,
-        scopeKeys,
+        // The counts the rest of the product reports, from the same predicates: the panel's withheld count and the
+        // archived total. They are not derived from the list above, which is only the live, current revisions.
+        withheld: store.stats({}).withheld,
+        archived: store.archivedEntries({ limit: 1 }).total,
       };
     });
 
@@ -338,72 +352,103 @@ switch (command) {
     }
 
     const since = Date.now() - days * 86_400_000;
-    const mark = (row) => (row.applies === 'always' ? '常驻' : '相关时才出现');
     const cut = (text, n) => {
       const value = String(text ?? '');
       return value.length > n ? `${value.slice(0, n)}…` : value;
     };
     const clock = (ms) => new Date(Number(ms)).toLocaleTimeString('zh-CN', { hour: '2-digit', minute: '2-digit', hour12: false });
-    const day = (ms) => new Date(Number(ms)).toLocaleDateString('zh-CN', { month: '2-digit', day: '2-digit' });
+    const flagsOf = (row) => {
+      try {
+        const parsed = JSON.parse(row.flags ?? '[]');
+        return Array.isArray(parsed) ? parsed : [];
+      } catch {
+        return [];
+      }
+    };
+    const isWithheld = (row) => flagsOf(row).includes('instruction-like') || flagsOf(row).includes('index-echo');
+    const isArchived = (row) => row.archived_at !== null && row.archived_at !== undefined;
+    // Only what recall can actually return takes part in the three lists: a withheld or archived entry is not
+    // "sunk" for being unused — it is not offered in the first place. Both are reported in the footer instead.
+    const live = report.rows.filter((row) => !isWithheld(row) && !isArchived(row));
+    const cls = (row) => String(row.class ?? 'episode').padEnd(9);
 
-    const fresh = report.rows.filter((row) => Number(row.created_at) >= since && row.status !== 'disputed');
-    console.log(`\n最近 ${days} 天记了什么  ·  共 ${fresh.length} 条（隔离中的不计入）`);
+    const fresh = live.filter((row) => Number(row.created_at) >= since);
+    console.log(`\n最近 ${days} 天记了什么  ·  共 ${fresh.length} 条（被扣留或归档的不计入）`);
     for (const row of fresh.slice(0, 15)) {
-      const badge = row.status === 'verified' ? '' : `  [${row.status === 'candidate' ? '待审' : row.status}]`;
-      console.log(`  ${clock(row.created_at)}  ${mark(row).padEnd(9)}  ${cut(row.title, 56)}${badge}`);
+      console.log(`  ${clock(row.created_at)}  ${cls(row)}  ${cut(row.title, 56)}`);
     }
     if (fresh.length === 0) console.log('  （这段时间没有新记忆）');
     if (fresh.length > 15) console.log(`  …还有 ${fresh.length - 15} 条`);
 
-    const shown = report.rows.filter((row) => Number(row.injections) > 0).sort((a, b) => Number(b.injections) - Number(a.injections));
-    console.log('\n一直在用的  ·  被放进提示词的次数');
+    // "Used" is what the store can observe: returned by loci_recall (hits), opened by loci_get (reads), or — on a
+    // store that ran the optional prompt-section mode — placed in the section (injections). None of them says the
+    // model obeyed; the legend below says so in plain words.
+    const used = (row) => Number(row.hits) > 0 || Number(row.reads) > 0 || Number(row.injections) > 0;
+    const shown = live.filter(used).sort(
+      (a, b) => Number(b.hits) - Number(a.hits) || Number(b.reads) - Number(a.reads) || Number(b.injections) - Number(a.injections),
+    );
+    console.log('\n一直在用的  ·  被 loci_recall 返回给模型的次数（另列打开 / 提示词段注入次数）');
     for (const row of shown.slice(0, 8)) {
-      console.log(`  ${String(row.injections).padStart(5)} 次  ${mark(row).padEnd(9)}  ${cut(row.title, 52)}`);
+      const extra = [
+        Number(row.reads) > 0 ? `打开 ${row.reads} 次` : null,
+        Number(row.injections) > 0 ? `提示词段注入 ${row.injections} 次` : null,
+      ].filter(Boolean);
+      console.log(`  ${String(row.hits).padStart(5)} 次召回${extra.length > 0 ? ` · ${extra.join(' · ')}` : ''}  ${cls(row)}  ${cut(row.title, 52)}`);
     }
-    if (shown.length === 0) console.log('  （还没有任何条目被注入过）');
+    if (shown.length === 0) console.log('  （还没有条目被 loci_recall 返回、被打开或注入过）');
 
     // **"Sunk" is a position, not an age.**
     //
     // The first version used a three-day wall-clock floor, which contradicted the whole design: time here is
     // μ, and a predetermined by calendar has no business deciding what to show. On the signed axis the
     // notion exists on its own — an entry is sinking when it has drifted into the compression region and has
-    // never once been recalled. That is the same fact as before, expressed in the store's own units, and it
+    // never once been used. That is the same fact as before, expressed in the store's own units, and it
     // needs no threshold that grows stale as the store's activity changes.
     const positionOfRow = (row) => positionOf({ pBase: row.p_base, muBase: row.mu_base }, report.muNow);
-    const sunk = report.rows
+    const sunk = live
       .filter((row) => {
-        if (row.status !== 'verified') return false;
+        if (used(row)) return false;
         const p = positionOfRow(row);
         if (p === null) return false;
-        // Left of the habitat and never recalled: it has travelled without ever being needed.
-        return p < 0 && Number(row.injections) === 0;
+        // Left of the habitat and never used: it has travelled without ever being needed.
+        return p < 0;
       })
       .sort((a, b) => positionOfRow(a) - positionOfRow(b));
-    console.log('\n沉底的  ·  已漂到栖息地左边，且一次都没被召回');
+    console.log('\n沉底的  ·  已漂到栖息地左边，且从未被返回、打开或注入');
     for (const row of sunk.slice(0, 10)) {
-      const flag = row.applies === 'always' ? '  ← 标了常驻却从未出现，scope 可能标错了' : '';
       const p = positionOfRow(row);
-      console.log(`  ${String(Math.round(p)).padStart(6)} μ  ${mark(row).padEnd(9)}  ${cut(row.title, 44)}${flag}`);
+      console.log(`  ${String(Math.round(p)).padStart(6)} μ  ${cls(row)}  ${cut(row.title, 44)}`);
     }
     if (sunk.length === 0) {
-      // An empty list needs a reason, or it reads as "the feature is broken". A never-recalled entry has to
-      // cross the whole entrance and the digestion zone before it is left of the habitat — that is `R` + a
-      // little, and a young store simply has not advanced that far yet.
-      const stillFresh = report.rows.filter(
-        (row) => row.status === 'verified' && Number(row.injections) === 0 && (positionOfRow(row) ?? 0) >= 0,
-      ).length;
-      console.log(`  （还没有条目沉底。从未被召回的 ${stillFresh} 条仍在入口与消化区——`);
-      console.log(`   要穿过整段 R 才会出现在这里，本库目前只走了 ${Math.round(report.muNow)} μ）`);
+      // An empty list needs a reason, or it reads as "the feature is broken". A never-used entry has to cross the
+      // whole entrance and the digestion zone before it is left of the habitat — that is `R` + a little, and a
+      // young store simply has not advanced that far yet.
+      const unused = live.filter((row) => !used(row));
+      const stillFresh = unused.filter((row) => {
+        const p = positionOfRow(row);
+        return p !== null && p >= 0;
+      }).length;
+      if (unused.length === 0) {
+        console.log('  （还没有条目沉底：活跃条目都至少有过一次被返回、打开或注入的记录）');
+      } else {
+        const untracked = unused.length - stillFresh;
+        console.log(`  （还没有条目沉底。尚无使用记录的 ${unused.length} 条里，${stillFresh} 条仍在入口与消化区——`);
+        console.log(`   要穿过整段 R 才会出现在这里，本库目前只走了 ${Math.round(report.muNow)} μ${untracked > 0 ? `；另有 ${untracked} 条没有轴上的位置记录` : ''}）`);
+      }
     }
 
-    console.log('\n需要你处理的  ·  这些永远不会进入提示词，直到有人处理');
-    console.log(`  待审 ${report.pending} 条 · 隔离 ${report.disputed} 条`);
+    console.log('\n需要你留意的  ·  下面这些不会出现在 loci_recall 的结果里');
+    console.log(`  被安全闸门扣留（withheld） ${report.withheld} 条 · 已归档（archived） ${report.archived} 条`);
+    if (report.withheld > 0 || report.archived > 0) {
+      console.log('  dsh-loci review 列出当前目录 scope 的清单（--all 全部 scope）；已归档的可在面板 Memory → Archive 恢复。');
+    }
 
     console.log('\n怎么读');
-    console.log('  · 常驻 = 每轮都在提示词里；相关时才出现 = 只在问题匹配时被检索到。两种都正常。');
-    console.log('  · 次数为 0 不等于没用；只有「从未被注入」是硬事实。');
+    console.log('  · 类别：episode = 经过（发生了什么）；boundary = 边界（必须 / 绝不能怎样）；procedure = 流程（怎么做、怎么验证）。');
+    console.log('  · 召回次数（hit）= loci_recall 把这个条目返回给模型、模型确实看到它的次数；打开次数 = 模型用 loci_get 读全文的次数。');
+    console.log('  · 次数为 0 不等于没用；「从未被返回、打开或注入」才是硬事实。');
     console.log('  · 这个库不记录「模型是否照做了」——那要观测任务结果，系统看不到。');
-    console.log('  · 详细说明：docs/HOW-TO-LOOK.md');
+    console.log('  · 详细说明：docs/ARCHITECTURE.md');
     break;
   }
   case 'search': {
@@ -815,7 +860,7 @@ switch (command) {
   default: {
     console.log(`dsh-loci <command> [options]
 
-  journal [--days=N]   人类的视图：最近记了什么 / 什么在反复出现 / 什么沉了
+  journal [--days=N] [--json]  人类的视图：最近记了什么 / 什么在被召回（hit）或打开 / 什么沉了
   doctor | stats | journal | export | reindex | maintenance | snapshots
   search <query> [--all] [--as-of <iso>]   ranked hits; default scope = this directory (the model's recall scope),
                                           --all searches every scope in the store
