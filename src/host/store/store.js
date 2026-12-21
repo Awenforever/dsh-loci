@@ -1018,9 +1018,14 @@ export class Store {
     if (head === undefined) throw new MemoryNotFoundError(id);
     const now = this.now();
     withTransaction(this.db, () => {
+      // Unarchiving ends an absence. Record [archived_at, now) before the column is cleared (schema v23): it is the
+      // only witness that the entry was set aside during that interval, and as-of queries consult it.
+      if (!archived) this.#recordAbsence(id, 'archived', head.row.archived_at, now);
+      // Archiving an already-archived entry keeps the original start: overwriting it would shorten the recorded gap.
+      const archivedAt = archived ? (head.row.archived_at ?? now) : null;
       this.db
         .prepare('UPDATE memory SET archived_at = ?, updated_at = ? WHERE id = ? AND revision = ?')
-        .run(archived ? now : null, now, id, Number(head.row.revision));
+        .run(archivedAt, now, id, Number(head.row.revision));
       this.bumpIndexRev();
     });
     this.audit.append(
@@ -1546,13 +1551,24 @@ export class Store {
   getAsOf(id, asOf, options = {}) {
     if (!Number.isFinite(asOf)) throw new Error('asOf must be a finite timestamp');
     const all = this.get(id, { includeHistory: true }).history;
+    // Closed deletion intervals (schema v23): restoring clears `deleted_at`, so the record of the gap lives in
+    // memory_absence. An instant inside a deleted gap had no current revision, even though the entry is back now.
+    let gaps = [];
+    try {
+      gaps = this.db.prepare("SELECT start_at, end_at FROM memory_absence WHERE id = ? AND kind = 'deleted'").all(id);
+    } catch {
+      /* a pre-v23 database opened read-only has no absence table yet; the column predicate below still applies */
+    }
+    const insideDeletedGap = gaps.some((gap) => Number(gap.start_at) <= asOf && Number(gap.end_at) > asOf);
     let chosen;
-    for (const revision of all) {
-      if (revision.recordedAt > asOf) continue;
-      if (revision.validFrom > asOf) continue;
-      if (revision.validTo !== null && revision.validTo !== undefined && revision.validTo <= asOf) continue;
-      if (revision.deletedAt !== null && revision.deletedAt !== undefined && revision.deletedAt <= asOf) continue;
-      if (chosen === undefined || revision.revision > chosen.revision) chosen = revision;
+    if (!insideDeletedGap) {
+      for (const revision of all) {
+        if (revision.recordedAt > asOf) continue;
+        if (revision.validFrom > asOf) continue;
+        if (revision.validTo !== null && revision.validTo !== undefined && revision.validTo <= asOf) continue;
+        if (revision.deletedAt !== null && revision.deletedAt !== undefined && revision.deletedAt <= asOf) continue;
+        if (chosen === undefined || revision.revision > chosen.revision) chosen = revision;
+      }
     }
     if (chosen === undefined) return { entry: undefined, history: [], asOf };
     const result = this.get(id, { revision: chosen.revision, includeHistory: options.includeHistory !== false });
@@ -1603,9 +1619,10 @@ export class Store {
           this.db.prepare('DELETE FROM memory_entity WHERE ord = ?').run(ord);
           this.db.prepare('DELETE FROM embedding WHERE ord = ?').run(ord);
         }
-        this.db.prepare('DELETE FROM memory WHERE id = ?').run(id);
-        this.db.prepare('DELETE FROM memory_head WHERE id = ?').run(id);
-        this.#recomputeTokenStats();
+      this.db.prepare('DELETE FROM memory WHERE id = ?').run(id);
+      this.db.prepare('DELETE FROM memory_head WHERE id = ?').run(id);
+      this.db.prepare('DELETE FROM memory_absence WHERE id = ?').run(id);
+      this.#recomputeTokenStats();
         this.bumpIndexRev();
       });
       this.audit.append('delete', { id, mode, actor: options.actor ?? 'panel', reason: options.reason ?? null }, { sync: true });
@@ -1614,6 +1631,9 @@ export class Store {
 
     if (mode === 'restore') {
       withTransaction(this.db, () => {
+        // Restoring ends a soft deletion. Record [deleted_at, now) before clearing the column (schema v23): the entry was
+        // absent during that interval, and an as-of query for that window must keep answering "nothing was current then".
+        this.#recordAbsence(id, 'deleted', head.row.deleted_at, now);
         this.db
           .prepare('UPDATE memory SET status = ?, deleted_at = NULL, updated_at = ? WHERE id = ? AND revision = ?')
           .run('active', now, id, Number(head.row.revision));
@@ -1625,9 +1645,11 @@ export class Store {
     }
 
     withTransaction(this.db, () => {
+      // Re-deleting an already deleted entry keeps the original start: overwriting it would shorten the recorded gap.
+      const deletedAt = head.row.status === 'deleted' && head.row.deleted_at !== null && Number.isFinite(Number(head.row.deleted_at)) ? Number(head.row.deleted_at) : now;
       this.db
         .prepare('UPDATE memory SET status = ?, deleted_at = ? WHERE id = ? AND revision = ?')
-        .run('deleted', now, id, Number(head.row.revision));
+        .run('deleted', deletedAt, id, Number(head.row.revision));
       this.db.prepare('UPDATE memory_head SET status = ? WHERE id = ?').run('deleted', id);
       this.bumpIndexRev();
     });
@@ -3171,6 +3193,24 @@ export class Store {
   }
 
   // ---------------------------------------------------------------- internals
+
+  /**
+   * Record a closed absence interval `[startAt, endAt)` for one memory (schema v23). A null/invalid start (nothing was
+   * absent), a non-finite end, or an empty/negative interval is a no-op. `(id, kind, start_at)` is the key, so an
+   * accidental repeat extends rather than duplicates.
+   */
+  #recordAbsence(id, kind, startAt, endAt) {
+    if (startAt === null || startAt === undefined || endAt === null || endAt === undefined) return;
+    const start = Number(startAt);
+    const end = Number(endAt);
+    if (!Number.isFinite(start) || !Number.isFinite(end) || end <= start) return;
+    this.db
+      .prepare(
+        'INSERT INTO memory_absence (id, kind, start_at, end_at) VALUES (?, ?, ?, ?) ' +
+          'ON CONFLICT(id, kind, start_at) DO UPDATE SET end_at = excluded.end_at',
+      )
+      .run(id, kind, start, end);
+  }
 
   #headRow(id) {
     const row = this.db

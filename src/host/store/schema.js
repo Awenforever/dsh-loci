@@ -8,7 +8,29 @@
  */
 
 /** Schema version this build writes and expects. */
-export const SCHEMA_VERSION = 22;
+export const SCHEMA_VERSION = 23;
+
+/**
+ * DDL for the v23 absence-interval history.
+ *
+ * A soft delete or an archive writes `deleted_at` / `archived_at` on the head row, and restoring or unarchiving used to
+ * clear that column — erasing the only record that the entry was absent between the two instants. An as-of query for a
+ * moment inside the gap then treated the entry as present all along, simply because it had come back since. From v23
+ * the end of an absence first writes the closed interval `[start_at, end_at)` here (kind `deleted` or `archived`), and
+ * the as-of predicates exclude a row whose instant falls inside one of its intervals. While an entry is absent right
+ * now, its open interval lives in the column as before; the row moves here when the absence ends. An entry can be
+ * deleted/restored (or archived/unarchived) several times, so `(id, kind, start_at)` is the key.
+ */
+export const MEMORY_ABSENCE_DDL = `
+CREATE TABLE IF NOT EXISTS memory_absence (
+  id       TEXT NOT NULL,
+  kind     TEXT NOT NULL CHECK (kind IN ('deleted', 'archived')),
+  start_at INTEGER NOT NULL,
+  end_at   INTEGER NOT NULL,
+  PRIMARY KEY (id, kind, start_at)
+);
+CREATE INDEX IF NOT EXISTS ix_memory_absence_lookup ON memory_absence (id, kind, start_at, end_at);
+`;
 
 /**
  * DDL for the v2 per-entry usage table.
@@ -359,6 +381,9 @@ CREATE VIRTUAL TABLE IF NOT EXISTS memory_fts USING fts5 (
   tokens,
   tokenize = 'unicode61 remove_diacritics 2'
 );
+
+-- v23 absence intervals (table DDL lives in MEMORY_ABSENCE_DDL so the 22→23 migration and a fresh database agree).
+${MEMORY_ABSENCE_DDL}
 `;
 
 /** Keys written into `meta` on first creation. */

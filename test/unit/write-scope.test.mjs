@@ -138,5 +138,5 @@ test('the recorded active conversation wins over an older injection row', (t) =>
   // The marker lives in meta, not request_stat: it must not masquerade as an injection or change the schema version.
   const rows = store.db.prepare('SELECT COUNT(*) AS n FROM request_stat').get();
   assert.equal(Number(rows.n), 1, 'recording the conversation writes no request_stat row');
-  assert.equal(store.stats().schemaVersion, 22, 'a meta key does not change the schema version');
+  assert.equal(store.stats().schemaVersion, 23, 'a meta key does not change the schema version');
 });

@@ -12,7 +12,7 @@
 import { copyFileSync, existsSync, readdirSync, rmSync, statSync } from 'node:fs';
 import { join } from 'node:path';
 import { backupTo, tableCounts, withTransaction } from './db.js';
-import { MEMORY_LESSON_DDL, MEMORY_USAGE_DDL, NODE_DDL } from './schema.js';
+import { MEMORY_ABSENCE_DDL, MEMORY_LESSON_DDL, MEMORY_USAGE_DDL, NODE_DDL } from './schema.js';
 import {
   META_KEYS,
   SCHEMA_VERSION,
@@ -621,6 +621,20 @@ export const SHIPPED_MIGRATIONS = [
      */
     up(db) {
       addColumnIfMissing(db, 'memory_usage', 'hit', 'INTEGER NOT NULL DEFAULT 0');
+    },
+  },
+  {
+    from: 22,
+    to: 23,
+    /**
+     * Retain absence intervals. `forget({ mode: 'restore' })` and `archive(id, false)` clear `deleted_at` /
+     * `archived_at`; from v23 on the closed interval `[start, end)` is written to `memory_absence` first, so an as-of
+     * view keeps answering "nothing was current then" for the deleted/archived window even after the entry came back.
+     * Existing databases have no recorded gaps — the table starts empty, which is the honest state: past restores were
+     * never recorded anywhere.
+     */
+    up(db) {
+      db.exec(MEMORY_ABSENCE_DDL);
     },
   },
 ];

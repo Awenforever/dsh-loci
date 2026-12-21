@@ -202,11 +202,15 @@ function filterSql(base, alias = 'm') {
   // Archived entries are deliberately out of the way, so recall does not return them. They are not hidden — `loci_get`
   // reads one by id and the panel lists them — because "I know this exists and I am not using it" is a state a person
   // chose, not a fact to erase. In an as-of view the archive instant is compared with `asOf`: an entry archived later
-  // was still in use then (Z.40 review fix).
+  // was still in use then (Z.40 review fix). An entry archived and later unarchived has its closed gap recorded in
+  // memory_absence (schema v23): an instant inside that gap was not archived-yet — it was archived then — so the as-of
+  // view excludes it too; otherwise unarchiving would resurrect the archived interval.
   if (base.includeArchived !== true) {
     if (base.asOf !== undefined) {
-      parts.push(`(${alias}.archived_at IS NULL OR ${alias}.archived_at > ?)`);
-      params.push(base.asOf);
+      parts.push(
+        `(${alias}.archived_at IS NULL OR ${alias}.archived_at > ?) AND NOT EXISTS (SELECT 1 FROM memory_absence gap WHERE gap.id = ${alias}.id AND gap.kind = 'archived' AND gap.start_at <= ? AND gap.end_at > ?)`,
+      );
+      params.push(base.asOf, base.asOf, base.asOf);
     } else {
       parts.push(`${alias}.archived_at IS NULL`);
     }
@@ -243,8 +247,13 @@ function filterSql(base, alias = 'm') {
   if (base.asOf !== undefined) {
     // Deleted-later rows: soft delete writes status='deleted' and deleted_at without closing valid_to, so the as-of
     // predicate has to compare deleted_at with the instant; otherwise a deleted entry answers past queries forever.
-    parts.push(`${alias}.valid_from <= ? AND (${alias}.valid_to IS NULL OR ${alias}.valid_to > ?) AND ${alias}.recorded_at <= ? AND (${alias}.deleted_at IS NULL OR ${alias}.deleted_at > ?)`);
-    params.push(base.asOf, base.asOf, base.asOf, base.asOf);
+    // A deletion that has since been restored lives in memory_absence as a closed gap (schema v23): an instant inside a
+    // deleted gap had no current row even though the entry came back later, so restored entries do not resurrect it.
+    parts.push(
+      `${alias}.valid_from <= ? AND (${alias}.valid_to IS NULL OR ${alias}.valid_to > ?) AND ${alias}.recorded_at <= ? AND (${alias}.deleted_at IS NULL OR ${alias}.deleted_at > ?) ` +
+        `AND NOT EXISTS (SELECT 1 FROM memory_absence gap WHERE gap.id = ${alias}.id AND gap.kind = 'deleted' AND gap.start_at <= ? AND gap.end_at > ?)`,
+    );
+    params.push(base.asOf, base.asOf, base.asOf, base.asOf, base.asOf, base.asOf);
   } else {
     parts.push(`(${alias}.valid_to IS NULL OR ${alias}.valid_to > ?)`);
     params.push(base.now);

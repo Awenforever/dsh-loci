@@ -185,6 +185,11 @@ test('the shipped migration chain keeps every row and adds every shape', (t) => 
       'the usage table must exist after the migration',
     );
     assert.equal(
+      db.prepare("SELECT COUNT(*) AS n FROM sqlite_master WHERE type = 'table' AND name = 'memory_absence'").get().n,
+      1,
+      'the v23 absence-interval table must exist after the migration',
+    );
+    assert.equal(
       db.prepare('SELECT COUNT(*) AS n FROM memory').get().n,
       before.memory,
       'no memory row was lost',
