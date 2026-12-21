@@ -1531,6 +1531,32 @@ export class Store {
 
 
   /**
+   * Read the revision of one memory that was current at a past instant.
+   *
+   * Same temporal predicate as `search()` with `asOf`: the revision's event-time interval [valid_from, valid_to)
+   * covers the instant, it had been recorded by then (recorded_at <= asOf), and it had not been deleted by then
+   * (deleted_at is null or later than asOf). Among the revisions satisfying that, the highest revision is the one that
+   * was current. Unknown ids still throw MemoryNotFoundError; an id that existed only later — or was already closed or
+   * deleted by the instant — has no revision to show, so the answer is `{ entry: undefined, history: [], asOf }`
+   * rather than the present head. Read-only: callers decide whether a historical read counts as usage.
+   */
+  getAsOf(id, asOf, options = {}) {
+    if (!Number.isFinite(asOf)) throw new Error('asOf must be a finite timestamp');
+    const all = this.get(id, { includeHistory: true }).history;
+    let chosen;
+    for (const revision of all) {
+      if (revision.recordedAt > asOf) continue;
+      if (revision.validFrom > asOf) continue;
+      if (revision.validTo !== null && revision.validTo !== undefined && revision.validTo <= asOf) continue;
+      if (revision.deletedAt !== null && revision.deletedAt !== undefined && revision.deletedAt <= asOf) continue;
+      if (chosen === undefined || revision.revision > chosen.revision) chosen = revision;
+    }
+    if (chosen === undefined) return { entry: undefined, history: [], asOf };
+    const result = this.get(id, { revision: chosen.revision, includeHistory: options.includeHistory !== false });
+    return { ...result, asOf };
+  }
+
+  /**
    * Pin or unpin the head revision.
    * @param id - memory id.
    * @param pinned - target state.

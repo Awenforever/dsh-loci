@@ -65,6 +65,21 @@ function oneOf(args, key, allowed, fallback) {
   return value;
 }
 
+/**
+ * `asOf` — an ISO 8601 date or timestamp naming an instant. A bare date is read as midnight UTC; a full timestamp is
+ * taken as given. An unparseable value is refused rather than ignored — silently answering "now" to a question about
+ * the past is the worst possible failure here. Shared by `loci_recall` and `loci_get` so both doors read a clock the
+ * same way.
+ */
+function parseAsOf(args) {
+  const raw = str(args, 'asOf', { fallback: undefined, maxChars: 40 });
+  if (raw === undefined) return undefined;
+  const text = /^\d{4}-\d{2}-\d{2}$/.test(raw) ? raw + 'T00:00:00Z' : raw;
+  const ms = Date.parse(text);
+  if (!Number.isFinite(ms)) throw new Error(`asOf must be an ISO 8601 date or timestamp, got "${raw}"`);
+  return ms;
+}
+
 /** An array of short strings. */
 function strList(args, key, options = {}) {
   const value = args?.[key];
@@ -244,7 +259,7 @@ export function createTools(deps) {
           enum: ['episode', 'boundary', 'procedure'],
           description: 'Restrict to one class. Omit to get all three, which is almost always what you want.',
         },
-        within: { type: 'array', items: { type: 'string' }, description: 'Include only entries under these provenance node ids, copied whole from a from: line [session:…] or [workspace:…] (keep the kind: prefix); union; narrows within the current scope.' },
+        within: { type: 'array', items: { type: 'string' }, description: 'Include only entries under these provenance node ids, copied whole from a from: line [session:…] or [workspace:…] (keep the kind: prefix); union; narrows current scope.' },
         excluding: { type: 'array', items: { type: 'string' }, description: 'Leave out entries under these provenance node ids copied whole from a from: line [brackets]; applied after within.' },
         limit: { type: 'integer', description: 'Per group, 1..20 (default 5).' },
         detail: { type: 'string', enum: ['snippet', 'full'], description: 'Body detail. Snippet by default; full when you are about to follow the steps.' },
@@ -274,16 +289,7 @@ export function createTools(deps) {
       const limit = int(args, 'limit', { min: 1, max: 20, fallback: 5 });
       const detail = oneOf(args, 'detail', ['snippet', 'full'], 'snippet');
       const scopeKeys = readScopeKeys(context.scopes, { scope: scopeKind, includeGlobal: config('includeGlobal') });
-      // A bare date is read as midnight UTC; a full timestamp is taken as given. An unparseable value is refused rather than
-      // ignored — silently answering "now" to a question about the past is the worst possible failure here.
-      const asOf = (() => {
-        const raw = str(args, 'asOf', { fallback: undefined, maxChars: 40 });
-        if (raw === undefined) return undefined;
-        const text = /^\d{4}-\d{2}-\d{2}$/.test(raw) ? raw + 'T00:00:00Z' : raw;
-        const ms = Date.parse(text);
-        if (!Number.isFinite(ms)) throw new Error(`asOf must be an ISO 8601 date or timestamp, got "${raw}"`);
-        return ms;
-      })();
+      const asOf = parseAsOf(args);
 
       // Query-level filters shared by every page this recall asks for.
       const request = {
@@ -491,19 +497,19 @@ export function createTools(deps) {
           description: 'Old terms that still fairly describe the new claim, when change is claim or reversal.',
         },
         title: { type: 'string', description: 'New title (action modify only). Use when the old title no longer describes the entry; wording changes keep the old title as a searchable alias.' },
-        goal: { type: 'string', description: 'Procedure only (action modify): updated goal.' },
+        goal: { type: 'string', description: 'procedure (modify): updated goal.' },
         steps: {
           type: 'array',
           items: { type: 'string' },
-          description: 'Procedure only (action modify): updated ordered steps; must be non-empty.',
+          description: 'procedure (modify): updated ordered steps; non-empty.',
         },
-        outcomeKey: { type: 'string', description: 'Procedure only (action modify): updated observable outcome.' },
-        verifyCmd: { type: 'string', description: 'Procedure only (action modify): updated verification command (stored and rendered, never run by loci_revise).' },
-        when: { type: 'string', description: 'Procedure or episode only (action modify): updated applicability condition / situation.' },
-        constraint: { type: 'string', description: 'Boundary only (action modify): the updated rule itself, stated as must or must-not.' },
-        attempt: { type: 'string', description: 'Episode only (action modify): updated attempt.' },
-        outcome: { type: 'string', description: 'Episode only (action modify): updated outcome.' },
-        next: { type: 'string', description: 'Episode only (action modify): updated next step.' },
+        outcomeKey: { type: 'string', description: 'procedure (modify): updated observable outcome.' },
+        verifyCmd: { type: 'string', description: 'procedure (modify): updated verification command (stored and rendered, never run).' },
+        when: { type: 'string', description: 'procedure or episode (modify): updated applicability condition / situation.' },
+        constraint: { type: 'string', description: 'boundary (modify): the updated rule itself, as must or must-not.' },
+        attempt: { type: 'string', description: 'episode (modify): updated attempt.' },
+        outcome: { type: 'string', description: 'episode (modify): updated outcome.' },
+        next: { type: 'string', description: 'episode (modify): updated next step.' },
       },
       required: ['id', 'action'],
       additionalProperties: false,
@@ -717,7 +723,7 @@ export function createTools(deps) {
           type: 'string',
           description:
             'episode and boundary: the observation this rests on — a tool call id, a command and its output, a file ' +
-            'and line. Without it the record is refused, because a result you cannot point at is a guess. The call id of ' +
+            'and line. Required: a result you cannot point at is a guess. The call id of ' +
             'this very invocation is attached automatically, so citing the call you are in is enough.',
         },
         // procedure
@@ -727,7 +733,7 @@ export function createTools(deps) {
         outcomeKey: {
           type: 'string',
           description:
-            'procedure: the observable end state. Same goal and outcome but different steps means an alternative, ' +
+            'procedure: the observable end state. Same goal and outcome with different steps = an alternative, ' +
             'not a duplicate.',
         },
         verifyCmd: { type: 'string', description: 'procedure: how to re-run and confirm it still works.' },
@@ -913,6 +919,7 @@ export function createTools(deps) {
       properties: {
         id: { type: 'string', description: 'Memory id, e.g. m_01J...' },
         revision: { type: 'integer', description: 'Read one historical revision instead of the current one.' },
+        asOf: { type: 'string', description: 'Read the revision that was current at this ISO 8601 instant (e.g. 2026-11-20 or 2026-11-20T08:00:00Z); omit for now.' },
         includeHistory: { type: 'boolean', description: 'Include every revision (default true).' },
       },
       required: ['id'],
@@ -927,17 +934,23 @@ export function createTools(deps) {
     execute: async (args, exec) => {
       const id = str(args, 'id', { required: true, maxChars: 64 });
       const revision = int(args, 'revision', { min: 1 });
+      const asOf = parseAsOf(args);
       const includeHistory = bool(args, 'includeHistory', true);
+      if (asOf !== undefined && revision !== undefined) throw new Error('pass either revision or asOf, not both');
       const context = execContext(exec, deps);
       assertInScope(store, id, readScopeKeys(context.scopes, { includeGlobal: config('includeGlobal') }), 'loci_get');
-      const result = store.get(id, { revision, includeHistory });
+      // `asOf` is the wall-clock twin of `revision`: the revision that was current at that instant (recorded by then,
+      // its event-time interval covering the instant, not yet superseded or deleted then). No qualifying revision is an
+      // answer — "nothing was current then" — not an error; the store returns `{ entry: undefined, history: [], asOf }`.
+      const result = asOf !== undefined ? store.getAsOf(id, asOf, { includeHistory }) : store.get(id, { revision, includeHistory });
       // The readable labels for the entry's provenance path. Recall hits already carry them; a get by id used to
       // print none — attaching them here lets `loci_get` show the same `from:` origin as a recall result. The
       // helper is best effort: a missing node table (old database mid-migration) leaves the entry untouched.
       if (result?.entry !== undefined) attachPathLabels(store, [result.entry]);
-      // A read counter is what separates "the index line was enough" from "the model
-      // had to open it". It must never fail the read itself.
-      if (result?.entry !== undefined) {
+      // A read counter is what separates "the index line was enough" from "the model had to open it". It must never fail
+      // the read itself. A historical read answers a question about the past; it is not evidence that the present head is
+      // in use, so only present-day reads advance the counter (the same reason recall's asOf hits are not usage).
+      if (result?.entry !== undefined && asOf === undefined) {
         try {
           store.recordRead(result.entry.id);
         } catch {
@@ -1321,10 +1334,18 @@ function renderSearch(value) {
 function renderGet(value) {
   const entry = value?.entry;
   if (entry === undefined) {
+    if (Number.isFinite(value?.asOf)) {
+      return `No revision of this memory was current at ${new Date(value.asOf).toISOString()} — it may have been written later, or the id was mistyped; use loci_recall with asOf to see what was current then.`;
+    }
     return 'No memory with that id. It may have been purged, or the id was mistyped — use loci_recall to find it.';
   }
+  // In an as-of view the stored status describes the present lifecycle (a revision closed by a later edit keeps
+  // `superseded` forever). Printing plain "superseded" would read as "not current then", the opposite of what the
+  // temporal answer says; mark that it changed later, exactly as recall's as-of view does.
+  const historical = Number.isFinite(value?.asOf);
+  const statusText = historical && (entry.status === 'superseded' || entry.status === 'deleted') ? `${entry.status} later` : entry.status;
   const lines = [
-    `${entry.id}@${entry.revision} · ${entry.class} · ${entry.status} · ${entry.scope}:${entry.scopeLabel}`,
+    `${entry.id}@${entry.revision} · ${entry.class} · ${statusText} · ${entry.scope}:${entry.scopeLabel}${historical ? ` · as of ${new Date(value.asOf).toISOString()}` : ''}`,
     `title: ${renderSafe(entry.title)}`,
     // The external frame, offered as context. A person's "yesterday" and a model's μ distance are different units, and
     // this line is the only bridge between them. It is an observation: no decision in the store reads it.

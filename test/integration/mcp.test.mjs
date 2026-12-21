@@ -344,3 +344,73 @@ test('MCP loci_get prints the same from: origin line as the host tools, and omit
   reopened.close();
   assert.equal(mcpFrom, hostFrom, 'MCP loci_get and host loci_get print the identical from: line');
 });
+
+/**
+ * Round 60 — the MCP `loci_get` learns `asOf` in the same step as the host tool: the revision that was current at an
+ * ISO 8601 instant, worded like the host ("superseded later", "as of <ISO>"), a clear answer when nothing was current
+ * then, and a refusal for an unparseable instant or for both revision and asOf at once.
+ */
+test('MCP loci_get asOf answers with the revision that was current then, matching the host wording', async (t) => {
+  const T0 = Date.UTC(2026, 9, 20, 8, 0, 0); // 2026-10-20T08:00:00Z
+  const T1 = T0 + 3_600_000;
+  const home = mkdtempSync(join(tmpdir(), 'loci-mcp-asof-'));
+  const root = ensureMemoryRoot(join(home, 'memory', 'loci'));
+  const paths = layout(root);
+  const clock = { now: T0 };
+  const store = new Store({ memoryRoot: root, paths, config: effectiveConfig({ home }), now: () => clock.now, pluginVersion: '8.6.17' });
+  const scopes = resolveScopes({ sessionId: 'mcp-asof-session', cwd: home });
+  const written = store.write({
+    scope: 'workspace', scopeKey: scopes.workspace, scopeLabel: scopes.labels.workspace, class: 'episode', trustSource: 'tool',
+    title: '十月的发布窗口', body: '十月的发布窗口是周二，第一版。', evidence: { quote: '观察-ASOF' },
+  });
+  clock.now = T1;
+  store.update(written.entry.id, { title: '十一月的发布窗口', body: '发布窗口改到周三，第二版。', evidence: '观察-ASOF-2' });
+  store.close();
+  t.after(() => rmSync(home, { recursive: true, force: true }));
+
+  const id = written.entry.id;
+  const { messages } = await withServer(
+    home,
+    [
+      hello,
+      rpc(2, 'loci_get', { id, asOf: new Date(T0 + 60_000).toISOString() }),
+      rpc(3, 'loci_get', { id, asOf: new Date(T0 - 60_000).toISOString() }),
+      rpc(4, 'loci_get', { id, asOf: 'not-a-date' }),
+      rpc(5, 'loci_get', { id, revision: 1, asOf: new Date(T0 + 60_000).toISOString() }),
+    ],
+    { args: ['--cwd', home] },
+  );
+  const past = textOf(messages, 2);
+  assert.equal(messages.find((message) => message.id === 2)?.result?.isError, false);
+  assert.match(past, new RegExp(`^${id}@1 · episode · superseded later · as of ${new Date(T0 + 60_000).toISOString()}`, 'm'));
+  assert.ok(past.includes('十月的发布窗口') && past.includes('第一版'), 'the first wording is shown');
+  assert.ok(!past.includes('十一月的发布窗口') && !past.includes('第二版'), 'the later wording did not exist yet');
+  assert.ok(past.includes('history: 2 revisions'));
+
+  const miss = messages.find((message) => message.id === 3)?.result;
+  assert.equal(miss?.isError, false, 'nothing was current then is an answer, not an error');
+  assert.match(textOf(messages, 3), /^No revision of .* was current at 2026-10-20T07:59:00\.000Z/);
+
+  const bad = messages.find((message) => message.id === 4)?.result;
+  assert.equal(bad?.isError, true);
+  assert.match(textOf(messages, 4), /asOf must be an ISO 8601 date or timestamp, got "not-a-date"/);
+  const both = messages.find((message) => message.id === 5)?.result;
+  assert.equal(both?.isError, true);
+  assert.match(textOf(messages, 5), /pass either revision or asOf, not both/);
+
+  // Parity: the host tool prints the same header for the same as-of read.
+  const reopened = new Store({ memoryRoot: root, paths, config: effectiveConfig({ home }), pluginVersion: '8.6.17' });
+  const { createTools } = await import('../../src/host/tools/tools.js');
+  const { DEFAULTS } = await import('../../src/host/config.js');
+  const defs = new Map(createTools({ store: reopened, config: (key) => DEFAULTS[key], log: undefined }).map((definition) => [definition.name, definition]));
+  const got = await defs.get('loci_get').execute({ id, asOf: new Date(T0 + 60_000).toISOString() }, {
+    agent: { session: { id: 'reader-session', header: { cwd: home, agentPreset: 'ptc' } } },
+    signal: { aborted: false },
+  });
+  const hostText = defs.get('loci_get').output.render({}, got)[0].text;
+  reopened.close();
+  // The host header also carries ` · workspace:<label>` (MCP has no scope label on its header); everything else,
+  // including the "superseded later" wording and the `as of <ISO>` stamp, is identical.
+  const hostWithoutScope = hostText.split('\n')[0].replace(/ · [a-z]+:[^·]+(?= · as of |$)/, '');
+  assert.equal(past.split('\n')[0], hostWithoutScope, 'MCP and host print the identical as-of header wording');
+});

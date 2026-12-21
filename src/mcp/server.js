@@ -67,10 +67,14 @@ const TOOLS = [
   },
   {
     name: 'loci_get',
-    description: 'Read one memory in full by id: class, body, the fields its class uses, revision history and evidence quote.',
+    description: 'Read one memory in full by id: class, body, the fields its class uses, revision history and evidence quote. Pass asOf to read the revision that was current at an ISO 8601 instant instead of the present head.',
     inputSchema: {
       type: 'object',
-      properties: { id: { type: 'string' }, revision: { type: 'integer' } },
+      properties: {
+        id: { type: 'string' },
+        revision: { type: 'integer' },
+        asOf: { type: 'string', description: 'ISO 8601 date or timestamp; returns the revision that was current then.' },
+      },
       required: ['id'],
     },
   },
@@ -197,21 +201,40 @@ async function callTool(name, args) {
     }
     case 'loci_get': {
       const id = String(args?.id ?? '');
-      const entry = store.get(id, {
-        revision: Number.isSafeInteger(args?.revision) ? args.revision : undefined,
-        includeHistory: true,
-      });
+      // Same clock reading as the host tool: a bare date is midnight UTC, a full timestamp is taken as given, and an
+      // unparseable value is refused rather than silently answered with the present head.
+      let asOf;
+      if (args?.asOf !== undefined && args?.asOf !== null) {
+        if (typeof args.asOf !== 'string') throw new Error('asOf must be a string');
+        const raw = args.asOf.trim();
+        const text = /^\d{4}-\d{2}-\d{2}$/.test(raw) ? raw + 'T00:00:00Z' : raw;
+        asOf = Date.parse(text);
+        if (!Number.isFinite(asOf)) throw new Error(`asOf must be an ISO 8601 date or timestamp, got "${raw}"`);
+        if (Number.isSafeInteger(args?.revision)) throw new Error('pass either revision or asOf, not both');
+      }
+      const entry = asOf !== undefined
+        ? store.getAsOf(id, asOf, { includeHistory: true })
+        : store.get(id, {
+            revision: Number.isSafeInteger(args?.revision) ? args.revision : undefined,
+            includeHistory: true,
+          });
       // An id from another project is not readable through this facade.
       if (!readScopeKeys(scopes).includes(readScopeOf(store, id))) {
         throw new Error('that memory belongs to another scope; pass the matching --cwd when starting this server');
       }
       const shown = entry.entry;
+      if (shown === undefined) {
+        return `No revision of ${id} was current at ${new Date(asOf).toISOString()} — it may have been written later, or the id was mistyped.`;
+      }
       // Same origin line as the host's loci_get: the readable labels for the entry's provenance path (best effort — a
       // store mid-migration without a node table simply prints none). External agents judge applicability by the same
       // fact the host model sees; the old facade dropped the path entirely (8.6.15).
       attachPathLabels(store, [shown]);
       const origin = renderOrigin(shown);
-      const lines = [`${shown.id}@${shown.revision} · ${shown.class ?? 'episode'} · ${shown.status}`, shown.title];
+      // In an as-of view a revision closed by a later edit was current then: say "superseded later", not plain
+      // "superseded", and name the instant, so the historical answer cannot be read as the present state.
+      const statusText = asOf !== undefined && (shown.status === 'superseded' || shown.status === 'deleted') ? `${shown.status} later` : shown.status;
+      const lines = [`${shown.id}@${shown.revision} · ${shown.class ?? 'episode'} · ${statusText}${asOf !== undefined ? ` · as of ${new Date(asOf).toISOString()}` : ''}`, shown.title];
       if (origin !== '') lines.push(`from: ${origin}`);
       lines.push('', shown.body);
       const fields = renderClassFields(shown);
