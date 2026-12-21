@@ -36,6 +36,7 @@ import { migrate, newestBackup, restoreDatabaseFile } from '../src/host/store/mi
 import { search } from '../src/host/store/search.js';
 import { Store } from '../src/host/store/store.js';
 import { readProcedureForest, formatProcedureForest } from '../src/host/store/procedure-tree.js';
+import { parseAsOfInstant } from '../src/host/asof.js';
 import { buildVerifyPreview } from '../src/host/verify-cmd-preview.js';
 import { planVerifyRun } from '../src/host/verify-cmd-policy.js';
 import { buildVerifyAuditSummary, renderVerifyAuditSummary } from '../src/host/verify-cmd-audit.js';
@@ -471,13 +472,19 @@ switch (command) {
     // `verified` and `candidate` were statuses before migration 17 collapsed them into `active`; a filter naming values
     // that no longer exist matches nothing, so `search` from the CLI returned an empty list for any non-empty store.
     const asOfRaw = flag('as-of');
-    const asOf = asOfRaw === undefined || asOfRaw === true ? undefined : Date.parse(/^\d{4}-\d{2}-\d{2}$/.test(String(asOfRaw)) ? String(asOfRaw) + 'T00:00:00Z' : String(asOfRaw));
-    if (asOfRaw !== undefined && asOfRaw !== true && !Number.isFinite(asOf)) {
-      // This is inside the withStore callback, not the switch: `break` here is a syntax error, and returning undefined tells
-      // the caller below to print nothing.
-      console.error('--as-of must be an ISO 8601 date or timestamp');
-      process.exitCode = 2;
-      break;
+    let asOf;
+    if (asOfRaw !== undefined && asOfRaw !== true) {
+      // Strict ISO 8601, same parser and rules as the host tools / API / MCP (asof.js): bare date or offset-less
+      // timestamp is UTC; impossible dates and non-ISO strings are refused rather than rolled over.
+      try {
+        asOf = parseAsOfInstant(String(asOfRaw));
+      } catch {
+        // This is inside the withStore callback, not the switch: `break` here is a syntax error, and returning undefined tells
+        // the caller below to print nothing.
+        console.error('--as-of must be an ISO 8601 date or timestamp');
+        process.exitCode = 2;
+        break;
+      }
     }
     const result = await withStore(async (store) => {
       // Default stays the current directory's scope (the same restriction the model's recall has). --all searches

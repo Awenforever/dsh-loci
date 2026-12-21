@@ -1117,6 +1117,9 @@ export class Store {
     if (removed.length === 0) return this.get(id).entry;
     const remaining = flags.filter((flag) => !QUARANTINE_FLAGS.includes(flag));
     const now = this.now();
+    // The reason is free text from a human surface; only a trimmed, bounded string is kept, anything else is recorded
+    // as null rather than serialised verbatim into the audit line.
+    const reason = typeof options.reason === 'string' && options.reason.trim().length > 0 ? options.reason.trim().slice(0, 400) : null;
     withTransaction(this.db, () => {
       this.db
         .prepare('UPDATE memory SET flags = ?, updated_at = ? WHERE id = ? AND revision = ?')
@@ -1125,7 +1128,7 @@ export class Store {
     });
     this.audit.append(
       'release-quarantine',
-      { id, rev: Number(head.row.revision), removed, actor: options.actor ?? 'panel', reason: options.reason ?? null },
+      { id, rev: Number(head.row.revision), removed, actor: options.actor ?? 'panel', reason },
       { sync: true },
     );
     return this.get(id).entry;

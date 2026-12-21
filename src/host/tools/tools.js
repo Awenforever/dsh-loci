@@ -16,6 +16,7 @@ import { formatDate } from '../inject/index-section.js';
 import { runAnswerEval } from './answer-eval.js';
 import { writeFeedback } from './write-feedback.js';
 import { budgetFor, utf8Bytes } from '../budget.js';
+import { parseAsOfInstant } from '../asof.js';
 
 const KINDS = ['working', 'episodic', 'semantic', 'procedural', 'rule'];
 const SCOPES = ['session', 'workspace', 'project', 'global'];
@@ -66,18 +67,15 @@ function oneOf(args, key, allowed, fallback) {
 }
 
 /**
- * `asOf` — an ISO 8601 date or timestamp naming an instant. A bare date is read as midnight UTC; a full timestamp is
- * taken as given. An unparseable value is refused rather than ignored — silently answering "now" to a question about
- * the past is the worst possible failure here. Shared by `loci_recall` and `loci_get` so both doors read a clock the
- * same way.
+ * `asOf` — an ISO 8601 date or timestamp naming an instant, read by the one strict parser in `asof.js`: a bare date
+ * is midnight UTC, a timestamp without a zone is UTC too, an impossible date (2026-02-30) or any non-ISO string is
+ * refused rather than rolled over or ignored. Shared by `loci_recall`, `loci_get`, the MCP facade, the API routes
+ * and the CLI so every door reads a clock the same way.
  */
 function parseAsOf(args) {
   const raw = str(args, 'asOf', { fallback: undefined, maxChars: 40 });
   if (raw === undefined) return undefined;
-  const text = /^\d{4}-\d{2}-\d{2}$/.test(raw) ? raw + 'T00:00:00Z' : raw;
-  const ms = Date.parse(text);
-  if (!Number.isFinite(ms)) throw new Error(`asOf must be an ISO 8601 date or timestamp, got "${raw}"`);
-  return ms;
+  return parseAsOfInstant(raw);
 }
 
 /** An array of short strings. */
@@ -470,10 +468,10 @@ export function createTools(deps) {
         id: { type: 'string', description: 'Memory id.' },
         action: {
           type: 'string',
-          enum: ['compress', 'prune', 'generalize', 'merge', 'delete', 'modify', 'strengthen', 'keep', 'contest'],
+          enum: ['compress', 'prune', 'generalize', 'merge', 'delete', 'modify', 'strengthen', 'keep', 'contest', 'archive', 'unarchive'],
           description:
             'compress/prune/generalize/modify need content; merge folds target ids into id; delete soft-deletes; ' +
-            'strengthen records that repeated use confirmed it; keep means looked and unchanged; contest records a doubt.',
+            'archive/unarchive set aside/restore; strengthen records confirmed use; keep = looked, unchanged; contest = a doubt.',
         },
         content: { type: 'string', description: 'The new body for compress/prune/generalize/modify.' },
         target: { type: 'array', items: { type: 'string' }, description: 'Source ids to fold in, for merge.' },
@@ -722,7 +720,7 @@ export function createTools(deps) {
         evidence: {
           type: 'string',
           description:
-            'episode and boundary: the observation this rests on — a tool call id, a command and its output, a file ' +
+            'every class: the observation this rests on — a tool call id, a command and its output, a file ' +
             'and line. Required: a result you cannot point at is a guess. The call id of ' +
             'this very invocation is attached automatically, so citing the call you are in is enough.',
         },
@@ -949,8 +947,10 @@ export function createTools(deps) {
       if (result?.entry !== undefined) attachPathLabels(store, [result.entry]);
       // A read counter is what separates "the index line was enough" from "the model had to open it". It must never fail
       // the read itself. A historical read answers a question about the past; it is not evidence that the present head is
-      // in use, so only present-day reads advance the counter (the same reason recall's asOf hits are not usage).
-      if (result?.entry !== undefined && asOf === undefined) {
+      // in use, so only reads of the current revision advance the counter — whether the past was named by `asOf` or by
+      // an explicit older `revision`. A revision closed by a later edit keeps status `superseded` forever, so that status
+      // is what marks a non-head read; the head (active, archived-active or soft-deleted) still counts as it always did.
+      if (result?.entry !== undefined && asOf === undefined && result.entry.status !== 'superseded') {
         try {
           store.recordRead(result.entry.id);
         } catch {
@@ -1335,7 +1335,7 @@ function renderGet(value) {
   const entry = value?.entry;
   if (entry === undefined) {
     if (Number.isFinite(value?.asOf)) {
-      return `No revision of this memory was current at ${new Date(value.asOf).toISOString()} — it may have been written later, or the id was mistyped; use loci_recall with asOf to see what was current then.`;
+      return `No revision of this memory was current at ${new Date(value.asOf).toISOString()} — it may have been written later, been deleted since, or the id was mistyped; use loci_recall with asOf to see what was current then.`;
     }
     return 'No memory with that id. It may have been purged, or the id was mistyped — use loci_recall to find it.';
   }

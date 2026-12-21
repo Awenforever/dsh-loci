@@ -2162,3 +2162,62 @@ test("the archive tab's quarantined rows offer a two-step Release from quarantin
     restore();
   }
 });
+
+// Round 61: while the release request is in flight the buttons must be disabled, so a second click cannot send a
+// duplicate POST. The action now passes a busy key to `act`; before that `busy` stayed undefined and the Release
+// button became clickable again the moment the confirmation pair closed.
+test("the archive tab's Release from quarantine disables its buttons while the request is in flight", async () => {
+  OVERRIDES.unshift([
+    /\/archived/,
+    () => ({
+      entries: [],
+      total: 0,
+      quarantined: { entries: [{ id: 'm_q', title: 'quarantined rule', class: 'episode', archivedAt: null, evidence: { quote: 'withheld quote' } }], total: 1 },
+    }),
+  ]);
+  const { renderer, registrations, restore } = await mountClient({ dock: null });
+  const calls = [];
+  const feed = globalThis.fetch;
+  globalThis.fetch = (url, init) => {
+    calls.push({ url: String(url), init });
+    if (String(url).includes('/release-quarantine')) return new Promise(() => {});
+    return feed(url, init);
+  };
+  try {
+    const panel = registrations.find((entry) => entry.slot === 'main');
+    const props = { t: (key) => key };
+    const render = async () => {
+      renderer.reset();
+      const tree = renderer.render(panel.component, props);
+      await renderer.runEffects();
+      return tree;
+    };
+    const textOf = (node) => (Array.isArray(node.children) ? node.children.join('') : String(node.children ?? ''));
+    await render();
+    let tree = await render();
+    const tab = collect(tree, (node) => {
+      const kids = Array.isArray(node.children) ? node.children : [node.children];
+      return kids.some((child) => child === 'panel.archive') && typeof node.props?.onClick === 'function';
+    })[0];
+    assert.ok(tab, 'the archive tab control must be reachable');
+    tab.props.onClick();
+    await render();
+    tree = await render();
+    const buttons = () => collect(tree, (node) => node.type === 'button');
+    buttons().find((button) => textOf(button) === 'panel.releaseQuarantine').props.onClick();
+    tree = await render();
+    buttons().find((button) => textOf(button) === 'panel.confirmReleaseQuarantine').props.onClick();
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    tree = await render();
+    const posts = calls.filter((call) => call.url.includes('/release-quarantine'));
+    assert.equal(posts.length, 1, 'confirming sends exactly one POST');
+    assert.equal(buttons().some((button) => textOf(button) === 'panel.confirmReleaseQuarantine'), false, 'the confirmation pair closed');
+    const release = buttons().find((button) => textOf(button) === 'panel.releaseQuarantine');
+    assert.ok(release, 'the row shows its Release button again');
+    assert.equal(release.props.disabled, true, 'the Release button is disabled while the first POST is still pending');
+  } finally {
+    globalThis.fetch = feed;
+    OVERRIDES.length = 0;
+    restore();
+  }
+});

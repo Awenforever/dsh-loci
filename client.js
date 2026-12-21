@@ -3382,7 +3382,10 @@ mark.loci-hit { background: var(--pd-card-warn, var(--dsw-alias-state-warn-prima
                   disabled: busy !== undefined,
                   onClick: () => {
                     setConfirming(undefined);
-                    act('/release-quarantine', { id: item.id, reason: 'released from quarantine in the archive tab' });
+                    // The third argument is the busy key: while the request is in flight every action button is
+                    // disabled, so a double click cannot send a second POST (the store is idempotent, but the tab
+                    // should not rely on that to hide a duplicated click).
+                    act('/release-quarantine', { id: item.id, reason: 'released from quarantine in the archive tab' }, `release:${item.id}`);
                   },
                 },
                 t('panel.confirmReleaseQuarantine'),

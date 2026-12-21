@@ -38,6 +38,9 @@ test('POST /api/loci/release-quarantine clears the gate flag, keeps other flags,
   assert.match(missing.body.error, /id is required/);
   const blank = await api.post('/api/loci/release-quarantine', { id: '' });
   assert.equal(blank.status, 400);
+  const whitespace = await api.post('/api/loci/release-quarantine', { id: '   ' });
+  assert.equal(whitespace.status, 400, 'a whitespace-only id is blank, not a lookup for a blank memory id');
+  assert.match(whitespace.body.error, /id is required/);
 
   const released = await api.post('/api/loci/release-quarantine', { id: quarantined.entry.id, reason: 'read in the panel; benign' });
   assert.equal(released.status, 200);
@@ -52,7 +55,11 @@ test('POST /api/loci/release-quarantine clears the gate flag, keeps other flags,
 
   // Other flags survive the release: an imported entry flagged by the sanitiser keeps `imported`.
   const mixed = store.write({ ...fields, class: 'episode', trustSource: 'tool', title: '带导入标志的隔离记录', body: '普通正文 xyz', flags: ['index-echo', 'imported'], evidence: 'e' });
-  const releasedMixed = await api.post('/api/loci/release-quarantine', { id: mixed.entry.id });
+  // A padded id is trimmed, and a reason that is not a string is recorded as null rather than serialised verbatim.
+  const releasedMixed = await api.post('/api/loci/release-quarantine', { id: `  ${mixed.entry.id}  `, reason: { note: 'not a string' } });
   assert.equal(releasedMixed.status, 200);
   assert.deepEqual(releasedMixed.body.entry.flags, ['imported']);
+  const mixedAudit = store.audit.tail(50).find((line) => line.event === 'release-quarantine' && line.id === mixed.entry.id);
+  assert.equal(mixedAudit.reason, null, 'a non-string reason is not stored verbatim in the audit line');
+  assert.deepEqual(mixedAudit.removed, ['index-echo']);
 });

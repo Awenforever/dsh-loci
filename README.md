@@ -37,8 +37,8 @@ _As of 2026-12-19 (Asia/Shanghai)._
 
 | | Now |
 |---|---|
-| Version | **8.6.17**, schema v22 |
-| Distribution | **Published on npm as `latest`** — tag `v8.6.17`, OIDC provenance; also installable from the repository |
+| Version | **8.6.18**, schema v22 |
+| Distribution | **Published on npm as `latest`** — tag `v8.6.18`, OIDC provenance; also installable from the repository |
 | DSH compatibility | **Verified against DSH 0.3.0-rc.4** — official desktop install and isolated host: docked Memory card, real `loci_record`/`loci_recall` turns, no-dock three-card fallback, five Memory tabs + Refresh, dock side toggle; `engines.dsh` `>=0.2.2-rc.1 <0.4.0-0` |
 | Real model, end to end | **Verified** — in an isolated profile whose prompt named no tools, a real model recorded a constraint on its own (2026-11-21); on rc.4 a real `loci_record` → `loci_recall` round trip returned the written entry (2026-12-18) |
 | Trigger surface | **Named system-prompt section** delivered through `dsh-prompt-registry` (`loci-rules`); the `AGENTS.md` protocol block is only the fallback when the registry entry is absent |
@@ -70,7 +70,7 @@ From a local tarball:
 ```powershell
 npm pack --quiet
 $env:DSH_HOME = "$env:TEMP\loci-test"
-dsh plugin --profile web add <path>\dsh-loci-8.6.17.tgz
+dsh plugin --profile web add <path>\dsh-loci-8.6.18.tgz
 dsh --profile web --dump-config      # should list - id: dsh-loci
 ```
 
@@ -211,7 +211,7 @@ Another agent, or another Harness, can read the same store read-only:
         args: ['<absolute path to dsh-loci>/src/mcp/server.js']
 ```
 
-**Tools (read-only by default):** `loci_search` (`query`, `limit`, `cursor`, `detail`, optional `class`, `scope`), `loci_get` (`id`, `revision` — prints the class and the fields that class carries), `loci_stats`. Result lines print the hit's class (`episode` / `boundary` / `procedure`); the retired `kind` column is no longer read or printed. `serverInfo.version` reports the package version. Start the server with `--cwd <dir>` (or `--session`) to decide which workspace it reads and proposes into.
+**Tools (read-only by default):** `loci_search` (`query`, `limit`, `cursor`, `detail`, optional `class`, `scope`), `loci_get` (`id`, `revision`, optional `asOf` — prints the class and the fields that class carries), `loci_stats`. Result lines print the hit's class (`episode` / `boundary` / `procedure`); the retired `kind` column is no longer read or printed. Both `loci_search` hits and `loci_get` print the origin line (`from: …`) for entries that carry provenance. `loci_get` with `asOf` (ISO 8601 date or timestamp; bare date and offset-less timestamps are UTC) returns the revision that was current at that instant, labelled `superseded later` / `deleted later` and `as of <ISO>`; `asOf` and `revision` cannot be combined. `serverInfo.version` reports the package version. Start the server with `--cwd <dir>` (or `--session`) to decide which workspace it reads and proposes into.
 
 **Write mode (opt-in).** `--allow-write` adds `loci_write`. A proposal must name its `class` and supply what that class requires — episode: `situation`, `attempt`, `outcome`, `next`; procedure: `goal`, `steps`, `outcomeKey`, `verifyCmd` (optional `when`); boundary: `constraint` (optional `strength`) — plus `evidence` for every class. A missing or unknown field is refused with a message naming it and nothing is stored. Legacy callers that send the retired `kind` (`procedural` → procedure, `rule` → boundary, `semantic`/`episodic` → episode) are mapped to the matching class and validated by the same rules. Every MCP write carries `flags: ['imported']`, records the handshake client as its provenance leaf (`client:<name>@<version>`, with the full user → device → agent → workspace → client chain written to the node table) and states its class and status in the reply (`stored <id> as procedure · active (via <client>)`). It is active immediately, exactly like any other `loci_record`; the facade cannot certify, verify or purge anything.
 

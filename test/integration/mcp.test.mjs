@@ -377,6 +377,10 @@ test('MCP loci_get asOf answers with the revision that was current then, matchin
       rpc(3, 'loci_get', { id, asOf: new Date(T0 - 60_000).toISOString() }),
       rpc(4, 'loci_get', { id, asOf: 'not-a-date' }),
       rpc(5, 'loci_get', { id, revision: 1, asOf: new Date(T0 + 60_000).toISOString() }),
+      rpc(6, 'loci_get', { id, asOf: '2026-02-30' }),
+      rpc(7, 'loci_get', { id, revision: '1', asOf: new Date(T0 + 60_000).toISOString() }),
+      rpc(8, 'loci_get', { id, revision: 1.5 }),
+      rpc(9, 'loci_get', { id, asOf: '2026-10-20T08:01:00' }),
     ],
     { args: ['--cwd', home] },
   );
@@ -397,6 +401,20 @@ test('MCP loci_get asOf answers with the revision that was current then, matchin
   const both = messages.find((message) => message.id === 5)?.result;
   assert.equal(both?.isError, true);
   assert.match(textOf(messages, 5), /pass either revision or asOf, not both/);
+  // Same strict clock and revision rules as the host tool (asof.js): an impossible date does not roll over, a string
+  // or fractional revision is refused instead of being ignored, and an offset-less timestamp means UTC.
+  const rollover = messages.find((message) => message.id === 6)?.result;
+  assert.equal(rollover?.isError, true, '2026-02-30 must be refused, not rolled over');
+  assert.match(textOf(messages, 6), /asOf must be an ISO 8601 date or timestamp, got "2026-02-30"/);
+  const bothWithStringRevision = messages.find((message) => message.id === 7)?.result;
+  assert.equal(bothWithStringRevision?.isError, true, 'a string revision plus asOf is still naming two revisions');
+  assert.match(textOf(messages, 7), /pass either revision or asOf, not both/);
+  const badRevision = messages.find((message) => message.id === 8)?.result;
+  assert.equal(badRevision?.isError, true, 'a fractional revision is refused rather than silently ignored');
+  assert.match(textOf(messages, 8), /revision must be an integer/);
+  const offsetless = textOf(messages, 9);
+  assert.equal(messages.find((message) => message.id === 9)?.result?.isError, false);
+  assert.match(offsetless, new RegExp(`^${id}@1 · episode · superseded later · as of ${new Date(T0 + 60_000).toISOString()}`, 'm'), 'an offset-less timestamp is read as UTC');
 
   // Parity: the host tool prints the same header for the same as-of read.
   const reopened = new Store({ memoryRoot: root, paths, config: effectiveConfig({ home }), pluginVersion: '8.6.17' });
@@ -413,4 +431,70 @@ test('MCP loci_get asOf answers with the revision that was current then, matchin
   // including the "superseded later" wording and the `as of <ISO>` stamp, is identical.
   const hostWithoutScope = hostText.split('\n')[0].replace(/ · [a-z]+:[^·]+(?= · as of |$)/, '');
   assert.equal(past.split('\n')[0], hostWithoutScope, 'MCP and host print the identical as-of header wording');
+});
+
+/**
+ * Round 61 — MCP `loci_search` hits carry the same `from:` origin line as MCP `loci_get` and the host's recall.
+ * Before this an external agent saw where a memory came from only after opening it by id; hits that predate the
+ * provenance tree print no origin line at all.
+ */
+test('MCP loci_search prints a from: origin line under each hit that has provenance, identical to host recall, and none for legacy rows', async (t) => {
+  const { resolveChain } = await import('../../src/host/provenance.js');
+  const { createTools } = await import('../../src/host/tools/tools.js');
+  const { DEFAULTS } = await import('../../src/host/config.js');
+  const home = mkdtempSync(join(tmpdir(), 'loci-mcp-search-origin-'));
+  const root = ensureMemoryRoot(join(home, 'memory', 'loci'));
+  const paths = layout(root);
+  const store = new Store({ memoryRoot: root, paths, config: effectiveConfig({ home }), pluginVersion: '8.6.18' });
+  const scopes = resolveScopes({ sessionId: 'mcp-search-origin-session', cwd: home });
+  const chain = resolveChain({
+    sessionId: 'mcp-search-origin-session',
+    sessionTitle: 'MCP 搜索出处会话',
+    workspaceKey: scopes.workspace,
+    workspaceLabel: scopes.labels.workspace,
+  });
+  const written = store.write({
+    scope: 'workspace', scopeKey: scopes.workspace, scopeLabel: scopes.labels.workspace, class: 'boundary', trustSource: 'tool',
+    title: '有出处的边界 mcpsearchorigin', body: '正文，带出处的搜索命中。', whenCondition: '搜索命中必须带出处 mcpsearchorigin', evidence: { quote: '观察-搜索' },
+    path: chain.path, nodeId: chain.nodeId, provenance: chain.chain,
+  });
+  const legacy = store.write({
+    scope: 'workspace', scopeKey: scopes.workspace, scopeLabel: scopes.labels.workspace, class: 'episode', trustSource: 'user',
+    title: '没有出处的旧记忆 mcpsearchorigin', body: '旧正文，没有出处。',
+  });
+  store.close();
+  t.after(() => rmSync(home, { recursive: true, force: true }));
+
+  const { messages } = await withServer(home, [hello, rpc(2, 'loci_search', { query: 'mcpsearchorigin' })], { args: ['--cwd', home] });
+  const text = textOf(messages, 2);
+  assert.equal(messages.find((message) => message.id === 2)?.result?.isError, false);
+  const lines = text.split('\n');
+  assert.ok(lines[0].startsWith('total=2 returned=2'), 'both entries matched: ' + lines[0]);
+  const hitIndex = (id) => lines.findIndex((line) => line.startsWith(`${id} · `));
+  const goodAt = hitIndex(written.entry.id);
+  const legacyAt = hitIndex(legacy.entry.id);
+  assert.ok(goodAt >= 0 && legacyAt >= 0, 'both hit lines are present');
+  const goodOrigin = lines[goodAt + 1];
+  assert.ok(goodOrigin.startsWith('  from: '), 'the hit with provenance is followed by an indented from: line: ' + goodOrigin);
+  const workspaceId = chain.path.split('/').find((part) => part.startsWith('workspace:'));
+  assert.ok(goodOrigin.includes(`session「MCP 搜索出处会话」 [${chain.nodeId}]`), 'session label and bracketed node id are printed: ' + goodOrigin);
+  assert.ok(goodOrigin.includes(`workspace「${scopes.labels.workspace}」 [${workspaceId}]`), 'workspace label and bracketed node id are printed: ' + goodOrigin);
+  assert.ok(goodOrigin.indexOf(`[${chain.nodeId}]`) < goodOrigin.indexOf(`[${workspaceId}]`), 'leaf first');
+  assert.ok(lines[goodAt + 2].startsWith('  正文'), 'the snippet still follows the origin');
+  // The legacy hit has no origin line between its title and its snippet.
+  assert.ok(!lines[legacyAt + 1].includes('from: '), 'a hit without provenance prints no origin line: ' + lines[legacyAt + 1]);
+  assert.ok(lines[legacyAt + 1].startsWith('  旧正文'), 'the legacy hit goes straight to its snippet');
+  assert.equal(text.includes('undefined'), false);
+
+  // Parity: the host recall prints the identical origin string for the same entry.
+  const reopened = new Store({ memoryRoot: root, paths, config: effectiveConfig({ home }), pluginVersion: '8.6.18' });
+  const defs = new Map(createTools({ store: reopened, config: (key) => DEFAULTS[key], log: undefined }).map((definition) => [definition.name, definition]));
+  const recalled = await defs.get('loci_recall').execute({ query: 'mcpsearchorigin' }, {
+    agent: { session: { id: 'reader-session', header: { cwd: home, agentPreset: 'ptc' } } },
+    signal: { aborted: false },
+  });
+  const hostText = defs.get('loci_recall').output.render({}, recalled)[0].text;
+  reopened.close();
+  const hostFrom = hostText.split('\n').map((line) => line.trim()).find((line) => line.startsWith('from: '));
+  assert.equal(goodOrigin.trim(), hostFrom, 'MCP loci_search and host loci_recall print the identical from: line');
 });

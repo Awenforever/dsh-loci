@@ -19,6 +19,7 @@ import { applyBoundaryOperation, BOUNDARY_OPERATIONS, boundaryView } from '../st
 import { buildVerifyPreview } from '../verify-cmd-preview.js';
 import { importPeer } from '../store/importers.js';
 import { PANEL_DOCK_SPEC, PANEL_DOCK_VERSION, needsInstall, panelDockModulesDir, readInstalledVersion } from '../panel-dock.js';
+import { parseAsOfInstant } from '../asof.js';
 
 /** Refuse request bodies above this size. */
 export const MAX_BODY_BYTES = 256 * 1024;
@@ -367,16 +368,18 @@ export function registerApiRoutes(ctx, deps) {
     // parameter is the kind of bug that only shows up as "the list is full of noise".
     const kindParam = url.searchParams.get('kinds') ?? url.searchParams.get('kind');
     const kinds = kindParam === null || kindParam === 'all' ? undefined : kindParam.split(',').map((entry) => entry.trim()).filter(Boolean);
-    // A bare date is midnight UTC; a full timestamp is taken as given. Refused rather than ignored when unparseable, because
-    // answering "now" to a question about the past is the worst available failure.
+    // One strict ISO 8601 parser for every door (asof.js): bare date = midnight UTC, offset-less timestamp = UTC,
+    // impossible dates refused. Refused rather than ignored when unparseable, because answering "now" to a question
+    // about the past is the worst available failure.
     const asOfText = url.searchParams.get('asOf');
-    const asOf = (() => {
-      if (asOfText === null || asOfText.length === 0) return undefined;
-      const ms = Date.parse(/^\d{4}-\d{2}-\d{2}$/.test(asOfText) ? asOfText + 'T00:00:00Z' : asOfText);
-      if (!Number.isFinite(ms)) return null;
-      return ms;
-    })();
-    if (asOf === null) return json({ error: 'asOf must be an ISO 8601 date or timestamp' }, 400);
+    let asOf;
+    if (asOfText !== null && asOfText.length > 0) {
+      try {
+        asOf = parseAsOfInstant(asOfText);
+      } catch {
+        return json({ error: 'asOf must be an ISO 8601 date or timestamp' }, 400);
+      }
+    }
     if (query.trim().length > 0) {
       const result = await search(store, {
         query,
@@ -505,7 +508,9 @@ export function registerApiRoutes(ctx, deps) {
   route('/api/loci/release-quarantine', ['POST'], async (request) => {
     const parsed = await readJson(request);
     if (parsed.error !== undefined) return parsed.error;
-    const { id, reason } = parsed.value;
+    const rawId = parsed.value.id;
+    const id = typeof rawId === 'string' ? rawId.trim() : rawId;
+    const { reason } = parsed.value;
     if (typeof id !== 'string' || id.length === 0) return json({ error: 'id is required' }, 400);
     return json({ entry: store.releaseQuarantine(id, { actor: 'panel', reason }) });
   });

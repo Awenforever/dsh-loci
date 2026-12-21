@@ -19,6 +19,7 @@ import { PACKAGE_VERSION, loadStoreConfig, openFacadeStore } from './store-facad
 import { resolveChain, renderOrigin } from '../host/provenance.js';
 import { attachPathLabels } from '../host/store/search.js';
 import { readScopeKeys, resolveScopes } from '../host/scope.js';
+import { parseAsOfInstant } from '../host/asof.js';
 
 const argv = process.argv.slice(2);
 const flagValue = (name) => {
@@ -122,6 +123,11 @@ function renderSearch(result) {
   const lines = [`total=${result.total} returned=${result.returned} hasMore=${result.hasMore}${result.partial ? ' partial=true' : ''}`];
   for (const hit of result.hits) {
     lines.push(`${hit.id} · ${hit.class ?? 'entry'} · ${hit.title}`);
+    // The same origin line MCP `loci_get` (8.6.15) and the host's recall print: readable labels with the session and
+    // workspace node ids bracketed, so an external agent can judge applicability by the same fact the host model sees.
+    // Hits already carry pathLabels from `search()`; an entry that predates the provenance tree yields no line.
+    const origin = renderOrigin(hit);
+    if (origin !== '') lines.push(`  from: ${origin}`);
     if (hit.snippet) lines.push(`  ${hit.snippet.replace(/\s+/g, ' ').slice(0, 240)}`);
   }
   if (result.hasMore) lines.push(`next cursor: ${result.cursor}`);
@@ -201,21 +207,22 @@ async function callTool(name, args) {
     }
     case 'loci_get': {
       const id = String(args?.id ?? '');
-      // Same clock reading as the host tool: a bare date is midnight UTC, a full timestamp is taken as given, and an
-      // unparseable value is refused rather than silently answered with the present head.
-      let asOf;
-      if (args?.asOf !== undefined && args?.asOf !== null) {
-        if (typeof args.asOf !== 'string') throw new Error('asOf must be a string');
-        const raw = args.asOf.trim();
-        const text = /^\d{4}-\d{2}-\d{2}$/.test(raw) ? raw + 'T00:00:00Z' : raw;
-        asOf = Date.parse(text);
-        if (!Number.isFinite(asOf)) throw new Error(`asOf must be an ISO 8601 date or timestamp, got "${raw}"`);
-        if (Number.isSafeInteger(args?.revision)) throw new Error('pass either revision or asOf, not both');
-      }
+      // Same clock reading and the same revision checks as the host tool (one strict parser in asof.js): a bare date is
+      // midnight UTC, an offset-less timestamp is UTC, an impossible or non-ISO value is refused, revision and asOf
+      // cannot both be named, and a revision that is not a safe integer is refused rather than silently ignored.
+      const hasAsOf = args?.asOf !== undefined && args?.asOf !== null;
+      const hasRevision = args?.revision !== undefined && args?.revision !== null;
+      const asOf = hasAsOf ? parseAsOfInstant(args.asOf) : undefined;
+      // Coerce like the host tool's integer argument (a numeric string is accepted); anything else is refused rather
+      // than silently ignored, so `revision: '1'` + `asOf` reaches the both-named error below.
+      const revision = hasRevision ? (typeof args.revision === 'number' ? args.revision : Number(args.revision)) : undefined;
+      if (hasRevision && !Number.isSafeInteger(revision)) throw new Error('revision must be an integer');
+      if (hasRevision && revision < 1) throw new Error('revision must be >= 1');
+      if (asOf !== undefined && hasRevision) throw new Error('pass either revision or asOf, not both');
       const entry = asOf !== undefined
         ? store.getAsOf(id, asOf, { includeHistory: true })
         : store.get(id, {
-            revision: Number.isSafeInteger(args?.revision) ? args.revision : undefined,
+            revision: hasRevision ? revision : undefined,
             includeHistory: true,
           });
       // An id from another project is not readable through this facade.
@@ -224,7 +231,7 @@ async function callTool(name, args) {
       }
       const shown = entry.entry;
       if (shown === undefined) {
-        return `No revision of ${id} was current at ${new Date(asOf).toISOString()} — it may have been written later, or the id was mistyped.`;
+        return `No revision of ${id} was current at ${new Date(asOf).toISOString()} — it may have been written later, been deleted since, or the id was mistyped.`;
       }
       // Same origin line as the host's loci_get: the readable labels for the entry's provenance path (best effort — a
       // store mid-migration without a node table simply prints none). External agents judge applicability by the same

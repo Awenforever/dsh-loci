@@ -46,7 +46,7 @@ function harness(t) {
     return { value, text };
   };
   const readCount = () => opened.store.db.prepare('SELECT COALESCE(SUM(read_count), 0) AS n FROM memory_usage WHERE id = ?').get(first.entry.id).n;
-  return { ...opened, clock, get, ask, readCount, id: first.entry.id };
+  return { ...opened, clock, get, ask, readCount, byName, exec, id: first.entry.id };
 }
 
 test('loci_get asOf returns the revision that was current then, marks later supersession, and is not a read', async (t) => {
@@ -107,10 +107,38 @@ test('loci_get asOf returns the revision that was current then, marks later supe
   assert.doesNotMatch(now.text, /as of /);
   assert.equal(h.readCount(), 1, 'a present-day get advances the read counter');
 
+  // Naming the past by number is still a historical read: an older revision closed by an edit must not count as use of
+  // the present head. Reading the current revision by its number is a present-day read and still counts.
+  const oldByNumber = await h.ask({ id: h.id, revision: 1 });
+  assert.equal(oldByNumber.value.entry.revision, 1);
+  assert.equal(oldByNumber.value.entry.status, 'superseded');
+  assert.equal(oldByNumber.value.asOf, undefined);
+  assert.equal(h.readCount(), 1, 'numeric read of a superseded revision does not advance the read counter');
+  const headByNumber = await h.ask({ id: h.id, revision: 2 });
+  assert.equal(headByNumber.value.entry.revision, 2);
+  assert.equal(h.readCount(), 2, 'numeric read of the current revision still advances the read counter');
+
   // revision and asOf are two ways to name a revision; both at once is ambiguous.
   await assert.rejects(() => h.ask({ id: h.id, revision: 1, asOf: at(T0 + 60_000) }), /pass either revision or asOf, not both/);
   // An unparseable instant is refused, never silently answered with the present head.
   await assert.rejects(() => h.ask({ id: h.id, asOf: 'yesterday' }), /asOf must be an ISO 8601 date or timestamp, got "yesterday"/);
+
+  // The parser is strict ISO 8601, shared with loci_recall: impossible calendar dates do not roll over, non-ISO
+  // strings are refused, and an offset-less timestamp means UTC (not the host's local time zone).
+  for (const bad of ['2026-02-30', '0', '11/20/2026', '2026-13-01', '2026-11-01T25:00:00Z']) {
+    await assert.rejects(() => h.ask({ id: h.id, asOf: bad }), /asOf must be an ISO 8601 date or timestamp/, `loci_get rejects ${bad}`);
+  }
+  await assert.rejects(
+    () => h.byName.get('loci_recall').execute({ query: '发布窗口', asOf: '2026-02-30' }, h.exec),
+    /asOf must be an ISO 8601 date or timestamp, got "2026-02-30"/,
+    'loci_recall reads the clock with the same strict parser',
+  );
+  const utcInline = await h.ask({ id: h.id, asOf: '2026-11-01T12:00:00' });
+  assert.equal(utcInline.value.asOf, T0, 'an offset-less timestamp is read as UTC');
+  assert.equal(utcInline.value.entry?.revision, 1, 'the creation instant is covered by the first revision');
+  const withOffset = await h.ask({ id: h.id, asOf: '2026-11-01T20:00:00+08:00' });
+  assert.equal(withOffset.value.asOf, T0, 'an explicit offset names the same instant');
+  assert.equal(withOffset.value.entry?.revision, 1);
 });
 
 test('loci_get asOf still shows an entry until its soft-delete instant, then answers that nothing was current', async (t) => {
