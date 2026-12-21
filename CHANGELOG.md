@@ -17,6 +17,8 @@ Documentation patch: the user guide is rewritten for the behaviour the product a
 - `npm test` **744 tests / 743 pass / 0 fail / 1 conditional skip** (symlink permissions, by design; 743 → 744); `check-manifest` ok; coverage over `src/host`: lines 92.94% / branches 78.51% / functions 88.97%; **no source change**, schema stays v23, host tool schema parameters still 6975.
 - **Not changed:** product behaviour, tools, storage, API, detector (C5b lab-only pending explicit user approval; product stays C2b 0.6/0.4 @ 0.46), verifyCmd state. The panel bundle still contains unused legacy label keys (e.g. `panel.candidates`) — left for a code cleanup. Historical appendix lines that say the guide is still stale remain as history; from this release the guide is current. Docs: ARCHITECTURE Z.58 + status row; READMEs 8.6.25.
 
+Verified on valentines with the installed 8.6.25 tarball in an isolated dsh-testbench instance (`loci-885`, DSH loaded it, then deleted): 15/15 checks passed on the first run — the packaged `docs/HOW-TO-LOOK.md` is the rewritten 9,303-byte guide (sha256 matches the release tree), README/README.zh list it as a user guide, the retired wording is absent, and every CLI command the guide names ran from the installed package: `journal`, `doctor`, `stats`, `review`, `procedure-tree` and `search`. No product behaviour changed. See ARCHITECTURE Z.58.
+
 ## [8.6.24] — 2026-12-22
 
 Patch release: the procedure tree becomes visible to the model-facing doors. Opening a current procedure with `loci_get` (host tool and MCP facade) now also lists the live branches under the same normalized goal and marks the ones that reach the same normalized outcome as interchangeable alternatives.
