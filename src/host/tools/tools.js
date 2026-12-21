@@ -315,8 +315,17 @@ export function createTools(deps) {
         const id = hit.id ?? hit.entry?.id;
         if (typeof id !== 'string' || seen.has(id)) continue;
         seen.add(id);
-        const entry = store.get(id).entry;
-        if (entry === undefined || entry.validTo !== null) continue;
+        // An `asOf` answer must be the revision that was current then. `store.get(id)` returns the head — the present
+        // wording — which is exactly the failure `asOf` exists to prevent. The search already selected the historical
+        // revision and carries its revision number on the hit, so read that row instead. For "now" queries the head is
+        // the right row, and the old guard (skip rows that have been closed) stays in force only for those queries:
+        // a historical revision is normally closed by the edit that superseded it and must not be dropped.
+        const entry =
+          asOf !== undefined
+            ? store.get(id, { revision: Number.isSafeInteger(hit.revision) ? hit.revision : undefined }).entry
+            : store.get(id).entry;
+        if (entry === undefined) continue;
+        if (asOf === undefined && entry.validTo !== null) continue;
         const kind = entry.class ?? 'episode';
         if (onlyClass !== undefined && kind !== onlyClass) continue;
         if (groups[kind] === undefined) continue;
@@ -1105,7 +1114,11 @@ function renderRecall(value) {
       const size = Number.isFinite(entry.bytes) && Number.isFinite(entry.suggested)
         ? ` · ${entry.bytes}B ≤${entry.suggested}B${overMark}`
         : '';
-      lines.push(`  ${entry.id} · ${entry.status} ${clock} · saved ${observed}${size}`);
+      // In an as-of view a historical revision is normally closed by the edit that superseded it later. Printing plain
+      // "superseded" there would read as "not valid then", the opposite of what the temporal answer says; mark that it
+      // was superseded later. Outside an as-of view the stored status is shown unchanged.
+      const statusText = Number.isFinite(value.asOf) && entry.status === 'superseded' ? 'superseded later' : entry.status;
+      lines.push(`  ${entry.id} · ${statusText} ${clock} · saved ${observed}${size}`);
       lines.push(`    ${entry.title}`);
       if (key === 'procedure' && entry.goal) lines.push(`    goal: ${entry.goal}`);
       // Always show a boundary's strength in recall (hard too): the default hard rule and a relaxed soft/advisory

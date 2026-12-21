@@ -4,6 +4,29 @@ All notable changes to this project are documented here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/); the project follows
 [Semantic Versioning](https://semver.org/spec/v2.0.0.html) from 1.0.0.
 
+## [8.6.9] — 2026-12-21
+
+Patch release: `loci_recall` with `asOf` now answers with the revision that was current then instead of today's head.
+
+### Fixed
+- **`asOf` in `loci_recall` returned the present wording.** `search()` selected the historical revision row for an
+  `asOf` query and carried its `revision` on each hit, but the recall handler re-read `store.get(id).entry` — the current
+  head — and skipped any row with `validTo !== null`. A temporary-store reproduction with a movable clock (write v1 at T0,
+  `store.update` to v2 at T1) showed `loci_recall({ query, asOf: T0+60s })` printing "as of 2026-11-01T12:01:00.000Z" over
+  the **second** version's title and body (revision 2): the failure `asOf` exists to prevent. The handler now reads
+  `store.get(id, { revision: hit.revision }).entry` when `asOf` is set (the head otherwise), and the "skip closed rows"
+  guard applies only to present-day recalls because a historical revision is normally closed by the edit that superseded it.
+- **As-of status label.** In an as-of view a historical row closed by a later edit is stored as `superseded`; printing that
+  plainly reads as "not valid then". `renderRecall` now labels it `superseded later` when `asOf` is set; outside an as-of
+  view the stored status is printed unchanged. Structured `entry.status` remains the stored fact.
+
+### Tests
+- New `test/unit/recall-asof.test.mjs` (2): query recall with `asOf` before the edit returns revision 1's title/body and
+  `validTo = T1` while rendering `superseded later`; `asOf` after the edit and no `asOf` return revision 2 (active, no
+  "superseded later"); the no-query listing path returns revision 1 before the edit and revision 2 after it. `npm test` 686
+  tests (685 pass + 1 host-conditional symlink skip, 0 fail); `check-manifest` ok; coverage over `src/host` lines 92.01% /
+  branches 77.13% / functions 87.88%; doc-authority 5/5; tool schema chars stay 6981. Docs: ARCHITECTURE Z.39 and C1 row; READMEs 8.6.9.
+
 ## [8.6.8] — 2026-12-21
 
 Patch release: `loci_recall` reports the real number of matched entries and applies its filters in the search instead of on the page afterwards.
