@@ -16,7 +16,8 @@
  */
 import { createInterface } from 'node:readline';
 import { PACKAGE_VERSION, loadStoreConfig, openFacadeStore } from './store-facade.js';
-import { resolveChain } from '../host/provenance.js';
+import { resolveChain, renderOrigin } from '../host/provenance.js';
+import { attachPathLabels } from '../host/store/search.js';
 import { readScopeKeys, resolveScopes } from '../host/scope.js';
 
 const argv = process.argv.slice(2);
@@ -205,7 +206,14 @@ async function callTool(name, args) {
         throw new Error('that memory belongs to another scope; pass the matching --cwd when starting this server');
       }
       const shown = entry.entry;
-      const lines = [`${shown.id}@${shown.revision} · ${shown.class ?? 'episode'} · ${shown.status}`, shown.title, '', shown.body];
+      // Same origin line as the host's loci_get: the readable labels for the entry's provenance path (best effort — a
+      // store mid-migration without a node table simply prints none). External agents judge applicability by the same
+      // fact the host model sees; the old facade dropped the path entirely (8.6.15).
+      attachPathLabels(store, [shown]);
+      const origin = renderOrigin(shown);
+      const lines = [`${shown.id}@${shown.revision} · ${shown.class ?? 'episode'} · ${shown.status}`, shown.title];
+      if (origin !== '') lines.push(`from: ${origin}`);
+      lines.push('', shown.body);
       const fields = renderClassFields(shown);
       if (fields.length > 0) lines.push('', ...fields);
       const quote = shown.evidence?.quote;

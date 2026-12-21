@@ -8,7 +8,7 @@
  * @module dsh-loci/tools
  */
 import { readScopeKeys, resolveScopes, selectScope, effectiveWriteScope } from '../scope.js';
-import { resolveChain } from '../provenance.js';
+import { resolveChain, renderOrigin } from '../provenance.js';
 import { search, attachPathLabels } from '../store/search.js';
 import { indexTitle, renderSafe } from '../inject/sanitize.js';
 import { MemoryNotFoundError, MemoryRejectedError, RevisionConflictError } from '../store/store.js';
@@ -1083,36 +1083,6 @@ function renderGraduate(value) {
   return lines.join('\n');
 }
 
-/**
- * One readable line for where an entry came from.
- *
- * The path is the semantics, so it has to be legible: ids alone (`session:28851ce6-...`) tell a reader nothing they can
- * act on, while "session「排查代理端口」← workspace「hermes」← device「invictus」" lets them decide without opening the
- * entry. Leaf first, because that is the most specific fact and the one most likely to decide the question.
- *
- * @param entry - a recall group entry.
- * @returns a short string, or '' when no provenance was recorded.
- */
-function renderOrigin(entry) {
-  const labels = Array.isArray(entry.pathLabels) ? entry.pathLabels : [];
-  if (labels.length === 0) return '';
-  const parts = [];
-  // Skip the user and device levels from the tail-first list: the session and workspace carry the meaning, and the
-  // device matters only when it is not the one we are on.
-  for (const node of [...labels].reverse()) {
-    if (node.kind === 'user') continue;
-    const text = node.label === '' ? node.id : node.label;
-    // The ids are what within / excluding accept. Print them for the two levels a reader actually narrows by
-    // (conversation and workspace) so the filter is usable with what a recall result shows; skip the repetition
-    // when the label already is the id.
-    const idNote =
-      (node.kind === 'session' || node.kind === 'workspace') && typeof node.id === 'string' && node.id !== '' && node.id !== text
-        ? ` [${renderSafe(node.id)}]`
-        : '';
-    parts.push((node.kind === 'session' ? `session「${text}」` : `${node.kind}「${text}」`) + idNote);
-  }
-  return parts.join(' ← ');
-}
 
 function renderRecall(value) {
   // Three numbers, not one: how many matched, how many are shown, and whether that is everything. A single count that always

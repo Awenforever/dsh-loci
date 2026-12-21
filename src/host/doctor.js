@@ -9,7 +9,6 @@
 import { accessSync, constants, existsSync, readFileSync, readdirSync, statSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { findDuplicateGroups } from './store/duplicates.js';
-import { REVIEWABLE_KINDS } from './store/store.js';
 import { detectInstructionLike, renderSafe } from './inject/sanitize.js';
 import { compareVersions } from './update.js';
 import { describeAxis } from './store/axis.js';
@@ -431,25 +430,6 @@ export function runDoctor(options) {
           'ok',
           `injection is off by design; last record was ${last.bytes} bytes at ${when} (${last.source})` +
             ` · ${recallable} active · ${pending} withheld`,
-        ),
-      );
-    }
-    // A quarantined entry in a kind the panel does not list is a row nobody can act on. It is not a queue — it is a dead
-    // end — and naming it is better than leaving it to be rediscovered by hand.
-    const stuck = store.db
-      .prepare(
-        `SELECT COUNT(*) AS n FROM memory m JOIN memory_head h ON h.ord = m.ord
-          WHERE h.status = 'active' AND m.valid_to IS NULL
-            AND m.class NOT IN (${REVIEWABLE_KINDS.map(() => '?').join(',')})`,
-      )
-      .get(...REVIEWABLE_KINDS).n;
-    if (stuck > 0) {
-      checks.push(
-        check(
-          'dead end',
-          'warn',
-          `${stuck} candidate${stuck === 1 ? '' : 's'} in a kind the panel cannot list — nothing in the UI can reach ` +
-            'them, so they are a dead end rather than a queue',
         ),
       );
     }

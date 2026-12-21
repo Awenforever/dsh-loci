@@ -281,3 +281,66 @@ test('MCP loci_write refuses incomplete or unknown shapes and writes nothing', a
   }
   assert.match(messages.find((m) => m.id === 7).result.content[0].text, /entries: 0 · revisions: 0 · withheld: 0/, 'refused proposals leave the store untouched');
 });
+
+/**
+ * Round 57 — the MCP facade's `loci_get` rendered the entry but not where it came from, although the host tools'
+ * `loci_get` and `loci_recall` have printed a `from:` line since 8.6.6/8.6.7. An external agent judging applicability got
+ * less than the host model did. Both doors now go through `renderOrigin` in `src/host/provenance.js`.
+ */
+test('MCP loci_get prints the same from: origin line as the host tools, and omits it for entries without provenance', async (t) => {
+  const { resolveChain } = await import('../../src/host/provenance.js');
+  const { createTools } = await import('../../src/host/tools/tools.js');
+  const { DEFAULTS } = await import('../../src/host/config.js');
+  const home = mkdtempSync(join(tmpdir(), 'loci-mcp-origin-'));
+  const root = ensureMemoryRoot(join(home, 'memory', 'loci'));
+  const paths = layout(root);
+  const store = new Store({ memoryRoot: root, paths, config: effectiveConfig({ home }), pluginVersion: '8.6.15' });
+  const scopes = resolveScopes({ sessionId: 'mcp-origin-session', cwd: home });
+  const chain = resolveChain({
+    sessionId: 'mcp-origin-session',
+    sessionTitle: 'MCP 出处会话',
+    workspaceKey: scopes.workspace,
+    workspaceLabel: scopes.labels.workspace,
+  });
+  const written = store.write({
+    scope: 'workspace', scopeKey: scopes.workspace, scopeLabel: scopes.labels.workspace, class: 'boundary', trustSource: 'tool',
+    title: '有出处的边界 MCP', body: '正文。', whenCondition: '必须保留出处 MCP', evidence: { quote: '观察' },
+    path: chain.path, nodeId: chain.nodeId, provenance: chain.chain,
+  });
+  const legacy = store.write({
+    scope: 'workspace', scopeKey: scopes.workspace, scopeLabel: scopes.labels.workspace, class: 'episode', trustSource: 'user',
+    title: '没有出处的旧记忆 MCP', body: '正文。',
+  });
+  store.close();
+  t.after(() => rmSync(home, { recursive: true, force: true }));
+
+  const { messages } = await withServer(
+    home,
+    [hello, rpc(2, 'loci_get', { id: written.entry.id }), rpc(3, 'loci_get', { id: legacy.entry.id })],
+    { args: ['--cwd', home] },
+  );
+  const mcpText = textOf(messages, 2);
+  const mcpFrom = mcpText.split('\n').find((line) => line.startsWith('from: '));
+  assert.ok(mcpFrom !== undefined, 'MCP loci_get renders a from: line for an entry with provenance');
+  const workspaceId = chain.path.split('/').find((part) => part.startsWith('workspace:'));
+  assert.ok(mcpFrom.includes(`session「MCP 出处会话」 [${chain.nodeId}]`), 'session label and bracketed node id are printed: ' + mcpFrom);
+  assert.ok(mcpFrom.includes(`workspace「${scopes.labels.workspace}」 [${workspaceId}]`), 'workspace label and bracketed node id are printed: ' + mcpFrom);
+  assert.ok(mcpFrom.indexOf(`[${chain.nodeId}]`) < mcpFrom.indexOf(`[${workspaceId}]`), 'leaf first');
+  // The from: line sits in the metadata above the body, and the body/class fields still follow.
+  assert.ok(mcpText.indexOf('from: ') < mcpText.indexOf('正文。'), 'origin is metadata, not part of the body');
+  assert.ok(mcpText.includes('constraint: 必须保留出处 MCP'));
+  assert.equal(mcpText.includes('undefined'), false);
+  assert.doesNotMatch(textOf(messages, 3), /^from: /m, 'no origin line for an entry that has no provenance path');
+
+  // Parity: the host tool prints the identical line for the same entry.
+  const reopened = new Store({ memoryRoot: root, paths, config: effectiveConfig({ home }), pluginVersion: '8.6.15' });
+  const defs = new Map(createTools({ store: reopened, config: (key) => DEFAULTS[key], log: undefined }).map((definition) => [definition.name, definition]));
+  const got = await defs.get('loci_get').execute({ id: written.entry.id }, {
+    agent: { session: { id: 'reader-session', header: { cwd: home, agentPreset: 'ptc' } } },
+    signal: { aborted: false },
+  });
+  const hostText = defs.get('loci_get').output.render({}, got)[0].text;
+  const hostFrom = hostText.split('\n').find((line) => line.startsWith('from: '));
+  reopened.close();
+  assert.equal(mcpFrom, hostFrom, 'MCP loci_get and host loci_get print the identical from: line');
+});

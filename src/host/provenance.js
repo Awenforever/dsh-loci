@@ -24,6 +24,7 @@
 import { execFileSync } from 'node:child_process';
 import { existsSync, readFileSync } from 'node:fs';
 import { hostname, release } from 'node:os';
+import { renderSafe } from './inject/sanitize.js';
 
 /** Node kinds, root first. The order is the shape of the tree, not a preference. */
 export const NODE_KINDS = Object.freeze(['user', 'device', 'agent', 'workspace', 'session']);
@@ -315,4 +316,37 @@ export function upsertChain(db, chain, now) {
 export function nodeLabel(db, id) {
   const row = db.prepare('SELECT label FROM node WHERE id = ?').get(id);
   return row?.label ?? '';
+}
+
+/**
+ * One readable line for where an entry came from.
+ *
+ * The path is the semantics, so it has to be legible: ids alone (`session:28851ce6-...`) tell a reader nothing they can
+ * act on, while "session「排查代理端口」← workspace「hermes」← device「invictus」" lets them decide without opening the
+ * entry. Leaf first, because that is the most specific fact and the one most likely to decide the question.
+ *
+ * Shared by the host tools (`loci_recall` / `loci_get`) and the MCP facade (`loci_get`) so the two doors show the same
+ * origin line for the same entry (8.6.15). Entries carry labels only after `attachPathLabels` has run on them.
+ *
+ * @param entry - an entry or hit with `pathLabels` attached.
+ * @returns a short string, or '' when no provenance was recorded.
+ */
+export function renderOrigin(entry) {
+  const labels = Array.isArray(entry.pathLabels) ? entry.pathLabels : [];
+  if (labels.length === 0) return '';
+  const parts = [];
+  // Skip the user level from the tail-first list: the session and workspace carry the meaning.
+  for (const node of [...labels].reverse()) {
+    if (node.kind === 'user') continue;
+    const text = node.label === '' ? node.id : node.label;
+    // The ids are what within / excluding accept. Print them for the two levels a reader actually narrows by
+    // (conversation and workspace) so the filter is usable with what a recall result shows; skip the repetition
+    // when the label already is the id.
+    const idNote =
+      (node.kind === 'session' || node.kind === 'workspace') && typeof node.id === 'string' && node.id !== '' && node.id !== text
+        ? ` [${renderSafe(node.id)}]`
+        : '';
+    parts.push((node.kind === 'session' ? `session「${text}」` : `${node.kind}「${text}」`) + idNote);
+  }
+  return parts.join(' ← ');
 }
