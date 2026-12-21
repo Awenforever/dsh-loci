@@ -17,7 +17,7 @@ import { runAnswerEval } from './answer-eval.js';
 import { writeFeedback } from './write-feedback.js';
 import { budgetFor, utf8Bytes } from '../budget.js';
 import { parseAsOfInstant } from '../asof.js';
-import { procedureBranchContext, formatProcedureBranchLines } from '../store/procedure-tree.js';
+import { procedureBranchContext, formatProcedureBranchLines, readProcedureForest, branchContextFromForest } from '../store/procedure-tree.js';
 
 const KINDS = ['working', 'episodic', 'semantic', 'procedural', 'rule'];
 const SCOPES = ['session', 'workspace', 'project', 'global'];
@@ -324,6 +324,10 @@ export function createTools(deps) {
       const now = store.muNow();
       const groups = { procedure: [], boundary: [], episode: [] };
       const seen = new Set();
+      // One live-forest read for the whole recall (only when a procedure is actually listed below and the view is
+      // "now"): each listed procedure gets a compact "other live branches under this goal" hint in renderRecall, so a
+      // model choosing a route sees that alternatives exist without having to open every candidate with loci_get.
+      let branchForest;
       for (const page of classPages) {
         for (const hit of page.hits ?? []) {
           const id = hit.id ?? hit.entry?.id;
@@ -348,6 +352,15 @@ export function createTools(deps) {
           // search from the node table, and they are the readable half of the path.
           withReading.path = hit.path ?? entry.path ?? null;
           withReading.pathLabels = hit.pathLabels ?? [];
+          if (kind === 'procedure' && asOf === undefined) {
+            try {
+              if (branchForest === undefined) branchForest = readProcedureForest(store.db, { scopeKeys });
+              const branchContext = branchContextFromForest(branchForest, entry);
+              if (branchContext !== null) withReading.procedureBranches = branchContext;
+            } catch {
+              /* branch hints are optional context; recall still answers with the entry itself */
+            }
+          }
           groups[kind].push(withReading);
         }
       }
@@ -1111,6 +1124,23 @@ function renderGraduate(value) {
 }
 
 
+/**
+ * One-line hint for a procedure listed by recall: how many live branches share its goal and how many of them reach the
+ * same normalized outcome (interchangeable with this one). Null when there is no alternative to point at (a single live
+ * branch, no branch context, or an entry that is not itself a live branch). The full list stays in loci_get.
+ */
+function renderRecallBranchHint(entry) {
+  const context = entry?.procedureBranches;
+  if (!context || context.entryListed !== true) return null;
+  const live = Array.isArray(context.branches) ? context.branches : [];
+  if (live.length <= 1) return null;
+  const alternatives = live.filter((branch) => branch.current !== true && branch.interchangeable === true).length;
+  const tail = `· loci_get ${entry.id} lists them`;
+  return alternatives > 0
+    ? `branches: ${live.length} live under this goal · ${alternatives} interchangeable with this ${tail}`
+    : `branches: ${live.length} live under this goal · no interchangeable alternative ${tail}`;
+}
+
 function renderRecall(value) {
   // Three numbers, not one: how many matched, how many are shown, and whether that is everything. A single count that always
   // equals the visible rows cannot tell "there is nothing" from "the window filled".
@@ -1178,6 +1208,10 @@ function renderRecall(value) {
         lines.push(`    lineage: ${renderSafe(JSON.stringify(entry.lineage).slice(0, 200))}`);
       }
       if (key === 'procedure' && entry.outcomeKey) lines.push(`    outcome: ${entry.outcomeKey}`);
+      // A procedure that has live siblings under the same goal says so in one line (8.6.26). The full branch list
+      // (when/outcome/title of each sibling) stays behind loci_get <id>, exactly the block 8.6.24 added there.
+      const branchHint = key === 'procedure' ? renderRecallBranchHint(entry) : null;
+      if (branchHint !== null) lines.push(`    ${renderSafe(branchHint)}`);
       if (entry.whenCondition) lines.push(`    when: ${entry.whenCondition}`);
       // The stale-fields hint and the loci_revise description both promise recall shows an episode's structured
       // shape beside its body, but only `when` was printed. Show attempt / next / outcome as loci_get does.
