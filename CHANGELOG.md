@@ -23,6 +23,8 @@ Patch release: `loci_recall` exposes provenance-subtree narrowing (`within` / `e
   budget line; README/README.zh now also list `semantic-detect` / `semantic-verify-assets` and the experimental
   `semantic-search`; SEMANTIC-DETECTOR.md adds the sealed-v10 observation.
 
+Verified with a real model on valentines (isolated dsh-testbench instance `loci-866`, installed from the final 8.6.6 tarball, then deleted): the model recorded a procedure, read both bracketed node ids from a recall `from:` line verbatim (`session:…` / `workspace:…`), then called `loci_recall` with `excluding=[workspace:…]` and got 0 entries (audit total 1 → 0), and with `within=[session:…]` and got 1 entry with the right title (audit total 0 → 1). When the prompt did not explicitly say to copy the whole id, the model dropped the `kind:` prefix and the filters matched nothing; the schema descriptions therefore now say to copy the bracketed id whole and keep the `kind:` prefix. See ARCHITECTURE Z.36.
+
 ## [8.6.5] — 2026-12-21
 
 Patch release: the opt-in `semantic-detect` candidate adopts the C2b embedding head (user-approved 2026-12-21 09:43 +0800).
