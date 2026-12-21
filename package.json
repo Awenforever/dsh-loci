@@ -1,6 +1,6 @@
 {
   "name": "dsh-loci",
-  "version": "8.6.22",
+  "version": "8.6.23",
   "description": "Layered long-term memory for DeepSeek Harness: the prompt sees only a stable index, full text is one lookup away. Bi-temporal facts, strict scope isolation, verified-only injection. Pairs with dsh-panel-dock to dock this card beside the conversation.",
   "type": "module",
   "license": "MIT",

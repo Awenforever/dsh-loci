@@ -56,6 +56,34 @@ test('procedure tree v0 keeps same goal with different outcomes as separate bran
   assert.deepEqual(new Set(root.branches.map((branch) => branch.id)), new Set([a.id, b.id]));
 });
 
+test('procedure tree lists only procedures in use: an archived branch disappears until it is unarchived', (t) => {
+  const { store, scopes } = openTestStore(t);
+  const a = procedure(store, scopes, { title: 'deploy via script A', goal: 'Deploy service', when: 'staging', outcome: 'service healthy' });
+  const b = procedure(store, scopes, { title: 'deploy via script B', goal: 'Deploy service', when: 'production', outcome: 'service healthy' });
+  let forest = readProcedureForest(store.db);
+  assert.equal(forest.procedureCount, 2);
+  assert.equal(forest.multiBranchGoalCount, 1);
+  const deployBefore = forest.roots.find((root) => root.goalKey === 'deploy service');
+  assert.deepEqual(new Set(deployBefore.branches.map((branch) => branch.id)), new Set([a.id, b.id]));
+
+  store.archive(b.id, true, { actor: 'panel', reason: 'retired route, set aside' });
+  forest = readProcedureForest(store.db);
+  assert.equal(forest.procedureCount, 1, 'an archived procedure is not counted as a live procedure');
+  assert.equal(forest.multiBranchGoalCount, 0, 'with one branch archived the goal is no longer multi-branch');
+  assert.equal(forest.interchangeableGroupCount, 0, 'archived alternatives are not offered as interchangeable routes');
+  const deployAfterArchive = forest.roots.find((root) => root.goalKey === 'deploy service');
+  assert.deepEqual(deployAfterArchive.branches.map((branch) => branch.id), [a.id]);
+  assert.equal(formatProcedureForest(forest).includes(b.id), false, 'the CLI outline does not print the archived branch');
+
+  store.archive(b.id, false, { actor: 'panel' });
+  forest = readProcedureForest(store.db);
+  assert.equal(forest.procedureCount, 2, 'unarchiving brings the branch back');
+  assert.equal(forest.multiBranchGoalCount, 1);
+  assert.equal(forest.interchangeableGroupCount, 1);
+  const deployAgain = forest.roots.find((root) => root.goalKey === 'deploy service');
+  assert.deepEqual(new Set(deployAgain.branches.map((branch) => branch.id)), new Set([a.id, b.id]));
+});
+
 test('procedure tree v0 is deterministic, handles missing goals and never writes', () => {
   const entries = [
     { id: 'm2', revision: 1, title: 'b', goal: ' Goal ', when_condition: 'x', outcome_key: 'O', steps: '["a"]', verify_cmd: 'v' },

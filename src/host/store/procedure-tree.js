@@ -115,7 +115,14 @@ export function buildProcedureForest(entries) {
   };
 }
 
-/** Read active procedures from a Store's SQLite handle and build the forest; read-only. */
+/**
+ * Read the procedures currently in use from a Store's SQLite handle and build the forest; read-only.
+ *
+ * "In use" excludes what other retrieval surfaces exclude: superseded/closed rows (`valid_to`), rows not `active`
+ * (soft-deleted), and archived rows (`archived_at`). An archived procedure is one a person deliberately set aside
+ * ("I know this exists and I am not using it"); listing it as a live branch would present a retired route as current.
+ * Unarchiving brings the branch back on the next read — this function only reads.
+ */
 export function readProcedureForest(db, options = {}) {
   const scopeKeys = Array.isArray(options.scopeKeys) && options.scopeKeys.length > 0 ? options.scopeKeys : null;
   const scopeClause = scopeKeys ? ` AND m.scope_key IN (${scopeKeys.map(() => '?').join(', ')})` : '';
@@ -124,7 +131,7 @@ export function readProcedureForest(db, options = {}) {
       `SELECT m.id, m.revision, m.title, m.goal, m.when_condition, m.outcome_key, m.steps, m.verify_cmd,
               m.scope_key
        FROM memory m
-       WHERE m.class = 'procedure' AND m.status = 'active' AND m.valid_to IS NULL${scopeClause}
+       WHERE m.class = 'procedure' AND m.status = 'active' AND m.valid_to IS NULL AND m.archived_at IS NULL${scopeClause}
        ORDER BY m.ord ASC`,
     )
     .all(...(scopeKeys ?? []));

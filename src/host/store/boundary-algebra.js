@@ -17,9 +17,16 @@
  *   exceptions are written to the survivor as a revision first.
  * - `retire`: archive the boundary (reversible; not a hard delete).
  *
- * v0 approximations, stated rather than hidden: `retire` uses archive (there is no separate retired status);
- * multi-entry operations are sequential, not one SQLite transaction; semantic equivalence/containment of natural-language
- * constraints is NOT computed here. Every operation requires a non-empty `reason`.
+ * Approximations and boundaries, stated rather than hidden: `retire` uses archive (there is no separate retired
+ * status); semantic equivalence/containment of natural-language constraints is NOT computed here. Every operation
+ * requires a non-empty `reason`.
+ *
+ * Atomicity: since v0.2 (round 23) every operation — including the multi-entry `merge`, `synthesize`, `split` and
+ * `resolve` — runs inside one SQLite transaction; the inner Store calls nest through savepoints, so a failure in a
+ * later step rolls back the database work of the earlier steps (see the atomicity test in boundary-algebra.test.mjs).
+ * The audit log is a separate append-only file, not part of that transaction: lines emitted by inner calls before a
+ * later failure may already have been written there even though the rows were rolled back. Since v0.3 a `merge` patch
+ * is validated up front (inside the transaction) before any source is superseded.
  *
  * @module dsh-loci/store/boundary-algebra
  */
