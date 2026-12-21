@@ -498,3 +498,71 @@ test('MCP loci_search prints a from: origin line under each hit that has provena
   const hostFrom = hostText.split('\n').map((line) => line.trim()).find((line) => line.startsWith('from: '));
   assert.equal(goodOrigin.trim(), hostFrom, 'MCP loci_search and host loci_recall print the identical from: line');
 });
+
+/**
+ * Round 66 — the procedure tree reaches the model-facing doors. Opening one procedure with `loci_get` (host tool and
+ * MCP facade) also lists the live branches under the same normalized goal and marks the ones sharing this branch's
+ * outcome as interchangeable; a historical read (revision / asOf) stays in its own instant and carries no live tree.
+ */
+test('MCP loci_get shows the procedure goal branches and interchangeable outcomes, identical to the host tool', async (t) => {
+  const { createTools } = await import('../../src/host/tools/tools.js');
+  const { DEFAULTS } = await import('../../src/host/config.js');
+  const home = mkdtempSync(join(tmpdir(), 'loci-mcp-branches-'));
+  const root = ensureMemoryRoot(join(home, 'memory', 'loci'));
+  const paths = layout(root);
+  const store = new Store({ memoryRoot: root, paths, config: effectiveConfig({ home }), pluginVersion: '8.6.24' });
+  const scopes = resolveScopes({ sessionId: 'mcp-branches-session', cwd: home });
+  const mk = (title, when, outcome) => store.write({
+    scope: 'workspace', scopeKey: scopes.workspace, scopeLabel: scopes.labels.workspace, class: 'procedure', trustSource: 'tool',
+    title, body: `body for ${title}`, goal: 'mcp deploy the service', whenCondition: when, outcomeKey: outcome,
+    steps: ['one', 'two'], verifyCmd: 'node --check example.js', evidence: { quote: 'observed' }, status: 'active',
+  }).entry;
+  const a = mk('staging route', 'staging', 'service healthy');
+  const b = mk('production route', 'production', 'Service Healthy');
+  const c = mk('canary route', 'canary', 'canary metrics green');
+  store.close();
+  t.after(() => rmSync(home, { recursive: true, force: true }));
+
+  const { messages } = await withServer(
+    home,
+    [hello, rpc(2, 'loci_get', { id: a.id }), rpc(3, 'loci_get', { id: a.id, revision: 1 })],
+    { args: ['--cwd', home] },
+  );
+  const mcpText = textOf(messages, 2);
+  assert.ok(mcpText.includes('branches under this goal (in use): 3'), mcpText);
+  assert.ok(mcpText.includes('- this: when: staging · outcome: service healthy · interchangeable with another live branch (same outcome)'), mcpText);
+  const altLine = mcpText.split('\n').map((line) => line.trim()).find((line) => line.startsWith(`- ${b.id}:`));
+  assert.ok(altLine !== undefined, 'the sibling branch id is printed');
+  assert.equal(altLine, `- ${b.id}: when: production · outcome: Service Healthy · interchangeable with this (same outcome) · title: production route`);
+  const otherLine = mcpText.split('\n').map((line) => line.trim()).find((line) => line.startsWith(`- ${c.id}:`));
+  assert.equal(otherLine, `- ${c.id}: when: canary · outcome: canary metrics green · title: canary route`);
+  assert.equal(textOf(messages, 3).includes('branches under this goal'), false, 'a historical read carries no present-day tree');
+
+  // Parity with the host tool: the branch block is identical.
+  const reopened = new Store({ memoryRoot: root, paths, config: effectiveConfig({ home }), pluginVersion: '8.6.24' });
+  const defs = new Map(createTools({ store: reopened, config: (key) => DEFAULTS[key], log: undefined }).map((definition) => [definition.name, definition]));
+  const got = await defs.get('loci_get').execute({ id: a.id }, {
+    agent: { session: { id: 'reader-branches', header: { cwd: home } } },
+    signal: { aborted: false },
+  });
+  const hostText = defs.get('loci_get').output.render({}, got)[0].text;
+  reopened.close();
+  const tail = (text) => text.slice(text.indexOf('branches under this goal')).trimEnd();
+  assert.equal(tail(mcpText), tail(hostText), 'MCP loci_get and host loci_get print the identical procedure-branch lines');
+
+  // Archived alternatives drop out of the live view on both doors (a fresh server reads the updated database).
+  const reopen = new Store({ memoryRoot: root, paths, config: effectiveConfig({ home }), pluginVersion: '8.6.24' });
+  reopen.archive(b.id, true, { actor: 'panel', reason: 'retired route' });
+  reopen.archive(c.id, true, { actor: 'panel', reason: 'retired route' });
+  reopen.close();
+  const archivedRun = await withServer(
+    home,
+    [hello, rpc(2, 'loci_get', { id: a.id }), rpc(3, 'loci_get', { id: b.id })],
+    { args: ['--cwd', home] },
+  );
+  assert.ok(textOf(archivedRun.messages, 2).includes('branches under this goal (in use): this is the only live branch'));
+  const archivedText = textOf(archivedRun.messages, 3);
+  assert.ok(archivedText.includes('other live branches under the same goal (in use): 1'), archivedText);
+  assert.ok(archivedText.includes(`- ${a.id}: when: staging · outcome: service healthy · title: staging route`), archivedText);
+  assert.ok(archivedText.includes('this procedure is not among the live branches now: archived, soft-deleted or closed'));
+});

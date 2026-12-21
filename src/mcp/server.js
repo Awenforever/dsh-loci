@@ -20,6 +20,7 @@ import { resolveChain, renderOrigin } from '../host/provenance.js';
 import { attachPathLabels } from '../host/store/search.js';
 import { readScopeKeys, resolveScopes } from '../host/scope.js';
 import { parseAsOfInstant } from '../host/asof.js';
+import { procedureBranchContext, formatProcedureBranchLines } from '../host/store/procedure-tree.js';
 
 const argv = process.argv.slice(2);
 const flagValue = (name) => {
@@ -246,6 +247,12 @@ async function callTool(name, args) {
       lines.push('', shown.body);
       const fields = renderClassFields(shown);
       if (fields.length > 0) lines.push('', ...fields);
+      // Same procedure-tree view as the host tool (round 66): a current procedure read also shows the live branches
+      // under the same goal (and marks interchangeable outcomes). Historical reads stay in their own instant.
+      if (asOf === undefined && !hasRevision && (shown.class ?? 'episode') === 'procedure') {
+        const branchLines = formatProcedureBranchLines(procedureBranchContext(store, shown, { scopeKeys: readScopeKeys(scopes) }));
+        if (branchLines.length > 0) lines.push('', ...branchLines);
+      }
       const quote = shown.evidence?.quote;
       if (typeof quote === 'string' && quote.length > 0) lines.push('', `evidence: “${quote}”`);
       if (entry.history.length > 1) lines.push('', `history: ${entry.history.length} revisions`);

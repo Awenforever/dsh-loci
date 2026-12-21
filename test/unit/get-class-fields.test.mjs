@@ -99,3 +99,44 @@ test('loci_recall shows strength: hard explicitly for an untouched boundary', as
   const text = recall.output.render({}, value).map((block) => block.text).join('\n');
   assert.match(text, /strength: hard/);
 });
+
+test('loci_get shows the live branches under the procedure goal, marks interchangeable outcomes, and omits them on historical reads', async (t) => {
+  const { store, scopes, home } = openTestStore(t);
+  const fields = workspaceFields(scopes);
+  const mk = (title, when, outcome) => store.write({
+    ...fields, class: 'procedure', title, body: `body for ${title}`, goal: 'deploy the service', whenCondition: when,
+    outcomeKey: outcome, steps: ['one', 'two'], verifyCmd: 'node --check example.js', evidence: { quote: 'observed in a test' }, trustSource: 'tool', status: 'active',
+  }).entry;
+  const a = mk('staging route', 'staging', 'service healthy');
+  const b = mk('production route', 'production', 'Service Healthy');
+  const c = mk('canary route', 'canary', 'canary metrics green');
+  let text = await getText(store, home, a.id);
+  assert.match(text, /branches under this goal \(in use\): 3/);
+  assert.ok(text.includes('- this: when: staging · outcome: service healthy · interchangeable with another live branch (same outcome)'), text);
+  const altLine = text.split('\n').find((line) => line.trim().startsWith(`- ${b.id}:`));
+  assert.ok(altLine !== undefined, 'the sibling branch id is printed');
+  assert.ok(altLine.includes('when: production · outcome: Service Healthy · interchangeable with this (same outcome) · title: production route'), altLine);
+  const otherLine = text.split('\n').find((line) => line.trim().startsWith(`- ${c.id}:`));
+  assert.ok(otherLine !== undefined && otherLine.includes('when: canary') && otherLine.includes('title: canary route'), otherLine);
+  assert.equal(otherLine.includes('interchangeable'), false, 'a different outcome is not called interchangeable');
+
+  // Historical reads describe a past instant: they must not mix today's live sibling tree into the answer.
+  const defs = createTools({ store, config: (key) => DEFAULTS[key], log: undefined });
+  const get = defs.find((d) => d.name === 'loci_get');
+  const exec = { agent: { session: { id: 'session-get-branches', header: { cwd: home } } }, signal: { aborted: false } };
+  const old = await get.execute({ id: a.id, revision: 1 }, exec);
+  const oldText = get.output.render({}, old).map((b) => b.text).join('\n');
+  assert.equal(oldText.includes('branches under this goal'), false);
+
+  // Archiving the alternatives: the live view collapses to "only live branch"; reading the archived branch shows the
+  // remaining live sibling and says that this procedure itself is not among the live branches.
+  store.archive(b.id, true, { actor: 'panel', reason: 'retired route' });
+  store.archive(c.id, true, { actor: 'panel', reason: 'retired route' });
+  text = await getText(store, home, a.id);
+  assert.match(text, /branches under this goal \(in use\): this is the only live branch/);
+  const archivedText = await getText(store, home, b.id);
+  assert.match(archivedText, /other live branches under the same goal \(in use\): 1/);
+  assert.ok(archivedText.includes(`- ${a.id}: when: staging · outcome: service healthy`), archivedText);
+  assert.match(archivedText, /this procedure is not among the live branches now: archived, soft-deleted or closed/);
+  assert.equal(archivedText.includes(`- ${c.id}:`), false, 'the other archived branch is not offered');
+});

@@ -17,6 +17,7 @@ import { runAnswerEval } from './answer-eval.js';
 import { writeFeedback } from './write-feedback.js';
 import { budgetFor, utf8Bytes } from '../budget.js';
 import { parseAsOfInstant } from '../asof.js';
+import { procedureBranchContext, formatProcedureBranchLines } from '../store/procedure-tree.js';
 
 const KINDS = ['working', 'episodic', 'semantic', 'procedural', 'rule'];
 const SCOPES = ['session', 'workspace', 'project', 'global'];
@@ -945,6 +946,19 @@ export function createTools(deps) {
       // print none — attaching them here lets `loci_get` show the same `from:` origin as a recall result. The
       // helper is best effort: a missing node table (old database mid-migration) leaves the entry untouched.
       if (result?.entry !== undefined) attachPathLabels(store, [result.entry]);
+      // Procedure branches visible to the model (round 66): opening a current procedure also shows the other live
+      // branches under the same normalized goal — the tree the CLI/API already present, beside the single row the
+      // model asked for. Historical reads (revision / asOf) describe a past world; attaching today's siblings would mix
+      // two instants, so they get none. Best effort: optional context must never fail the read itself.
+      if (result?.entry?.class === 'procedure' && asOf === undefined && revision === undefined) {
+        try {
+          const scopeKeys = readScopeKeys(context.scopes, { includeGlobal: config('includeGlobal') });
+          const branches = procedureBranchContext(store, result.entry, { scopeKeys });
+          if (branches !== null) result.procedureBranches = branches;
+        } catch {
+          /* branch context is context only; the entry itself is still a complete answer */
+        }
+      }
       // A read counter is what separates "the index line was enough" from "the model had to open it". It must never fail
       // the read itself. A historical read answers a question about the past; it is not evidence that the present head is
       // in use, so only reads of the current revision advance the counter — whether the past was named by `asOf` or by
@@ -1383,6 +1397,8 @@ function renderGet(value) {
       entry.steps.forEach((step, index) => lines.push(`step ${index + 1}: ${renderSafe(String(step))}`));
     }
     if (typeof entry.verifyCmd === 'string' && entry.verifyCmd.length > 0) lines.push(`verify (not run yet): ${renderSafe(entry.verifyCmd)}`);
+    const branchLines = formatProcedureBranchLines(value?.procedureBranches, renderSafe);
+    if (branchLines.length > 0) lines.push(...branchLines);
   }
   if (entry.class === 'boundary') {
     lines.push(`strength: ${entry.strength ?? 'hard'}`);

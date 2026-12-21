@@ -158,3 +158,76 @@ export function formatProcedureForest(forest) {
   }
   return lines.join('\n');
 }
+
+/**
+ * Branch context for ONE procedure against an already-built forest: the live branches under its normalized goal,
+ * with this procedure marked and the other branches that share its normalized outcome flagged as interchangeable.
+ * Pure; the forest is produced by `readProcedureForest` (or passed directly by tests).
+ *
+ * If the procedure is not among the live branches (archived, soft-deleted or closed) the goal's live branches are
+ * still reported — "here is what is still in use under this goal" — with `entryListed: false`.
+ */
+export function branchContextFromForest(forest, entry) {
+  if (entry?.class !== 'procedure') return null;
+  const goalKey = normalizeTreeKey(entry.goal);
+  if (goalKey === '') return null;
+  const root = (forest?.roots ?? []).find((item) => item.goalKey === goalKey);
+  const branches = root?.branches ?? [];
+  const ownOutcome = normalizeTreeKey(entry.outcomeKey ?? '');
+  const ownGroup = ownOutcome === '' ? undefined : root?.outcomes.find((group) => group.outcomeKeyNorm === ownOutcome);
+  const interchangeable = ownGroup?.interchangeable === true;
+  return {
+    goal: root?.goal ?? String(entry.goal ?? '').trim(),
+    goalKey,
+    entryListed: branches.some((branch) => branch.id === entry.id),
+    branches: branches.map((branch) => ({
+      id: branch.id,
+      revision: branch.revision,
+      title: branch.title,
+      when: branch.when,
+      outcomeKey: branch.outcomeKey,
+      current: branch.id === entry.id,
+      interchangeable: interchangeable && branch.outcomeKeyNorm === ownOutcome,
+    })),
+    interchangeableOutcome: interchangeable ? { outcomeKey: ownGroup.outcomeKey, procedureIds: [...ownGroup.procedureIds] } : null,
+  };
+}
+
+/** Read the live forest (within the caller's readable scopes) and build the branch context for one procedure. */
+export function procedureBranchContext(store, entry, options = {}) {
+  if (entry?.class !== 'procedure') return null;
+  if (normalizeTreeKey(entry.goal) === '') return null;
+  return branchContextFromForest(readProcedureForest(store.db, options), entry);
+}
+
+/**
+ * Render a branch context as a few model-readable lines. `safe` lets the host pass its `renderSafe` sanitizer; the
+ * MCP facade passes the default (identity), matching its other class-field lines. Text only — never executes anything.
+ */
+export function formatProcedureBranchLines(context, safe = (value) => String(value)) {
+  if (!context) return [];
+  const list = Array.isArray(context.branches) ? context.branches : [];
+  const lines = [];
+  if (list.length === 0) {
+    lines.push(context.entryListed ? 'branches under this goal (in use): this is the only live branch' : 'other live branches under the same goal (in use): none');
+  } else if (context.entryListed) {
+    lines.push(list.length === 1 ? 'branches under this goal (in use): this is the only live branch' : `branches under this goal (in use): ${list.length}`);
+  } else {
+    lines.push(`other live branches under the same goal (in use): ${list.length}`);
+  }
+  for (const branch of list) {
+    const when = branch.when ?? '(unconditional)';
+    const outcome = branch.outcomeKey ?? '(none)';
+    if (branch.current) {
+      lines.push(
+        `  - this: when: ${safe(when)} · outcome: ${safe(outcome)}${branch.interchangeable ? ' · interchangeable with another live branch (same outcome)' : ''}`,
+      );
+    } else {
+      lines.push(
+        `  - ${branch.id}: when: ${safe(when)} · outcome: ${safe(outcome)}${branch.interchangeable ? ' · interchangeable with this (same outcome)' : ''} · title: ${safe(branch.title)}`,
+      );
+    }
+  }
+  if (!context.entryListed) lines.push('  - (this procedure is not among the live branches now: archived, soft-deleted or closed)');
+  return lines;
+}
