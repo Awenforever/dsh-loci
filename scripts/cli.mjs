@@ -70,6 +70,8 @@ const COMMANDS = new Set([
   'stats',
   'procedure-tree',
   'boundary-op',
+  'archive',
+  'restore',
   'verify-preview',
   'verify-run',
   'verify-audit',
@@ -291,6 +293,48 @@ switch (command) {
     } catch (error) {
       if (json) console.log(JSON.stringify({ error: String(error?.message ?? error), op }, null, 2));
       else console.error('boundary-op failed: ' + String(error?.message ?? error));
+      process.exitCode = 1;
+    }
+    break;
+  }
+  case 'archive':
+  case 'restore': {
+    // Reversible set-aside / bring-back for any entry class (the CLI counterpart of the panel's Archive / Restore).
+    // Archiving keeps the original archived_at when repeated; restoring records the closed absence interval through
+    // Store.archive (schema v23), so as-of reads still know the entry was unavailable during that window. Neither
+    // operation writes a revision; both are audited by the store with actor 'cli'.
+    const action = command;
+    const id = argv.slice(1).find((token, index, rest) => !token.startsWith('--') && !['--home', '--reason'].includes(rest[index - 1]));
+    const usage = () => console.error(`usage: dsh-loci ${action} <id> [--reason '<text>'] [--json]`);
+    if (id === undefined || id === '') {
+      usage();
+      process.exitCode = 2;
+      break;
+    }
+    const reasonFlag = flag('reason');
+    const reason = typeof reasonFlag === 'string' && reasonFlag.trim().length > 0 ? reasonFlag.trim().slice(0, 400) : undefined;
+    try {
+      const result = await withStore((store) => {
+        const before = store.get(id).entry;
+        const wasArchived = before.archivedAt !== null && before.archivedAt !== undefined;
+        if (action === 'restore' && !wasArchived) throw new Error(`${id} is not archived`);
+        const entry = store.archive(id, action === 'archive', { actor: 'cli', ...(reason !== undefined ? { reason } : {}) });
+        const nowArchived = entry.archivedAt !== null && entry.archivedAt !== undefined;
+        return {
+          action,
+          id: entry.id,
+          changed: action === 'archive' ? !wasArchived : wasArchived,
+          entry: { id: entry.id, class: entry.class ?? null, title: entry.title ?? '', revision: entry.revision ?? null, status: entry.status ?? null, archived: nowArchived, archivedAt: entry.archivedAt ?? null },
+        };
+      });
+      if (json) console.log(JSON.stringify(result, null, 2));
+      else {
+        console.log(`${result.action} · ${result.entry.id} · ${result.entry.class ?? 'entry'} · ${result.entry.title}`);
+        console.log(`  revision ${result.entry.revision} · archived_at ${result.entry.archivedAt ?? 'none'} · changed ${result.changed ? 'yes' : 'no'}`);
+      }
+    } catch (error) {
+      if (json) console.log(JSON.stringify({ error: String(error?.message ?? error), action }, null, 2));
+      else console.error(`${action} failed: ` + String(error?.message ?? error));
       process.exitCode = 1;
     }
     break;
@@ -971,6 +1015,8 @@ switch (command) {
                                  explicit boundary algebra operation (op: synthesize|split|relax|tighten|merge|resolve|retire);
                                  the JSON object holds the op's fields and a non-empty reason (--reason overrides it);
                                  writes revisions/archives; use --json for the structured views
+  archive <id> [--reason '<text>'] [--json]     set an entry aside (reversible; no revision; repeated archive keeps archived_at)
+  restore <id> [--reason '<text>'] [--json]     bring an archived entry back (records the absence interval; refuses a live entry)
   verify-preview [--json]        read-only static classification of stored verify commands (nothing runs)
   verify-run --id <id> [--approve <token>] [--save-audit] [--stage-root <dir>]
                                  user-triggered isolated verify run: approved allowlist + exact per-command token +
