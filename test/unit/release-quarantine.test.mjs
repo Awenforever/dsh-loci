@@ -130,7 +130,12 @@ test('release rolls its flags back when the audit line cannot be written, and su
   const afterFailure = store.get(written.entry.id).entry;
   assert.deepEqual(afterFailure.flags, ['instruction-like'], 'the gate flag is back on the entry');
   assert.equal(store.stats({}).withheld, 1, 'the store still counts the entry as withheld');
-  assert.equal(store.audit.tail(100).filter((line) => line.event === 'release-quarantine').length, 0, 'no in-memory ring line survives for the rolled-back release');
+  // The in-memory ring is the record here: tail() falls back to reading the audit path when the ring is short, and
+  // that path is deliberately unwritable at the moment (it must answer "nothing readable" instead of throwing —
+  // on Linux readSync on the directory raises EISDIR).
+  assert.equal(store.audit.ring.filter((line) => line.event === 'release-quarantine').length, 0, 'no in-memory ring line survives for the rolled-back release');
+  assert.doesNotThrow(() => store.audit.tail(100), 'reading the audit tail never throws on an unreadable audit path');
+  assert.deepEqual(store.audit.tail(100), [], 'an unreadable audit path reads as an empty tail');
   store.audit.file = realAuditFile;
   const released = store.releaseQuarantine(written.entry.id, { actor: 'panel', reason: 'audit is back' });
   assert.deepEqual(released.flags, []);

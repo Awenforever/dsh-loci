@@ -198,6 +198,11 @@ export function readAuditTail(file, limit = 100) {
       }
     }
     return events.slice(-limit);
+  } catch {
+    // An unreadable audit path (a directory in its place, a permission problem, a vanished file) must not crash a
+    // surface that only asked for the newest events: the tail is best effort and says "nothing readable" instead.
+    // (On Linux openSync succeeds on a directory and readSync fails with EISDIR; on Windows openSync itself fails.)
+    return [];
   } finally {
     if (fd !== undefined) closeSync(fd);
   }
