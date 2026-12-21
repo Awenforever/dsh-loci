@@ -69,7 +69,8 @@ export class AuditLog {
    * Record one event.
    * @param event - event name (`inject`, `recall`, `write`, ...).
    * @param detail - small JSON-safe payload; never include body text.
-   * @param options - `sync` forces an immediate flush.
+   * @param options - `sync` forces an immediate flush; `strict` (with `sync`) rethrows a failed write so the caller can
+   *   roll back its action and the event is not left claiming to have happened in the in-memory ring.
    */
   append(event, detail = {}, options = {}) {
     if (this.closed) return;
@@ -77,8 +78,21 @@ export class AuditLog {
     this.buffer.push(line);
     this.ring.push(line);
     if (this.ring.length > RING_SIZE) this.ring.splice(0, this.ring.length - RING_SIZE);
-    if (options.sync === true || SYNC_EVENTS.has(event)) this.flush();
-    else this.scheduleFlush();
+    if (options.sync === true || SYNC_EVENTS.has(event)) {
+      if (options.strict === true) {
+        try {
+          this.flush(true);
+        } catch (error) {
+          // A strict caller reports failure and rolls its action back, so the ring must not keep a line for it. The line
+          // was drained from the buffer by flush(), so a later flush cannot persist it either.
+          const at = this.ring.lastIndexOf(line);
+          if (at >= 0) this.ring.splice(at, 1);
+          throw error;
+        }
+      } else {
+        this.flush();
+      }
+    } else this.scheduleFlush();
   }
 
   /** Schedule a flush soon, keeping the timer unref'd so it never holds the process open. */
@@ -91,8 +105,12 @@ export class AuditLog {
     this.timer.unref?.();
   }
 
-  /** Write buffered lines and rotate when the file grew past the limit. */
-  flush() {
+  /**
+   * Write buffered lines and rotate when the file grew past the limit.
+   * @param strict - when true a failed write is thrown to the caller (who must undo its action); by default the failure is
+   *   logged as a warning and the event stays only in the in-memory ring.
+   */
+  flush(strict = false) {
     if (this.buffer.length === 0) return;
     const text = `${this.buffer.map((line) => JSON.stringify(line)).join('\n')}\n`;
     this.buffer = [];
@@ -101,6 +119,7 @@ export class AuditLog {
       this.rotateIfNeeded();
     } catch (error) {
       this.log?.warn?.(`loci: audit write failed: ${String(error?.message ?? error)}`);
+      if (strict === true) throw error;
     }
   }
 
@@ -205,4 +224,3 @@ function sanitizeDetail(detail) {
     reason: hits.length > 0 ? '[redacted]' : cleaned.slice(0, 160),
   };
 }
-

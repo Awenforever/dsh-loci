@@ -1117,6 +1117,9 @@ export class Store {
     this.#assertWritable();
     const head = this.#headRow(id);
     if (head === undefined) throw new MemoryNotFoundError(id);
+    // A soft-deleted entry is out of recall and out of the quarantine list; lifting its gate flags would be an action
+    // nobody can observe as "released", so it is refused until the entry is restored.
+    if (head.row.status === 'deleted') throw new MemoryRejectedError(`${id} is deleted; restore it before releasing it from quarantine`);
     const flags = parseJsonArray(head.row.flags);
     const removed = flags.filter((flag) => QUARANTINE_FLAGS.includes(flag));
     if (removed.length === 0) return this.get(id).entry;
@@ -1131,11 +1134,28 @@ export class Store {
         .run(JSON.stringify(remaining), now, id, Number(head.row.revision));
       this.bumpIndexRev();
     });
-    this.audit.append(
-      'release-quarantine',
-      { id, rev: Number(head.row.revision), removed, actor: options.actor ?? 'panel', reason },
-      { sync: true },
-    );
+    try {
+      // The audit line is part of the release: a human gate that cannot be recorded must not stay open. Strict mode makes
+      // a failed disk write throw instead of warning, so the flag change below can be undone and the caller told no.
+      this.audit.append(
+        'release-quarantine',
+        { id, rev: Number(head.row.revision), removed, actor: options.actor ?? 'panel', reason },
+        { sync: true, strict: true },
+      );
+    } catch (error) {
+      const previousUpdatedAt = head.row.updated_at === null || head.row.updated_at === undefined ? now : Number(head.row.updated_at);
+      try {
+        withTransaction(this.db, () => {
+          this.db
+            .prepare('UPDATE memory SET flags = ?, updated_at = ? WHERE id = ? AND revision = ?')
+            .run(JSON.stringify(flags), previousUpdatedAt, id, Number(head.row.revision));
+          this.bumpIndexRev();
+        });
+      } catch {
+        /* keep the original audit failure */
+      }
+      throw new MemoryRejectedError(`audit write failed, so the release from quarantine was rolled back: ${String(error?.message ?? error)}`);
+    }
     return this.get(id).entry;
   }
 

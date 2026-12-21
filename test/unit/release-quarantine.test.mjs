@@ -87,3 +87,56 @@ test('release refuses an unknown id and the model-facing tools expose no way to 
   }
   assert.equal(typeof store.releaseQuarantine, 'function');
 });
+
+/**
+ * Round 63 — the two edges the independent review left on the human release door (F6, F8):
+ * a soft-deleted entry is nobody's release (it is out of recall and out of the list; restore it first), and the
+ * release line is part of the action — if the audit file cannot be written the flags are put back and the call fails
+ * instead of reporting a silent success.
+ */
+test('release refuses a soft-deleted entry until it is restored', async (t) => {
+  const { store, scopes } = openTestStore(t);
+  const fields = workspaceFields(scopes);
+  const written = store.write({ ...fields, class: 'episode', trustSource: 'tool', title: '被软删的隔离记录', body: GATE_TEXT, evidence: 'e' });
+  assert.deepEqual(written.entry.flags, ['instruction-like']);
+  store.forget(written.entry.id, { mode: 'soft', actor: 'panel', reason: 'deleted before release' });
+  assert.throws(
+    () => store.releaseQuarantine(written.entry.id, { actor: 'panel', reason: 'try on a deleted entry' }),
+    /is deleted; restore it before releasing it from quarantine/,
+  );
+  assert.deepEqual(store.get(written.entry.id).entry.flags, ['instruction-like'], 'flags are untouched while deleted');
+  assert.equal(store.audit.tail(100).filter((line) => line.event === 'release-quarantine').length, 0, 'a refused release writes no audit line');
+  store.forget(written.entry.id, { mode: 'restore', actor: 'panel' });
+  const released = store.releaseQuarantine(written.entry.id, { actor: 'panel', reason: 'read it after restoring' });
+  assert.deepEqual(released.flags, []);
+  const audit = store.audit.tail(100).filter((line) => line.event === 'release-quarantine');
+  assert.equal(audit.length, 1);
+  assert.equal(audit[0].reason, 'read it after restoring');
+});
+
+test('release rolls its flags back when the audit line cannot be written, and succeeds once the log is writable again', async (t) => {
+  const opened = openTestStore(t);
+  const { store, scopes } = opened;
+  const fields = workspaceFields(scopes);
+  const written = store.write({ ...fields, class: 'episode', trustSource: 'tool', title: '审计失败时回滚的隔离记录', body: GATE_TEXT, evidence: 'e' });
+  const realAuditFile = store.audit.file;
+  // A directory where the audit file should be: appendFileSync fails with EISDIR. The audit log normally only warns
+  // (F6); the release door asks for strict mode, so the caller is told no and the gate stays closed.
+  store.audit.file = opened.home;
+  assert.throws(
+    () => store.releaseQuarantine(written.entry.id, { actor: 'panel', reason: 'audit will fail' }),
+    /audit write failed, so the release from quarantine was rolled back/,
+  );
+  const afterFailure = store.get(written.entry.id).entry;
+  assert.deepEqual(afterFailure.flags, ['instruction-like'], 'the gate flag is back on the entry');
+  assert.equal(store.stats({}).withheld, 1, 'the store still counts the entry as withheld');
+  assert.equal(store.audit.tail(100).filter((line) => line.event === 'release-quarantine').length, 0, 'no in-memory ring line survives for the rolled-back release');
+  store.audit.file = realAuditFile;
+  const released = store.releaseQuarantine(written.entry.id, { actor: 'panel', reason: 'audit is back' });
+  assert.deepEqual(released.flags, []);
+  const audit = store.audit.tail(100).filter((line) => line.event === 'release-quarantine');
+  assert.equal(audit.length, 1, 'exactly the successful release is recorded');
+  assert.equal(audit[0].id, written.entry.id);
+  assert.equal(audit[0].reason, 'audit is back');
+  assert.equal(store.stats({}).withheld, 0);
+});
