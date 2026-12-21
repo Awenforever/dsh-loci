@@ -36,8 +36,8 @@ _截至 2026-12-19（Asia/Shanghai）。_
 
 | 项 | 现在 |
 |---|---|
-| 版本 | **8.6.10**，schema v22 |
-| 发布 | **已发布 npm `latest`**——tag `v8.6.10`，带 OIDC provenance；仓库内也可安装 |
+| 版本 | **8.6.11**，schema v22 |
+| 发布 | **已发布 npm `latest`**——tag `v8.6.11`，带 OIDC provenance；仓库内也可安装 |
 | DSH 兼容 | **已在 DSH 0.3.0-rc.4 验证**——官方桌面安装 + 隔离宿主：dock 内 Memory 卡、真实 `loci_record`/`loci_recall` 回合、无 dock 三卡 fallback、Memory 五页 + Refresh、dock 位置切换；`engines.dsh` `>=0.2.2-rc.1 <0.4.0-0` |
 | 真实模型端到端 | **已验证**——在提示词不点名任何工具的隔离 profile 里，真实模型自己记录了一条约束（2026-11-21）；rc.4 上真实 `loci_record` → `loci_recall` 回合返回了写入的条目（2026-12-18） |
 | 触发面 | **system prompt 具名段**，经 `dsh-prompt-registry`（`loci-rules`）投递；`AGENTS.md` 协议块只在注册表条目缺席时作为回退 |
@@ -60,7 +60,7 @@ dsh plugin --profile <profile> add dsh-loci
 ```powershell
 npm pack --quiet
 $env:DSH_HOME = "$env:TEMP\loci-test"
-dsh plugin --profile web add <path>\dsh-loci-8.6.10.tgz
+dsh plugin --profile web add <path>\dsh-loci-8.6.11.tgz
 dsh --profile web --dump-config      # 应出现 - id: dsh-loci
 ```
 
@@ -196,7 +196,9 @@ exports/           导出包与导入投放
         args: ['<dsh-loci 绝对路径>/src/mcp/server.js']
 ```
 
-**默认只读。** `--allow-write` 让外部 agent 能提案记忆，但**不能认证它**。
+**工具（默认只读）：** `loci_search`（`query`、`limit`、`cursor`、`detail`、可选 `class`、`scope`）、`loci_get`（`id`、`revision`——打印 class 与该类携带的字段）、`loci_stats`。结果行打印命中条目的 class（`episode` / `boundary` / `procedure`），不再读取或打印已退役的 `kind` 列；`serverInfo.version` 报告包版本。启动时用 `--cwd <目录>`（或 `--session`）决定它读取与提案到哪个工作区。
+
+**写模式（opt-in）。** `--allow-write` 追加 `loci_write`。提案必须给出 `class` 并按类补齐字段——episode：`situation`、`attempt`、`outcome`、`next`；procedure：`goal`、`steps`、`outcomeKey`、`verifyCmd`（可选 `when`）；boundary：`constraint`（可选 `strength`）——且每一类都必须有 `evidence`。缺字段或未知取值会被拒绝并点名缺什么，库中不落任何行。仍发旧 `kind` 的调用被映射到对应 class（`procedural`→procedure、`rule`→boundary、`semantic`/`episodic`→episode）后按同样规则校验。每条 MCP 写入带 `flags: ['imported']`、把握手的客户端记为出处叶子（`client:<name>@<version>`，完整 user → device → agent → workspace → client 链写入 node 表），并在回复中说明类别与状态（`stored <id> as procedure · active (via <client>)`）。它和普通 `loci_record` 一样立即可用；门面不能认证、验证或清除任何东西。
 
 ---
 

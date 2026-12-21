@@ -5,6 +5,7 @@
  * read-only store, nothing that touches Cordis.
  * @module dsh-loci/mcp/store-facade
  */
+import { readFileSync } from 'node:fs';
 import { effectiveConfig } from '../host/config.js';
 import { ensureMemoryRoot, layout, resolveDshHome, resolveMemoryRoot } from '../host/paths.js';
 import { Store } from '../host/store/store.js';
@@ -14,6 +15,15 @@ import { Store } from '../host/store/store.js';
  * @param home - explicit `--home` override.
  * @returns the effective config object.
  */
+/** Version of this package, read once; the facade should not claim a version it is not. */
+export const PACKAGE_VERSION = (() => {
+  try {
+    return JSON.parse(readFileSync(new URL('../../package.json', import.meta.url), 'utf8')).version ?? 'unknown';
+  } catch {
+    return 'unknown';
+  }
+})();
+
 export function loadStoreConfig(home) {
   return effectiveConfig({ home: home ?? '' });
 }
@@ -36,7 +46,7 @@ export function openFacadeStore(options = {}) {
     memoryRoot: root,
     paths,
     config,
-    pluginVersion: '7.2.1',
+    pluginVersion: PACKAGE_VERSION,
     readOnly: options.readOnly === true,
   });
   return { store, paths };

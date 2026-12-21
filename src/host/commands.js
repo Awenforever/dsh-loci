@@ -63,7 +63,7 @@ export function registerCommands(ctx, deps) {
                 `store: ${stats.memoryRoot}`,
                 `schema v${stats.schemaVersion} · index rev ${stats.indexRev} · ${stats.revisions} revisions · ${stats.dbBytes} bytes`,
                 `status: ${statuses || 'empty'}`,
-                `kind: ${kinds || 'empty'}`,
+                `class: ${kinds || 'empty'}`,
                 `withheld: ${stats.withheld} (instruction-shaped, kept out of recall)`,
                 `last injection: ${stats.lastInjection === null ? 'none yet' : `${stats.lastInjection.bytes} bytes (${stats.lastInjection.listed} listed, ${stats.lastInjection.hidden} hidden)`}`,
               ].join('\n'),
@@ -86,24 +86,24 @@ export function registerCommands(ctx, deps) {
             });
             const lines = [`total=${result.total} returned=${result.returned} hasMore=${result.hasMore}`];
             for (const hit of result.hits) {
-              lines.push(`${hit.id} · ${hit.kind} · ${formatDate(hit.validFrom)} · ${hit.title}`);
+              lines.push(`${hit.id} · ${hit.class ?? 'entry'} · ${formatDate(hit.validFrom)} · ${hit.title}`);
             }
             if (result.total === 0) lines.push('no match');
             return { kind: 'success', text: lines.join('\n') };
           }
           case 'review': {
-            const pending = store.list({ scopeKeys, statuses: ['active'], limit: 50, offset: 0 });
-            const disputed = store.list({ scopeKeys, statuses: ['active'], limit: 50, offset: 0 });
-            const lines = [`candidates: ${pending.total}`, `disputed: ${disputed.total}`];
-            for (const item of pending.items.slice(0, 15)) lines.push(`  candidate ${item.id} · ${item.title}`);
-            for (const item of disputed.items.slice(0, 15)) lines.push(`  disputed  ${item.id} · ${item.title}`);
-            // Point at things that exist. This used to say `loci_write op:"verify"`,
-            // an operation the tool has never had and must not have — the model is not
-            // allowed to grant trust. A person approves in the panel, or from a
-            // terminal with the CLI, which is where the authority actually lives.
+            // What the library withheld from the model, and what a person archived — the two lists this command's
+            // help has always promised. The old body listed active entries twice, as "candidates" and "disputed", and
+            // sent the reader to a Review tab that no longer exists; those statuses were retired with the candidate queue.
+            const withheld = store.quarantinedEntries({ scopeKeys, limit: 15 });
+            const archived = store.archivedEntries({ scopeKeys, limit: 15 });
+            const lines = [`withheld (quarantined) · ${withheld.total}`, `archived · ${archived.total}`];
+            for (const item of withheld.entries) lines.push(`  withheld  ${item.id} · ${item.class ?? 'entry'} · ${item.title}`);
+            for (const item of archived.entries) lines.push(`  archived  ${item.id} · ${item.class ?? 'entry'} · ${item.title}`);
+            if (withheld.total === 0 && archived.total === 0) lines.push('nothing withheld or archived in this project');
             lines.push('');
-            lines.push('approve in the panel: Memory → Review');
-            lines.push('or from a terminal:   dsh-loci verify --id <id> [--status disputed]');
+            lines.push('withheld entries stay out of recall; inspect one with:  /loci search <words>');
+            lines.push('archived entries are kept aside: restore them from the panel (Memory → Archived) or the API');
             return { kind: 'success', text: lines.join('\n') };
           }
           case 'export': {

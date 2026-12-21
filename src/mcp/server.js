@@ -15,7 +15,8 @@
  * Usage: node src/mcp/server.js [--home <path>] [--allow-write]
  */
 import { createInterface } from 'node:readline';
-import { loadStoreConfig, openFacadeStore } from './store-facade.js';
+import { PACKAGE_VERSION, loadStoreConfig, openFacadeStore } from './store-facade.js';
+import { resolveChain } from '../host/provenance.js';
 import { readScopeKeys, resolveScopes } from '../host/scope.js';
 
 const argv = process.argv.slice(2);
@@ -49,7 +50,7 @@ const TOOLS = [
   {
     name: 'loci_search',
     description:
-      'Search the user\'s long-term memory (verified facts, conventions, decisions, lessons). Hybrid lexical + entity retrieval; returns total and a cursor.',
+      'Search the user\'s long-term memory (episodes, boundaries, procedures). Hybrid lexical + entity retrieval; returns total and a cursor.',
     inputSchema: {
       type: 'object',
       properties: {
@@ -57,6 +58,7 @@ const TOOLS = [
         limit: { type: 'integer', minimum: 1, maximum: 50 },
         cursor: { type: 'string' },
         detail: { type: 'string', enum: ['snippet', 'overview', 'full'] },
+        class: { type: 'string', enum: ['episode', 'boundary', 'procedure'], description: 'Restrict results to one class.' },
         scope: { type: 'string', enum: ['session', 'workspace', 'project', 'global'] },
       },
       required: ['query'],
@@ -64,7 +66,7 @@ const TOOLS = [
   },
   {
     name: 'loci_get',
-    description: 'Read one memory in full by id, with its revision history and evidence quote.',
+    description: 'Read one memory in full by id: class, body, the fields its class uses, revision history and evidence quote.',
     inputSchema: {
       type: 'object',
       properties: { id: { type: 'string' }, revision: { type: 'integer' } },
@@ -82,18 +84,30 @@ if (allowWrite) {
   TOOLS.push({
     name: 'loci_write',
     description:
-      'Store a durable fact in the user\'s memory. It is usable immediately; the record carries which client wrote it, because an external client has no session to attest to. Never write secrets.',
+      'Propose a memory for the user\'s store. Pick the class and supply the fields it requires: episode needs situation, attempt, outcome, next; procedure needs goal, steps, outcomeKey, verifyCmd (and optionally when); boundary needs constraint (and optionally strength). Every class needs evidence — the observation the claim rests on. The entry records which MCP client wrote it, because an external client has no DSH session to attest to. Never write secrets.',
     inputSchema: {
       type: 'object',
       properties: {
+        class: { type: 'string', enum: ['episode', 'boundary', 'procedure'], description: 'Shape of the record. Required (the retired kind values procedural/rule/semantic/episodic are mapped when class is absent).' },
         title: { type: 'string' },
         body: { type: 'string' },
-        kind: { type: 'string', enum: ['semantic', 'procedural', 'rule', 'episodic'] },
+        evidence: { type: 'string', description: 'What the claim rests on: an observation, a command and its output, a file and line. Required for every class.' },
         scope: { type: 'string', enum: ['workspace', 'project', 'global'] },
+        situation: { type: 'string', description: 'episode: the condition it applies under.' },
+        attempt: { type: 'string', description: 'episode: what was tried.' },
+        outcome: { type: 'string', description: 'episode: what happened.' },
+        next: { type: 'string', description: 'episode: what to do next time.' },
+        goal: { type: 'string', description: 'procedure: what the steps achieve.' },
+        when: { type: 'string', description: 'procedure: the conditions the steps hold under.' },
+        steps: { type: 'array', items: { type: 'string' }, description: 'procedure: the ordered steps.' },
+        outcomeKey: { type: 'string', description: 'procedure: the observable end state.' },
+        verifyCmd: { type: 'string', description: 'procedure: how to re-run and confirm it still works.' },
+        constraint: { type: 'string', description: 'boundary: the rule itself, as must or must-not.' },
+        strength: { type: 'string', enum: ['hard', 'soft', 'advisory'], description: 'boundary: hard refuses, soft warns, advisory only records. Default hard.' },
         tags: { type: 'array', items: { type: 'string' } },
         entities: { type: 'array', items: { type: 'string' } },
       },
-      required: ['title', 'body'],
+      required: ['class', 'title', 'body', 'evidence'],
     },
   });
 }
@@ -102,11 +116,50 @@ if (allowWrite) {
 function renderSearch(result) {
   const lines = [`total=${result.total} returned=${result.returned} hasMore=${result.hasMore}${result.partial ? ' partial=true' : ''}`];
   for (const hit of result.hits) {
-    lines.push(`${hit.id} · ${hit.kind} · ${hit.title}`);
+    lines.push(`${hit.id} · ${hit.class ?? 'entry'} · ${hit.title}`);
     if (hit.snippet) lines.push(`  ${hit.snippet.replace(/\s+/g, ' ').slice(0, 240)}`);
   }
   if (result.hasMore) lines.push(`next cursor: ${result.cursor}`);
   return lines.join('\n');
+}
+
+/** The class a write asks for; retired \`kind\` values are mapped, unknown shapes refused rather than stored as episodes. */
+function requestedWriteClass(args) {
+  const explicit = typeof args?.class === 'string' ? args.class.trim() : '';
+  if (explicit !== '') {
+    if (!['episode', 'boundary', 'procedure'].includes(explicit)) {
+      throw new Error(`class must be episode, boundary or procedure; got "${explicit}"`);
+    }
+    return explicit;
+  }
+  const legacy = typeof args?.kind === 'string' ? args.kind.trim() : '';
+  if (legacy === 'procedural') return 'procedure';
+  if (legacy === 'rule') return 'boundary';
+  if (legacy === 'semantic' || legacy === 'episodic') return 'episode';
+  throw new Error('class is required: episode, boundary or procedure');
+}
+
+/** One-line summary of the fields each class carries, for loci_get. */
+function renderClassFields(entry) {
+  const text = (value) => (typeof value === 'string' && value.trim().length > 0 ? value.trim() : undefined);
+  const lines = [];
+  const cls = entry.class ?? 'episode';
+  if (cls === 'procedure') {
+    if (text(entry.goal) !== undefined) lines.push(`goal: ${entry.goal}`);
+    if (text(entry.whenCondition) !== undefined) lines.push(`when: ${entry.whenCondition}`);
+    if (Array.isArray(entry.steps) && entry.steps.length > 0) lines.push('steps:', ...entry.steps.map((step, index) => `  ${index + 1}. ${step}`));
+    if (text(entry.outcomeKey) !== undefined) lines.push(`outcomeKey: ${entry.outcomeKey}`);
+    if (text(entry.verifyCmd) !== undefined) lines.push(`verifyCmd: ${entry.verifyCmd}`);
+  } else if (cls === 'boundary') {
+    if (text(entry.whenCondition) !== undefined) lines.push(`constraint: ${entry.whenCondition}`);
+    lines.push(`strength: ${entry.strength ?? 'hard'}`);
+  } else {
+    if (text(entry.whenCondition) !== undefined) lines.push(`situation: ${entry.whenCondition}`);
+    if (text(entry.attempt) !== undefined) lines.push(`attempt: ${entry.attempt}`);
+    if (text(entry.outcome) !== undefined) lines.push(`outcome: ${entry.outcome}`);
+    if (text(entry.next) !== undefined) lines.push(`next: ${entry.next}`);
+  }
+  return lines;
 }
 
 /** The one scope a caller asked for, or undefined for the default read set. */
@@ -129,10 +182,12 @@ async function callTool(name, args) {
       if (query.length === 0) throw new Error('query is required');
       const { search } = await import('../host/store/search.js');
       const scopeKeys = readScopeKeys(scopes, { scope: requestedScope(args) });
+      const onlyClass = ['episode', 'boundary', 'procedure'].includes(args?.class) ? args.class : undefined;
       const result = await search(store, {
         query,
         scopeKeys,
         statuses: ['active'],
+        classes: onlyClass === undefined ? undefined : [onlyClass],
         limit: Math.max(1, Math.min(50, Number(args?.limit ?? 10))),
         cursor: typeof args?.cursor === 'string' ? args.cursor : undefined,
         detail: ['snippet', 'overview', 'full'].includes(args?.detail) ? args.detail : 'snippet',
@@ -149,8 +204,11 @@ async function callTool(name, args) {
       if (!readScopeKeys(scopes).includes(readScopeOf(store, id))) {
         throw new Error('that memory belongs to another scope; pass the matching --cwd when starting this server');
       }
-      const lines = [`${entry.entry.id}@${entry.entry.revision} · ${entry.entry.kind} · ${entry.entry.status}`, entry.entry.title, '', entry.entry.body];
-      const quote = entry.entry.evidence?.quote;
+      const shown = entry.entry;
+      const lines = [`${shown.id}@${shown.revision} · ${shown.class ?? 'episode'} · ${shown.status}`, shown.title, '', shown.body];
+      const fields = renderClassFields(shown);
+      if (fields.length > 0) lines.push('', ...fields);
+      const quote = shown.evidence?.quote;
       if (typeof quote === 'string' && quote.length > 0) lines.push('', `evidence: “${quote}”`);
       if (entry.history.length > 1) lines.push('', `history: ${entry.history.length} revisions`);
       return lines.join('\n');
@@ -177,24 +235,70 @@ async function callTool(name, args) {
       // no session and no preset, so the provenance chain says `unknown` rather than inventing a machine or an agent —
       // a guessed ancestor is worse than a missing one, because the path is meant to be trusted without descending.
       const client = String(args?.client ?? process.env.DSH_LOCI_MCP_CLIENT ?? 'external-mcp');
+      // Same rules as loci_record: each class states what it must supply and refuses rather than filling in a default.
+      // The old facade sent the retired `kind` (ignored by the store, so every write landed as an episode) and no
+      // evidence at all; a client asking for a procedure silently got an episode.
+      const cls = requestedWriteClass(args);
+      const text = (value) => (typeof value === 'string' ? value.trim() : '');
+      const title = text(args?.title);
+      const body = text(args?.body);
+      const evidence = text(args?.evidence);
+      if (title.length === 0) throw new Error('title is required');
+      if (body.length === 0) throw new Error('body is required');
+      if (evidence.length === 0) throw new Error('evidence is required: an external proposal without an observation cannot be judged');
+      let fields = {};
+      if (cls === 'episode') {
+        for (const key of ['situation', 'attempt', 'outcome', 'next']) {
+          if (text(args?.[key]).length === 0) {
+            throw new Error(`an episode needs ${key}: without it the entry records that something happened but not what`);
+          }
+        }
+        fields = { whenCondition: text(args.situation), attempt: text(args.attempt), outcome: text(args.outcome), next: text(args.next) };
+      } else if (cls === 'procedure') {
+        const steps = Array.isArray(args?.steps)
+          ? args.steps.filter((step) => typeof step === 'string' && step.trim().length > 0).map((step) => step.trim())
+          : [];
+        if (steps.length === 0) throw new Error('a procedure needs steps');
+        const goal = text(args?.goal);
+        if (goal.length === 0) throw new Error('a procedure needs goal');
+        const outcomeKey = text(args?.outcomeKey);
+        if (outcomeKey.length === 0) throw new Error('a procedure needs outcomeKey: the observable end state');
+        const verifyCmd = text(args?.verifyCmd);
+        if (verifyCmd.length === 0) throw new Error('a procedure needs verifyCmd: a procedure nobody can re-run is a story about the past');
+        fields = { goal, outcomeKey, steps, verifyCmd, whenCondition: text(args?.when) || null };
+      } else {
+        const constraint = text(args?.constraint);
+        if (constraint.length === 0) throw new Error('a boundary needs constraint: the rule itself, stated as must or must-not');
+        fields = { strength: ['hard', 'soft', 'advisory'].includes(args?.strength) ? args.strength : 'hard', whenCondition: constraint };
+      }
+      // The provenance chain is the one every other writer uses (user → device → agent → workspace → leaf), with the
+      // external MCP client as the leaf. The old hand-written path had a doubled `workspace:` segment and passed no
+      // node chain, so the provenance tree stayed empty and from: lines had nothing to resolve.
+      const chain = resolveChain({
+        origin: { kind: 'client', key: mcpClient.key, label: mcpClient.label },
+        workspaceKey: scopes.workspace,
+        workspaceLabel: scopes.labels?.workspace ?? scopes.workspace,
+      });
       const result = store.write({
-        kind: ['semantic', 'procedural', 'rule', 'episodic'].includes(args?.kind) ? args.kind : 'semantic',
+        class: cls,
         scope: writeScope,
         scopeKey,
-        scopeLabel: 'mcp',
-        title: String(args?.title ?? ''),
-        body: String(args?.body ?? ''),
+        scopeLabel: scopes.labels?.[writeScope] ?? 'mcp',
+        title,
+        body,
+        ...fields,
+        evidence: { quote: evidence },
         tags: Array.isArray(args?.tags) ? args.tags : [],
         entities: Array.isArray(args?.entities) ? args.entities : [],
         trustSource: 'tool',
         status: 'active',
         flags: ['imported'],
-        lineage: { derivesFrom: { kind: 'mcp', client } },
-        // The leaf names the client, not a session it does not have.
-        path: `unknown:/agent:dsh@unknown/workspace:${scopeKey}/client:${mcpClient.key}/`,
-        nodeId: `client:${mcpClient.key}`,
+        lineage: { derivesFrom: { kind: 'mcp', client, clientLabel: mcpClient.label } },
+        path: chain.path,
+        nodeId: chain.nodeId,
+        provenance: chain.chain,
       });
-      return `stored ${result.entry.id} as ${result.entry.status} (via ${client})`;
+      return `stored ${result.entry.id} as ${result.entry.class ?? cls} · ${result.entry.status} (via ${client})${result.deduplicated === true ? ' · identical entry already present' : ''}`;
     }
     default:
       throw new Error(`unknown tool: ${name}`);
@@ -236,7 +340,7 @@ rl.on('line', (line) => {
           result: {
             protocolVersion: '2024-11-05',
             capabilities: { tools: {} },
-            serverInfo: { name: 'loci', version: '1.0.0' },
+            serverInfo: { name: 'loci', version: PACKAGE_VERSION },
           },
         });
         return;

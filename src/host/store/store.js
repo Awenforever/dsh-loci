@@ -1031,22 +1031,58 @@ export class Store {
   /**
    * The archived entries, newest first — what a person opens the panel to look at after "I know it exists".
    *
-   * @param options - `limit`, `offset`.
+   * @param options - `limit`, `offset`, optional `scopeKeys` to restrict to the scopes a surface is allowed to read
+   *   (the panel lists everything; `/loci review` names the scopes of the conversation it runs in).
    * @returns `{entries, total}`.
    */
   archivedEntries(options = {}) {
     const limit = Math.max(1, Math.min(500, options.limit ?? 100));
     const offset = Math.max(0, options.offset ?? 0);
+    const scopeKeys = Array.isArray(options.scopeKeys)
+      ? options.scopeKeys.filter((key) => typeof key === 'string' && key !== '')
+      : [];
+    const scopeClause = scopeKeys.length > 0 ? ` AND scope_key IN (${scopeKeys.map(() => '?').join(', ')})` : '';
     const total = Number(
-      this.db.prepare('SELECT COUNT(*) AS n FROM memory WHERE archived_at IS NOT NULL AND deleted_at IS NULL').get().n,
+      this.db.prepare(`SELECT COUNT(*) AS n FROM memory WHERE archived_at IS NOT NULL AND deleted_at IS NULL${scopeClause}`).get(...scopeKeys).n,
     );
     const ids = this.db
       .prepare(
         `SELECT id FROM memory
-          WHERE archived_at IS NOT NULL AND deleted_at IS NULL
+          WHERE archived_at IS NOT NULL AND deleted_at IS NULL${scopeClause}
           ORDER BY archived_at DESC LIMIT ? OFFSET ?`,
       )
-      .all(limit, offset)
+      .all(...scopeKeys, limit, offset)
+      .map((row) => row.id);
+    return { entries: ids.map((id) => this.get(id).entry), total };
+  }
+
+  /**
+   * The current entries the quarantine gate keeps out of retrieval (instruction-like text, index echoes), newest first.
+   *
+   * The same predicate as countAttention(scopeKeys, {archived:false}) and search's gate, so "N withheld" and the list a
+   * person reviews cannot disagree. Unlike archivedEntries this never widens to every scope on its own: without explicit
+   * scopeKeys it returns nothing, because a list of quarantined text is exactly what must not leak across projects.
+   *
+   * @param options - `limit`, `offset`, `scopeKeys`.
+   * @returns `{entries, total}`.
+   */
+  quarantinedEntries(options = {}) {
+    const limit = Math.max(1, Math.min(500, options.limit ?? 100));
+    const offset = Math.max(0, options.offset ?? 0);
+    const scopeKeys = Array.isArray(options.scopeKeys)
+      ? options.scopeKeys.filter((key) => typeof key === 'string' && key !== '')
+      : [];
+    if (scopeKeys.length === 0) return { entries: [], total: 0 };
+    const now = options.now ?? this.now();
+    const marks = scopeKeys.map(() => '?').join(', ');
+    const where =
+      `(COALESCE(flags, '[]') LIKE '%"instruction-like"%' OR COALESCE(flags, '[]') LIKE '%"index-echo"%')
+       AND status = 'active' AND deleted_at IS NULL AND (valid_to IS NULL OR valid_to > ?)
+       AND scope_key IN (${marks})`;
+    const total = Number(this.db.prepare(`SELECT COUNT(*) AS n FROM memory WHERE ${where}`).get(now, ...scopeKeys).n);
+    const ids = this.db
+      .prepare(`SELECT id FROM memory WHERE ${where} ORDER BY updated_at DESC LIMIT ? OFFSET ?`)
+      .all(now, ...scopeKeys, limit, offset)
       .map((row) => row.id);
     return { entries: ids.map((id) => this.get(id).entry), total };
   }

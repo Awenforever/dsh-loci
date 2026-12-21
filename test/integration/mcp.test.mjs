@@ -9,6 +9,7 @@ import { effectiveConfig } from '../../src/host/config.js';
 import { ensureMemoryRoot, layout } from '../../src/host/paths.js';
 import { resolveScopes } from '../../src/host/scope.js';
 import { Store } from '../../src/host/store/store.js';
+import { readFileSync } from 'node:fs';
 
 const SERVER = fileURLToPath(new URL('../../src/mcp/server.js', import.meta.url));
 
@@ -132,4 +133,151 @@ test('the facade does not read another workspace\'s memory', async (t) => {
   const text = call.result.content[0].text;
   assert.match(text, /total=0/, 'project B must not see project A');
   assert.equal(text.includes('私有约定'), false, 'the title must not leak across workspaces');
+});
+
+/**
+ * Round 52 — the optional MCP facade and the `/loci search` command still printed `hit.kind`, a column schema v20
+ * dropped: every result line read `m_… · undefined · title`. Its write mode sent the retired `kind` to store.write,
+ * which ignored it and stored every proposal as an episode, and it hand-wrote a provenance path with a doubled
+ * `workspace:` segment and no node chain. These tests pin the repaired behaviour.
+ */
+const rpc = (id, name, args) => ({ jsonrpc: '2.0', id, method: 'tools/call', params: { name, arguments: args } });
+const hello = { jsonrpc: '2.0', id: 1, method: 'initialize', params: { protocolVersion: '2024-11-05', capabilities: {}, clientInfo: { name: 'probe', version: '1' } } };
+const textOf = (messages, id) => messages.find((message) => message.id === id)?.result?.content?.[0]?.text ?? '';
+
+test('the MCP facade renders class and the fields each class carries, never the retired kind', async (t) => {
+  const home = mkdtempSync(join(tmpdir(), 'loci-mcp-render-'));
+  const root = ensureMemoryRoot(join(home, 'memory', 'loci'));
+  const store = new Store({ memoryRoot: root, paths: layout(root), config: effectiveConfig({}), pluginVersion: '8.6.10' });
+  const scopes = resolveScopes({ sessionId: 'mcp-render', cwd: home });
+  const written = store.write({
+    scope: 'workspace', scopeKey: scopes.workspace, scopeLabel: scopes.labels.workspace, class: 'procedure', status: 'active', trustSource: 'user',
+    title: '发布顺序', body: 'staging → canary 10% → 全量。', goal: '零停机发布', steps: ['先发 staging', '再放量 10%'], outcomeKey: '全量健康',
+    verifyCmd: 'node --version', whenCondition: '工作日发布', evidence: { quote: '发布记录 #12' },
+  });
+  store.close();
+  t.after(() => rmSync(home, { recursive: true, force: true }));
+  const { messages } = await withServer(home, [hello, rpc(2, 'loci_search', { query: '发布顺序' }), rpc(3, 'loci_get', { id: written.entry.id })], { args: ['--cwd', home] });
+  const search = textOf(messages, 2);
+  assert.match(search, new RegExp(`${written.entry.id} · procedure · 发布顺序`), 'search shows the hit class where it used to print undefined');
+  assert.equal(search.includes('undefined'), false);
+  const get = textOf(messages, 3);
+  assert.match(get, new RegExp(`${written.entry.id}@1 · procedure · active`));
+  assert.equal(get.includes('undefined'), false);
+  assert.match(get, /goal: 零停机发布/);
+  assert.match(get, /when: 工作日发布/);
+  assert.match(get, /steps:\n {2}1\. 先发 staging\n {2}2\. 再放量 10%/);
+  assert.match(get, /outcomeKey: 全量健康/);
+  assert.match(get, /verifyCmd: node --version/);
+  assert.match(get, /evidence: “发布记录 #12”/);
+});
+
+test('MCP loci_write stores the requested class with its fields, evidence and a real provenance chain', async (t) => {
+  const home = mkdtempSync(join(tmpdir(), 'loci-mcp-write-'));
+  const root = ensureMemoryRoot(join(home, 'memory', 'loci'));
+  const store = new Store({ memoryRoot: root, paths: layout(root), config: effectiveConfig({}), pluginVersion: '8.6.10' });
+  const scopes = resolveScopes({ sessionId: 'mcp-write', cwd: home });
+  store.close();
+  t.after(() => rmSync(home, { recursive: true, force: true }));
+  const version = JSON.parse(readFileSync(new URL('../../package.json', import.meta.url), 'utf8')).version;
+  const { messages } = await withServer(
+    home,
+    [
+      hello,
+      rpc(2, 'loci_write', {
+        class: 'procedure', title: '发布顺序', body: 'staging → canary 10% → 全量。', evidence: '发布记录 #12',
+        goal: '零停机发布', when: '工作日发布', steps: ['先发 staging', '再放量 10%'], outcomeKey: '全量健康', verifyCmd: 'node --version',
+      }),
+      rpc(3, 'loci_write', { class: 'boundary', title: '迁移前必须备份', body: '任何迁移前先做一次可恢复的备份。', constraint: '迁移前必须先确认备份可恢复', strength: 'soft', evidence: '2026-12 误删演练' }),
+      rpc(4, 'loci_write', { class: 'episode', title: '缓存排查', body: '缓存键缺少版本导致旧数据。', situation: '发布后页面显示旧数据', attempt: '对比缓存键', outcome: '加上版本号后恢复', next: '缓存键带版本', evidence: 'tool call 7' }),
+      rpc(5, 'loci_write', { kind: 'procedural', title: '旧客户端流程', body: '旧 kind 仍应映射到 procedure。', evidence: '旧客户端日志', goal: '兼容旧调用', steps: ['一', '二'], outcomeKey: '流程完成', verifyCmd: 'echo ok' }),
+      rpc(6, 'loci_stats', {}),
+    ],
+    { args: ['--cwd', home, '--allow-write'] },
+  );
+  assert.equal(messages.find((m) => m.id === 1).result.serverInfo.version, version, 'serverInfo reports the package version, not a frozen 1.0.0');
+  const ids = new Map();
+  for (const [id, cls] of [[2, 'procedure'], [3, 'boundary'], [4, 'episode'], [5, 'procedure']]) {
+    const text = textOf(messages, id);
+    const m = text.match(/^stored (m_[A-Z0-9]+) as (\w+) · active \(via external-mcp\)/);
+    assert.ok(m, `write ${id} must confirm the stored class: ${text}`);
+    assert.equal(m[2], cls, `write ${id} must land in the requested class`);
+    ids.set(id, m[1]);
+  }
+  assert.match(textOf(messages, 6), /entries: 4 · revisions: 4/);
+
+  const reader = new Store({ memoryRoot: root, paths: layout(root), config: effectiveConfig({}), pluginVersion: '8.6.10', readOnly: true });
+  try {
+    const p = reader.get(ids.get(2)).entry;
+    assert.equal(p.class, 'procedure');
+    assert.equal(p.goal, '零停机发布');
+    assert.deepEqual(p.steps, ['先发 staging', '再放量 10%']);
+    assert.equal(p.outcomeKey, '全量健康');
+    assert.equal(p.verifyCmd, 'node --version');
+    assert.equal(p.whenCondition, '工作日发布');
+    assert.equal(p.evidence.quote, '发布记录 #12');
+    assert.equal(p.scope, 'workspace');
+    assert.equal(p.scopeKey, scopes.workspace);
+    assert.equal(p.flags.includes('imported'), true);
+    assert.equal(p.nodeId, 'client:probe@1');
+    assert.match(p.path, /^user:[^/]+\/device:[^/]+\/agent:dsh@unknown\/workspace:[^/:]+\/client:probe@1\/$/, 'path has one workspace segment and a client leaf');
+    assert.equal(p.path.includes('workspace:workspace:'), false);
+    const clientNode = reader.db.prepare('SELECT id, kind, label FROM node WHERE id = ?').get('client:probe@1');
+    assert.ok(clientNode, 'the provenance chain is upserted into the node table');
+    assert.equal(clientNode.label, 'probe 1 via MCP');
+    assert.ok(reader.db.prepare('SELECT COUNT(*) AS n FROM node WHERE id = ?').get(`workspace:${scopes.workspace.replace(/^workspace:/, '')}`).n >= 1);
+    assert.equal(p.lineage.derivesFrom.kind, 'mcp');
+    assert.equal(p.lineage.derivesFrom.clientLabel, 'probe 1 via MCP');
+
+    const b = reader.get(ids.get(3)).entry;
+    assert.equal(b.class, 'boundary');
+    assert.equal(b.whenCondition, '迁移前必须先确认备份可恢复');
+    assert.equal(b.strength, 'soft');
+    assert.equal(b.evidence.quote, '2026-12 误删演练');
+    const e = reader.get(ids.get(4)).entry;
+    assert.equal(e.class, 'episode');
+    assert.equal(e.whenCondition, '发布后页面显示旧数据');
+    assert.equal(e.attempt, '对比缓存键');
+    assert.equal(e.outcome, '加上版本号后恢复');
+    assert.equal(e.next, '缓存键带版本');
+    const legacy = reader.get(ids.get(5)).entry;
+    assert.equal(legacy.class, 'procedure', 'legacy kind procedural maps onto procedure instead of silently becoming an episode');
+    assert.equal(legacy.goal, '兼容旧调用');
+    const tree = reader.provenanceTree({});
+    assert.ok(tree.nodes.some((n) => n.id === 'client:probe@1' && n.total === 4), 'all four writes hang under the MCP client node');
+  } finally {
+    reader.close();
+  }
+});
+
+test('MCP loci_write refuses incomplete or unknown shapes and writes nothing', async (t) => {
+  const home = mkdtempSync(join(tmpdir(), 'loci-mcp-refuse-'));
+  ensureMemoryRoot(join(home, 'memory', 'loci'));
+  t.after(() => rmSync(home, { recursive: true, force: true }));
+  const { messages } = await withServer(
+    home,
+    [
+      hello,
+      rpc(2, 'loci_write', { class: 'episode', title: '无证据的提议', body: '字段齐全但没有证据。', situation: 's', attempt: 'a', outcome: 'o', next: 'n' }),
+      rpc(3, 'loci_write', { kind: 'semantic', title: '旧 kind 无害值', body: '缺 episode 字段与证据。', evidence: 'e' }),
+      rpc(4, 'loci_write', { class: 'boundary', title: '缺约束', body: '正文。', evidence: 'e' }),
+      rpc(5, 'loci_write', { class: 'procedure', title: '缺步骤', body: '正文。', evidence: 'e', goal: 'g', outcomeKey: 'o', verifyCmd: 'v' }),
+      rpc(6, 'loci_write', { class: 'rule', title: '未知类别', body: '正文。', evidence: 'e' }),
+      rpc(7, 'loci_stats', {}),
+    ],
+    { args: ['--cwd', home, '--allow-write'] },
+  );
+  const expected = {
+    2: /evidence is required/,
+    3: /an episode needs situation/,
+    4: /a boundary needs constraint/,
+    5: /a procedure needs steps/,
+    6: /class must be episode, boundary or procedure/,
+  };
+  for (const [id, pattern] of Object.entries(expected)) {
+    const message = messages.find((m) => m.id === Number(id));
+    assert.equal(message.result.isError, true, `call ${id} must be refused`);
+    assert.match(message.result.content[0].text, pattern);
+  }
+  assert.match(messages.find((m) => m.id === 7).result.content[0].text, /entries: 0 · revisions: 0 · withheld: 0/, 'refused proposals leave the store untouched');
 });

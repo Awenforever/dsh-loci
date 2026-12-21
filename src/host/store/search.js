@@ -815,7 +815,6 @@ function hydrateOne(entry, detail) {
   return {
     id: row.id,
     revision: Number(row.revision),
-    kind: row.kind,
     scope: row.scope,
     scopeKey: row.scope_key,
     scopeLabel: row.scope_label,
