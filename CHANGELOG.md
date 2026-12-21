@@ -34,6 +34,8 @@ Patch release: `loci_recall` reports the real number of matched entries and appl
   symlink skip, 0 fail); `check-manifest` ok; coverage over `src/host` lines 92% / branches 77.02% / functions 87.88%;
   doc-authority 5/5. Docs: ARCHITECTURE Z.38, §6.5 exposure note, Phase 3 table, C2 row; READMEs 8.6.8.
 
+Verified with a real model on valentines (isolated dsh-testbench instance `loci-868`, installed from the 8.6.8 tarball, deleted afterwards): with a deterministic fixture of 12 procedures and 2 episodes sharing one token written through the installed plugin's Store API into the instance's own database, the model read `PROC matched=12 shown=1`, `EP matched=2 shown=1`, `LIST_EXCLUDED=0` (no query), `GLOBAL_WITHIN=0` (scope global + within workspace) and `LIST_CLASS matched=12 shown=1` (no query, class procedure, limit 1) from the rendered recall output. Audit recall events matched the five replies. See ARCHITECTURE Z.38.
+
 ## [8.6.7] — 2026-12-21
 
 Patch release: provenance and structured fields are now visible wherever an entry is read — `loci_get` prints the same `from:` origin line as recall, and `loci_recall` prints an episode's `attempt` / `next` / `outcome`.
