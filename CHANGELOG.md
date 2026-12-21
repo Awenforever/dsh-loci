@@ -27,6 +27,8 @@ Patch release: `loci_recall` with `asOf` now answers with the revision that was 
   tests (685 pass + 1 host-conditional symlink skip, 0 fail); `check-manifest` ok; coverage over `src/host` lines 92.01% /
   branches 77.13% / functions 87.88%; doc-authority 5/5; tool schema chars stay 6981. Docs: ARCHITECTURE Z.39 and C1 row; READMEs 8.6.9.
 
+Verified with a real model on valentines (isolated dsh-testbench instance `loci-869`, installed from the 8.6.9 tarball, deleted afterwards): a fixture written through the installed plugin's Store API with a movable clock (v1 at 2026-12-20T20:00Z, `store.update` to v2 at 21:00Z) was queried by the model. Replies: `BEFORE title=发布窗口固定在周四凌晨两点 琥珀窗口令牌 label=superseded later` (asOf 20:30Z), `AFTER title=发布窗口改到周三凌晨一点 琥珀窗口令牌 label=active` (asOf 21:30Z), `NOW title=发布窗口改到周三凌晨一点 琥珀窗口令牌 label=active` (no asOf), and `LIST_BEFORE title=发布窗口固定在周四凌晨两点 琥珀窗口令牌` (no query, asOf 20:30Z). Audit recall events matched the four replies. See ARCHITECTURE Z.39.
+
 ## [8.6.8] — 2026-12-21
 
 Patch release: `loci_recall` reports the real number of matched entries and applies its filters in the search instead of on the page afterwards.
