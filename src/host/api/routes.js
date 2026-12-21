@@ -395,7 +395,10 @@ export function registerApiRoutes(ctx, deps) {
       return json(result);
     }
     const offset = Number(url.searchParams.get('offset') ?? 0);
-    const result = store.list({ scopeKeys, statuses, kinds, limit: PANEL_PAGE, offset });
+    // An index without a query is still a question about which world is being listed: with `asOf` it must list the rows
+    // that were current then (store.list uses the same temporal predicate and deleted-gap exclusion as search), not the
+    // present head with a past timestamp attached (review finding F9: the empty-query branch used to ignore asOf).
+    const result = store.list({ scopeKeys, statuses, kinds, limit: PANEL_PAGE, offset, asOf });
     return json({ ...result, offset, limit: PANEL_PAGE, hasMore: offset + result.items.length < result.total });
   });
 

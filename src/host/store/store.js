@@ -2133,13 +2133,27 @@ export class Store {
     const keyMarks = keys.map(() => '?').join(', ');
     const statusMarks = statuses.map(() => '?').join(', ');
     const kindClause = kinds === null ? '' : ` AND m.class IN (${kinds.map(() => '?').join(', ')})`;
-    const params = [nowOrMax(options.now), ...keys, ...statuses, ...(kinds ?? [])];
+    // `asOf` lists the rows that were current at that instant, with the same temporal predicate as search(): recorded by
+    // then, event-time interval covering it, not deleted by then and not inside a recorded deleted gap (schema v23). The
+    // `statuses` filter is a statement about the present lifecycle and is skipped for an as-of listing — a revision
+    // closed by a later edit still carries `status = 'superseded'` today but was the current one then.
+    const asOf = Number.isFinite(options.asOf) ? Number(options.asOf) : undefined;
+    const statusClause = asOf === undefined ? ` AND m.status IN (${statusMarks})` : '';
+    const where =
+      asOf === undefined
+        ? `(m.valid_to IS NULL OR m.valid_to > ?) AND m.scope_key IN (${keyMarks})${statusClause}${kindClause}`
+        : `m.valid_from <= ? AND (m.valid_to IS NULL OR m.valid_to > ?) AND m.recorded_at <= ? AND (m.deleted_at IS NULL OR m.deleted_at > ?) ` +
+          `AND NOT EXISTS (SELECT 1 FROM memory_absence gap WHERE gap.id = m.id AND gap.kind = 'deleted' AND gap.start_at <= ? AND gap.end_at > ?) ` +
+          `AND m.scope_key IN (${keyMarks})${kindClause}`;
+    const params =
+      asOf === undefined
+        ? [nowOrMax(options.now), ...keys, ...statuses, ...(kinds ?? [])]
+        : [asOf, asOf, asOf, asOf, asOf, asOf, ...keys, ...(kinds ?? [])];
     const total = Number(
       this.db
         .prepare(
           `SELECT COUNT(*) AS n FROM memory m
-           WHERE (m.valid_to IS NULL OR m.valid_to > ?) AND m.scope_key IN (${keyMarks})
-             AND m.status IN (${statusMarks})${kindClause}`,
+          WHERE ${where}`,
         )
         .get(...params)?.n ?? 0,
     );
@@ -2147,14 +2161,13 @@ export class Store {
     const offset = Math.max(0, options.offset ?? 0);
     const items = this.db
       .prepare(
-        `SELECT m.id, m.revision, m.class, m.scope, m.scope_label, m.title, m.status, m.pinned, m.tags,
-                m.valid_from, m.valid_to, m.updated_at, m.created_at, m.source_session,
-                substr(m.body, 1, 240) AS snippet
-         FROM memory m
-         WHERE (m.valid_to IS NULL OR m.valid_to > ?) AND m.scope_key IN (${keyMarks})
-           AND m.status IN (${statusMarks})${kindClause}
-         ORDER BY m.pinned DESC, m.updated_at DESC, m.ord DESC
-         LIMIT ? OFFSET ?`,
+      `SELECT m.id, m.revision, m.class, m.scope, m.scope_label, m.title, m.status, m.pinned, m.tags,
+      m.valid_from, m.valid_to, m.updated_at, m.created_at, m.source_session,
+      substr(m.body, 1, 240) AS snippet
+      FROM memory m
+      WHERE ${where}
+      ORDER BY m.pinned DESC, m.updated_at DESC, m.ord DESC
+      LIMIT ? OFFSET ?`,
       )
       .all(...params, limit, offset)
       .map((row) => ({
@@ -2177,7 +2190,7 @@ export class Store {
         // batch, so the reviewer needs to see that these items belong together.
         sourceSession: row.source_session ?? null,
       }));
-    return { items, total };
+    return asOf === undefined ? { items, total } : { items, total, asOf };
   }
 
   /**
