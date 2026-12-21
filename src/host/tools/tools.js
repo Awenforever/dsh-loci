@@ -229,7 +229,8 @@ export function createTools(deps) {
       'Look up what is remembered before acting. Three groups, most usable first: procedures (steps that work), ' +
       'boundaries (constraints), episodes (what happened). Each entry carries muProcessed / muNow / drift; a large ' +
       'drift means nobody has needed it for a while, so check it with loci_get before relying on it. Omit query to ' +
-      'list what needs attention. Narrow with scope or class and call again rather than expecting one perfect query.',
+      'list what needs attention. Narrow with scope, class or provenance (within / excluding, node ids in from: [brackets]) ' +
+      'and call again rather than expecting one perfect query.',
     parameters: {
       type: 'object',
       properties: {
@@ -243,6 +244,8 @@ export function createTools(deps) {
           enum: ['episode', 'boundary', 'procedure'],
           description: 'Restrict to one class. Omit to get all three, which is almost always what you want.',
         },
+        within: { type: 'array', items: { type: 'string' }, description: 'Include only entries under these provenance node ids from a from: line [session:…] or [workspace:…]; union; narrows within the current scope.' },
+        excluding: { type: 'array', items: { type: 'string' }, description: 'Leave out entries under these provenance node ids from a from: line [brackets]; applied after within.' },
         limit: { type: 'integer', description: 'Per group, 1..20 (default 5).' },
         detail: { type: 'string', enum: ['snippet', 'full'], description: 'Body detail. Snippet by default; full when you are about to follow the steps.' },
           includeQuarantined: { type: 'boolean', description: 'Also return entries withheld as instruction-shaped.' },
@@ -1039,7 +1042,14 @@ function renderOrigin(entry) {
   for (const node of [...labels].reverse()) {
     if (node.kind === 'user') continue;
     const text = node.label === '' ? node.id : node.label;
-    parts.push(node.kind === 'session' ? `session「${text}」` : `${node.kind}「${text}」`);
+    // The ids are what within / excluding accept. Print them for the two levels a reader actually narrows by
+    // (conversation and workspace) so the filter is usable with what a recall result shows; skip the repetition
+    // when the label already is the id.
+    const idNote =
+      (node.kind === 'session' || node.kind === 'workspace') && typeof node.id === 'string' && node.id !== '' && node.id !== text
+        ? ` [${renderSafe(node.id)}]`
+        : '';
+    parts.push((node.kind === 'session' ? `session「${text}」` : `${node.kind}「${text}」`) + idNote);
   }
   return parts.join(' ← ');
 }

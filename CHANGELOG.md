@@ -4,6 +4,25 @@ All notable changes to this project are documented here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/); the project follows
 [Semantic Versioning](https://semver.org/spec/v2.0.0.html) from 1.0.0.
 
+## [8.6.6] — 2026-12-21
+
+Patch release: `loci_recall` exposes provenance-subtree narrowing (`within` / `excluding`) to the model and prints the node ids they accept.
+
+### Added
+- **Provenance narrowing is now model-visible (round 47, decides the "within/excluding not exposed" gap).** `search.js` has long
+  implemented set-algebraic provenance filters (`within` unions subtrees, `excluding` subtracts; both keyed by node ids), and the
+  `loci_recall` handler already forwarded the arguments, but the public schema did not declare them (with
+  `additionalProperties: false`) and the `from:` line printed only human labels, so the model had neither permission nor key.
+  `loci_recall` now declares optional `within` and `excluding` (string arrays, ≤8 items, 1..160 chars each; errors stay explicit)
+  and the tool description mentions provenance narrowing. `renderOrigin` now appends the node id in square brackets for the
+  `session` and `workspace` levels of a `from:` line (e.g. `session「title」 [session:session-author]`), which are the ids the
+  filters take. The filter only narrows within the already-selected scope; it never widens beyond scope. `search.js`, the store,
+  schema v22, default frame detector and semantic detector are unchanged. Tool schema chars grow 6547 → 6930 (budget ≤7000).
+  Tests: new `test/unit/recall-tool-partition.test.mjs` (2); `npm test` 677 tests (676 pass + 1 host-conditional symlink skip;
+  0 fail); `check-manifest` ok; coverage lines 91.68% / branches 77.04% / functions 87.82%. Docs: ARCHITECTURE Z.36, tool table and
+  budget line; README/README.zh now also list `semantic-detect` / `semantic-verify-assets` and the experimental
+  `semantic-search`; SEMANTIC-DETECTOR.md adds the sealed-v10 observation.
+
 ## [8.6.5] — 2026-12-21
 
 Patch release: the opt-in `semantic-detect` candidate adopts the C2b embedding head (user-approved 2026-12-21 09:43 +0800).

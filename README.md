@@ -37,8 +37,8 @@ _As of 2026-12-19 (Asia/Shanghai)._
 
 | | Now |
 |---|---|
-| Version | **8.6.5**, schema v22 |
-| Distribution | **Published on npm as `latest`** — tag `v8.6.5`, OIDC provenance; also installable from the repository |
+| Version | **8.6.6**, schema v22 |
+| Distribution | **Published on npm as `latest`** — tag `v8.6.6`, OIDC provenance; also installable from the repository |
 | DSH compatibility | **Verified against DSH 0.3.0-rc.4** — official desktop install and isolated host: docked Memory card, real `loci_record`/`loci_recall` turns, no-dock three-card fallback, five Memory tabs + Refresh, dock side toggle; `engines.dsh` `>=0.2.2-rc.1 <0.4.0-0` |
 | Real model, end to end | **Verified** — in an isolated profile whose prompt named no tools, a real model recorded a constraint on its own (2026-11-21); on rc.4 a real `loci_record` → `loci_recall` round trip returned the written entry (2026-12-18) |
 | Trigger surface | **Named system-prompt section** delivered through `dsh-prompt-registry` (`loci-rules`); the `AGENTS.md` protocol block is only the fallback when the registry entry is absent |
@@ -70,7 +70,7 @@ From a local tarball:
 ```powershell
 npm pack --quiet
 $env:DSH_HOME = "$env:TEMP\loci-test"
-dsh plugin --profile web add <path>\dsh-loci-8.6.5.tgz
+dsh plugin --profile web add <path>\dsh-loci-8.6.6.tgz
 dsh --profile web --dump-config      # should list - id: dsh-loci
 ```
 
@@ -146,6 +146,7 @@ node "$HOME/.dsh/profiles/<profile>/node_modules/dsh-loci/scripts/cli.mjs" docto
 | `stats` | Counts, budget use, channel health |
 | `search <text> [--all]` | The same engine the model uses, scoped to the current directory like recall; `--all` searches every scope in the store |
 | `semantic-search --query <text>` | Experimental **opt-in** semantic/hybrid retrieval (needs a user-supplied local runtime + ONNX model; never used by recall; read-only; see `docs/SEMANTIC-SEARCH.md`) |
+| `semantic-detect --text <text>` / `semantic-verify-assets` | **Opt-in** lab-derived instruction-shaped scoring (candidate C2b, threshold 0.46, same self-supplied runtime/model; never wired into record/recall; see `docs/SEMANTIC-DETECTOR.md`) |
 | `review` | **What the library withheld** plus **what a person archived** |
 | `export` / `import` | Markdown projection and reading it back |
 | `snapshot` / `snapshots` / `rollback` | Snapshots and restore |
