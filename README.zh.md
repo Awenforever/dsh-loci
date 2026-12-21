@@ -36,8 +36,8 @@ _截至 2026-12-19（Asia/Shanghai）。_
 
 | 项 | 现在 |
 |---|---|
-| 版本 | **8.6.24**，schema v23 |
-| 发布 | **已发布 npm `latest`**——tag `v8.6.24`，带 OIDC provenance；仓库内也可安装 |
+| 版本 | **8.6.25**，schema v23 |
+| 发布 | **已发布 npm `latest`**——tag `v8.6.25`，带 OIDC provenance；仓库内也可安装 |
 | DSH 兼容 | **已在 DSH 0.3.0-rc.4 验证**——官方桌面安装 + 隔离宿主：dock 内 Memory 卡、真实 `loci_record`/`loci_recall` 回合、无 dock 三卡 fallback、Memory 五页 + Refresh、dock 位置切换；`engines.dsh` `>=0.2.2-rc.1 <0.4.0-0` |
 | 真实模型端到端 | **已验证**——在提示词不点名任何工具的隔离 profile 里，真实模型自己记录了一条约束（2026-11-21）；rc.4 上真实 `loci_record` → `loci_recall` 回合返回了写入的条目（2026-12-18） |
 | 触发面 | **system prompt 具名段**，经 `dsh-prompt-registry`（`loci-rules`）投递；`AGENTS.md` 协议块只在注册表条目缺席时作为回退 |
@@ -60,7 +60,7 @@ dsh plugin --profile <profile> add dsh-loci
 ```powershell
 npm pack --quiet
 $env:DSH_HOME = "$env:TEMP\loci-test"
-dsh plugin --profile web add <path>\dsh-loci-8.6.24.tgz
+dsh plugin --profile web add <path>\dsh-loci-8.6.25.tgz
 dsh --profile web --dump-config      # 应出现 - id: dsh-loci
 ```
 
@@ -227,6 +227,7 @@ exports/           导出包与导入投放
 |---|---|
 | **[docs/ARCHITECTURE.md](docs/ARCHITECTURE.md)** | **唯一权威**：七条不变量、两个时钟、检索链路、工具面、存储、路线图、接手须知 |
 | [docs/GAP-AUDIT-2026-11-20.md](docs/GAP-AUDIT-2026-11-20.md) | 待办清单（不是权威） |
+| [docs/HOW-TO-LOOK.md](docs/HOW-TO-LOOK.md) | 使用者指南（不是设计权威）：怎么读记忆库——面板页签、`journal` 四段、计数与 μ 怎么读、什么时候该你动手。状态：仅部分内容仍然生效（2026-12-22 按 8.6.24 / schema v23 重写） |
 | `docs/` 下其余文件 | 已被取代，顶部有横幅说明各自状态 |
 
 ---

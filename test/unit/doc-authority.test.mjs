@@ -65,3 +65,27 @@ test('the audit is labelled as a to-do list, not a second authority', () => {
   const text = read('docs/GAP-AUDIT-2026-11-20.md');
   assert.match(text, /不是权威|待办/, 'the audit must say it is not an authority');
 });
+
+test('the user guide HOW-TO-LOOK describes the current panel and CLI, not the retired approval / applies model', () => {
+  const text = read('docs/HOW-TO-LOOK.md');
+  // Current panel tabs (client.js tabs: Feed, Index, Search, Archive, Stats).
+  for (const tab of ['Feed', 'Index', 'Search', 'Archive', 'Stats']) {
+    assert.ok(text.includes(`**${tab}**`), `HOW-TO-LOOK names the ${tab} tab`);
+  }
+  // Current shipped CLI commands (scripts/cli.mjs is the only script shipped besides lab weights).
+  for (const command of ['dsh-loci journal', 'dsh-loci doctor', 'dsh-loci review', 'dsh-loci procedure-tree']) {
+    assert.ok(text.includes(command), `HOW-TO-LOOK names the ${command} command`);
+  }
+  for (const word of ['hit', 'μ', 'Release from quarantine', 'not run yet', 'docs/ARCHITECTURE.md']) {
+    assert.ok(text.includes(word), `HOW-TO-LOOK keeps ${word}`);
+  }
+  // Retired statements that used to mislead: the applies: always/topic split, the Review approval tab, and scripts that
+  // are neither shipped nor present. A guide that drifts back to them should fail here rather than in a user's hands.
+  for (const retired of ['applies: always', 'applies: topic', 'scripts/journal.mjs', 'scripts/diag/readiness.mjs', '面板 → Review', '常驻']) {
+    assert.equal(text.includes(retired), false, `HOW-TO-LOOK no longer contains the retired wording ${JSON.stringify(retired)}`);
+  }
+  // It is a user guide, not a competing authority: the status banner and the pointer to the authority must both be near the top.
+  const head = text.split('\n').slice(0, 20).join('\n');
+  assert.ok(head.includes('仅部分内容仍然生效'), 'status banner is in the first lines');
+  assert.ok(head.includes('docs/ARCHITECTURE.md'), 'points at the single authority in the first lines');
+});
