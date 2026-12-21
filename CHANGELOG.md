@@ -27,6 +27,8 @@ Patch release: provenance and structured fields are now visible wherever an entr
   `npm test` 680 tests (679 pass + 1 host-conditional symlink skip, 0 fail); `check-manifest` ok; coverage over `src/host`
   lines 91.69% / branches 77.14% / functions 87.82%; doc-authority 5/5. Docs: ARCHITECTURE Z.37, tool sections; READMEs 8.6.7.
 
+Verified with a real model on valentines (isolated dsh-testbench instance `loci-867`, installed from the 8.6.7 tarball, then deleted): the model recorded an episode with structured fields; `loci_recall` returned `FIELDS attempt=… outcome=… next=… when=…` from the newly rendered lines; `loci_get` on the recalled id returned `FROM [session:…] and [workspace:…]`, i.e. the `from:` line printed the session label with its bracketed node id and the workspace label with its bracketed node id. See ARCHITECTURE Z.37.
+
 ## [8.6.6] — 2026-12-21
 
 Patch release: `loci_recall` exposes provenance-subtree narrowing (`within` / `excluding`) to the model and prints the node ids they accept.
