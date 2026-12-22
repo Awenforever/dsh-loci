@@ -1461,6 +1461,7 @@ mark.loci-hit { background: var(--pd-card-warn, var(--dsw-alias-state-warn-prima
   font-variant-numeric: tabular-nums; }
 .loci-archive-row:hover { background: var(--dsw-alias-bg-layer-2); border-radius: 6px; }
 .loci-archive-evidence { margin: 0 0 8px 58px; padding: 4px 0 4px 2px; font-size: 12px; }
+        .loci-archive-confirm { margin: 0 0 8px 58px; padding: 0; justify-content: flex-start; flex-wrap: wrap; }
 .loci-archive-evidence .loci-id { display: block; margin-top: 4px; }
 .loci-feed-time { flex: 0 0 38px; font-size: 9.5px; line-height: 1.9; color: var(--pd-card-muted, var(--dsw-alias-label-secondary));
   font-variant-numeric: tabular-nums; }
@@ -3504,7 +3505,7 @@ mark.loci-hit { background: var(--pd-card-warn, var(--dsw-alias-state-warn-prima
           setBusy(undefined);
         }
       };
-      const row = (item, actions) => {
+      const row = (item, actions, confirmRow) => {
         const open = expanded === item.id;
         const quote = item.evidence?.quote;
         return h(
@@ -3549,6 +3550,7 @@ mark.loci-hit { background: var(--pd-card-warn, var(--dsw-alias-state-warn-prima
               h('button', { type: 'button', className: 'loci-btn', onClick: () => onOpen?.(item.id) }, t('panel.open')),
             ),
           ),
+          confirmRow ?? null,
           open
             ? h(
                 'div',
@@ -3571,45 +3573,13 @@ mark.loci-hit { background: var(--pd-card-warn, var(--dsw-alias-state-warn-prima
             h('div', { className: 'loci-section', style: { margin: 0 } }, `${title} (${state.data?.items?.length ?? state.data?.entries?.length ?? 0})`),
           ),
           (state.data?.entries ?? state.data?.items ?? []).length
-            ? (state.data?.entries ?? state.data?.items).map((item) => row(item, actions(item)))
+            ? (state.data?.entries ?? state.data?.items).map((item) => { const acts = actions(item); return row(item, acts.inline, acts.confirm); })
             : h('div', { className: 'loci-muted' }, empty),
         );
-      const archivedActions = (item) =>
-        confirming === item.id
-          ? [
-              // Cancel first: it takes the slot the Restore button had, so a double-click cannot chain into the confirm.
-              h(
-                'button',
-                {
-                  key: 'no',
-                  type: 'button',
-                  ref: cancelOpRef,
-                  className: 'loci-btn',
-                  // Cancel takes the clicked slot and is never narrower than the opener that was clicked. "Release
-                  // from quarantine" is much wider than Cancel, so a plain Cancel used to leave the confirmation under
-                  // the opener's old hit area, centre included: a double-click would release the quarantine flag
-                  // (reviewer-r81 F1; 8.6.39). minWidth covers the whole old opener for Restore and Release alike.
-                  style: openerWidthRef.current > 0 ? { minWidth: Math.ceil(openerWidthRef.current) + 'px' } : undefined,
-                  onClick: () => setConfirming(undefined),
-                },
-                t('panel.cancel'),
-              ),
-              h(
-                'button',
-                {
-                  key: 'yes',
-                  type: 'button',
-                  className: 'loci-btn is-primary',
-                  disabled: busy !== undefined,
-                  onClick: () => {
-                    setConfirming(undefined);
-                    act('/archive', { id: item.id, archived: false, reason: 'restored from the archive tab' });
-                  },
-                },
-                t('panel.confirmRestore'),
-              ),
-            ]
-          : [
+      const archivedActions = (item) => {
+        if (confirming !== item.id) {
+          return {
+            inline: [
               h(
                 'button',
                 {
@@ -3625,7 +3595,50 @@ mark.loci-hit { background: var(--pd-card-warn, var(--dsw-alias-state-warn-prima
                 },
                 t('panel.unarchive'),
               ),
-            ];
+            ],
+            confirm: null,
+          };
+        }
+        return {
+          // Cancel stays in the action row, widened to the clicked opener's width so it fills the whole region the
+          // opener occupied; the confirmation itself moves to its own row below (8.6.40). minWidth alone was not
+          // enough: .loci-actions is right-anchored inside the row, so a second button in the same row pushed Cancel
+          // left and left the enabled confirmation right under the opener's old hit area (found by the 8.6.39
+          // real-browser run, which released the quarantine flag on a physical double-click at the opener's centre).
+          inline: [
+            h(
+              'button',
+              {
+                key: 'no',
+                type: 'button',
+                ref: cancelOpRef,
+                className: 'loci-btn',
+                style: openerWidthRef.current > 0 ? { minWidth: Math.ceil(openerWidthRef.current) + 'px' } : undefined,
+                onClick: () => setConfirming(undefined),
+              },
+              t('panel.cancel'),
+            ),
+          ],
+          confirm: h(
+            'div',
+            { className: 'loci-actions loci-archive-confirm' },
+            h(
+              'button',
+              {
+                key: 'yes',
+                type: 'button',
+                className: 'loci-btn is-primary',
+                disabled: busy !== undefined,
+                onClick: () => {
+                  setConfirming(undefined);
+                  act('/archive', { id: item.id, archived: false, reason: 'restored from the archive tab' });
+                },
+              },
+              t('panel.confirmRestore'),
+            ),
+          ),
+        };
+      };
 
       // The second half of this tab: what the safety gate withheld. The response's additive `quarantined` key feeds it.
       // These rows were never archived, so they have no Restore button; they have Release instead (8.6.16) — the one
@@ -3635,45 +3648,10 @@ mark.loci-hit { background: var(--pd-card-warn, var(--dsw-alias-state-warn-prima
         data: archived.data === undefined ? undefined : { entries: archived.data.quarantined?.entries ?? [], total: archived.data.quarantined?.total ?? 0 },
         error: archived.error,
       };
-      const releaseActions = (item) =>
-        confirming === `release:${item.id}`
-          ? [
-              // Cancel first, same safe-slot rule as Restore above (8.6.36).
-              h(
-                'button',
-                {
-                  key: 'no',
-                  type: 'button',
-                  ref: cancelOpRef,
-                  className: 'loci-btn',
-                  // Cancel takes the clicked slot and is never narrower than the opener that was clicked. "Release
-                  // from quarantine" is much wider than Cancel, so a plain Cancel used to leave the confirmation under
-                  // the opener's old hit area, centre included: a double-click would release the quarantine flag
-                  // (reviewer-r81 F1; 8.6.39). minWidth covers the whole old opener for Restore and Release alike.
-                  style: openerWidthRef.current > 0 ? { minWidth: Math.ceil(openerWidthRef.current) + 'px' } : undefined,
-                  onClick: () => setConfirming(undefined),
-                },
-                t('panel.cancel'),
-              ),
-              h(
-                'button',
-                {
-                  key: 'yes',
-                  type: 'button',
-                  className: 'loci-btn is-primary',
-                  disabled: busy !== undefined,
-                  onClick: () => {
-                    setConfirming(undefined);
-                    // The third argument is the busy key: while the request is in flight every action button is
-                    // disabled, so a double click cannot send a second POST (the store is idempotent, but the tab
-                    // should not rely on that to hide a duplicated click).
-                    act('/release-quarantine', { id: item.id, reason: 'released from quarantine in the archive tab' }, `release:${item.id}`);
-                  },
-                },
-                t('panel.confirmReleaseQuarantine'),
-              ),
-            ]
-          : [
+      const releaseActions = (item) => {
+        if (confirming !== `release:${item.id}`) {
+          return {
+            inline: [
               h(
                 'button',
                 {
@@ -3689,7 +3667,50 @@ mark.loci-hit { background: var(--pd-card-warn, var(--dsw-alias-state-warn-prima
                 },
                 t('panel.releaseQuarantine'),
               ),
-            ];
+            ],
+            confirm: null,
+          };
+        }
+        return {
+          // Same two-row confirmation as Restore above (8.6.40): Cancel alone in the row (opener-width), the
+          // confirmation below it — never under the old hit area of the wide "Release from quarantine" button.
+          inline: [
+            h(
+              'button',
+              {
+                key: 'no',
+                type: 'button',
+                ref: cancelOpRef,
+                className: 'loci-btn',
+                style: openerWidthRef.current > 0 ? { minWidth: Math.ceil(openerWidthRef.current) + 'px' } : undefined,
+                onClick: () => setConfirming(undefined),
+              },
+              t('panel.cancel'),
+            ),
+          ],
+          confirm: h(
+            'div',
+            { className: 'loci-actions loci-archive-confirm' },
+            h(
+              'button',
+              {
+                key: 'yes',
+                type: 'button',
+                className: 'loci-btn is-primary',
+                disabled: busy !== undefined,
+                onClick: () => {
+                  setConfirming(undefined);
+                  // The third argument is the busy key: while the request is in flight every action button is
+                  // disabled, so a double click cannot send a second POST (the store is idempotent, but the tab
+                  // should not rely on that to hide a duplicated click).
+                  act('/release-quarantine', { id: item.id, reason: 'released from quarantine in the archive tab' }, `release:${item.id}`);
+                },
+              },
+              t('panel.confirmReleaseQuarantine'),
+            ),
+          ),
+        };
+      };
       return h(
         'div',
         { 'aria-busy': busy !== undefined },

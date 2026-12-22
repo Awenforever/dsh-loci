@@ -2797,28 +2797,68 @@ test("Archive Restore and Release give Cancel the clicked opener's width so the 
     const button = (label) => buttons().find((node) => textOf(node) === label);
     const labels = () => buttons().map(textOf);
     const left = (width) => ({ currentTarget: { getBoundingClientRect: () => ({ width }) } });
+    // 8.6.40: the confirmation lives on its own row below the archive row. 8.6.39 kept it in the same (right-anchored)
+    // action row, which pushed Cancel left and left the enabled confirmation under the opener's old hit area; the
+    // 8.6.39 real-browser run reproduced a quarantine release from a physical double-click at the opener's centre.
+    const walk = (x, out = []) => {
+      if (Array.isArray(x)) x.forEach((child) => walk(child, out));
+      else if (x && typeof x === 'object' && 'type' in x) {
+        out.push(x);
+        if (Array.isArray(x.children)) x.children.forEach((child) => walk(child, out));
+      }
+      return out;
+    };
+    const classList = (node) => String(node?.props?.className ?? '').split(/\s+/).filter(Boolean);
+    const archiveRows = () => walk(tree).filter((node) => node.type === 'div' && classList(node).includes('loci-archive-row'));
+    const confirmRows = () => walk(tree).filter((node) => node.type === 'div' && classList(node).includes('loci-archive-confirm'));
+    const parentOf = (target) => walk(tree).find((node) => Array.isArray(node.children) && node.children.includes(target));
+    const inlineLabels = (row) => walk(row).filter((node) => node.type === 'button').map(textOf);
+    const assertSeparateConfirmRow = (confirmLabel, openerLabel) => {
+      const confirmButton = button(confirmLabel);
+      assert.ok(confirmButton, `${confirmLabel} is rendered`);
+      const rows = archiveRows();
+      assert.equal(rows.length, 2, 'two archive rows are present');
+      for (const row of rows) assert.equal(walk(row).includes(confirmButton), false, `${confirmLabel} must not sit inside any .loci-archive-row`);
+      const confirmRow = parentOf(confirmButton);
+      assert.ok(confirmRow, 'the confirmation has a parent element');
+      assert.ok(classList(confirmRow).includes('loci-archive-confirm'), 'the confirmation lives in a .loci-archive-confirm row');
+      assert.equal(confirmRows().length, 1, 'exactly one confirmation row is shown');
+      assert.deepEqual(inlineLabels(confirmRow), [confirmLabel], 'the confirmation row holds only the confirmation button');
+      const actingRow = rows.find((row) => inlineLabels(row).includes('panel.cancel'));
+      assert.ok(actingRow, 'the acting row carries the Cancel button');
+      assert.deepEqual(inlineLabels(actingRow), ['panel.evidence', 'panel.cancel', 'panel.open'], 'the action row keeps Evidence, Cancel and Open only — its width is the opener width ± rounding, so Cancel stays in the clicked region');
+      assert.equal(inlineLabels(rows.find((row) => row !== actingRow)).includes(openerLabel), true, 'the other row is untouched');
+    };
 
-    // Restore: the real opener row button is ~69.4 px wide; Cancel gets minWidth 70px and still precedes the confirm.
+    // Restore: the real opener row button is ~69.4 px wide; Cancel gets minWidth 70px, the confirm moves below.
     button('panel.unarchive').props.onClick(left(69.4));
     tree = await render();
     assert.equal(button('panel.cancel').props.style?.minWidth, '70px', 'Cancel covers the Restore opener width');
-    assert.ok(labels().indexOf('panel.cancel') < labels().indexOf('panel.confirmRestore'));
+    assertSeparateConfirmRow('panel.confirmRestore', 'panel.releaseQuarantine');
     button('panel.cancel').props.onClick();
     tree = await render();
     assert.ok(button('panel.unarchive'));
+    assert.equal(confirmRows().length, 0, 'Cancel removes the confirmation row');
 
-    // Release from quarantine: the opener is ~165.8 px wide; Cancel now gets minWidth 166px, so it — not the
-    // confirmation — occupies the whole region the opener covered.
+    // Release from quarantine: the opener is ~165.8 px wide; Cancel gets minWidth 166px in the action row and the
+    // confirmation appears on its own row below, never under the old opener hit area.
     button('panel.releaseQuarantine').props.onClick(left(165.8));
     tree = await render();
     assert.equal(button('panel.cancel').props.style?.minWidth, '166px', 'Cancel covers the whole Release from quarantine opener');
-    assert.ok(labels().indexOf('panel.cancel') < labels().indexOf('panel.confirmReleaseQuarantine'));
+    assertSeparateConfirmRow('panel.confirmReleaseQuarantine', 'panel.unarchive');
     assert.equal(labels().includes('panel.releaseQuarantine'), false);
     assert.equal(calls.some((call) => call.init?.method === 'POST' && call.url.includes('/release-quarantine')), false, 'nothing posted before confirming');
     button('panel.cancel').props.onClick();
     tree = await render();
     assert.ok(button('panel.releaseQuarantine'));
     assert.equal(calls.some((call) => call.init?.method === 'POST' && call.url.includes('/release-quarantine')), false, 'Cancel never releases');
+    // Only an explicit click on the confirmation button (on its own row) releases: verify the callback on the button.
+    button('panel.releaseQuarantine').props.onClick(left(165.8));
+    tree = await render();
+    assert.equal(calls.some((call) => call.init?.method === 'POST' && call.url.includes('/release-quarantine')), false, 'opening the confirmation posts nothing');
+    button('panel.confirmReleaseQuarantine').props.onClick();
+    await render();
+    assert.ok(calls.some((call) => call.init?.method === 'POST' && call.url.includes('/release-quarantine')), 'clicking the confirmation button performs the release');
   } finally {
     globalThis.fetch = feed;
     OVERRIDES.length = 0;
