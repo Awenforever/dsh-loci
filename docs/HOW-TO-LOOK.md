@@ -114,3 +114,4 @@ procedure 里的 `verifyCmd` 永远只显示为 `verify (not run yet): …`。�
 - **缺口与待办**：`docs/GAP-AUDIT-2026-11-20.md`（是待办清单，不是权威）。
 - **安装与工具面**：仓库根目录 `README.md` / `README.zh.md`。
 - 其余 `docs/` 下的文件各自带状态横幅（已被取代 / 已过期 / 仅部分内容仍然生效 / 测量记录 / 草案），属于历史设计或测量记录；与当前行为冲突时以 `docs/ARCHITECTURE.md` 为准。
+- 导出/导入（Markdown 投影，`exportMarkdown` / `importMarkdown`；面板与 `/loci export` 同源）：8.6.44 起每份文档的前置字段除信封（id、scope、class、title、tags 等）外还带类别专属字段——boundary 的 `strength`、`exceptions`、`when_condition`（约束），procedure 的 `goal`、`outcome_key`、`steps`、`verify_cmd`（**仅文本，导入绝不执行**），episode 的 `when_condition`、`attempt`、`outcome`、`next`；重新导入时这些字段原样回到新条目（更早导出的文档没有这些行，按旧默认导入），批量写入 `Store.writeMany` 也同步携带它们。含换行的遗留 boundary 例外列表（8.6.42/8.6.43 起 Store 拒绝写入新 revision）在导入时按**单个文件**报告 `errors: [{ file, error: 'exceptions must be single-line strings; pass one exception per array item' }]` 并计入 `skipped`，不再拖垮整批（≤200 条的批次）；原遗留行不被改写。

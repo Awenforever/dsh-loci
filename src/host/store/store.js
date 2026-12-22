@@ -1504,6 +1504,7 @@ export class Store {
         const id = input.id ?? newMemoryId(now);
         const status = 'active';
         const trustSource = input.trustSource ?? 'import';
+        const lesson = this.#lessonFields(input);
         this.#insertRevision({
           id,
           revision: 1,
@@ -1530,6 +1531,15 @@ export class Store {
           // the single-line gate never saw its list. Carry both the way write() does; #insertRevision validates them.
           strength: input.strength === 'soft' || input.strength === 'advisory' ? input.strength : 'hard',
           exceptions: Array.isArray(input.exceptions) ? input.exceptions : [],
+          // 8.6.44 (round 86): the bulk/import path also dropped the class-specific shapes — a boundary lost its
+          // constraint, a procedure its goal / steps / verify command, an episode its when / attempt / outcome / next
+          // (all defaulted to null). Carry them the way write() does: the lesson fields through #lessonFields and the
+          // procedure shape directly. This is what makes export → import keep what a memory says.
+          ...lesson,
+          goal: input.goal ?? null,
+          outcomeKey: input.outcomeKey ?? null,
+          steps: Array.isArray(input.steps) ? input.steps : null,
+          verifyCmd: input.verifyCmd ?? null,
           validFrom: Number.isFinite(input.validFrom) ? input.validFrom : now,
           validTo: Number.isFinite(input.validTo) ? input.validTo : null,
           supersedes: null,

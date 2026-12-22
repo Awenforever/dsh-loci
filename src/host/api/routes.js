@@ -475,10 +475,13 @@ export function registerApiRoutes(ctx, deps) {
   route('/api/loci/verify', ['POST'], async (request) => {
     const parsed = await readJson(request);
     if (parsed.error !== undefined) return parsed.error;
-    const { id, status, evidence } = parsed.value;
+    const { id, status } = parsed.value;
     if (typeof id !== 'string') return json({ error: 'id is required' }, 400);
     if (status === 'pin' || status === 'unpin') return json({ entry: store.setPinned(id, status === 'pin', 'panel') });
-    return json({ entry: store.setTrust(id, status === 'active' ? 'active' : 'active', { actor: 'panel', evidence }) });
+    // 8.6.44 (round 86): this fallback used to call `store.setTrust(...)`, a method that no longer exists — any status
+    // other than pin/unpin threw a TypeError (500). The panel only sends pin/unpin (and the old trust statuses were
+    // retired with the trust model); answer with a readable 400 instead of crashing.
+    return json({ error: 'status must be pin or unpin' }, 400);
   });
 
   // Archive is the third answer beside keep and delete: the memory is still true, and the person does not want it

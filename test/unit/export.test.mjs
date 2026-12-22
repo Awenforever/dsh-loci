@@ -140,3 +140,96 @@ test('export writes each entry under its class directory, not under unknown/', (
   assert.ok(existsSync(join(paths.markdown, scopeName, 'episode', `${episode.entry.id}.md`)));
   assert.ok(existsSync(join(paths.markdown, scopeName, 'procedure', `${procedure.entry.id}.md`)));
 });
+
+/**
+ * Round 86 (8.6.44) — the projection keeps what a memory says beyond its envelope: a boundary's strength, exceptions
+ * and constraint (when_condition), a procedure's goal / outcome key / steps / verify command, and an episode's when /
+ * attempt / outcome / next. Before this, export → import silently reset all of them to defaults.
+ */
+test('R86: export then import keeps class-specific fields for boundary, procedure and episode', (t) => {
+  const { store, paths, home } = freshStore(t);
+  const scopes = resolveScopes({ sessionId: 'export-fields', cwd: join(home, 'project-f') });
+  const fields = { scope: 'workspace', scopeKey: scopes.workspace, scopeLabel: scopes.labels.workspace, trustSource: 'user' };
+  store.write({ ...fields, class: 'boundary', title: '导出字段边界', body: '边界正文', whenCondition: 'must keep off-hours deploys', strength: 'soft', exceptions: ['annual audit waiver', 'canary window'] });
+  store.write({ ...fields, class: 'procedure', title: '导出字段流程', body: '流程正文', goal: 'ship safely', outcomeKey: 'deployed with evidence', steps: ['staging smoke', 'canary five percent', 'full rollout'], verifyCmd: 'node --version' });
+  store.write({ ...fields, class: 'episode', title: '导出字段经历', body: '经历正文', whenCondition: 'when deploying on a friday', attempt: 'pushed straight to main', outcome: 'reviewers rejected the change', next: 'use a canary and wait' });
+
+  exportMarkdown(store, paths);
+  const files = [];
+  const walk = (dir) => {
+    for (const name of readdirSync(dir, { withFileTypes: true })) {
+      const path = join(dir, name.name);
+      if (name.isDirectory()) walk(path);
+      else files.push(path);
+    }
+  };
+  walk(paths.markdown);
+  const textOf = (title) => readFileSync(files.find((file) => readFileSync(file, 'utf8').includes(title)), 'utf8');
+  const boundaryText = textOf('导出字段边界');
+  assert.ok(boundaryText.includes('strength: "soft"'), 'boundary strength is projected');
+  assert.ok(boundaryText.includes('exceptions: ["annual audit waiver", "canary window"]'), 'boundary exceptions are projected');
+  assert.ok(boundaryText.includes('when_condition: "must keep off-hours deploys"'), 'boundary constraint is projected');
+  const procedureText = textOf('导出字段流程');
+  assert.ok(procedureText.includes('goal: "ship safely"'));
+  assert.ok(procedureText.includes('outcome_key: "deployed with evidence"'));
+  assert.ok(procedureText.includes('steps: ["staging smoke", "canary five percent", "full rollout"]'));
+  assert.ok(procedureText.includes('verify_cmd: "node --version"'), 'the verify command is exported as text only');
+  const episodeText = textOf('导出字段经历');
+  assert.ok(episodeText.includes('when_condition: "when deploying on a friday"'));
+  assert.ok(episodeText.includes('attempt: "pushed straight to main"'));
+  assert.ok(episodeText.includes('outcome: "reviewers rejected the change"'));
+  assert.ok(episodeText.includes('next: "use a canary and wait"'));
+
+  const result = importMarkdown(store, paths);
+  assert.equal(result.imported, 3, 'all three documents import');
+  assert.deepEqual(result.errors, []);
+  const imported = store.db.prepare("SELECT id, title FROM memory WHERE trust_source = 'import' AND deleted_at IS NULL").all();
+  const byTitle = new Map(imported.map((row) => [row.title, store.get(row.id).entry]));
+  const boundary = byTitle.get('导出字段边界');
+  assert.ok(boundary, 'the imported boundary exists');
+  assert.equal(boundary.class, 'boundary');
+  assert.equal(boundary.strength, 'soft', 'the imported boundary is not reset to hard');
+  assert.deepEqual(boundary.exceptions, ['annual audit waiver', 'canary window'], 'the carve-outs survive the round trip');
+  assert.equal(boundary.whenCondition, 'must keep off-hours deploys', 'the constraint survives the round trip');
+  const procedure = byTitle.get('导出字段流程');
+  assert.ok(procedure, 'the imported procedure exists');
+  assert.equal(procedure.class, 'procedure');
+  assert.equal(procedure.goal, 'ship safely');
+  assert.equal(procedure.outcomeKey, 'deployed with evidence');
+  assert.deepEqual(procedure.steps, ['staging smoke', 'canary five percent', 'full rollout']);
+  assert.equal(procedure.verifyCmd, 'node --version', 'the verify command is stored as text and was not executed by the import');
+  const episode = byTitle.get('导出字段经历');
+  assert.ok(episode, 'the imported episode exists');
+  assert.equal(episode.class, 'episode');
+  assert.equal(episode.whenCondition, 'when deploying on a friday');
+  assert.equal(episode.attempt, 'pushed straight to main');
+  assert.equal(episode.outcome, 'reviewers rejected the change');
+  assert.equal(episode.next, 'use a canary and wait');
+});
+
+/**
+ * Round 86 (8.6.44): a legacy boundary whose stored exceptions contain a line break cannot be written as a new
+ * boundary revision (Store gate, 8.6.42/8.6.43). Import must report that one document and keep going — before this,
+ * the whole ≤200-entry batch failed as '<batch>' and the other files in it were rolled back.
+ */
+test('R86: a legacy boundary with multi-line exceptions is reported per file and skipped while clean files still import', (t) => {
+  const { store, paths, home } = freshStore(t);
+  const scopes = resolveScopes({ sessionId: 'export-legacy', cwd: join(home, 'project-g') });
+  const fields = { scope: 'workspace', scopeKey: scopes.workspace, scopeLabel: scopes.labels.workspace, trustSource: 'user' };
+  const legacy = store.write({ ...fields, class: 'boundary', title: '遗留多行例外边界', body: '边界正文', whenCondition: 'must keep legacy rule', exceptions: ['placeholder'] }).entry;
+  store.db.prepare('UPDATE memory SET exceptions = ? WHERE id = ?').run(JSON.stringify(['legacy line\nsecond line', 'keep']), legacy.id);
+  store.write({ ...fields, class: 'episode', title: '干净导入经历', body: '经历正文', attempt: 'did the thing' });
+  exportMarkdown(store, paths);
+
+  const result = importMarkdown(store, paths);
+  assert.equal(result.imported, 1, 'the clean episode still imports in the same run');
+  assert.equal(result.skipped, 1, 'the legacy boundary document is skipped');
+  assert.equal(result.errors.length, 1);
+  assert.equal(result.errors[0].error, 'exceptions must be single-line strings; pass one exception per array item');
+  assert.match(result.errors[0].file, /\.md$/);
+  assert.ok(result.errors[0].file.includes(legacy.id), 'the error names the offending document');
+  const importedRows = store.db.prepare("SELECT id, title FROM memory WHERE trust_source = 'import' AND deleted_at IS NULL").all();
+  assert.equal(importedRows.some((row) => row.title === '遗留多行例外边界'), false, 'the legacy boundary is not silently rewritten');
+  assert.equal(importedRows.some((row) => row.title === '干净导入经历'), true);
+  assert.deepEqual(store.get(legacy.id).entry.exceptions, ['legacy line\nsecond line', 'keep'], 'the original legacy row is untouched');
+});

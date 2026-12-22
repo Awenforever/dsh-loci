@@ -13,6 +13,7 @@ import { join } from 'node:path';
 import { assertInside } from '../paths.js';
 import { resolveChain } from '../provenance.js';
 import { SCOPE_KINDS } from '../scope.js';
+import { SINGLE_LINE_EXCEPTIONS_MESSAGE, hasLineBreakExceptions } from './boundary-exceptions.js';
 
 /** Current projection format version, written into every file's front matter. */
 export const EXPORT_FORMAT = 1;
@@ -27,6 +28,36 @@ function scalar(value) {
   if (typeof value === 'number' || typeof value === 'boolean') return String(value);
   if (Array.isArray(value)) return `[${value.map((item) => JSON.stringify(String(item))).join(', ')}]`;
   return JSON.stringify(String(value));
+}
+
+/**
+ * Class-specific fields that belong in the projection (8.6.44, round 86).
+ *
+ * The first version of the Markdown export carried only the shared envelope (id, scope, class, tags, …). A boundary
+ * came back as a boundary without its strength (reset to hard), without its exceptions (emptied) and without its
+ * constraint (when_condition dropped); a procedure lost goal / outcome key / steps / verify command; an episode lost
+ * when / attempt / outcome / next. Each field is emitted only when the stored entry actually carries a value (a
+ * boundary always carries strength and exceptions, an episode's empty lesson fields stay absent). The reader lives in
+ * importMarkdown below; older exports without these lines import exactly as before.
+ */
+function classFields(entry) {
+  const out = [];
+  const text = (value) => typeof value === 'string' && value.length > 0;
+  if (text(entry.whenCondition)) out.push(['when_condition', entry.whenCondition]);
+  if (entry.class === 'boundary') {
+    out.push(['strength', entry.strength === 'soft' || entry.strength === 'advisory' ? entry.strength : 'hard']);
+    out.push(['exceptions', Array.isArray(entry.exceptions) ? entry.exceptions : []]);
+  } else if (entry.class === 'procedure') {
+    if (text(entry.goal)) out.push(['goal', entry.goal]);
+    if (text(entry.outcomeKey)) out.push(['outcome_key', entry.outcomeKey]);
+    if (Array.isArray(entry.steps) && entry.steps.length > 0) out.push(['steps', entry.steps]);
+    if (text(entry.verifyCmd)) out.push(['verify_cmd', entry.verifyCmd]);
+  } else if (entry.class === 'episode') {
+    if (text(entry.attempt)) out.push(['attempt', entry.attempt]);
+    if (text(entry.outcome)) out.push(['outcome', entry.outcome]);
+    if (text(entry.next)) out.push(['next', entry.next]);
+  }
+  return out;
 }
 
 /**
@@ -59,6 +90,9 @@ export function toMarkdown(entry) {
     `entities: ${scalar(entry.entities.map((entity) => entity.name))}`,
     `source_session: ${scalar(entry.sourceSession)}`,
     `source_ref: ${scalar(entry.sourceRef)}`,
+    // 8.6.44 (round 86): strength / exceptions / when_condition for a boundary, goal / outcome_key / steps /
+    // verify_cmd for a procedure, attempt / outcome / next for an episode — so a round trip keeps what the entry says.
+    ...classFields(entry).map(([key, value]) => `${key}: ${scalar(value)}`),
     '---',
     '',
     entry.body,
@@ -193,16 +227,44 @@ export function importMarkdown(store, paths, options = {}) {
         typeof parsed.front.scope_key === 'string' && parsed.front.scope_key.length > 0
           ? parsed.front.scope_key
           : fallbackScopeKey;
+      // 8.6.44 (round 86): read back the class-specific fields toMarkdown now writes. A document from an older export
+      // simply has none of these lines and imports with the same defaults as before. Boundary exceptions containing a
+      // line break are a legacy shape the Store refuses in any new revision (8.6.42/8.6.43): report that one file and
+      // skip it, instead of letting it poison the whole ≤200-entry batch as a '<batch>' error.
+      const front = parsed.front;
+      const importedClass = typeof front.class === 'string' ? front.class : undefined;
+      const importedFields = {};
+      if (typeof front.when_condition === 'string' && front.when_condition.length > 0) importedFields.whenCondition = front.when_condition;
+      if (importedClass === 'boundary') {
+        const exceptions = Array.isArray(front.exceptions) ? front.exceptions.map((item) => String(item)) : [];
+        if (hasLineBreakExceptions(exceptions)) {
+          errors.push({ file, error: SINGLE_LINE_EXCEPTIONS_MESSAGE });
+          skipped += 1;
+          continue;
+        }
+        importedFields.strength = front.strength === 'soft' || front.strength === 'advisory' ? front.strength : 'hard';
+        importedFields.exceptions = exceptions;
+      } else if (importedClass === 'procedure') {
+        if (typeof front.goal === 'string') importedFields.goal = front.goal;
+        if (typeof front.outcome_key === 'string') importedFields.outcomeKey = front.outcome_key;
+        if (Array.isArray(front.steps)) importedFields.steps = front.steps.map((item) => String(item));
+        if (typeof front.verify_cmd === 'string') importedFields.verifyCmd = front.verify_cmd;
+      } else if (importedClass === 'episode') {
+        if (typeof front.attempt === 'string') importedFields.attempt = front.attempt;
+        if (typeof front.outcome === 'string') importedFields.outcome = front.outcome;
+        if (typeof front.next === 'string') importedFields.next = front.next;
+      }
       batch.push({
           scope,
         scopeKey,
         scopeLabel: scopeKey === fallbackScopeKey ? fallbackScopeLabel : scopeKey,
-        title: parsed.front.title,
+        title: front.title,
         body: parsed.body,
-        tags: Array.isArray(parsed.front.tags) ? parsed.front.tags : [],
-        entities: Array.isArray(parsed.front.entities) ? parsed.front.entities : [],
+        tags: Array.isArray(front.tags) ? front.tags : [],
+        entities: Array.isArray(front.entities) ? front.entities : [],
         status: 'active',
-        class: typeof parsed.front.class === 'string' ? parsed.front.class : undefined,
+        class: importedClass,
+        ...importedFields,
         trustSource: 'import',
         sourceRef: typeof parsed.front.source_ref === 'string' ? parsed.front.source_ref : undefined,
         evidence: { note: `imported from ${file}` },
