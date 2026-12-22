@@ -675,23 +675,65 @@ switch (command) {
     // detail view. Search returns snippets and a list; before this there was no terminal way to read one known id in
     // full (body, class fields, evidence, lineage, revision history) without opening the SQLite file. Explicit by-id
     // reads are store-wide like archive/restore/verify/boundary-op — the CLI operator names the id. Reading never
-    // counts as usage, and verifyCmd is only printed as text, never executed.
-    const SHOW_VALUE_FLAGS = new Set(['--home', '--rev', '--as-of']);
-    let showId;
+    // counts as usage, and verifyCmd is only printed as text, never executed. The store is opened readOnly: true, so a
+    // question never creates a fresh home's database or migrates an older one (8.6.39; 8.6.38 opened it writable).
+    const SHOW_USAGE = 'usage: dsh-loci show <id> [--rev <n>] [--as-of <iso>] [--json]';
+    // Collect the values of one option in both the `--name value` and `--name=value` forms. More than one occurrence
+    // is refused below instead of silently picking one.
+    const showFlagValues = (name) => {
+      const values = [];
+      const eqPrefix = `--${name}=`;
+      for (let i = 1; i < argv.length; i += 1) {
+        const token = argv[i];
+        if (token === `--${name}`) {
+          const value = argv[i + 1];
+          values.push(value === undefined || value.startsWith('--') ? '' : value);
+        } else if (token.startsWith(eqPrefix)) {
+          values.push(token.slice(eqPrefix.length));
+        }
+      }
+      return values;
+    };
+    const showPositionals = [];
+    let showUnknownOption;
     for (let i = 1; i < argv.length; i += 1) {
       const token = argv[i];
-      if (SHOW_VALUE_FLAGS.has(token)) { i += 1; continue; }
-      if (token.startsWith('--')) continue;
-      if (showId === undefined) { showId = token; break; }
+      if (token === '--home' || token === '--rev' || token === '--as-of') {
+        const value = argv[i + 1];
+        if (value !== undefined && !value.startsWith('--')) i += 1;
+        continue;
+      }
+      if (token === '--json' || token.startsWith('--rev=') || token.startsWith('--as-of=')) continue;
+      if (token.startsWith('--')) { showUnknownOption = token; break; }
+      showPositionals.push(token);
     }
-    if (showId === undefined || showId === '') {
-      console.error('usage: dsh-loci show <id> [--rev <n>] [--as-of <iso>] [--json]');
+    if (showUnknownOption !== undefined) {
+      console.error(`unknown option for show: ${showUnknownOption}`);
+      console.error(SHOW_USAGE);
       process.exitCode = 2;
       break;
     }
-    const revRaw = flag('rev');
+    if (showPositionals.length > 1) {
+      console.error(`unexpected argument: ${showPositionals[1]} (show takes exactly one id)`);
+      console.error(SHOW_USAGE);
+      process.exitCode = 2;
+      break;
+    }
+    const showId = showPositionals[0];
+    if (showId === undefined || showId === '') {
+      console.error(SHOW_USAGE);
+      process.exitCode = 2;
+      break;
+    }
+    const revValues = showFlagValues('rev');
+    if (revValues.length > 1) {
+      console.error('--rev given more than once');
+      process.exitCode = 2;
+      break;
+    }
     let showRevision;
-    if (revRaw !== undefined) {
+    if (revValues.length === 1) {
+      const revRaw = revValues[0];
       if (!/^[1-9][0-9]*$/.test(String(revRaw)) || !Number.isSafeInteger(Number(revRaw))) {
         console.error('--rev must be a positive integer');
         process.exitCode = 2;
@@ -699,11 +741,16 @@ switch (command) {
       }
       showRevision = Number(revRaw);
     }
-    const showAsOfRaw = flag('as-of');
+    const asOfValues = showFlagValues('as-of');
+    if (asOfValues.length > 1) {
+      console.error('--as-of given more than once');
+      process.exitCode = 2;
+      break;
+    }
     let showAsOf;
-    if (showAsOfRaw !== undefined) {
+    if (asOfValues.length === 1) {
       try {
-        showAsOf = parseAsOfInstant(String(showAsOfRaw));
+        showAsOf = parseAsOfInstant(String(asOfValues[0]));
       } catch {
         console.error('--as-of must be an ISO 8601 date or timestamp');
         process.exitCode = 2;
@@ -718,12 +765,28 @@ switch (command) {
     let shown;
     try {
       shown = await withStore((store) => {
-        const read = showAsOf !== undefined
-          ? store.getAsOf(showId, showAsOf, { includeHistory: true })
-          : store.get(showId, { ...(showRevision !== undefined ? { revision: showRevision } : {}), includeHistory: true });
+        // withStore({ readOnly: true }) hands null when there is no database yet and creates nothing.
+        if (store === null) throw new Error(`memory not found: ${showId}`);
+        let read;
+        if (showAsOf !== undefined) {
+          read = store.getAsOf(showId, showAsOf, { includeHistory: true });
+        } else if (showRevision !== undefined) {
+          // Distinguish "no such memory" from "no such revision of an existing memory": store.get throws the same
+          // MemoryNotFoundError for both, so look the memory up first and name the missing revision.
+          store.get(showId, { includeHistory: false });
+          try {
+            read = store.get(showId, { revision: showRevision, includeHistory: true });
+          } catch (error) {
+            const message = String(error?.message ?? error);
+            if (message.startsWith('memory not found')) throw new Error(`${showId} has no revision ${showRevision}`);
+            throw error;
+          }
+        } else {
+          read = store.get(showId, { includeHistory: true });
+        }
         if (read.entry !== undefined && read.entry !== null) attachPathLabels(store, [read.entry]);
         return read;
-      });
+      }, { readOnly: true });
     } catch (error) {
       if (json) console.log(JSON.stringify({ error: String(error?.message ?? error), id: showId }, null, 2));
       else console.error('show failed: ' + String(error?.message ?? error));
@@ -756,22 +819,25 @@ switch (command) {
     if (Array.isArray(entry.pathLabels) && entry.pathLabels.length > 0) {
       lines.push(`from: ${entry.pathLabels.map((node) => `${node.label || node.id} [${node.kind}]`).join(' › ')}`);
     }
-    lines.push('', String(entry.body ?? ''));
+    // Human view: CRLF/CR become line feeds so a stored carriage return cannot overwrite a terminal line; --json keeps
+    // the body exactly as stored (reviewer-r81 N3; 8.6.39).
+    lines.push('', String(entry.body ?? '').replace(/\r\n?/g, '\n'));
+    // v15 renamed the old lesson columns: pattern/fix/prevents are attempt/next_step/outcome on disk and
+    // attempt/next/outcome in mapRow. 8.6.38 listed the pre-v15 names too, which could never print; removed in 8.6.39.
     for (const [label, value] of [
       ['attempt', entry.attempt],
       ['next', entry.next],
       ['outcome', entry.outcome],
       ['when', entry.whenCondition],
-      ['pattern', entry.pattern],
-      ['fix', entry.fix],
-      ['prevents', entry.prevents],
     ]) {
       if (typeof value === 'string' && value.length > 0) lines.push(`${label}: ${value}`);
     }
     if (entry.class === 'procedure') {
       if (typeof entry.goal === 'string' && entry.goal.length > 0) lines.push(`goal: ${entry.goal}`);
       if (typeof entry.outcomeKey === 'string' && entry.outcomeKey.length > 0) lines.push(`outcome key: ${entry.outcomeKey}`);
-      if (Array.isArray(entry.steps) && entry.steps.length > 0) entry.steps.forEach((step, index) => lines.push(`step ${index + 1}: ${step}`));
+      // Steps are strings in the write contract, but a direct write/import can leave other JSON values; render those
+      // as JSON instead of JavaScript coercions such as "[object Object]" (reviewer-r81 N3; 8.6.39).
+      if (Array.isArray(entry.steps) && entry.steps.length > 0) entry.steps.forEach((step, index) => lines.push(`step ${index + 1}: ${typeof step === 'string' ? step : JSON.stringify(step)}`));
       if (typeof entry.verifyCmd === 'string' && entry.verifyCmd.length > 0) lines.push(`verify (not run yet): ${entry.verifyCmd}`);
     }
     if (entry.class === 'boundary') {
@@ -784,7 +850,9 @@ switch (command) {
       }
     }
     const quote = entry.evidence?.quote;
-    if (typeof quote === 'string' && quote.length > 0) lines.push('', `evidence: "${quote}"${entry.sourceSession ? ` (session ${entry.sourceSession})` : ''}`);
+    // JSON-quote the evidence so embedded quotes, backslashes and newlines cannot forge or break the human line; for
+    // ordinary text this looks exactly like before ("observed …"). --json already carries the raw string (8.6.39).
+    if (typeof quote === 'string' && quote.length > 0) lines.push('', `evidence: ${JSON.stringify(quote)}${entry.sourceSession ? ` (session ${entry.sourceSession})` : ''}`);
     const history = Array.isArray(shown.history) ? shown.history : [];
     if (history.length > 0) {
       lines.push('', `history: ${history.length} revision${history.length === 1 ? '' : 's'}`);
@@ -1161,7 +1229,8 @@ switch (command) {
                                           --all searches every scope in the store
   show <id> [--rev <n>] [--as-of <iso>] [--json]   read-only full view of one entry: body, class fields, evidence,
                                           lineage and revision history; --rev picks a stored revision, --as-of asks
-                                          what was current at an instant (never runs verifyCmd; no usage counted)
+                                          what was current at an instant; --rev=N and --as-of=<iso> also accepted;
+                                          one id only, unknown options refused; never runs verifyCmd, no usage counted
   import --dir <path> [--from auto-memory|claude] [--scope-key <key>] [--dry-run]
   snapshot [--label <name>]
   migrate [--target <n>]

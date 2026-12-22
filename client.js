@@ -2886,6 +2886,7 @@ mark.loci-hit { background: var(--pd-card-warn, var(--dsw-alias-state-warn-prima
       const [failed, setFailed] = useState(undefined);
       const [confirmingRetire, setConfirmingRetire] = useState(false);
       const retireRef = useRef(null);
+      const retireWidthRef = useRef(0);
       const cancelRetireRef = useRef(null);
       const retireConfirmPrev = useRef(false);
       const LEVELS = ['hard', 'soft', 'advisory'];
@@ -2896,10 +2897,16 @@ mark.loci-hit { background: var(--pd-card-warn, var(--dsw-alias-state-warn-prima
       // break. The textarea cannot tell that apart from two separate exceptions, and submitting the untouched text would
       // silently split it (found by the 8.6.36 real-browser run). Until the operator edits the Exceptions field, the two
       // list-rewriting operations are blocked with this warning; Retire never sends exceptions and stays available (8.6.37).
+      // Compare the layout the textarea shows, not the raw string: a whitespace-only edit (a trailing space, a
+      // pressed Enter, a blank line) changes exceptionsText but not what submitting would send, so it must not count
+      // as the operator's explicit decision to split a legacy multi-line exception (reviewer-r81 F2; 8.6.39).
+      const layoutLines = (text) => String(text).replace(/\r\n?/g, '\n').split('\n').map((line) => line.trim()).filter((line) => line.length > 0);
+      const storedLayout = Array.isArray(entry.exceptions) ? layoutLines(entry.exceptions.join('\n')) : [];
+      const currentLayout = exceptionsText === undefined ? storedLayout : layoutLines(exceptionsText);
       const legacyMultiline =
         Array.isArray(entry.exceptions) &&
         entry.exceptions.some((item) => /[\r\n]/.test(String(item))) &&
-        exceptionsValue === entry.exceptions.join('\n');
+        currentLayout.join('\n') === storedLayout.join('\n');
       const trimmedReason = reason.trim();
       const submit = async (op, body) => {
         setBusy(op);
@@ -3020,7 +3027,16 @@ mark.loci-hit { background: var(--pd-card-warn, var(--dsw-alias-state-warn-prima
                 // hits Cancel, never the confirmation (reviewer-r78 N2; 8.6.36).
                 h(
                   'button',
-                  { type: 'button', ref: cancelRetireRef, className: 'loci-btn', disabled: locked, onClick: () => setConfirmingRetire(false) },
+                  {
+                    type: 'button',
+                    ref: cancelRetireRef,
+                    className: 'loci-btn',
+                    // Cancel sits where Retire was clicked, and is never narrower than that opener: a physical
+                    // double-click on the opener's centre or right side still lands on Cancel (reviewer-r81 F1; 8.6.39).
+                    style: retireWidthRef.current > 0 ? { minWidth: Math.ceil(retireWidthRef.current) + 'px' } : undefined,
+                    disabled: locked,
+                    onClick: () => setConfirmingRetire(false),
+                  },
                   t('panel.cancel'),
                 ),
                 h(
@@ -3031,7 +3047,16 @@ mark.loci-hit { background: var(--pd-card-warn, var(--dsw-alias-state-warn-prima
               )
             : h(
                 'button',
-                { type: 'button', ref: retireRef, className: 'loci-btn is-danger', disabled: locked || noReason, onClick: () => setConfirmingRetire(true) },
+                {
+                  type: 'button',
+                  ref: retireRef,
+                  className: 'loci-btn is-danger',
+                  disabled: locked || noReason,
+                  onClick: (event) => {
+                    retireWidthRef.current = event?.currentTarget?.getBoundingClientRect?.().width ?? 0;
+                    setConfirmingRetire(true);
+                  },
+                },
                 t('panel.boundaryRetire'),
               ),
         ),
@@ -3455,6 +3480,7 @@ mark.loci-hit { background: var(--pd-card-warn, var(--dsw-alias-state-warn-prima
       // answerable without leaving the list for the detail view.
       const [expanded, setExpanded] = useState(undefined);
       const openerRef = useRef(null);
+      const openerWidthRef = useRef(0);
       const cancelOpRef = useRef(null);
       const confirmPrev = useRef(undefined);
       // Same safe-slot rule as BoundaryOps (8.6.36): the confirm step opens with focus on Cancel, which sits in the slot
@@ -3552,7 +3578,22 @@ mark.loci-hit { background: var(--pd-card-warn, var(--dsw-alias-state-warn-prima
         confirming === item.id
           ? [
               // Cancel first: it takes the slot the Restore button had, so a double-click cannot chain into the confirm.
-              h('button', { key: 'no', type: 'button', ref: cancelOpRef, className: 'loci-btn', onClick: () => setConfirming(undefined) }, t('panel.cancel')),
+              h(
+                'button',
+                {
+                  key: 'no',
+                  type: 'button',
+                  ref: cancelOpRef,
+                  className: 'loci-btn',
+                  // Cancel takes the clicked slot and is never narrower than the opener that was clicked. "Release
+                  // from quarantine" is much wider than Cancel, so a plain Cancel used to leave the confirmation under
+                  // the opener's old hit area, centre included: a double-click would release the quarantine flag
+                  // (reviewer-r81 F1; 8.6.39). minWidth covers the whole old opener for Restore and Release alike.
+                  style: openerWidthRef.current > 0 ? { minWidth: Math.ceil(openerWidthRef.current) + 'px' } : undefined,
+                  onClick: () => setConfirming(undefined),
+                },
+                t('panel.cancel'),
+              ),
               h(
                 'button',
                 {
@@ -3571,7 +3612,17 @@ mark.loci-hit { background: var(--pd-card-warn, var(--dsw-alias-state-warn-prima
           : [
               h(
                 'button',
-                { key: 'u', type: 'button', className: 'loci-btn', disabled: busy !== undefined, onClick: (event) => { openerRef.current = event?.currentTarget ?? null; setConfirming(item.id); } },
+                {
+                  key: 'u',
+                  type: 'button',
+                  className: 'loci-btn',
+                  disabled: busy !== undefined,
+                  onClick: (event) => {
+                    openerRef.current = event?.currentTarget ?? null;
+                    openerWidthRef.current = event?.currentTarget?.getBoundingClientRect?.().width ?? 0;
+                    setConfirming(item.id);
+                  },
+                },
                 t('panel.unarchive'),
               ),
             ];
@@ -3588,7 +3639,22 @@ mark.loci-hit { background: var(--pd-card-warn, var(--dsw-alias-state-warn-prima
         confirming === `release:${item.id}`
           ? [
               // Cancel first, same safe-slot rule as Restore above (8.6.36).
-              h('button', { key: 'no', type: 'button', ref: cancelOpRef, className: 'loci-btn', onClick: () => setConfirming(undefined) }, t('panel.cancel')),
+              h(
+                'button',
+                {
+                  key: 'no',
+                  type: 'button',
+                  ref: cancelOpRef,
+                  className: 'loci-btn',
+                  // Cancel takes the clicked slot and is never narrower than the opener that was clicked. "Release
+                  // from quarantine" is much wider than Cancel, so a plain Cancel used to leave the confirmation under
+                  // the opener's old hit area, centre included: a double-click would release the quarantine flag
+                  // (reviewer-r81 F1; 8.6.39). minWidth covers the whole old opener for Restore and Release alike.
+                  style: openerWidthRef.current > 0 ? { minWidth: Math.ceil(openerWidthRef.current) + 'px' } : undefined,
+                  onClick: () => setConfirming(undefined),
+                },
+                t('panel.cancel'),
+              ),
               h(
                 'button',
                 {
@@ -3610,7 +3676,17 @@ mark.loci-hit { background: var(--pd-card-warn, var(--dsw-alias-state-warn-prima
           : [
               h(
                 'button',
-                { key: 'r', type: 'button', className: 'loci-btn', disabled: busy !== undefined, onClick: (event) => { openerRef.current = event?.currentTarget ?? null; setConfirming(`release:${item.id}`); } },
+                {
+                  key: 'r',
+                  type: 'button',
+                  className: 'loci-btn',
+                  disabled: busy !== undefined,
+                  onClick: (event) => {
+                    openerRef.current = event?.currentTarget ?? null;
+                    openerWidthRef.current = event?.currentTarget?.getBoundingClientRect?.().width ?? 0;
+                    setConfirming('release:' + item.id);
+                  },
+                },
                 t('panel.releaseQuarantine'),
               ),
             ];

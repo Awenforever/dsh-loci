@@ -2518,9 +2518,10 @@ test('BoundaryOps Retire puts Cancel in the clicked slot and marks the card aria
     assert.equal(block().props['aria-busy'], false, 'an idle card is not busy');
     field('loci-boundary-reason').props.onChange({ target: { value: 'retire probe' } });
     tree = await render();
-    button('panel.boundaryRetire').props.onClick();
+    button('panel.boundaryRetire').props.onClick({ currentTarget: { getBoundingClientRect: () => ({ width: 59.4 }) } });
     tree = await render();
     assert.deepEqual(cardLabels(), ['panel.boundaryRelax', 'panel.boundaryTighten', 'panel.cancel', 'panel.confirmRetire'], 'Cancel takes the slot the Retire button had; the confirmation follows it');
+    assert.equal(button('panel.cancel').props.style?.minWidth, '60px', 'Cancel is never narrower than the clicked Retire opener (8.6.39)');
     assert.equal(calls.some((call) => call.url.includes('/boundary-op')), false, 'nothing is posted before confirming');
     button('panel.cancel').props.onClick();
     tree = await render();
@@ -2676,6 +2677,148 @@ test('an untouched legacy multi-line exception blocks Relax and Tighten with a w
     assert.ok(post, 'Relax now posts');
     assert.deepEqual(JSON.parse(post.init.body), { op: 'relax', id: 'm_leg', reason: 'try relaxing', strength: 'hard', exceptions: ['single line', 'multi line exception'] });
     assert.equal(warning(), undefined, 'no warning after the server-confirmed single-line list');
+  } finally {
+    globalThis.fetch = feed;
+    OVERRIDES.length = 0;
+    restore();
+  }
+});
+
+/**
+ * Round 81 (8.6.39) — reviewer-r81 F2: the legacy-multiline guard must compare the layout the textarea would submit,
+ * not the raw string. A whitespace-only edit (trailing space, trailing Enter, an extra blank line) leaves the stored
+ * exception layout unchanged, so the warning stays and Relax / Tighten remain blocked; only a substantive edit (here,
+ * joining the broken exception into one line) clears the warning and unlocks them.
+ */
+test('a whitespace-only edit of a legacy multi-line Exceptions field keeps the warning and the Relax/Tighten block', async () => {
+  const entry = { id: 'm_legws', revision: 1, class: 'boundary', status: 'active', title: 'legacy whitespace rule', body: 'legacy body', whenCondition: 'must keep legacy rule', strength: 'hard', exceptions: ['single line', 'multi\nline exception'], archivedAt: null, pinned: false, scope: 'workspace', scopeLabel: 'workspace', validFrom: 1_700_000_000_000, validTo: null, budget: null };
+  OVERRIDES.unshift([/\/activity/, () => ({ items: [{ id: 'm_legws', action: 'recorded', ts: 1_700_000_000_000, title: 'legacy whitespace rule', chain: ['recorded'], class: 'boundary', scope: 'workspace' }] })]);
+  OVERRIDES.unshift([/\/item/, () => ({ entry, edges: [], history: [] })]);
+  OVERRIDES.unshift([/\/boundary-op/, () => ({ op: 'relax', id: 'm_legws', archived: [], entry: { id: 'm_legws', revision: 2, strength: 'soft', exceptions: ['single line', 'multi line exception'], archived: false } })]);
+  const { renderer, registrations, restore } = await mountClient({ dock: null });
+  const calls = [];
+  const feed = globalThis.fetch;
+  globalThis.fetch = (url, init) => { calls.push({ url: String(url), init }); return feed(url, init); };
+  try {
+    const panel = registrations.find((item) => item.slot === 'main');
+    const props = { t: (key) => key };
+    const render = async () => {
+      renderer.reset();
+      const tree = renderer.render(panel.component, props);
+      await renderer.runEffects();
+      return tree;
+    };
+    const textOf = (node) => (Array.isArray(node.children) ? node.children.join('') : String(node.children ?? ''));
+    await render();
+    let tree = await render();
+    const row = collect(tree, (node) => node.type === 'button' && typeof node.props?.className === 'string' && node.props.className.includes('loci-feed-row'))[0];
+    assert.ok(row, 'feed row is reachable');
+    row.props.onClick();
+    await render();
+    tree = await render();
+    const field = (cls) => collect(tree, (node) => node.props?.className === cls)[0];
+    const button = (label) => collect(tree, (node) => node.type === 'button').find((node) => textOf(node) === label);
+    const warning = () => collect(tree, (node) => node.props?.['data-loci-warning'] === 'legacy-multiline')[0];
+    const original = 'single line\nmulti\nline exception';
+    assert.equal(field('loci-boundary-exceptions').props.value, original);
+    field('loci-boundary-reason').props.onChange({ target: { value: 'try relaxing' } });
+    tree = await render();
+    assert.ok(warning());
+    // Each of these edits only changes whitespace: the submittable line list is still the same three lines.
+    for (const variant of [original + ' ', original + '\n', original + '\n\n', ' ' + original, original.replace(/\n/g, '\r\n') + '  \n']) {
+      field('loci-boundary-exceptions').props.onChange({ target: { value: variant } });
+      tree = await render();
+      assert.ok(warning(), `whitespace-only edit ${JSON.stringify(variant.slice(-6))} must keep the legacy warning`);
+      assert.equal(button('panel.boundaryRelax').props.disabled, true, 'Relax stays blocked after a whitespace-only edit');
+      assert.equal(button('panel.boundaryTighten').props.disabled, true, 'Tighten stays blocked after a whitespace-only edit');
+      assert.equal(button('panel.boundaryRetire').props.disabled, false, 'Retire stays available');
+    }
+    assert.equal(calls.some((call) => call.url.includes('/boundary-op')), false, 'no operation was posted from a whitespace-only edit');
+    // A substantive edit changes the submittable layout: now it is the operator's explicit re-statement.
+    field('loci-boundary-exceptions').props.onChange({ target: { value: 'single line\nmulti line exception' } });
+    tree = await render();
+    assert.equal(warning(), undefined, 'a substantive edit clears the warning');
+    assert.equal(button('panel.boundaryRelax').props.disabled, false, 'Relax unlocks only after a substantive edit');
+    assert.equal(button('panel.boundaryTighten').props.disabled, false);
+    button('panel.boundaryRelax').props.onClick();
+    await render();
+    tree = await render();
+    const post = calls.find((call) => call.url.includes('/boundary-op'));
+    assert.ok(post, 'Relax posts after the substantive edit');
+    assert.deepEqual(JSON.parse(post.init.body).exceptions, ['single line', 'multi line exception']);
+  } finally {
+    globalThis.fetch = feed;
+    OVERRIDES.length = 0;
+    restore();
+  }
+});
+
+/**
+ * Round 81 (8.6.39) — reviewer-r81 F1: Cancel must cover the whole clicked opener, not merely sit in its slot. The
+ * Archive tab's "Release from quarantine" opener is ~166 px wide while Cancel is ~64 px, so a plain Cancel left the
+ * enabled confirmation under the opener's old hit area (its centre included): a double-click there would release the
+ * quarantine. Both Archive confirmations now give Cancel the measured opener width as minWidth (and BoundaryOps does
+ * the same for Retire), so the second click of any double-click lands on Cancel.
+ */
+test("Archive Restore and Release give Cancel the clicked opener's width so the confirmation never sits under the old hit area", async () => {
+  OVERRIDES.unshift([
+    /\/archived/,
+    () => ({
+      entries: [{ id: 'm_a', title: 'archived rule', class: 'episode', archivedAt: 1_700_000_000_000, evidence: { quote: 'archived quote' } }],
+      total: 1,
+      quarantined: { entries: [{ id: 'm_q', title: 'quarantined rule', class: 'episode', archivedAt: null, evidence: { quote: 'withheld quote' } }], total: 1 },
+    }),
+  ]);
+  const { renderer, registrations, restore } = await mountClient({ dock: null });
+  const calls = [];
+  const feed = globalThis.fetch;
+  globalThis.fetch = (url, init) => { calls.push({ url: String(url), init }); return feed(url, init); };
+  try {
+    const panel = registrations.find((item) => item.slot === 'main');
+    const props = { t: (key) => key };
+    const render = async () => {
+      renderer.reset();
+      const tree = renderer.render(panel.component, props);
+      await renderer.runEffects();
+      return tree;
+    };
+    const textOf = (node) => (Array.isArray(node.children) ? node.children.join('') : String(node.children ?? ''));
+    await render();
+    let tree = await render();
+    const tab = collect(tree, (node) => {
+      const kids = Array.isArray(node.children) ? node.children : [node.children];
+      return kids.some((child) => child === 'panel.archive') && typeof node.props?.onClick === 'function';
+    })[0];
+    assert.ok(tab, 'archive tab control is reachable');
+    tab.props.onClick();
+    await render();
+    tree = await render();
+    const buttons = () => collect(tree, (node) => node.type === 'button');
+    const button = (label) => buttons().find((node) => textOf(node) === label);
+    const labels = () => buttons().map(textOf);
+    const left = (width) => ({ currentTarget: { getBoundingClientRect: () => ({ width }) } });
+
+    // Restore: the real opener row button is ~69.4 px wide; Cancel gets minWidth 70px and still precedes the confirm.
+    button('panel.unarchive').props.onClick(left(69.4));
+    tree = await render();
+    assert.equal(button('panel.cancel').props.style?.minWidth, '70px', 'Cancel covers the Restore opener width');
+    assert.ok(labels().indexOf('panel.cancel') < labels().indexOf('panel.confirmRestore'));
+    button('panel.cancel').props.onClick();
+    tree = await render();
+    assert.ok(button('panel.unarchive'));
+
+    // Release from quarantine: the opener is ~165.8 px wide; Cancel now gets minWidth 166px, so it — not the
+    // confirmation — occupies the whole region the opener covered.
+    button('panel.releaseQuarantine').props.onClick(left(165.8));
+    tree = await render();
+    assert.equal(button('panel.cancel').props.style?.minWidth, '166px', 'Cancel covers the whole Release from quarantine opener');
+    assert.ok(labels().indexOf('panel.cancel') < labels().indexOf('panel.confirmReleaseQuarantine'));
+    assert.equal(labels().includes('panel.releaseQuarantine'), false);
+    assert.equal(calls.some((call) => call.init?.method === 'POST' && call.url.includes('/release-quarantine')), false, 'nothing posted before confirming');
+    button('panel.cancel').props.onClick();
+    tree = await render();
+    assert.ok(button('panel.releaseQuarantine'));
+    assert.equal(calls.some((call) => call.init?.method === 'POST' && call.url.includes('/release-quarantine')), false, 'Cancel never releases');
   } finally {
     globalThis.fetch = feed;
     OVERRIDES.length = 0;
