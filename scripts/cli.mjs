@@ -709,6 +709,17 @@ switch (command) {
         : sessionsScope();
       const withheld = store.quarantinedEntries({ scopeKeys, limit: 50 });
       const archived = store.archivedEntries({ scopeKeys, limit: 50 });
+      // A scoped review describes the directory it runs in; entries set aside or withheld in another workspace would
+      // make "nothing withheld or archived in this scope" look like an empty store. Count what else exists across the
+      // store and point at --all — the count only, never the other scopes' titles (8.6.33).
+      let elsewhere = null;
+      if (!argv.includes('--all')) {
+        const allWithheld = store.quarantinedEntries({ scopeKeys: store.allScopeKeys(), limit: 1 }).total;
+        const allArchived = store.archivedEntries({ limit: 1 }).total;
+        const otherWithheld = Math.max(0, allWithheld - withheld.total);
+        const otherArchived = Math.max(0, allArchived - archived.total);
+        if (otherWithheld > 0 || otherArchived > 0) elsewhere = { withheld: otherWithheld, archived: otherArchived };
+      }
       if (json) console.log(JSON.stringify({ scope: scopes.labels.workspace, withheld, archived }, null, 2));
       else {
         console.log(`scope ${scopes.labels.workspace}`);
@@ -717,8 +728,9 @@ switch (command) {
         for (const item of archived.entries) console.log(`  archived  ${item.id} · ${item.class ?? 'entry'} · ${item.title}`);
         if (withheld.total === 0 && archived.total === 0) console.log('nothing withheld or archived in this scope');
         if (withheld.total > withheld.entries.length || archived.total > archived.entries.length) console.log('(listing the first 50 of each; totals are complete)');
+        if (elsewhere !== null) console.log(`other scopes: ${elsewhere.withheld} withheld · ${elsewhere.archived} archived (use --all to list them)`);
         if (withheld.total > 0) console.log('withheld entries stay out of recall and injection; they are listed here and in the panel Archive tab, where a person can release one from quarantine (Release from quarantine)');
-    if (archived.total > 0) console.log('archived entries are kept aside; restore one from the panel (Memory → Archive), POST /api/loci/archive, or dsh-loci restore <id>');
+        if (archived.total > 0) console.log('archived entries are kept aside; restore one from the panel (Memory → Archive), POST /api/loci/archive, or dsh-loci restore <id>');
       }
     });
     break;

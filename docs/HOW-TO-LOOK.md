@@ -27,7 +27,7 @@
 | 最近记了什么、改了哪些、删了哪些 | 面板 **Feed**，或 `dsh-loci journal` | 最近事件流（最新在前）与使用情况 |
 | 模型实际会看到哪段索引 | 面板 **Index** | 协议驱动召回最可能先给出的条目，以及字节成本 |
 | 某条具体记忆 | 面板 **Search**，或 `dsh-loci search <词>` | 标题与正文全文检索；`--all` 查全部作用域；`--as-of <ISO 8601>` 看某个过去瞬间的修订 |
-| 哪些条目被隔离或归档、要不要放回 | 面板 **Archive**，或 `dsh-loci review [--all]` | 只读查看被扣留（withheld）与已设 aside 的条目；恢复用面板 Archive / Release、`POST /api/loci/archive` 或 CLI `dsh-loci restore <id>`（解除扣留见 §3 ④） |
+| 哪些条目被隔离或归档、要不要放回 | 面板 **Archive**，或 `dsh-loci review [--all]` | 只读查看被扣留（withheld）与已设 aside 的条目；恢复用面板 Archive / Release、`POST /api/loci/archive` 或 CLI `dsh-loci restore <id>`（解除扣留见 §3 ④）；默认只看当前目录作用域，其它作用域还有此类条目时会提示用 `--all` 列出（只报数量，不列内容） |
 | 库健康吗、计数与来源 | `dsh-loci doctor` / `dsh-loci stats`，或面板 **Stats** | `doctor` 逐项 ok / warn / fail（失败退出码 1）；`stats` 计数；Stats 页还含 **Memory Yggdrasil** 来源树（user → device → agent → workspace → session） |
 
 面板五个页签与用途：
