@@ -7,7 +7,8 @@ import { openTestStore, workspaceFields } from '../helpers.mjs';
 /**
  * Round 86 (8.6.44) — `POST /api/loci/verify`: pin/unpin work on the current revision without writing a new one, and
  * any status other than pin/unpin gets a readable 400. Before this the fallback branch called `store.setTrust(...)`, a
- * method the Store does not have, so a caller sending e.g. status "active" got a TypeError (500) instead of an answer.
+ * method the Store does not have: the route() wrapper caught the error and returned an accidental 400 whose message was
+ * the internal `store.setTrust is not a function` (reviewer-r87 N3 corrected the earlier "TypeError (500)" note).
  */
 function mount(store) {
   const routes = new Map();

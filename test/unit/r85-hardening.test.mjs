@@ -115,7 +115,34 @@ test('F3: split/synthesize run Store.write preparation first — a control-chara
     reason: 'secret under default redact policy',
   });
   assert.equal(split.created.length, 2);
-  assert.ok(c.store.get(split.created[1]).entry.body.includes('[REDACTED'), 'default policy redacts the secret and keeps the child');
+  const redactedChild = c.store.get(split.created[1]).entry;
+  const cleanChild = c.store.get(split.created[0]).entry;
+  assert.ok(redactedChild.body.includes('[REDACTED'), 'default policy redacts the secret and keeps the child');
+  // R87-F1 (8.6.45): the pre-write preparation is only a check. Store.write performs the authoritative preparation and
+  // records the redaction; returning prepared values from validateChild used to make it see nothing to redact.
+  assert.ok(redactedChild.flags.includes('secret-redacted'), 'the redacted split child still carries the secret-redacted flag');
+  assert.equal(cleanChild.flags.includes('secret-redacted'), false, 'the clean sibling is not flagged');
+  const writeRecords = readFileSync(join(c.root, 'audit.jsonl'), 'utf8').split('\n').filter(Boolean).map((line) => JSON.parse(line)).filter((line) => line.event === 'write');
+  const auditOf = (id) => writeRecords.filter((line) => line.id === id);
+  assert.equal(auditOf(split.created[1]).length, 1);
+  assert.ok(auditOf(split.created[1])[0].redactions >= 1, 'the audit line records the redaction that happened');
+  assert.ok(auditOf(split.created[1])[0].flags.includes('secret-redacted'));
+  assert.equal(auditOf(split.created[0])[0].redactions, 0, 'the clean child records no redaction');
+  // synthesize takes the same validateChild -> writeChild path; its child must keep the flag and audit count too.
+  const d = openTestStore(t);
+  const s1 = boundary(d.store, d.scopes, { title: 'redact synthesize source one' });
+  const s2 = boundary(d.store, d.scopes, { title: 'redact synthesize source two' });
+  const synth = applyBoundaryOperation(d.store, 'synthesize', {
+    sourceIds: [s1.id, s2.id],
+    boundary: { title: 'redact synthesized child', body: `token ${token}`, constraint: 'must keep synthesized', strength: 'hard' },
+    reason: 'secret under default redact policy in synthesize',
+  });
+  const synthesized = d.store.get(synth.id).entry;
+  assert.ok(synthesized.body.includes('[REDACTED'), 'the synthesized child keeps the redacted body');
+  assert.ok(synthesized.flags.includes('secret-redacted'), 'the synthesized child carries the secret-redacted flag');
+  const synthAudit = readFileSync(join(d.root, 'audit.jsonl'), 'utf8').split('\n').filter(Boolean).map((line) => JSON.parse(line)).filter((line) => line.event === 'write' && line.id === synth.id);
+  assert.equal(synthAudit.length, 1);
+  assert.ok(synthAudit[0].redactions >= 1, 'the synthesized write audits its redaction count');
 });
 
 test('F4/F5: exceptions are stored as an array of strings, and write() checks the list before its dedupe shortcut', (t) => {

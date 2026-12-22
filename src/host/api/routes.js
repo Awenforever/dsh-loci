@@ -478,9 +478,11 @@ export function registerApiRoutes(ctx, deps) {
     const { id, status } = parsed.value;
     if (typeof id !== 'string') return json({ error: 'id is required' }, 400);
     if (status === 'pin' || status === 'unpin') return json({ entry: store.setPinned(id, status === 'pin', 'panel') });
-    // 8.6.44 (round 86): this fallback used to call `store.setTrust(...)`, a method that no longer exists — any status
-    // other than pin/unpin threw a TypeError (500). The panel only sends pin/unpin (and the old trust statuses were
-    // retired with the trust model); answer with a readable 400 instead of crashing.
+    // 8.6.44 (round 86): this fallback used to call `store.setTrust(...)`, a method that no longer exists. Any status
+    // other than pin/unpin threw inside the route() wrapper, which caught it and returned an accidental 400 whose
+    // message was the internal `store.setTrust is not a function` (not a 500 — corrected per reviewer-r87 N3). The
+    // panel only sends pin/unpin (the old trust statuses were retired with the trust model); answer with a deliberate,
+    // readable 400 instead.
     return json({ error: 'status must be pin or unpin' }, 400);
   });
 

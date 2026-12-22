@@ -233,3 +233,105 @@ test('R86: a legacy boundary with multi-line exceptions is reported per file and
   assert.equal(importedRows.some((row) => row.title === '干净导入经历'), true);
   assert.deepEqual(store.get(legacy.id).entry.exceptions, ['legacy line\nsecond line', 'keep'], 'the original legacy row is untouched');
 });
+
+/**
+ * Round 87 (8.6.45) — fixes for the independent review reviewer-r87 (delta 8.6.43 + 8.6.44).
+ * N1: a Store refusal from one document used to roll back the whole ≤200-file import batch, be reported only as
+ * '<batch>', and still be counted in `imported`. Import now retries the batch file by file, reports the offending
+ * document's own path, keeps the clean siblings, and counts only rows that were written.
+ * N2: fromMarkdown silently skipped CRLF / BOM-prefixed files and cut a legitimate body line starting with
+ * '> Evidence:' anywhere in the text. It now normalises line endings/BOM and strips only the final evidence trailer.
+ * N4: procedure goal / outcomeKey / verifyCmd stored as empty strings came back as null; they now round-trip as "".
+ */
+test('R87-N1: a refused document is reported by its own path, its clean batch sibling still imports, and imported counts only written rows', (t) => {
+  const { store, paths, home } = freshStore(t);
+  const scopes = resolveScopes({ sessionId: 'export-r87-batch', cwd: join(home, 'project-h') });
+  const fields = { scope: 'workspace', scopeKey: scopes.workspace, scopeLabel: scopes.labels.workspace, trustSource: 'user' };
+  store.write({ ...fields, class: 'episode', title: 'r87 clean sibling', body: 'A clean body that must still import.' });
+  const bad = store.write({ ...fields, class: 'episode', title: 'r87 bad body doc', body: 'placeholder body' }).entry;
+  exportMarkdown(store, paths);
+  const files = [];
+  const walk = (dir) => {
+    for (const name of readdirSync(dir, { withFileTypes: true })) {
+      const path = join(dir, name.name);
+      if (name.isDirectory()) walk(path);
+      else files.push(path);
+    }
+  };
+  walk(paths.markdown);
+  const badFile = files.find((file) => file.endsWith(`${bad.id}.md`));
+  assert.ok(badFile, 'the bad document was exported');
+  const badText = readFileSync(badFile, 'utf8');
+  assert.ok(badText.includes('placeholder body'));
+  // Zero-width spaces are stripped by prepareForStorage, so the body is cleaned to empty and Store.writeMany refuses it.
+  writeFileSync(badFile, badText.replace('placeholder body', '\u200b\u200b'), 'utf8');
+
+  const result = importMarkdown(store, paths);
+  assert.equal(result.imported, 1, 'only the row that was actually written is counted (used to report 2 with 0 rows)');
+  assert.equal(result.skipped, 0);
+  assert.equal(result.errors.length, 1, 'one error for the one refused document');
+  assert.notEqual(result.errors[0].file, '<batch>', 'the error names the document, not a batch');
+  assert.ok(result.errors[0].file.endsWith(`${bad.id}.md`));
+  assert.equal(result.errors[0].error, 'memory title and body must not be empty');
+  const importedTitles = store.db.prepare("SELECT title FROM memory WHERE trust_source = 'import' AND deleted_at IS NULL ORDER BY title").all().map((row) => row.title);
+  assert.deepEqual(importedTitles, ['r87 clean sibling'], 'the clean sibling survived; the refused document is not present');
+});
+
+test('R87-N2: CRLF and BOM-prefixed exports are read, a body line starting with > Evidence: is kept, and the real final trailer is still stripped', (t) => {
+  const { store, paths, home } = freshStore(t);
+  const scopes = resolveScopes({ sessionId: 'export-r87-parse', cwd: join(home, 'project-i') });
+  const fields = { scope: 'workspace', scopeKey: scopes.workspace, scopeLabel: scopes.labels.workspace, trustSource: 'user' };
+  const crlfEntry = store.write({ ...fields, class: 'episode', title: 'r87 crlf doc', body: 'line one\nline two', attempt: 'tried it' }).entry;
+  const quoteEntry = store.write({ ...fields, class: 'episode', title: 'r87 evidence line doc', body: 'first line\n> Evidence: fake quote\nlast line' }).entry;
+  const trailerEntry = store.write({ ...fields, class: 'boundary', title: 'r87 trailer doc', body: 'trailer body', whenCondition: 'must keep trailer', evidence: { quote: 'operator saw the trailer' } }).entry;
+  exportMarkdown(store, paths);
+  const files = [];
+  const walk = (dir) => {
+    for (const name of readdirSync(dir, { withFileTypes: true })) {
+      const path = join(dir, name.name);
+      if (name.isDirectory()) walk(path);
+      else files.push(path);
+    }
+  };
+  walk(paths.markdown);
+  const fileOf = (id) => files.find((file) => file.endsWith(`${id}.md`));
+  // As a Windows editor or git autocrlf would save it: CRLF line endings plus a UTF-8 BOM.
+  const crlfText = readFileSync(fileOf(crlfEntry.id), 'utf8').replace(/\n/g, '\r\n');
+  writeFileSync(fileOf(crlfEntry.id), '\ufeff' + crlfText, 'utf8');
+  // The real document keeps its generated trailer as the final block.
+  const trailerText = readFileSync(fileOf(trailerEntry.id), 'utf8');
+  assert.ok(trailerText.includes('> Evidence: “operator saw the trailer”'), 'the exported trailer is present as written by toMarkdown');
+
+  const result = importMarkdown(store, paths);
+  assert.equal(result.imported, 3, 'the CRLF+BOM document, the body-with-Evidence-line document and the trailer document all import');
+  assert.equal(result.skipped, 0, 'nothing is silently skipped (before this a CRLF/BOM file was skipped with no error)');
+  assert.deepEqual(result.errors, []);
+  const byTitle = new Map(store.db.prepare("SELECT id, title FROM memory WHERE trust_source = 'import' AND deleted_at IS NULL").all().map((row) => [row.title, store.get(row.id).entry]));
+  assert.equal(byTitle.get('r87 crlf doc').body, 'line one\nline two', 'CRLF + BOM document round-trips');
+  assert.equal(byTitle.get('r87 crlf doc').attempt, 'tried it');
+  assert.equal(byTitle.get('r87 evidence line doc').body, 'first line\n> Evidence: fake quote\nlast line', 'a body line starting with > Evidence: in the middle is kept intact');
+  assert.equal(byTitle.get('r87 trailer doc').body, 'trailer body', 'the generated final trailer is still removed from the body');
+  assert.equal(byTitle.get('r87 trailer doc').body.includes('> Evidence:'), false);
+  assert.equal(byTitle.get('r87 trailer doc').whenCondition, 'must keep trailer');
+  assert.equal(quoteEntry.id.length > 0, true);
+});
+
+test('R87-N4: empty-string procedure goal, outcomeKey and verifyCmd survive the round trip instead of turning into null', (t) => {
+  const { store, paths, home } = freshStore(t);
+  const scopes = resolveScopes({ sessionId: 'export-r87-empty', cwd: join(home, 'project-j') });
+  const fields = { scope: 'workspace', scopeKey: scopes.workspace, scopeLabel: scopes.labels.workspace, trustSource: 'user' };
+  const original = store.write({ ...fields, class: 'procedure', title: 'r87 empty strings procedure', body: 'Procedure with empty optional strings.', goal: '', outcomeKey: '', verifyCmd: '', steps: ['only step'] }).entry;
+  assert.equal(original.goal, '');
+  assert.equal(original.outcomeKey, '');
+  assert.equal(original.verifyCmd, '');
+  exportMarkdown(store, paths);
+  const result = importMarkdown(store, paths);
+  assert.equal(result.imported, 1);
+  assert.deepEqual(result.errors, []);
+  const imported = store.db.prepare("SELECT id FROM memory WHERE title = 'r87 empty strings procedure' AND trust_source = 'import' AND deleted_at IS NULL").all().map((row) => store.get(row.id).entry)[0];
+  assert.ok(imported);
+  assert.equal(imported.goal, '', 'empty goal stays an empty string');
+  assert.equal(imported.outcomeKey, '', 'empty outcomeKey stays an empty string');
+  assert.equal(imported.verifyCmd, '', 'empty verifyCmd stays an empty string');
+  assert.deepEqual(imported.steps, ['only step']);
+});

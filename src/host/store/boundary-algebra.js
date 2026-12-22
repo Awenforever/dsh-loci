@@ -125,8 +125,15 @@ function revisionPatch(entry, patch, lineageExtra, reason) {
  * 8.6.43 (reviewer-r85 F3): the check used to stop at the algebra's own rules. Store.write then runs
  * prepareForStorage, which strips unsafe control characters (a title made only of them becomes empty) and refuses a
  * high-confidence secret under secretPolicy "reject" — those refusals fired only after an earlier child had been
- * written and audited. Run the very same preparation here with the store's live policy and pass its prepared values on
- * to Store.write, so the two layers cannot drift apart and every child Store.write would refuse is refused up front.
+ * written and audited. Run the very same preparation here with the store's live policy purely as a check, so every
+ * child Store.write would refuse is refused up front and nothing is written or audited for it.
+ *
+ * 8.6.45 (reviewer-r87 F1): the check must NOT replace the values handed to Store.write. 8.6.43 returned the prepared
+ * title / body / evidence, so Store.write's own preparation — the authoritative one that records `secret-redacted` in
+ * the entry flags and `redactions` in the audit line — saw already-redacted text and recorded nothing. Under the
+ * default "redact" policy a split/synthesize child containing a credential was stored redacted but with flags [] and
+ * audit redactions 0, so callers like loci_get no longer said a credential had been stripped. Return the raw trimmed
+ * values; Store.write prepares once (same policy, same function) and records the redaction itself.
  */
 function validateChild(store, parent, child) {
   const rawTitle = typeof child?.title === 'string' ? child.title.trim() : '';
@@ -142,7 +149,7 @@ function validateChild(store, parent, child) {
   }
   if (prepared.title.length === 0) throw new MemoryRejectedError('memory title must not be empty');
   if (prepared.body.length === 0) throw new MemoryRejectedError('memory body must not be empty');
-  return { title: prepared.title, body: prepared.body, constraint, strength, exceptions, evidence: prepared.evidence };
+  return { title: rawTitle, body: rawBody, constraint, strength, exceptions, evidence };
 }
 
 function writeChild(store, parent, spec, lineage, reason) {

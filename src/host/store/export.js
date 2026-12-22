@@ -39,6 +39,11 @@ function scalar(value) {
  * when / attempt / outcome / next. Each field is emitted only when the stored entry actually carries a value (a
  * boundary always carries strength and exceptions, an episode's empty lesson fields stay absent). The reader lives in
  * importMarkdown below; older exports without these lines import exactly as before.
+ *
+ * 8.6.45 (reviewer-r87 N4): procedure goal / outcome_key / verify_cmd are written for ANY string, including the empty
+ * string — direct Store callers can store "", and omitting it turned the round trip into null. (steps stay omitted when
+ * empty because mapRow reads a missing/null steps column as [] either way; non-string array items are projected by
+ * String() as the whole projection has always done.)
  */
 function classFields(entry) {
   const out = [];
@@ -48,10 +53,10 @@ function classFields(entry) {
     out.push(['strength', entry.strength === 'soft' || entry.strength === 'advisory' ? entry.strength : 'hard']);
     out.push(['exceptions', Array.isArray(entry.exceptions) ? entry.exceptions : []]);
   } else if (entry.class === 'procedure') {
-    if (text(entry.goal)) out.push(['goal', entry.goal]);
-    if (text(entry.outcomeKey)) out.push(['outcome_key', entry.outcomeKey]);
+    if (typeof entry.goal === 'string') out.push(['goal', entry.goal]);
+    if (typeof entry.outcomeKey === 'string') out.push(['outcome_key', entry.outcomeKey]);
     if (Array.isArray(entry.steps) && entry.steps.length > 0) out.push(['steps', entry.steps]);
-    if (text(entry.verifyCmd)) out.push(['verify_cmd', entry.verifyCmd]);
+    if (typeof entry.verifyCmd === 'string') out.push(['verify_cmd', entry.verifyCmd]);
   } else if (entry.class === 'episode') {
     if (text(entry.attempt)) out.push(['attempt', entry.attempt]);
     if (text(entry.outcome)) out.push(['outcome', entry.outcome]);
@@ -105,15 +110,27 @@ export function toMarkdown(entry) {
 
 /**
  * Parse a document produced by {@link toMarkdown}.
+ *
+ * 8.6.45 (reviewer-r87 N2): CRLF (or lone CR) line endings and a leading UTF-8 BOM are normalised first — before this
+ * a document saved through a CRLF editor / git autocrlf, or with a BOM, was not recognised and was silently skipped
+ * (imported 0, skipped 1, errors []). The optional `> Evidence: “…”` block is stripped only when it is the final block
+ * toMarkdown appends; the old `split('\n> Evidence:')` also truncated a legitimate body line starting with
+ * `> Evidence:` anywhere in the text.
  * @param text - file contents.
  * @returns `{front, body}` or undefined when the document is not ours.
  */
 export function fromMarkdown(text) {
-  if (!text.startsWith('---\n')) return undefined;
-  const end = text.indexOf('\n---\n', 4);
+  let source = typeof text === 'string' ? text : '';
+  if (source.charCodeAt(0) === 0xfeff) source = source.slice(1);
+  source = source.replace(/\r\n/g, '\n').replace(/\r/g, '\n');
+  if (!source.startsWith('---\n')) return undefined;
+  const end = source.indexOf('\n---\n', 4);
   if (end < 0) return undefined;
-  const frontText = text.slice(4, end);
-  const body = text.slice(end + 5).split('\n> Evidence:')[0].trimEnd();
+  const frontText = source.slice(4, end);
+  let body = source.slice(end + 5);
+  const trailer = body.match(/\n\n> Evidence: “[^\n]*”\n?$/);
+  if (trailer) body = body.slice(0, trailer.index);
+  body = body.trimEnd();
   const front = {};
   for (const line of frontText.split('\n')) {
     const at = line.indexOf(':');
@@ -205,12 +222,32 @@ export function importMarkdown(store, paths, options = {}) {
   let skipped = 0;
   const errors = [];
   const batch = [];
+  const batchFiles = [];
   const flush = () => {
     if (batch.length === 0) return;
+    const entries = batch.splice(0, batch.length);
+    const filesInBatch = batchFiles.splice(0, batchFiles.length);
     try {
-      store.writeMany(batch.splice(0, batch.length), { source: 'import' });
+      store.writeMany(entries, { source: 'import' });
+      imported += entries.length;
+      return;
     } catch (error) {
-      errors.push({ file: '<batch>', error: String(error?.message ?? error) });
+      // 8.6.45 (reviewer-r87 N1): a Store refusal from any one document (body cleaned to empty, a secret under the
+      // reject policy, …) used to roll back the whole ≤200-entry batch, report one '<batch>' error and still count
+      // every queued document as imported. Retry the batch file by file so only the offending document is reported —
+      // under its own path — its clean siblings still import, and imported counts the rows that were actually written.
+      if (entries.length === 1) {
+        errors.push({ file: filesInBatch[0], error: String(error?.message ?? error) });
+        return;
+      }
+    }
+    for (let i = 0; i < entries.length; i += 1) {
+      try {
+        store.writeMany([entries[i]], { source: 'import' });
+        imported += 1;
+      } catch (singleError) {
+        errors.push({ file: filesInBatch[i], error: String(singleError?.message ?? singleError) });
+      }
     }
   };
   for (const file of walkMarkdown(dir)) {
@@ -285,7 +322,7 @@ export function importMarkdown(store, paths, options = {}) {
           },
         },
       });
-      imported += 1;
+      batchFiles.push(file);
       if (batch.length >= 200) flush();
     } catch (error) {
       errors.push({ file, error: String(error?.message ?? error) });
