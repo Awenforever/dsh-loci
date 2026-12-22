@@ -1498,6 +1498,10 @@ export class Store {
     if (!Array.isArray(entries) || entries.length === 0) return [];
     const now = this.now();
     const ids = [];
+    // 8.6.49 (round 91, reviewer-r89 N3): the import audit line records what the sanitiser did across the batch —
+    // total redactions (same measure as the single-write audit) and the detected flags — instead of only count/source.
+    let redactions = 0;
+    const auditFlags = new Set();
     withTransaction(this.db, () => {
       for (const input of entries) {
         const prepared = prepareForStorage(input, { secretPolicy: this.live('secretPolicy') });
@@ -1509,6 +1513,8 @@ export class Store {
         if (prepared.title.length === 0 || prepared.body.length === 0) {
           throw new MemoryRejectedError('memory title and body must not be empty');
         }
+        redactions += prepared.redactions.length;
+        for (const flag of prepared.flags) auditFlags.add(flag);
         const id = input.id ?? newMemoryId(now);
         const status = 'active';
         const trustSource = input.trustSource ?? 'import';
@@ -1572,7 +1578,11 @@ export class Store {
       }
       this.bumpIndexRev();
     });
-    this.audit.append('import', { count: ids.length, source: options.source ?? 'bulk' }, { sync: true });
+    this.audit.append(
+      'import',
+      { count: ids.length, source: options.source ?? 'bulk', redactions, flags: [...auditFlags] },
+      { sync: true },
+    );
     return ids;
   }
 

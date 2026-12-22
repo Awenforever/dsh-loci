@@ -208,7 +208,10 @@ export function prepareForStorage(input, config) {
     if (!flags.includes('secret-redacted')) flags.push('secret-redacted');
   }
 
-  const instructionLike = detectInstructionLike(`${safeTitle}\n${body}`);
+  // 8.6.49 (round 91, reviewer-r89 N2): the evidence quote now carries text from imported files and is shown to the
+  // model by loci_get / MCP. It is not part of the injected index, but an instruction hidden in a citation must not
+  // travel unflagged: scan it for instruction-shaped content like title and body. Empty quotes keep the old input.
+  const instructionLike = detectInstructionLike(`${safeTitle}\n${body}${evidenceQuote.length > 0 ? `\n${evidenceQuote}` : ''}`);
   if (instructionLike) flags.push('instruction-like');
 
   // Second line of defence against the injection feedback loop.
