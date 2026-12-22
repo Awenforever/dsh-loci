@@ -803,11 +803,14 @@ export class Store {
         pinned: input.pinned === true ? 1 : Number(head.row.pinned),
         contentHash,
         // A revision that does not restate the lesson keeps the previous shape: fixing a
-        // typo in the title must not silently erase why the lesson exists.
-        attempt: lesson.attempt ?? head.row.attempt ?? null,
-        next: lesson.next ?? head.row.next_step ?? null,
-        outcome: lesson.outcome ?? head.row.outcome ?? null,
-        whenCondition: lesson.whenCondition ?? head.row.when_condition ?? null,
+        // typo in the title must not silently erase why the lesson exists. 8.6.51 (round 93): "not restated" means
+        // the caller did not mention the field. #lessonFields cleans a supplied empty string to null, and the old
+        // nullish fallback then restored the head value, so an explicit '' or null could never clear the field.
+        // Now a supplied field's cleaned value wins (non-empty sets it, '' / null clears it); omitted fields inherit.
+        attempt: input.attempt !== undefined ? lesson.attempt : (head.row.attempt ?? null),
+        next: input.next !== undefined ? lesson.next : (head.row.next_step ?? null),
+        outcome: input.outcome !== undefined ? lesson.outcome : (head.row.outcome ?? null),
+        whenCondition: input.whenCondition !== undefined ? lesson.whenCondition : (head.row.when_condition ?? null),
         createdAt: Number(head.row.created_at),
         now,
         verifiedBy: status === 'active' ? (input.verifiedBy ?? 'tool') : null,

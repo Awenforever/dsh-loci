@@ -4,6 +4,29 @@ All notable changes to this project are documented here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/); the project follows
 [Semantic Versioning](https://semver.org/spec/v2.0.0.html) from 1.0.0.
 
+## [8.6.51] — 2026-12-23
+
+Patch release: lesson fields (`attempt` / `next` / `outcome` / `whenCondition`) can be cleared explicitly through `Store.update`. Found while closing the residual noted in Z.84 (round 93). No UI change (`client.js` untouched), no schema or tool-schema change (v23 / 6975). Only product source file changed: `src/host/store/store.js`.
+
+### Fixed
+- **R93 — an explicitly emptied lesson field was silently restored from the previous revision.** `#lessonFields(input)` cleans a supplied value (empty/whitespace-only → `null`), and `update()` wrote `attempt: lesson.attempt ?? head.row.attempt ?? null` (likewise `next`, `outcome`, `whenCondition`). Because `null` also triggered the `??` fallback, `store.update(id, { attempt: '' })` or `{ attempt: null }` (and the same for `next`, `outcome`, `whenCondition`) kept the old value: once a lesson field had a value, a caller could never clear it — contradicting the rule that an omitted field is inherited while an explicitly supplied one is applied. Now the fallback is applied to the caller's input, not to the cleaned value: `attempt: input.attempt !== undefined ? lesson.attempt : (head.row.attempt ?? null)` (and `next`/`outcome`/`whenCondition` analogously). A supplied non-empty string sets the field; a supplied empty/whitespace-only string or `null` clears it to `null`; an omitted field still inherits the previous shape. A later non-empty value sets it again; fields omitted after a clear stay cleared. Procedure `whenCondition` is clearable the same way while `goal` / `outcomeKey` / `steps` / `verifyCmd` and the body stay untouched. `write()` already stored `null` for empty lesson fields and is unchanged; `loci_revise` still refuses empty values for these arguments at the tool layer (unchanged); boundary-algebra passes explicit constraints as before.
+- **Docs**: READMEs/package.json → 8.6.51; ARCHITECTURE title/status + new appendix **Z.85**; this entry. `client.js` untouched; schema v23; host tool schema 6975.
+
+### Tests (805 → 806)
+- New `test/unit/r93-clear-lesson-fields.test.mjs` (**R93**, 1 test): `explicit empty or null clears lesson fields on update while omitted fields are still inherited`.
+  - Episode written with body + when/attempt/outcome/next → title-only update keeps body and all four lesson fields.
+  - `update(id, { attempt: '' })` → attempt `null`, the other three inherited, body kept; raw DB row for that revision has `attempt: null`, `outcome: 'observed r93'`, `next_step: 'do r93 next'`, `when_condition: 'when r93 runs'`.
+  - `update(id, { next: '   ' })` → next `null` (whitespace-only cleans to empty and clears), attempt stays `null`, outcome/when inherited; `update(id, { outcome: null })` → outcome `null`, when inherited; `update(id, { whenCondition: '' })` → whenCondition `null`, all four cleared, body kept.
+  - A later `update(id, { attempt: 'second try', outcome: 'second outcome' })` sets those two again while next/when stay `null`.
+  - Procedure with goal/outcomeKey/steps/verifyCmd/when → `update(id, { whenCondition: '' })` clears whenCondition only; a following title-only update keeps it `null` and keeps body + procedure fields.
+- Passed on its first run.
+- **Discrimination**: with `store.js` restored to its 8.6.50 version the test fails at `assert.equal(noAttempt.attempt, null, 'an explicit empty attempt clears it')`: expected `null`, actual `'tried r93'` (**1 test / 0 pass / 1 fail**); restored patched file: **1/1**.
+- Full Windows `npm test`: **806 tests / 805 pass / 0 fail / 1 conditional skip** (805 → 806; all existing tests pass); `check-manifest` ok; `doc-authority` 6/6; coverage over `src/host` two runs: **run 1 lines 93.41% / branches 79.87% / functions 89.64%; run 2 lines 93.42% / branches 79.93% / functions 89.64%** (branches vary by run, recorded as measured).
+
+### Remaining / not done
+- Still open from earlier rounds: `scripts/diag/quarantine-legacy-echoes.mjs` (old diagnostic; queries legacy `memory_head`/`verified` and `--apply` calls the removed `store.setTrust`); `importPeer` readers only read their own fields; the audit file stays outside the SQLite transaction; N7 harness fidelity; `show` limits as in Z.73; long-standing residuals as in the footer.
+- Note: `goal` / `outcomeKey` / `verifyCmd` on a procedure still store an explicitly supplied empty string as `''` (not normalised to `null`) and `steps` accepts a supplied array; only the four lesson fields were changed here. Tools (`loci_revise`) continue to require non-empty values for lesson/procedure fields.
+
 ## [8.6.50] — 2026-12-23
 
 Patch release: caller-supplied flags no longer replace sanitizer-detected flags. Found while surveying the remaining residuals (round 92). No UI change (`client.js` untouched), no schema or tool-schema change (v23 / 6975). Only product source file changed: `src/host/store/store.js`.
