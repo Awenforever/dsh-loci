@@ -2221,3 +2221,154 @@ test("the archive tab's Release from quarantine disables its buttons while the r
     restore();
   }
 });
+
+/**
+ * Round 77 — the panel's boundary entry detail offers the single-entry boundary algebra an operator reaches for while
+ * reading a rule (relax / tighten / retire) over the same POST /api/loci/boundary-op the CLI uses. The form posts the
+ * chosen strength, exceptions (one per line) and a required reason; server refusals show inline; Retire needs a
+ * second click. Multi-entry moves (merge, split, synthesize, resolve) stay in the CLI/API and are not offered here.
+ */
+test('a live boundary detail posts relax/tighten/retire to boundary-op with strength, exceptions and a required reason', async () => {
+  const boundaryEntry = () => ({
+    id: 'm_b1', revision: 1, class: 'boundary', status: 'active', title: 'production deploy rule', body: 'never deploy on fridays',
+    whenCondition: 'never deploy on fridays', strength: 'hard', exceptions: ['emergency hotfix'], archivedAt: null, pinned: false,
+    scope: 'workspace', scopeLabel: 'workspace', validFrom: 1_700_000_000_000, validTo: null, budget: null,
+  });
+  OVERRIDES.unshift([/\/activity/, () => ({ items: [{ id: 'm_b1', action: 'recorded', ts: 1_700_000_000_000, title: 'production deploy rule', chain: ['recorded'], class: 'boundary', scope: 'workspace' }] })]);
+  OVERRIDES.unshift([/\/item/, () => ({ entry: boundaryEntry(), edges: [], history: [{ revision: 1, status: 'active', validFrom: 1_700_000_000_000, validTo: null }] })]);
+  OVERRIDES.unshift([/\/boundary-op/, () => ({ op: 'relax', id: 'm_b1', archived: [], entry: { id: 'm_b1', revision: 2, title: 'production deploy rule', constraint: 'never deploy on fridays', strength: 'soft', exceptions: ['emergency hotfix', 'canary waive'], lineage: {}, archived: false } })]);
+  const { renderer, registrations, restore } = await mountClient({ dock: null });
+  const calls = [];
+  const feed = globalThis.fetch;
+  let boundaryReply = null; // when set: { status, body } overrides the reply for boundary-op
+  globalThis.fetch = (url, init) => {
+    calls.push({ url: String(url), init });
+    if (String(url).includes('/boundary-op') && boundaryReply !== null) {
+      const reply = boundaryReply;
+      return Promise.resolve({ ok: reply.status === 200, status: reply.status, text: () => Promise.resolve(JSON.stringify(reply.body)) });
+    }
+    return feed(url, init);
+  };
+  try {
+    const panel = registrations.find((entry) => entry.slot === 'main');
+    const props = { t: (key) => key };
+    const render = async () => {
+      renderer.reset();
+      const tree = renderer.render(panel.component, props);
+      await renderer.runEffects();
+      return tree;
+    };
+    const textOf = (node) => (Array.isArray(node.children) ? node.children.join('') : String(node.children ?? ''));
+    await render();
+    let tree = await render();
+    // Open the boundary row from the feed.
+    const row = collect(tree, (node) => node.type === 'button' && typeof node.props?.className === 'string' && node.props.className.includes('loci-feed-row'))[0];
+    assert.ok(row, 'the feed row for the boundary is a button');
+    row.props.onClick();
+    await render();
+    tree = await render();
+    const block = () => collect(tree, (node) => node.props?.className === 'loci-boundary-ops')[0];
+    assert.ok(block(), 'a live boundary detail renders the Boundary operations block');
+    assert.equal(calls.some((call) => call.url.includes('/boundary-op')), false, 'nothing is posted before a click');
+    const buttons = () => collect(tree, (node) => node.type === 'button');
+    const button = (label) => buttons().find((node) => textOf(node) === label);
+    assert.ok(button('panel.boundaryRelax') && button('panel.boundaryTighten') && button('panel.boundaryRetire'), 'Relax, Tighten and Retire are offered');
+    for (const label of ['panel.boundaryRelax', 'panel.boundaryTighten', 'panel.boundaryRetire']) {
+      assert.equal(button(label).props.disabled, true, `${label} stays disabled until a reason is typed`);
+    }
+    // Strength defaults to the stored value; exceptions are one per line.
+    const select = () => collect(tree, (node) => node.props?.className === 'loci-boundary-strength')[0];
+    assert.equal(select().props.value, 'hard');
+    assert.equal(collect(tree, (node) => node.props?.className === 'loci-boundary-exceptions')[0].props.value, 'emergency hotfix');
+    select().props.onChange({ target: { value: 'soft' } });
+    tree = await render();
+    collect(tree, (node) => node.props?.className === 'loci-boundary-exceptions')[0].props.onChange({ target: { value: 'emergency hotfix\ncanary waive' } });
+    tree = await render();
+    collect(tree, (node) => node.props?.className === 'loci-boundary-reason')[0].props.onChange({ target: { value: '  broaden for canary  ' } });
+    tree = await render();
+    assert.equal(button('panel.boundaryRelax').props.disabled, false, 'a reason unlocks the buttons');
+    button('panel.boundaryRelax').props.onClick();
+    tree = await render();
+    tree = await render();
+    const relax = calls.find((call) => call.url.includes('/boundary-op'));
+    assert.ok(relax, 'clicking Relax posts to boundary-op');
+    assert.match(relax.url, /\/api\/loci\/boundary-op$/);
+    assert.equal(relax.init.method, 'POST');
+    assert.equal(relax.init.headers['content-type'], 'application/json');
+    assert.deepEqual(JSON.parse(relax.init.body), { op: 'relax', id: 'm_b1', reason: 'broaden for canary', strength: 'soft', exceptions: ['emergency hotfix', 'canary waive'] });
+    const hints = () => collect(tree, (node) => node.props?.className === 'loci-muted').map(textOf);
+    assert.ok(hints().some((line) => line.includes('relax ok · rev 2')), 'a successful operation reports its new revision');
+    assert.equal(collect(tree, (node) => node.props?.className === 'loci-boundary-reason')[0].props.value, '', 'the reason is cleared after success');
+    assert.equal(calls.filter((call) => call.url.includes('/item?id=')).length >= 2, true, 'the detail reloads after success');
+    // A refusal is shown inline and never swallowed; the buttons return to idle.
+    boundaryReply = { status: 400, body: { error: 'tighten cannot lower strength; use relax' } };
+    collect(tree, (node) => node.props?.className === 'loci-boundary-reason')[0].props.onChange({ target: { value: 'wrong direction' } });
+    tree = await render();
+    button('panel.boundaryTighten').props.onClick();
+    await render();
+    tree = await render();
+    const errors = collect(tree, (node) => node.props?.className === 'loci-error').map(textOf);
+    assert.ok(errors.includes('tighten cannot lower strength; use relax'), `server refusal shown inline: ${JSON.stringify(errors)}`);
+    assert.ok(button('panel.boundaryTighten'), 'buttons return to idle after the refusal');
+    const tighten = calls.filter((call) => call.url.includes('/boundary-op')).at(-1);
+    assert.equal(JSON.parse(tighten.init.body).op, 'tighten');
+    // Retire needs a deliberate second click; cancel closes it without a request.
+    boundaryReply = null;
+    button('panel.boundaryRetire').props.onClick();
+    tree = await render();
+    assert.ok(button('panel.confirmRetire') && button('panel.cancel'), 'the first Retire click only asks for confirmation');
+    const retirePosts = () => calls.filter((call) => call.url.includes('/boundary-op') && JSON.parse(call.init.body).op === 'retire');
+    assert.equal(retirePosts().length, 0, 'no retire POST before the confirmation');
+    button('panel.cancel').props.onClick();
+    tree = await render();
+    assert.equal(button('panel.confirmRetire'), undefined, 'Cancel closes the confirmation');
+    button('panel.boundaryRetire').props.onClick();
+    tree = await render();
+    boundaryReply = { status: 200, body: { op: 'retire', id: 'm_b1', archived: ['m_b1'], entry: { id: 'm_b1', revision: 1, archived: true } } };
+    button('panel.confirmRetire').props.onClick();
+    await render();
+    tree = await render();
+    assert.equal(retirePosts().length, 1, 'confirming posts retire');
+    assert.deepEqual(JSON.parse(retirePosts()[0].init.body), { op: 'retire', id: 'm_b1', reason: 'wrong direction' });
+    assert.ok(hints().some((line) => line.includes('retire ok')), 'retire reports its result');
+  } finally {
+    globalThis.fetch = feed;
+    OVERRIDES.length = 0;
+    restore();
+  }
+});
+
+test('the boundary operations block is only offered on a live boundary: episodes, archived and soft-deleted rules hide it', async () => {
+  const cases = [
+    { id: 'm_e1', cls: 'episode', status: 'active', archivedAt: null },
+    { id: 'm_b2', cls: 'boundary', status: 'active', archivedAt: 1_700_000_100_000 },
+    { id: 'm_b3', cls: 'boundary', status: 'deleted', archivedAt: null },
+  ];
+  for (const item of cases) {
+    OVERRIDES.unshift([/\/activity/, () => ({ items: [{ id: item.id, action: 'recorded', ts: 1_700_000_000_000, title: `entry ${item.id}`, chain: ['recorded'], class: item.cls, scope: 'workspace' }] })]);
+    OVERRIDES.unshift([/\/item/, () => ({ entry: { id: item.id, revision: 1, class: item.cls, status: item.status, title: `entry ${item.id}`, body: 'body', archivedAt: item.archivedAt, pinned: false, scope: 'workspace', scopeLabel: 'workspace', validFrom: 1_700_000_000_000, validTo: null, strength: 'hard', exceptions: [] }, edges: [], history: [] })]);
+    const { renderer, registrations, restore } = await mountClient({ dock: null });
+    try {
+      const panel = registrations.find((entry) => entry.slot === 'main');
+      const props = { t: (key) => key };
+      const render = async () => {
+        renderer.reset();
+        const tree = renderer.render(panel.component, props);
+        await renderer.runEffects();
+        return tree;
+      };
+      await render();
+      let tree = await render();
+      const row = collect(tree, (node) => node.type === 'button' && typeof node.props?.className === 'string' && node.props.className.includes('loci-feed-row'))[0];
+      assert.ok(row, `feed row for ${item.id}`);
+      row.props.onClick();
+      await render();
+      tree = await render();
+      assert.equal(collect(tree, (node) => node.props?.className === 'loci-boundary-ops').length, 0, `${item.id} (${item.cls}/${item.status}/archivedAt=${item.archivedAt}) must not offer boundary operations`);
+      assert.equal(collect(tree, (node) => node.props?.className === 'loci-boundary-reason').length, 0);
+    } finally {
+      OVERRIDES.length = 0;
+      restore();
+    }
+  }
+});

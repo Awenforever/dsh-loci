@@ -857,6 +857,19 @@ window.__ModuleLoader__.load({
       'panel.distanceHint':
         'Measured in memory units — units of work, not dates. Retirement is off until a threshold is calibrated, so this is where growth shows up first.',
       'panel.confirmDelete': 'Soft-delete this entry?',
+      'panel.boundaryOps': 'Boundary operations',
+      'panel.boundaryOpsHint':
+        'Single-entry algebra on this rule. Every change needs a reason; the server refuses a no-op or a wrong direction (relax cannot raise strength; tighten cannot lower it). Merge, split, synthesize and resolve stay in the CLI/API.',
+      'panel.boundaryStrength': 'Strength',
+      'panel.boundaryExceptions': 'Exceptions',
+      'panel.boundaryExceptionsHint': 'one per line',
+      'panel.boundaryReason': 'Reason',
+      'panel.boundaryReasonHint': 'why this rule changes (required)',
+      'panel.boundaryRelax': 'Relax',
+      'panel.boundaryTighten': 'Tighten',
+      'panel.boundaryRetire': 'Retire',
+      'panel.confirmRetire': 'Retire it?',
+      'panel.boundaryWorking': 'Working…',
       'panel.error': 'Request failed',
       'panel.updated': 'Updated',
       'panel.version': 'version',
@@ -1468,6 +1481,12 @@ mark.loci-hit { background: var(--pd-card-warn, var(--dsw-alias-state-warn-prima
 .loci-field:last-child { border-bottom: 0; }
 .loci-field select, .loci-field input[type="number"] { border: 1px solid var(--pd-card-border, var(--dsw-alias-border-l1)); background: var(--dsw-alias-bg-base); color: var(--pd-card-fg, var(--dsw-alias-label-primary)); border-radius: 6px; padding: 4px 8px; font: inherit; }
 .loci-error { color: var(--pd-card-danger, var(--dsw-alias-state-error-primary)); font-size: 12px; margin: 6px 0; }
+.loci-boundary-ops { margin: 14px 0 4px; padding: 2px 12px 12px; border: 1px solid var(--pd-card-border, var(--dsw-alias-border-l1)); border-radius: 8px; background: var(--dsw-alias-bg-layer-1); }
+.loci-boundary-ops .loci-section { margin-top: 12px; }
+.loci-boundary-form { display: flex; flex-wrap: wrap; gap: 8px 12px; margin: 8px 0; }
+.loci-boundary-field { display: flex; flex-direction: column; gap: 4px; flex: 1 1 150px; min-width: 0; font-size: 12px; color: var(--pd-card-muted, var(--dsw-alias-label-secondary)); }
+.loci-boundary-field select, .loci-boundary-field textarea, .loci-boundary-field input { box-sizing: border-box; width: 100%; font: inherit; font-size: 13px; line-height: 18px; padding: 4px 6px; border: 1px solid var(--pd-card-border, var(--dsw-alias-border-l1)); border-radius: 6px; background: var(--dsw-alias-bg-base); color: var(--pd-card-fg, var(--dsw-alias-label-primary)); }
+.loci-boundary-ops .loci-actions { gap: 8px; flex-wrap: wrap; }
 .loci-muted { color: var(--pd-card-muted, var(--dsw-alias-label-secondary)); font-size: 13px; }
 .loci-kv { display: grid; grid-template-columns: max-content 1fr; gap: 4px 14px; font-size: 12px; }
 .loci-kv dt { color: var(--pd-card-muted, var(--dsw-alias-label-secondary)); }
@@ -2846,6 +2865,145 @@ mark.loci-hit { background: var(--pd-card-warn, var(--dsw-alias-state-warn-prima
       );
     }
 
+    /**
+     * Operator boundary operations (8.6.34): the single-entry algebra moves an operator reaches for while reading a
+     * rule — relax / tighten (strength and exceptions) and retire — posted to the same human-authenticated endpoint
+     * the CLI uses (`POST /api/loci/boundary-op`). Multi-entry moves (merge, split, synthesize, resolve) need ids from
+     * several rows and stay in the CLI/API. The server is the single authority for the algebra rules: the form sends
+     * the current strength and exceptions, and a refusal (no change, wrong direction, empty reason) is shown inline
+     * instead of being swallowed. A new revision, or retirement, reloads the detail and tells the list to refresh.
+     */
+    function BoundaryOps({ entry, t, onDone }) {
+      const [strength, setStrength] = useState(undefined);
+      const [exceptionsText, setExceptionsText] = useState(undefined);
+      const [reason, setReason] = useState('');
+      const [busy, setBusy] = useState(undefined);
+      const [failed, setFailed] = useState(undefined);
+      const [notice, setNotice] = useState(undefined);
+      const [confirmingRetire, setConfirmingRetire] = useState(false);
+      const LEVELS = ['hard', 'soft', 'advisory'];
+      const currentStrength = LEVELS.includes(entry.strength) ? entry.strength : 'hard';
+      const strengthValue = strength ?? currentStrength;
+      const exceptionsValue = exceptionsText ?? (Array.isArray(entry.exceptions) ? entry.exceptions.join('\n') : '');
+      const trimmedReason = reason.trim();
+      const submit = async (op, body) => {
+        setBusy(op);
+        setFailed(undefined);
+        setNotice(undefined);
+        setConfirmingRetire(false);
+        try {
+          const result = await apiFetch('/boundary-op', {
+            method: 'POST',
+            body: JSON.stringify({ op, id: entry.id, reason: trimmedReason, ...body }),
+          });
+          const revision = result?.entry?.revision;
+          setNotice(`${op} ok${revision === undefined ? '' : ` · rev ${revision}`}`);
+          setStrength(undefined);
+          setExceptionsText(undefined);
+          setReason('');
+          onDone?.();
+        } catch (failure) {
+          setFailed(String(failure?.message ?? failure));
+        } finally {
+          setBusy(undefined);
+        }
+      };
+      const submitStrengthOp = (op) =>
+        submit(op, {
+          strength: strengthValue,
+          exceptions: exceptionsValue.split(/\r?\n/).map((line) => line.trim()).filter((line) => line.length > 0),
+        });
+      const locked = busy !== undefined;
+      const noReason = trimmedReason.length === 0;
+      return h(
+        'div',
+        { className: 'loci-boundary-ops' },
+        h('div', { className: 'loci-section' }, t('panel.boundaryOps')),
+        h('div', { className: 'loci-muted' }, t('panel.boundaryOpsHint')),
+        failed === undefined ? null : h('div', { className: 'loci-error', role: 'alert' }, failed),
+        notice === undefined ? null : h('div', { className: 'loci-muted', role: 'status' }, notice),
+        h(
+          'div',
+          { className: 'loci-boundary-form' },
+          h(
+            'label',
+            { className: 'loci-boundary-field' },
+            t('panel.boundaryStrength'),
+            h(
+              'select',
+              {
+                className: 'loci-boundary-strength',
+                value: strengthValue,
+                disabled: locked,
+                onChange: (event) => setStrength(event.target.value),
+              },
+              ...LEVELS.map((level) => h('option', { key: level, value: level }, level)),
+            ),
+          ),
+          h(
+            'label',
+            { className: 'loci-boundary-field' },
+            t('panel.boundaryExceptions'),
+            h('textarea', {
+              className: 'loci-boundary-exceptions',
+              rows: 2,
+              value: exceptionsValue,
+              disabled: locked,
+              placeholder: t('panel.boundaryExceptionsHint'),
+              onChange: (event) => setExceptionsText(event.target.value),
+            }),
+          ),
+          h(
+            'label',
+            { className: 'loci-boundary-field' },
+            t('panel.boundaryReason'),
+            h('input', {
+              className: 'loci-boundary-reason',
+              type: 'text',
+              value: reason,
+              disabled: locked,
+              placeholder: t('panel.boundaryReasonHint'),
+              onChange: (event) => setReason(event.target.value),
+            }),
+          ),
+        ),
+        h(
+          'div',
+          { className: 'loci-actions' },
+          h(
+            'button',
+            { type: 'button', className: 'loci-btn', disabled: locked || noReason, onClick: () => submitStrengthOp('relax') },
+            busy === 'relax' ? t('panel.boundaryWorking') : t('panel.boundaryRelax'),
+          ),
+          h(
+            'button',
+            { type: 'button', className: 'loci-btn', disabled: locked || noReason, onClick: () => submitStrengthOp('tighten') },
+            busy === 'tighten' ? t('panel.boundaryWorking') : t('panel.boundaryTighten'),
+          ),
+          confirmingRetire
+            ? h(
+                React.Fragment,
+                null,
+                h(
+                  'button',
+                  { type: 'button', className: 'loci-btn is-danger', disabled: locked || noReason, onClick: () => submit('retire', {}) },
+                  busy === 'retire' ? t('panel.boundaryWorking') : t('panel.confirmRetire'),
+                ),
+                h(
+                  'button',
+                  { type: 'button', className: 'loci-btn', disabled: locked, onClick: () => setConfirmingRetire(false) },
+                  t('panel.cancel'),
+                ),
+              )
+            : h(
+                'button',
+                { type: 'button', className: 'loci-btn is-danger', disabled: locked || noReason, onClick: () => setConfirmingRetire(true) },
+                t('panel.boundaryRetire'),
+              ),
+        ),
+      );
+    }
+
     function Detail({ id, t, onBack, onChange }) {
       const { data, error, loading, reload } = useJson(`/item?id=${encodeURIComponent(id)}&history=1`);
       // `edges` is a sibling of `entry` in the API payload; fold it in so the detail view
@@ -2940,6 +3098,11 @@ mark.loci-hit { background: var(--pd-card-warn, var(--dsw-alias-state-warn-prima
                     ),
                 h('span', { className: 'loci-detail-chip is-quiet' }, `${fmtDate(entry.validFrom)} → ${entry.validTo === null ? 'now' : fmtDate(entry.validTo)}`),
               ),
+              // Operator boundary operations (8.6.34): single-entry algebra on a live rule — relax / tighten / retire.
+              // Multi-entry moves (merge, split, synthesize, resolve) need several ids, so they stay in the CLI/API.
+              entry.class === 'boundary' && entry.status === 'active' && (entry.archivedAt === null || entry.archivedAt === undefined)
+                ? h(BoundaryOps, { entry, t, onDone: () => { reload(); onChange?.(); } })
+                : null,
               // Every scalar the API returned. `body` gets its own section, `edges` its own, and the title is already the
               // heading — everything else is listed, including fields this file has never heard of.
               (() => {
