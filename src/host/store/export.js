@@ -98,6 +98,11 @@ export function toMarkdown(entry) {
     // 8.6.44 (round 86): strength / exceptions / when_condition for a boundary, goal / outcome_key / steps /
     // verify_cmd for a procedure, attempt / outcome / next for an episode — so a round trip keeps what the entry says.
     ...classFields(entry).map(([key, value]) => `${key}: ${scalar(value)}`),
+    // 8.6.46 (round 88): lifecycle the person chose travels with the entry. Archived / pinned entries used to come
+    // back active / unpinned on import because neither state was projected; soft-deleted tombstones are no longer
+    // exported at all (exportMarkdown skips them) — see the notes there and in importMarkdown.
+    ...(entry.archivedAt === null || entry.archivedAt === undefined ? [] : ['archived: true']),
+    ...(entry.pinned === true ? ['pinned: true'] : []),
     '---',
     '',
     entry.body,
@@ -116,8 +121,11 @@ export function toMarkdown(entry) {
  * (imported 0, skipped 1, errors []). The optional `> Evidence: “…”` block is stripped only when it is the final block
  * toMarkdown appends; the old `split('\n> Evidence:')` also truncated a legitimate body line starting with
  * `> Evidence:` anywhere in the text.
+ *
+ * 8.6.46 (round 88): the quote inside that final generated block is returned as `evidenceQuote` so importMarkdown can
+ * store it as the entry's evidence quote again (it used to be display-only, the imported evidence quote was "").
  * @param text - file contents.
- * @returns `{front, body}` or undefined when the document is not ours.
+ * @returns `{front, body, evidenceQuote}` (evidenceQuote null when there is no generated trailer) or undefined.
  */
 export function fromMarkdown(text) {
   let source = typeof text === 'string' ? text : '';
@@ -128,8 +136,12 @@ export function fromMarkdown(text) {
   if (end < 0) return undefined;
   const frontText = source.slice(4, end);
   let body = source.slice(end + 5);
-  const trailer = body.match(/\n\n> Evidence: “[^\n]*”\n?$/);
-  if (trailer) body = body.slice(0, trailer.index);
+  let evidenceQuote = null;
+  const trailer = body.match(/\n\n> Evidence: “([^\n]*)”\n?$/);
+  if (trailer) {
+    evidenceQuote = trailer[1];
+    body = body.slice(0, trailer.index);
+  }
   body = body.trimEnd();
   const front = {};
   for (const line of frontText.split('\n')) {
@@ -153,7 +165,7 @@ export function fromMarkdown(text) {
       }
     }
   }
-  return { front, body };
+  return { front, body, evidenceQuote };
 }
 
 /**
@@ -175,6 +187,10 @@ export function exportMarkdown(store, paths) {
     } catch {
       continue;
     }
+    // 8.6.46 (round 88): a forgotten (soft-deleted) row stays in memory_head as a tombstone. It used to be exported as
+    // an ordinary document (status: "deleted") and the importer ignored that status, so export → import resurrected a
+    // deleted memory as an active entry. Deletions are not projected as documents.
+    if (entry.status === 'deleted' || (entry.deletedAt !== null && entry.deletedAt !== undefined)) continue;
     // Entry field is `class` (schema v20 renamed kind); reading entry.kind wrote every file under `unknown/`.
     const dir = assertInside(paths.markdown, join(paths.markdown, safeName(entry.scope), safeName(entry.class ?? 'episode')));
     mkdirSync(dir, { recursive: true });
@@ -223,13 +239,29 @@ export function importMarkdown(store, paths, options = {}) {
   const errors = [];
   const batch = [];
   const batchFiles = [];
+  const batchArchived = [];
+  // 8.6.46 (round 88): a document exported from an archived entry carries `archived: true`. writeMany has no archived
+  // input, so after the rows are written they are set aside through the Store's own archive() — keeping its audit
+  // line and the archived_at column — using the ids writeMany returns in the same order as the entries.
+  const restoreArchived = (written, writtenFiles, archivedFlags, ids) => {
+    for (let i = 0; i < written.length; i += 1) {
+      if (!archivedFlags[i]) continue;
+      try {
+        store.archive(ids[i], true, { actor: 'import', reason: 'archived state restored from the exported document' });
+      } catch (error) {
+        errors.push({ file: writtenFiles[i], error: `archived state could not be restored: ${String(error?.message ?? error)}` });
+      }
+    }
+  };
   const flush = () => {
     if (batch.length === 0) return;
     const entries = batch.splice(0, batch.length);
     const filesInBatch = batchFiles.splice(0, batchFiles.length);
+    const archivedFlags = batchArchived.splice(0, batchArchived.length);
     try {
-      store.writeMany(entries, { source: 'import' });
+      const ids = store.writeMany(entries, { source: 'import' });
       imported += entries.length;
+      restoreArchived(entries, filesInBatch, archivedFlags, ids);
       return;
     } catch (error) {
       // 8.6.45 (reviewer-r87 N1): a Store refusal from any one document (body cleaned to empty, a secret under the
@@ -243,8 +275,9 @@ export function importMarkdown(store, paths, options = {}) {
     }
     for (let i = 0; i < entries.length; i += 1) {
       try {
-        store.writeMany([entries[i]], { source: 'import' });
+        const ids = store.writeMany([entries[i]], { source: 'import' });
         imported += 1;
+        restoreArchived([entries[i]], [filesInBatch[i]], [archivedFlags[i]], ids);
       } catch (singleError) {
         errors.push({ file: filesInBatch[i], error: String(singleError?.message ?? singleError) });
       }
@@ -254,6 +287,13 @@ export function importMarkdown(store, paths, options = {}) {
     try {
       const parsed = fromMarkdown(readFileSync(file, 'utf8'));
       if (parsed === undefined || typeof parsed.front.title !== 'string' || typeof parsed.body !== 'string') {
+        skipped += 1;
+        continue;
+      }
+      // 8.6.46 (round 88): documents exported before this release from a forgotten (soft-deleted) entry carry
+      // status: "deleted". Importing them turned a tombstone back into an active entry; skip it like a foreign
+      // document (counted in skipped, not an error). New exports do not write tombstones at all.
+      if (parsed.front.status === 'deleted') {
         skipped += 1;
         continue;
       }
@@ -303,8 +343,11 @@ export function importMarkdown(store, paths, options = {}) {
         class: importedClass,
         ...importedFields,
         trustSource: 'import',
+        pinned: front.pinned === true,
         sourceRef: typeof parsed.front.source_ref === 'string' ? parsed.front.source_ref : undefined,
-        evidence: { note: `imported from ${file}` },
+        // 8.6.46 (round 88): the generated `> Evidence: “…quote…”` trailer is read back as the entry's evidence quote
+        // again (it used to be display-only and every imported entry got quote "" next to the import note).
+        evidence: { note: `imported from ${file}`, ...(typeof parsed.evidenceQuote === 'string' && parsed.evidenceQuote.length > 0 ? { quote: parsed.evidenceQuote } : {}) },
         // Where it entered this store. An import has no session to inherit a chain from, so it is attributed to the CLI
         // origin on this device — that is the truth about where it came from, and the exporting machine's own location is
         // kept beside it as originPath rather than adopted as if it were here.
@@ -323,6 +366,7 @@ export function importMarkdown(store, paths, options = {}) {
         },
       });
       batchFiles.push(file);
+      batchArchived.push(front.archived === true);
       if (batch.length >= 200) flush();
     } catch (error) {
       errors.push({ file, error: String(error?.message ?? error) });
