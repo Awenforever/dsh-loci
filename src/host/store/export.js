@@ -9,7 +9,7 @@
  * @module dsh-loci/store/export
  */
 import { mkdirSync, readdirSync, readFileSync, statSync, unlinkSync, writeFileSync } from 'node:fs';
-import { join } from 'node:path';
+import { join, resolve } from 'node:path';
 import { assertInside } from '../paths.js';
 import { resolveChain } from '../provenance.js';
 import { SCOPE_KINDS } from '../scope.js';
@@ -174,8 +174,16 @@ export function fromMarkdown(text) {
   }
   let evidenceQuote = typeof front.evidence_quote === 'string' && front.evidence_quote.length > 0 ? front.evidence_quote : null;
   const format = Number.isFinite(front.format) ? front.format : 1;
-  const expectsTrailer = format >= 2 ? evidenceQuote !== null : true;
-  if (expectsTrailer) {
+  if (format >= 2) {
+    // 8.6.52 (round 94, reviewer-r93 F3): a format 2 document takes its exact quote from evidence_quote and strips
+    // ONLY the exact generated display trailer. The old last-marker heuristic also fired when that trailer was
+    // absent or edited, deleting a body-ending paragraph that merely looked like one.
+    if (evidenceQuote !== null) {
+      const display = `\n\n> Evidence: “${evidenceQuote.replace(/\r\n|\r|\n/g, ' ')}”`;
+      if (body.endsWith(display)) body = body.slice(0, -display.length);
+    }
+  } else {
+    // Legacy format 1 / format-less documents keep the last-marker heuristic (multi-line quotes, trailing blank lines).
     const marker = '\n\n> Evidence: “';
     const at = body.lastIndexOf(marker);
     if (at >= 0 && body.endsWith('”')) {
@@ -185,6 +193,46 @@ export function fromMarkdown(text) {
     }
   }
   return { front, body, evidenceQuote };
+}
+
+/** Paths are compared the way the filesystem does: case-insensitively on Windows and default macOS volumes. */
+const CASE_INSENSITIVE_PATHS = process.platform === 'win32' || process.platform === 'darwin';
+
+/**
+ * Canonical key for comparing a walked path with a written path.
+ * @param file - path.
+ * @returns resolved path, case-folded on case-insensitive platforms.
+ */
+function pathKey(file) {
+  const absolute = resolve(file);
+  return CASE_INSENSITIVE_PATHS ? absolute.toLowerCase() : absolute;
+}
+
+/** The only classes the exporter writes documents under. */
+const GENERATED_CLASSES = ['episode', 'boundary', 'procedure'];
+
+/**
+ * 8.6.52 (round 94, reviewer-r93 F2/F4): is this walked file one of OUR generated documents?
+ * A file is a candidate for stale pruning only when its front matter has the full generated shape (format 1 or 2,
+ * a valid scope and class, string id/title/status) AND it sits exactly at
+ * `<markdown>/<scope>/<class>/<id>.md` (compared with filesystem case semantics). A user's own Markdown note that
+ * merely happens to carry `id` + numeric `format` — at the root, with format 3, with an unrelated filename, or with
+ * missing fields — is not ours and is never deleted.
+ * @param paths - layout paths.
+ * @param file - path returned by walkMarkdown.
+ * @param front - parsed front matter.
+ * @returns true only for a generated document at its generated location.
+ */
+function isGeneratedDocumentAt(paths, file, front) {
+  if (front === null || typeof front !== 'object') return false;
+  if (front.format !== 1 && front.format !== 2) return false;
+  if (!SCOPE_KINDS.includes(front.scope)) return false;
+  if (!GENERATED_CLASSES.includes(front.class)) return false;
+  if (typeof front.id !== 'string' || front.id.length === 0) return false;
+  if (typeof front.title !== 'string' || front.title.length === 0) return false;
+  if (typeof front.status !== 'string' || front.status.length === 0) return false;
+  const expected = join(paths.markdown, safeName(front.scope), safeName(front.class), `${safeName(front.id)}.md`);
+  return pathKey(file) === pathKey(expected);
 }
 
 /**
@@ -224,20 +272,21 @@ export function exportMarkdown(store, paths) {
     const file = join(dir, `${safeName(entry.id)}.md`);
     const text = toMarkdown(entry);
     writeFileSync(file, text, 'utf8');
-    writtenPaths.add(file);
+    writtenPaths.add(pathKey(file));
     files += 1;
     bytes += Buffer.byteLength(text, 'utf8');
   }
   let staleRemoved = 0;
   for (const file of walkMarkdown(paths.markdown)) {
-    if (writtenPaths.has(file)) continue;
+    if (writtenPaths.has(pathKey(file))) continue;
     let parsed;
     try {
       parsed = fromMarkdown(readFileSync(file, 'utf8'));
     } catch {
       continue;
     }
-    if (parsed === undefined || typeof parsed.front.id !== 'string' || !Number.isFinite(parsed.front.format)) continue;
+    // 8.6.52 (round 94, reviewer-r93 F4): only stale documents that are fully ours (shape + location) are removed.
+    if (parsed === undefined || !isGeneratedDocumentAt(paths, file, parsed.front)) continue;
     try {
       unlinkSync(file);
       staleRemoved += 1;

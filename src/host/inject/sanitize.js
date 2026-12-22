@@ -211,7 +211,11 @@ export function prepareForStorage(input, config) {
   // 8.6.49 (round 91, reviewer-r89 N2): the evidence quote now carries text from imported files and is shown to the
   // model by loci_get / MCP. It is not part of the injected index, but an instruction hidden in a citation must not
   // travel unflagged: scan it for instruction-shaped content like title and body. Empty quotes keep the old input.
-  const instructionLike = detectInstructionLike(`${safeTitle}\n${body}${evidenceQuote.length > 0 ? `\n${evidenceQuote}` : ''}`);
+  // 8.6.52 (round 94, reviewer-r93 F1): scan title/body and the quote SEPARATELY and OR the results. The detector
+  // suppresses its whole scan on meta-discussion words ("docs", "example of", "fixture", "示例", …); feeding the
+  // quote into the same call let a benign word in a citation cancel detection of an instruction-like title/body.
+  const instructionLike =
+    detectInstructionLike(`${safeTitle}\n${body}`) || (evidenceQuote.length > 0 && detectInstructionLike(evidenceQuote));
   if (instructionLike) flags.push('instruction-like');
 
   // Second line of defence against the injection feedback loop.
