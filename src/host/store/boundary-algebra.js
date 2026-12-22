@@ -26,12 +26,21 @@
  * later step rolls back the database work of the earlier steps (see the atomicity test in boundary-algebra.test.mjs).
  * The audit log is a separate append-only file, not part of that transaction: lines emitted by inner calls before a
  * later failure may already have been written there even though the rows were rolled back. Since v0.3 a `merge` patch
- * is validated up front (inside the transaction) before any source is superseded.
+ * is validated up front (inside the transaction) before any source is superseded; since 8.6.42 (round 84) the
+ * `synthesize` / `split` children are all validated before the first one is written, so a refused child neither
+ * writes a row nor emits an audit line.
+ *
+ * Single-line exceptions (8.6.36, widened in 8.6.42): one exception is one line of text. Lists passed by callers are
+ * normalized (trim, drop empties, de-duplicate, refuse CR/LF). Carried lists — relax/tighten with only a strength,
+ * a resolve patch without `exceptions`, a merge inheriting its sources' list — are not rewritten here; the Store
+ * refuses any boundary revision whose stored exceptions still contain a line break (see boundary-exceptions.js), so
+ * an operation over a legacy row must pass an explicit single-line list to replace it.
  *
  * @module dsh-loci/store/boundary-algebra
  */
 
 import { withTransaction } from './db.js';
+import { SINGLE_LINE_EXCEPTIONS_MESSAGE, hasLineBreakExceptions } from './boundary-exceptions.js';
 
 export const STRENGTH_RANK = Object.freeze({ advisory: 1, soft: 2, hard: 3 });
 export const BOUNDARY_OPERATIONS = Object.freeze(['synthesize', 'split', 'relax', 'tighten', 'merge', 'resolve', 'retire']);
@@ -72,8 +81,8 @@ function normalizeExceptions(list) {
   // so a stored exception containing a line break could never round-trip — it silently became two exceptions on the next
   // submit (reviewer-r78 N4). Refuse line breaks in the one normalizer every operation uses (8.6.36), instead of
   // keeping a value the operator cannot see or edit faithfully.
-  if (list.some((item) => /[\r\n]/.test(String(item)))) {
-    throw new Error('exceptions must be single-line strings; pass one exception per array item');
+  if (hasLineBreakExceptions(list)) {
+    throw new Error(SINGLE_LINE_EXCEPTIONS_MESSAGE);
   }
   const values = list.map((item) => String(item).trim()).filter(Boolean);
   return [...new Set(values)];
@@ -104,7 +113,11 @@ function revisionPatch(entry, patch, lineageExtra, reason) {
   };
 }
 
-function writeChild(store, parent, child, lineage, reason) {
+/**
+ * Validate one new boundary from synthesize/split without writing anything (8.6.42). Every child is checked before
+ * the first write, so a refused second child cannot leave a rolled-back first child in the audit file either.
+ */
+function validateChild(parent, child) {
   const title = typeof child?.title === 'string' ? child.title.trim() : '';
   const body = typeof child?.body === 'string' ? child.body.trim() : '';
   if (!title || !body) throw new Error('each new boundary needs a non-empty title and body');
@@ -112,17 +125,21 @@ function writeChild(store, parent, child, lineage, reason) {
   const strength = requireStrength(child.strength, parent.strength ?? 'hard');
   const exceptions = child.exceptions === undefined ? [] : normalizeExceptions(child.exceptions);
   const evidence = child.evidence ?? evidenceQuote(parent);
+  return { title, body, constraint, strength, exceptions, evidence };
+}
+
+function writeChild(store, parent, spec, lineage, reason) {
   const result = store.write({
     class: 'boundary',
     scope: parent.scope,
     scopeKey: parent.scopeKey,
     scopeLabel: parent.scopeLabel,
-    title,
-    body,
-    whenCondition: constraint,
-    strength,
-    exceptions,
-    evidence,
+    title: spec.title,
+    body: spec.body,
+    whenCondition: spec.constraint,
+    strength: spec.strength,
+    exceptions: spec.exceptions,
+    evidence: spec.evidence,
     trustSource: 'tool',
     status: 'active',
     sourceSession: parent.sourceSession ?? null,
@@ -217,7 +234,8 @@ export function applyBoundaryOperation(store, op, input = {}) {
     const sourceIds = Array.isArray(input.sourceIds) ? [...new Set(input.sourceIds)] : [];
     if (sourceIds.length < 2) throw new Error('synthesize requires at least two sourceIds');
     const sources = sourceIds.map((id) => getBoundary(store, id));
-    const created = writeChild(store, sources[0], input.boundary ?? input, { operation: 'synthesize', synthesizedFrom: sourceIds }, `synthesize: ${reason}`);
+    const spec = validateChild(sources[0], input.boundary ?? input);
+    const created = writeChild(store, sources[0], spec, { operation: 'synthesize', synthesizedFrom: sourceIds }, `synthesize: ${reason}`);
     for (const source of sources) store.archive(source.id, true, { actor: 'tool', reason: `synthesized into ${created.id}: ${reason}` });
     return { op, id: created.id, entry: created, archived: sourceIds };
   }
@@ -226,8 +244,10 @@ export function applyBoundaryOperation(store, op, input = {}) {
     const parent = getBoundary(store, input.id);
     const children = Array.isArray(input.children) ? input.children : [];
     if (children.length < 2) throw new Error('split requires at least two children');
-    const created = children.map((child) =>
-      writeChild(store, parent, child, { operation: 'split', splitFrom: parent.id }, `split from ${parent.id}: ${reason}`),
+    // 8.6.42: validate every child first; a refused later child must not write (or audit) the earlier ones.
+    const specs = children.map((child) => validateChild(parent, child));
+    const created = specs.map((spec) =>
+      writeChild(store, parent, spec, { operation: 'split', splitFrom: parent.id }, `split from ${parent.id}: ${reason}`),
     );
     store.archive(parent.id, true, { actor: 'tool', reason: `split into ${created.map((c) => c.id).join(', ')}: ${reason}` });
     return { op, id: parent.id, created: created.map((entry) => entry.id), entries: created, archived: [parent.id] };

@@ -29,6 +29,7 @@ import { normalizeText, tokenStream, tokenize, buildQueryPlan } from './tokenize
 import { cleanText, normalizeTitle, prepareForStorage } from '../inject/sanitize.js';
 import { assertInside } from '../paths.js';
 import { upsertChain } from '../provenance.js';
+import { assertSingleLineExceptions } from './boundary-exceptions.js';
 
 /**
  * Relations a caller may declare between two facts.
@@ -1503,6 +1504,11 @@ export class Store {
           // claim to have appeared from nowhere.
           lineage: input.lineage ?? {},
           class: input.class === 'boundary' || input.class === 'procedure' ? input.class : 'episode',
+          // 8.6.42 (reviewer-r81 N6 follow-up): the bulk/import path used to drop strength and exceptions for a
+          // boundary (the columns took their defaults), so a bulk-imported boundary silently lost its carve-outs and
+          // the single-line gate never saw its list. Carry both the way write() does; #insertRevision validates them.
+          strength: input.strength === 'soft' || input.strength === 'advisory' ? input.strength : 'hard',
+          exceptions: Array.isArray(input.exceptions) ? input.exceptions : [],
           validFrom: Number.isFinite(input.validFrom) ? input.validFrom : now,
           validTo: Number.isFinite(input.validTo) ? input.validTo : null,
           supersedes: null,
@@ -3502,6 +3508,12 @@ export class Store {
 
 
   #insertRevision(row) {
+    // 8.6.42 (reviewer-r81 N6): the last gate before a boundary revision is stored. write(), update() and
+    // writeMany()/imports all pass through here, so a direct Store.write/Store.update, a carried legacy list
+    // (relax/tighten with only a strength, resolve without an exceptions patch, merge that inherits a legacy list)
+    // and an import are refused by the same rule the boundary algebra normalizes with. Legacy rows already in the
+    // database stay readable; a new revision over one needs an explicit single-line list.
+    assertSingleLineExceptions(row.class, row.exceptions);
     const result = this.db
       .prepare(
         `INSERT INTO memory (
