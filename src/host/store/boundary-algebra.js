@@ -68,6 +68,13 @@ function requireStrength(value, fallback) {
 
 function normalizeExceptions(list) {
   if (!Array.isArray(list)) throw new Error('exceptions must be an array of strings');
+  // One exception is one line of text: the panel edits the list as a textarea (one per line) and splits on line breaks,
+  // so a stored exception containing a line break could never round-trip — it silently became two exceptions on the next
+  // submit (reviewer-r78 N4). Refuse line breaks in the one normalizer every operation uses (8.6.36), instead of
+  // keeping a value the operator cannot see or edit faithfully.
+  if (list.some((item) => /[\r\n]/.test(String(item)))) {
+    throw new Error('exceptions must be single-line strings; pass one exception per array item');
+  }
   const values = list.map((item) => String(item).trim()).filter(Boolean);
   return [...new Set(values)];
 }

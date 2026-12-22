@@ -2883,6 +2883,9 @@ mark.loci-hit { background: var(--pd-card-warn, var(--dsw-alias-state-warn-prima
       const [busy, setBusy] = useState(undefined);
       const [failed, setFailed] = useState(undefined);
       const [confirmingRetire, setConfirmingRetire] = useState(false);
+      const retireRef = useRef(null);
+      const cancelRetireRef = useRef(null);
+      const retireConfirmPrev = useRef(false);
       const LEVELS = ['hard', 'soft', 'advisory'];
       const currentStrength = LEVELS.includes(entry.strength) ? entry.strength : 'hard';
       const strengthValue = strength ?? currentStrength;
@@ -2925,9 +2928,18 @@ mark.loci-hit { background: var(--pd-card-warn, var(--dsw-alias-state-warn-prima
         });
       const locked = busy !== undefined;
       const noReason = trimmedReason.length === 0;
+      // Focus follows the confirm step (8.6.36): opening it moves focus to Cancel — the safe choice, and the button that
+      // now occupies the slot where Retire was clicked, so a physical double-click lands on Cancel instead of chaining
+      // into the confirmation. Cancel returns focus to Retire. Refs stay null outside a real DOM (unit harness), so
+      // every access is optional.
+      useEffect(() => {
+        if (confirmingRetire) cancelRetireRef.current?.focus?.();
+        else if (retireConfirmPrev.current) retireRef.current?.focus?.();
+        retireConfirmPrev.current = confirmingRetire;
+      }, [confirmingRetire]);
       return h(
         'div',
-        { className: 'loci-boundary-ops' },
+        { className: 'loci-boundary-ops', 'aria-busy': locked },
         h('div', { className: 'loci-section' }, t('panel.boundaryOps')),
         h('div', { className: 'loci-muted' }, t('panel.boundaryOpsHint')),
         failed === undefined ? null : h('div', { className: 'loci-error', role: 'alert' }, failed),
@@ -2993,20 +3005,22 @@ mark.loci-hit { background: var(--pd-card-warn, var(--dsw-alias-state-warn-prima
             ? h(
                 React.Fragment,
                 null,
+                // Cancel comes first so it occupies the slot the Retire button had: the second click of a double-click
+                // hits Cancel, never the confirmation (reviewer-r78 N2; 8.6.36).
+                h(
+                  'button',
+                  { type: 'button', ref: cancelRetireRef, className: 'loci-btn', disabled: locked, onClick: () => setConfirmingRetire(false) },
+                  t('panel.cancel'),
+                ),
                 h(
                   'button',
                   { type: 'button', className: 'loci-btn is-danger', disabled: locked || noReason, onClick: () => submit('retire', {}) },
                   busy === 'retire' ? t('panel.boundaryWorking') : t('panel.confirmRetire'),
                 ),
-                h(
-                  'button',
-                  { type: 'button', className: 'loci-btn', disabled: locked, onClick: () => setConfirmingRetire(false) },
-                  t('panel.cancel'),
-                ),
               )
             : h(
                 'button',
-                { type: 'button', className: 'loci-btn is-danger', disabled: locked || noReason, onClick: () => setConfirmingRetire(true) },
+                { type: 'button', ref: retireRef, className: 'loci-btn is-danger', disabled: locked || noReason, onClick: () => setConfirmingRetire(true) },
                 t('panel.boundaryRetire'),
               ),
         ),
@@ -3429,6 +3443,16 @@ mark.loci-hit { background: var(--pd-card-warn, var(--dsw-alias-state-warn-prima
       // Which row is showing its quoted evidence in place: "why was this trusted" should be
       // answerable without leaving the list for the detail view.
       const [expanded, setExpanded] = useState(undefined);
+      const openerRef = useRef(null);
+      const cancelOpRef = useRef(null);
+      const confirmPrev = useRef(undefined);
+      // Same safe-slot rule as BoundaryOps (8.6.36): the confirm step opens with focus on Cancel, which sits in the slot
+      // the acted button occupied; Cancel returns focus to the button that opened it.
+      useEffect(() => {
+        if (confirming !== undefined) cancelOpRef.current?.focus?.();
+        else if (confirmPrev.current !== undefined) openerRef.current?.focus?.();
+        confirmPrev.current = confirming;
+      }, [confirming]);
       const act = async (path, body, id) => {
         setBusy(id);
         setFailed(undefined);
@@ -3516,6 +3540,8 @@ mark.loci-hit { background: var(--pd-card-warn, var(--dsw-alias-state-warn-prima
       const archivedActions = (item) =>
         confirming === item.id
           ? [
+              // Cancel first: it takes the slot the Restore button had, so a double-click cannot chain into the confirm.
+              h('button', { key: 'no', type: 'button', ref: cancelOpRef, className: 'loci-btn', onClick: () => setConfirming(undefined) }, t('panel.cancel')),
               h(
                 'button',
                 {
@@ -3530,12 +3556,11 @@ mark.loci-hit { background: var(--pd-card-warn, var(--dsw-alias-state-warn-prima
                 },
                 t('panel.confirmRestore'),
               ),
-              h('button', { key: 'no', type: 'button', className: 'loci-btn', onClick: () => setConfirming(undefined) }, t('panel.cancel')),
             ]
           : [
               h(
                 'button',
-                { key: 'u', type: 'button', className: 'loci-btn', disabled: busy !== undefined, onClick: () => setConfirming(item.id) },
+                { key: 'u', type: 'button', className: 'loci-btn', disabled: busy !== undefined, onClick: (event) => { openerRef.current = event?.currentTarget ?? null; setConfirming(item.id); } },
                 t('panel.unarchive'),
               ),
             ];
@@ -3551,6 +3576,8 @@ mark.loci-hit { background: var(--pd-card-warn, var(--dsw-alias-state-warn-prima
       const releaseActions = (item) =>
         confirming === `release:${item.id}`
           ? [
+              // Cancel first, same safe-slot rule as Restore above (8.6.36).
+              h('button', { key: 'no', type: 'button', ref: cancelOpRef, className: 'loci-btn', onClick: () => setConfirming(undefined) }, t('panel.cancel')),
               h(
                 'button',
                 {
@@ -3568,18 +3595,17 @@ mark.loci-hit { background: var(--pd-card-warn, var(--dsw-alias-state-warn-prima
                 },
                 t('panel.confirmReleaseQuarantine'),
               ),
-              h('button', { key: 'no', type: 'button', className: 'loci-btn', onClick: () => setConfirming(undefined) }, t('panel.cancel')),
             ]
           : [
               h(
                 'button',
-                { key: 'r', type: 'button', className: 'loci-btn', disabled: busy !== undefined, onClick: () => setConfirming(`release:${item.id}`) },
+                { key: 'r', type: 'button', className: 'loci-btn', disabled: busy !== undefined, onClick: (event) => { openerRef.current = event?.currentTarget ?? null; setConfirming(`release:${item.id}`); } },
                 t('panel.releaseQuarantine'),
               ),
             ];
       return h(
         'div',
-        null,
+        { 'aria-busy': busy !== undefined },
         h(ErrorLine, { error: archived.error, t }),
         failed !== undefined ? h('div', { className: 'loci-error' }, `${t('panel.actionFailed')} ${failed}`) : null,
         h('div', { className: 'loci-muted' }, t('panel.archiveHint')),

@@ -2469,3 +2469,151 @@ test('a retired boundary hides its card but Detail still reports the result, and
     restore();
   }
 });
+
+/**
+ * Round 79 (8.6.36) — reviewer-r78 N2/N5: a two-step confirm must not put the destructive button under the pointer that
+ * just clicked the first step. BoundaryOps Retire and the Archive tab's Restore / Release now render Cancel first — it
+ * takes the slot the acted button had — and the confirmation after it. The busy containers also announce aria-busy.
+ */
+test('BoundaryOps Retire puts Cancel in the clicked slot and marks the card aria-busy while a request is pending', async () => {
+  const entry = { id: 'm_s1', revision: 1, class: 'boundary', status: 'active', title: 'safe slot rule', body: 'never deploy on fridays', whenCondition: 'never deploy on fridays', strength: 'hard', exceptions: [], archivedAt: null, pinned: false, scope: 'workspace', scopeLabel: 'workspace', validFrom: 1_700_000_000_000, validTo: null, budget: null };
+  OVERRIDES.unshift([/\/activity/, () => ({ items: [{ id: 'm_s1', action: 'recorded', ts: 1_700_000_000_000, title: 'safe slot rule', chain: ['recorded'], class: 'boundary', scope: 'workspace' }] })]);
+  OVERRIDES.unshift([/\/item/, () => ({ entry, edges: [], history: [] })]);
+  const { renderer, registrations, restore } = await mountClient({ dock: null });
+  const calls = [];
+  const feed = globalThis.fetch;
+  let releaseOp = null;
+  globalThis.fetch = (url, init) => {
+    calls.push({ url: String(url), init });
+    if (String(url).includes('/boundary-op')) {
+      return new Promise((resolve) => {
+        releaseOp = () => resolve({ ok: true, status: 200, text: () => Promise.resolve(JSON.stringify({ op: 'relax', id: 'm_s1', archived: [], entry: { ...entry, revision: 2, strength: 'soft' } })) });
+      });
+    }
+    return feed(url, init);
+  };
+  try {
+    const panel = registrations.find((item) => item.slot === 'main');
+    const props = { t: (key) => key };
+    const render = async () => {
+      renderer.reset();
+      const tree = renderer.render(panel.component, props);
+      await renderer.runEffects();
+      return tree;
+    };
+    const textOf = (node) => (Array.isArray(node.children) ? node.children.join('') : String(node.children ?? ''));
+    await render();
+    let tree = await render();
+    const row = collect(tree, (node) => node.type === 'button' && typeof node.props?.className === 'string' && node.props.className.includes('loci-feed-row'))[0];
+    assert.ok(row, 'feed row is reachable');
+    row.props.onClick();
+    await render();
+    tree = await render();
+    const block = () => collect(tree, (node) => typeof node.props?.className === 'string' && node.props.className.split(' ').includes('loci-boundary-ops'))[0];
+    const buttons = () => collect(tree, (node) => node.type === 'button');
+    const button = (label) => buttons().find((node) => textOf(node) === label);
+    const field = (cls) => collect(tree, (node) => node.props?.className === cls)[0];
+    const cardLabels = () => buttons().map(textOf).filter((label) => ['panel.boundaryRelax', 'panel.boundaryTighten', 'panel.boundaryRetire', 'panel.cancel', 'panel.confirmRetire', 'panel.boundaryWorking'].includes(label));
+    assert.deepEqual(cardLabels(), ['panel.boundaryRelax', 'panel.boundaryTighten', 'panel.boundaryRetire']);
+    assert.equal(block().props['aria-busy'], false, 'an idle card is not busy');
+    field('loci-boundary-reason').props.onChange({ target: { value: 'retire probe' } });
+    tree = await render();
+    button('panel.boundaryRetire').props.onClick();
+    tree = await render();
+    assert.deepEqual(cardLabels(), ['panel.boundaryRelax', 'panel.boundaryTighten', 'panel.cancel', 'panel.confirmRetire'], 'Cancel takes the slot the Retire button had; the confirmation follows it');
+    assert.equal(calls.some((call) => call.url.includes('/boundary-op')), false, 'nothing is posted before confirming');
+    button('panel.cancel').props.onClick();
+    tree = await render();
+    assert.deepEqual(cardLabels(), ['panel.boundaryRelax', 'panel.boundaryTighten', 'panel.boundaryRetire'], 'Cancel restores the single Retire button');
+    // A pending request marks the card aria-busy and disables every card control.
+    button('panel.boundaryRelax').props.onClick();
+    await render();
+    tree = await render();
+    assert.equal(block().props['aria-busy'], true, 'the card is aria-busy while a request is in flight');
+    assert.ok(button('panel.boundaryWorking'), 'the acting button reports Working…');
+    for (const label of ['panel.boundaryWorking', 'panel.boundaryTighten', 'panel.boundaryRetire']) {
+      assert.equal(button(label).props.disabled, true, `${label} is disabled while busy`);
+    }
+    assert.equal(field('loci-boundary-strength').props.disabled, true);
+    assert.equal(field('loci-boundary-reason').props.disabled, true);
+    releaseOp();
+    await render();
+    tree = await render();
+    tree = await render();
+    assert.equal(block().props['aria-busy'], false, 'the card is idle again once the request settles');
+  } finally {
+    globalThis.fetch = feed;
+    OVERRIDES.length = 0;
+    restore();
+  }
+});
+
+test("the Archive tab's Restore and Release confirmations put Cancel in the clicked slot too, and the tab is aria-busy only while busy", async () => {
+  OVERRIDES.unshift([
+    /\/archived/,
+    () => ({
+      entries: [{ id: 'm_a', title: 'archived rule', class: 'episode', archivedAt: 1_700_000_000_000, evidence: { quote: 'archived quote' } }],
+      total: 1,
+      quarantined: { entries: [{ id: 'm_q', title: 'quarantined rule', class: 'episode', archivedAt: null, evidence: { quote: 'withheld quote' } }], total: 1 },
+    }),
+  ]);
+  const { renderer, registrations, restore } = await mountClient({ dock: null });
+  const calls = [];
+  const feed = globalThis.fetch;
+  globalThis.fetch = (url, init) => {
+    calls.push({ url: String(url), init });
+    return feed(url, init);
+  };
+  try {
+    const panel = registrations.find((item) => item.slot === 'main');
+    const props = { t: (key) => key };
+    const render = async () => {
+      renderer.reset();
+      const tree = renderer.render(panel.component, props);
+      await renderer.runEffects();
+      return tree;
+    };
+    const textOf = (node) => (Array.isArray(node.children) ? node.children.join('') : String(node.children ?? ''));
+    await render();
+    let tree = await render();
+    const tab = collect(tree, (node) => {
+      const kids = Array.isArray(node.children) ? node.children : [node.children];
+      return kids.some((child) => child === 'panel.archive') && typeof node.props?.onClick === 'function';
+    })[0];
+    assert.ok(tab, 'archive tab control is reachable');
+    tab.props.onClick();
+    await render();
+    tree = await render();
+    const buttons = () => collect(tree, (node) => node.type === 'button');
+    const button = (label) => buttons().find((node) => textOf(node) === label);
+    const labels = () => buttons().map(textOf);
+    const busyNode = () => collect(tree, (node) => node.props !== undefined && Object.prototype.hasOwnProperty.call(node.props, 'aria-busy'))[0];
+    assert.equal(busyNode().props['aria-busy'], false, 'the archive tab is not busy while idle');
+    // Restore confirmation: Cancel first, then the confirmation.
+    assert.ok(button('panel.unarchive'));
+    button('panel.unarchive').props.onClick();
+    tree = await render();
+    assert.equal(labels().includes('panel.unarchive'), false);
+    assert.ok(labels().includes('panel.cancel') && labels().includes('panel.confirmRestore'));
+    assert.ok(labels().indexOf('panel.cancel') < labels().indexOf('panel.confirmRestore'), 'Cancel sits before the Restore confirmation');
+    assert.equal(calls.some((call) => call.init?.method === 'POST' && call.url.includes('/archive')), false, 'nothing posted before confirming');
+    button('panel.cancel').props.onClick();
+    tree = await render();
+    assert.ok(button('panel.unarchive'));
+    assert.equal(labels().includes('panel.confirmRestore'), false);
+    // Release confirmation: same order.
+    button('panel.releaseQuarantine').props.onClick();
+    tree = await render();
+    assert.equal(labels().includes('panel.releaseQuarantine'), false);
+    assert.ok(labels().includes('panel.cancel') && labels().includes('panel.confirmReleaseQuarantine'));
+    assert.ok(labels().indexOf('panel.cancel') < labels().indexOf('panel.confirmReleaseQuarantine'), 'Cancel sits before the Release confirmation');
+    assert.equal(calls.some((call) => call.init?.method === 'POST' && call.url.includes('/release-quarantine')), false, 'nothing posted before confirming');
+    button('panel.cancel').props.onClick();
+    tree = await render();
+    assert.ok(button('panel.releaseQuarantine'));
+  } finally {
+    globalThis.fetch = feed;
+    OVERRIDES.length = 0;
+    restore();
+  }
+});
