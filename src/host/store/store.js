@@ -722,9 +722,18 @@ export class Store {
     const inheritedTitle = typeof input.title === 'string' ? input.title : String(head.row.title ?? '');
     const inheritedTags = Array.isArray(input.tags) ? input.tags : parseJsonArray(head.row.tags);
     const inheritedEntities = Array.isArray(input.entities) ? input.entities : parseJsonArray(head.row.entities);
+    const declaredChange = changeKind(input.change);
+    const substantive = SUBSTANTIVE_CHANGES.has(declaredChange);
+    // 8.6.48 (round 90): an edit that does not mention body/evidence leaves them alone. Before this only title/tags/
+    // entities were inherited into `effective`, so prepareForStorage saw an absent body and wrote body: "" — a
+    // title-only update erased the entry's text. A claim/reversal does not inherit the old support.
+    const inheritedBody = typeof input.body === 'string' ? input.body : String(head.row.body ?? '');
+    const inheritedEvidence = input.evidence !== undefined ? input.evidence : (substantive ? {} : parseJsonObject(head.row.evidence));
     const effective = {
       ...input,
       title: inheritedTitle,
+      body: inheritedBody,
+      evidence: inheritedEvidence,
       tags: inheritedTags,
       entities: inheritedEntities,
     };
@@ -733,10 +742,9 @@ export class Store {
     if (prepared.rejected) {
       throw new MemoryRejectedError(`memory contains a high-confidence secret (${prepared.redactions.join(', ')})`);
     }
-    const evidence = prepared.evidence ?? {};
-    // Whether this edit kept the claim or replaced it. Declared by the caller; see `CHANGE_KINDS`.
-    const declaredChange = changeKind(input.change);
-    const substantive = SUBSTANTIVE_CHANGES.has(declaredChange);
+    // The row's evidence is the prepared one (redacted quote, policy-checked). A substantive edit that does not restate
+    // evidence still stores {} — the old support belonged to the old words.
+    const evidence = substantive && input.evidence === undefined ? {} : (prepared.evidence ?? {});
     const revision = Number(head.row.revision) + 1;
     const contentHash = createHash('sha256')
       .update(`${normalizeTitle(prepared.title)}\n${normalizeText(prepared.body)}`, 'utf8')
@@ -771,7 +779,6 @@ export class Store {
         validFrom: Number.isFinite(input.validFrom) ? input.validFrom : now,
         validTo: Number.isFinite(input.validTo) ? input.validTo : null,
         supersedes: `${id}@${Number(head.row.revision)}`,
-        evidence,
         // Provenance is inherited unconditionally: a revision is the same memory in a new form, so the conversation it
         // was born in does not change because somebody edited the wording in a different session.
         sourceSession: input.sourceSession ?? head.row.source_session ?? null,
@@ -837,10 +844,11 @@ export class Store {
               [head.row.title_norm, input.previousAlias],
             ),
         // Evidence is the support for a claim. When the claim changed, the old support supports the old words; it
-        // has to be restated, and inheriting it would hang someone else's proof on a new statement.
-        evidence: substantive
-          ? (input.evidence ?? {})
-          : (input.evidence ?? parseJsonObject(head.row.evidence)),
+        // has to be restated, and inheriting it would hang someone else's proof on a new statement. 8.6.48 (round 90):
+        // write the PREPARED evidence computed above — this line used to override it with the caller's raw object, so
+        // a supplied evidence quote containing a secret was stored unredacted while the row was flagged
+        // secret-redacted and the audit line counted the redaction.
+        evidence,
         revisionReason: typeof input.revisionReason === 'string' ? input.revisionReason : null,
         // v13: inherited unconditionally. Provenance and usage are history; a changed claim does not change where
         // the memory came from or which conversations have already needed it.
