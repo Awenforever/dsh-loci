@@ -8,15 +8,19 @@
  * candidate, so a file someone hands you can never silently become prompt text.
  * @module dsh-loci/store/export
  */
-import { mkdirSync, readdirSync, readFileSync, statSync, writeFileSync } from 'node:fs';
+import { mkdirSync, readdirSync, readFileSync, statSync, unlinkSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { assertInside } from '../paths.js';
 import { resolveChain } from '../provenance.js';
 import { SCOPE_KINDS } from '../scope.js';
 import { SINGLE_LINE_EXCEPTIONS_MESSAGE, hasLineBreakExceptions } from './boundary-exceptions.js';
 
-/** Current projection format version, written into every file's front matter. */
-export const EXPORT_FORMAT = 1;
+/**
+ * Current projection format version, written into every file's front matter.
+ * 2 (8.6.47, round 89): adds the exact JSON-scalar `evidence_quote` front-matter field and a display-only trailer; the
+ * reader treats format 2 documents strictly (no speculative stripping of body text that merely looks like a trailer).
+ */
+export const EXPORT_FORMAT = 2;
 
 /**
  * Serialize one scalar the way a YAML reader expects.
@@ -71,6 +75,7 @@ function classFields(entry) {
  * @returns the document text.
  */
 export function toMarkdown(entry) {
+  const evidenceQuote = typeof entry.evidence?.quote === 'string' && entry.evidence.quote.length > 0 ? entry.evidence.quote : null;
   const front = [
     '---',
     `format: ${EXPORT_FORMAT}`,
@@ -103,13 +108,16 @@ export function toMarkdown(entry) {
     // exported at all (exportMarkdown skips them) — see the notes there and in importMarkdown.
     ...(entry.archivedAt === null || entry.archivedAt === undefined ? [] : ['archived: true']),
     ...(entry.pinned === true ? ['pinned: true'] : []),
+    // 8.6.47 (round 89): the exact evidence quote (newlines included) as a JSON scalar; the trailer below is display only.
+    ...(evidenceQuote === null ? [] : [`evidence_quote: ${scalar(evidenceQuote)}`]),
     '---',
     '',
     entry.body,
     '',
   ];
-  const quote = entry.evidence?.quote;
-  if (typeof quote === 'string' && quote.length > 0) front.push(`> Evidence: “${quote}”`, '');
+  // 8.6.47 (round 89): human-readable rendering only. Newlines inside the quote are folded to spaces so the block
+  // stays one line; the exact quote (including newlines) travels in the `evidence_quote` front-matter field.
+  if (evidenceQuote !== null) front.push(`> Evidence: “${evidenceQuote.replace(/\r\n|\r|\n/g, ' ')}”`, '');
   return front.join('\n');
 }
 
@@ -118,14 +126,20 @@ export function toMarkdown(entry) {
  *
  * 8.6.45 (reviewer-r87 N2): CRLF (or lone CR) line endings and a leading UTF-8 BOM are normalised first — before this
  * a document saved through a CRLF editor / git autocrlf, or with a BOM, was not recognised and was silently skipped
- * (imported 0, skipped 1, errors []). The optional `> Evidence: “…”` block is stripped only when it is the final block
- * toMarkdown appends; the old `split('\n> Evidence:')` also truncated a legitimate body line starting with
- * `> Evidence:` anywhere in the text.
+ * (imported 0, skipped 1, errors []). Trailing whitespace is trimmed before any trailer handling.
  *
- * 8.6.46 (round 88): the quote inside that final generated block is returned as `evidenceQuote` so importMarkdown can
- * store it as the entry's evidence quote again (it used to be display-only, the imported evidence quote was "").
+ * 8.6.46 (round 88): the quote inside the generated trailer is returned as `evidenceQuote` so importMarkdown can store
+ * it as the entry's evidence quote again (it used to be display-only, the imported evidence quote was "").
+ *
+ * 8.6.47 (round 89, reviewer-r89 F2): format 2 documents carry the exact quote in the JSON-scalar `evidence_quote`
+ * front-matter field and only a one-line display trailer at the end (newlines folded to spaces by toMarkdown). The
+ * reader takes the exact quote from the field and strips a trailer from a format 2 document only when that field is
+ * present — so a format 2 body that itself ends with a `> Evidence: “…”` paragraph is kept intact. Legacy format 1
+ * documents (and hand-written docs with no format) have no field: the LAST `\n\n> Evidence: “` block ending the
+ * document in `”` is stripped and its quoted text taken as the quote, now spanning multiple lines and tolerating
+ * trailing blank lines (toMarkdown used to emit a multi-line quote raw, which the earlier single-line regex missed).
  * @param text - file contents.
- * @returns `{front, body, evidenceQuote}` (evidenceQuote null when there is no generated trailer) or undefined.
+ * @returns `{front, body, evidenceQuote}` (evidenceQuote null when there is no quote) or undefined.
  */
 export function fromMarkdown(text) {
   let source = typeof text === 'string' ? text : '';
@@ -135,14 +149,7 @@ export function fromMarkdown(text) {
   const end = source.indexOf('\n---\n', 4);
   if (end < 0) return undefined;
   const frontText = source.slice(4, end);
-  let body = source.slice(end + 5);
-  let evidenceQuote = null;
-  const trailer = body.match(/\n\n> Evidence: “([^\n]*)”\n?$/);
-  if (trailer) {
-    evidenceQuote = trailer[1];
-    body = body.slice(0, trailer.index);
-  }
-  body = body.trimEnd();
+  let body = source.slice(end + 5).replace(/\s+$/, '');
   const front = {};
   for (const line of frontText.split('\n')) {
     const at = line.indexOf(':');
@@ -165,21 +172,39 @@ export function fromMarkdown(text) {
       }
     }
   }
+  let evidenceQuote = typeof front.evidence_quote === 'string' && front.evidence_quote.length > 0 ? front.evidence_quote : null;
+  const format = Number.isFinite(front.format) ? front.format : 1;
+  const expectsTrailer = format >= 2 ? evidenceQuote !== null : true;
+  if (expectsTrailer) {
+    const marker = '\n\n> Evidence: “';
+    const at = body.lastIndexOf(marker);
+    if (at >= 0 && body.endsWith('”')) {
+      const quoted = body.slice(at + marker.length, -1);
+      body = body.slice(0, at);
+      if (evidenceQuote === null) evidenceQuote = quoted;
+    }
+  }
   return { front, body, evidenceQuote };
 }
 
 /**
  * Write every current entry as Markdown under `<root>/markdown/<scope>/<class>/`.
  * Closed history is written once as `history-<timestamp>.md` in the export dir.
+ *
+ * 8.6.47 (round 89, reviewer-r89 F1): `paths.markdown` is a generated projection and is reused between exports. After
+ * writing the live entries, every generated document in that tree that this run did not write — a soft-deleted or
+ * superseded entry skipped above, an entry that moved scope/class — is removed, so a stale file can never resurrect a
+ * deleted memory on a later import. Files that are not generated documents are left untouched.
  * @param store - open store.
  * @param paths - layout paths.
- * @returns `{files, bytes, exportFile}`.
+ * @returns `{files, bytes, exportFile, staleRemoved}`.
  */
 export function exportMarkdown(store, paths) {
   const ids = store.allHeadIds();
   mkdirSync(paths.markdown, { recursive: true });
   let files = 0;
   let bytes = 0;
+  const writtenPaths = new Set();
   for (const id of ids) {
     let entry;
     try {
@@ -190,20 +215,40 @@ export function exportMarkdown(store, paths) {
     // 8.6.46 (round 88): a forgotten (soft-deleted) row stays in memory_head as a tombstone. It used to be exported as
     // an ordinary document (status: "deleted") and the importer ignored that status, so export → import resurrected a
     // deleted memory as an active entry. Deletions are not projected as documents.
-    if (entry.status === 'deleted' || (entry.deletedAt !== null && entry.deletedAt !== undefined)) continue;
+    // 8.6.47 (round 89, reviewer-r89 N1): a superseded revision (e.g. a merge source) is closed history, not a live
+    // memory; exporting it made a later import resurrect the merged-away source as a live entry.
+    if (entry.status === 'deleted' || entry.status === 'superseded' || (entry.deletedAt !== null && entry.deletedAt !== undefined)) continue;
     // Entry field is `class` (schema v20 renamed kind); reading entry.kind wrote every file under `unknown/`.
     const dir = assertInside(paths.markdown, join(paths.markdown, safeName(entry.scope), safeName(entry.class ?? 'episode')));
     mkdirSync(dir, { recursive: true });
     const file = join(dir, `${safeName(entry.id)}.md`);
     const text = toMarkdown(entry);
     writeFileSync(file, text, 'utf8');
+    writtenPaths.add(file);
     files += 1;
     bytes += Buffer.byteLength(text, 'utf8');
+  }
+  let staleRemoved = 0;
+  for (const file of walkMarkdown(paths.markdown)) {
+    if (writtenPaths.has(file)) continue;
+    let parsed;
+    try {
+      parsed = fromMarkdown(readFileSync(file, 'utf8'));
+    } catch {
+      continue;
+    }
+    if (parsed === undefined || typeof parsed.front.id !== 'string' || !Number.isFinite(parsed.front.format)) continue;
+    try {
+      unlinkSync(file);
+      staleRemoved += 1;
+    } catch {
+      /* best effort: a file that cannot be removed now stays for the next export */
+    }
   }
   const exportFile = join(paths.exports, `memory-${Date.now()}.md`);
   mkdirSync(paths.exports, { recursive: true });
   writeFileSync(exportFile, `# Loci memory export\n\nExported ${new Date().toISOString()} · ${files} files · ${bytes} bytes\n`, 'utf8');
-  return { files, bytes, exportFile };
+  return { files, bytes, exportFile, staleRemoved };
 }
 
 /**
@@ -293,7 +338,9 @@ export function importMarkdown(store, paths, options = {}) {
       // 8.6.46 (round 88): documents exported before this release from a forgotten (soft-deleted) entry carry
       // status: "deleted". Importing them turned a tombstone back into an active entry; skip it like a foreign
       // document (counted in skipped, not an error). New exports do not write tombstones at all.
-      if (parsed.front.status === 'deleted') {
+      // 8.6.47 (round 89, reviewer-r89 N1): the same goes for status "superseded" (a merged-away source) — not a live
+      // memory, and importing it turned closed history into a live entry again.
+      if (parsed.front.status === 'deleted' || parsed.front.status === 'superseded') {
         skipped += 1;
         continue;
       }

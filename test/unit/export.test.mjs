@@ -442,3 +442,126 @@ test('R88: a legacy export document with status deleted is skipped as a tombston
   assert.ok(oldArchived);
   assert.equal(oldArchived.archivedAt, null, 'an export older than 8.6.46 has no archived marker, so it cannot be told apart and comes back active');
 });
+
+/**
+ * Round 89 (8.6.47) — fixes for the independent review reviewer-r89 (delta 8.6.45 + 8.6.46).
+ * F1: exportMarkdown skipped deleted heads but never removed the earlier generated document from the reused
+ *     paths.markdown tree — export → forget → export → import resurrected the deleted entry from the stale file.
+ * F2: fromMarkdown's single-line trailer regex broke on multi-line evidence quotes (stored fine, exported raw with
+ *     newlines) and on trailing blank lines; format 2 now carries the exact quote in `evidence_quote` and only a
+ *     display trailer, format 2 bodies ending in a `> Evidence: “…”` paragraph stay intact, legacy format 1 documents
+ *     keep a multi-line-aware last-marker heuristic.
+ * N1: superseded revisions (merge sources) are not exported as live documents and legacy status superseded documents
+ *     are skipped on import like tombstones.
+ */
+test('R89-F1: stale generated documents of deleted, superseded or reclassified entries are pruned by the next export, while foreign files stay', (t) => {
+  const { store, paths, home } = freshStore(t);
+  const scopes = resolveScopes({ sessionId: 'export-r89-prune', cwd: join(home, 'project-m') });
+  const fields = { scope: 'workspace', scopeKey: scopes.workspace, scopeLabel: scopes.labels.workspace, trustSource: 'user' };
+  const stale = store.write({ ...fields, class: 'episode', title: 'R89 stale deleted', body: 'Will be forgotten after the first export.' }).entry;
+  const moved = store.write({ ...fields, class: 'episode', title: 'R89 reclassified entry', body: 'Moves from episode to procedure.' }).entry;
+  const target = store.write({ ...fields, class: 'boundary', title: 'R89 merge target', body: 'Target body.', whenCondition: 'must keep target' }).entry;
+  const source = store.write({ ...fields, class: 'boundary', title: 'R89 merge source', body: 'Source body.', whenCondition: 'must keep source' }).entry;
+  const first = exportMarkdown(store, paths);
+  assert.equal(first.files, 4);
+  assert.equal(first.staleRemoved, 0);
+  mkdirSync(paths.markdown, { recursive: true });
+  writeFileSync(join(paths.markdown, 'foreign-note.md'), '# My own note\n\nnot a generated document\n', 'utf8');
+  store.forget(stale.id, { mode: 'soft', reason: 'gone after first export' });
+  store.merge({ targetId: target.id, sourceIds: [source.id], reason: 'r89 prune probe' });
+  // (Direct Store.update with only { class } erases omitted fields such as body — a pre-existing update() behaviour
+  // noted while building this test, outside the export delta — so the full patch is passed here.)
+  const reclassified = store.update(moved.id, { class: 'procedure', title: moved.title, body: moved.body, goal: 'keep moving', outcomeKey: 'moved outcome', steps: ['one'], verifyCmd: 'node --version' });
+  assert.equal(reclassified.entry.class, 'procedure');
+  assert.equal(reclassified.entry.body, moved.body);
+  assert.equal(store.get(source.id).entry.status, 'superseded');
+  const oldStaleFile = join(paths.markdown, 'workspace', 'episode', `${stale.id}.md`);
+  const oldMovedFile = join(paths.markdown, 'workspace', 'episode', `${moved.id}.md`);
+  const oldSourceFile = join(paths.markdown, 'workspace', 'boundary', `${source.id}.md`);
+  assert.ok(existsSync(oldStaleFile) && existsSync(oldMovedFile) && existsSync(oldSourceFile), 'the first export left documents for all four entries');
+
+  const second = exportMarkdown(store, paths);
+  assert.equal(second.files, 2, 'only the live heads (merge target + reclassified procedure) are written');
+  assert.equal(second.staleRemoved, 3, 'the deleted entry, the superseded merge source and the old path of the reclassified entry are removed');
+  assert.equal(existsSync(oldStaleFile), false, 'the stale document of the forgotten entry is gone');
+  assert.equal(existsSync(oldSourceFile), false, 'the superseded merge source document is gone');
+  assert.equal(existsSync(oldMovedFile), false, 'the old episode-path document of the reclassified entry is gone');
+  assert.ok(existsSync(join(paths.markdown, 'workspace', 'procedure', `${moved.id}.md`)), 'the reclassified entry lives at its new class path');
+  assert.ok(existsSync(join(paths.markdown, 'foreign-note.md')), 'a foreign markdown file is not a generated document and is kept');
+
+  const result = importMarkdown(store, paths);
+  assert.equal(result.imported, 2, 'a later import finds only the two live documents');
+  assert.deepEqual(result.errors, []);
+  const imported = store.db.prepare("SELECT id, title FROM memory WHERE trust_source = 'import' AND deleted_at IS NULL").all().map((row) => store.get(row.id).entry);
+  assert.equal(imported.some((e) => e.title === 'R89 stale deleted'), false, 'the forgotten entry cannot be resurrected from a stale export document');
+  assert.equal(imported.some((e) => e.title === 'R89 merge source'), false, 'the superseded merge source does not come back as a live entry');
+  assert.equal(imported.some((e) => e.title === 'R89 merge target'), true);
+  assert.equal(imported.filter((e) => e.title === 'R89 reclassified entry').length, 1, 'the reclassified entry is imported once, from its new path');
+  assert.equal(imported.find((e) => e.title === 'R89 reclassified entry').class, 'procedure');
+
+  const dir = join(paths.root, 'manual-r89');
+  mkdirSync(dir, { recursive: true });
+  writeFileSync(join(dir, 'legacy-superseded.md'), ['---', 'id: "m_r89legacysuperseded0000001"', 'class: "episode"', 'scope: "workspace"', `scope_key: ${JSON.stringify(scopes.workspace)}`, 'title: "R89 legacy superseded doc"', 'status: "superseded"', 'tags: []', 'entities: []', 'source_ref: null', '---', '', 'Legacy body.', ''].join('\n'), 'utf8');
+  const legacy = importMarkdown(store, paths, { dir });
+  assert.equal(legacy.imported, 0);
+  assert.equal(legacy.skipped, 1, 'a legacy status superseded document is skipped like a tombstone');
+  assert.deepEqual(legacy.errors, []);
+});
+
+test('R89-F2: format 2 keeps multi-line evidence quotes exact and a body ending in a fake trailer intact; legacy format 1 still extracts multi-line trailers', (t) => {
+  const { store, paths, home } = freshStore(t);
+  const scopes = resolveScopes({ sessionId: 'export-r89-quotes', cwd: join(home, 'project-n') });
+  const fields = { scope: 'workspace', scopeKey: scopes.workspace, scopeLabel: scopes.labels.workspace, trustSource: 'user' };
+  const multi = store.write({ ...fields, class: 'episode', title: 'R89 multiline quote', body: 'Quote body.', evidence: { quote: 'line one\nline two' } }).entry;
+  const curly = store.write({ ...fields, class: 'episode', title: 'R89 curly quote', body: 'Curly body.', evidence: { quote: 'she said “yes” then left' } }).entry;
+  const fake = store.write({ ...fields, class: 'episode', title: 'R89 fake trailer body', body: 'real body line\n\n> Evidence: “fake trailer”' }).entry;
+  assert.equal(multi.evidence.quote, 'line one\nline two', 'the store accepts a multi-line evidence quote');
+  exportMarkdown(store, paths);
+  const files = [];
+  const walk = (dir) => {
+    for (const name of readdirSync(dir, { withFileTypes: true })) {
+      const path = join(dir, name.name);
+      if (name.isDirectory()) walk(path);
+      else files.push(path);
+    }
+  };
+  walk(paths.markdown);
+  const fileOf = (id) => files.find((file) => file.endsWith(`${id}.md`));
+  const multiText = readFileSync(fileOf(multi.id), 'utf8');
+  assert.ok(multiText.includes('\nformat: 2\n'), 'new exports are format 2');
+  assert.ok(multiText.includes('\nevidence_quote: "line one\\nline two"\n'), 'the exact quote travels as a JSON scalar (newline escaped)');
+  assert.ok(multiText.includes('> Evidence: “line one line two”'), 'the human trailer folds newlines to spaces so it stays one line');
+  const fakeText = readFileSync(fileOf(fake.id), 'utf8');
+  assert.ok(fakeText.includes('\nformat: 2\n'));
+  assert.equal(fakeText.includes('\nevidence_quote:'), false, 'an entry without evidence has no evidence_quote field');
+  // Trailing blank lines after the generated trailer (an editor or git normalisation) must be tolerated.
+  writeFileSync(fileOf(multi.id), multiText + '\n\n', 'utf8');
+
+  const result = importMarkdown(store, paths);
+  assert.equal(result.imported, 3);
+  assert.equal(result.skipped, 0);
+  assert.deepEqual(result.errors, []);
+  const byTitle = new Map(store.db.prepare("SELECT id, title FROM memory WHERE trust_source = 'import' AND deleted_at IS NULL").all().map((row) => [row.title, store.get(row.id).entry]));
+  const multiIn = byTitle.get('R89 multiline quote');
+  assert.ok(multiIn);
+  assert.equal(multiIn.evidence.quote, 'line one\nline two', 'the multi-line evidence quote comes back exactly');
+  assert.equal(multiIn.body, 'Quote body.', 'the body carries no trailer text');
+  assert.ok(String(multiIn.evidence.note).startsWith('imported from '));
+  assert.equal(byTitle.get('R89 curly quote').evidence.quote, 'she said “yes” then left');
+  const fakeIn = byTitle.get('R89 fake trailer body');
+  assert.ok(fakeIn);
+  assert.equal(fakeIn.body, 'real body line\n\n> Evidence: “fake trailer”', 'a format 2 body ending in a > Evidence: paragraph is kept intact');
+  assert.equal(fakeIn.evidence.quote, '');
+
+  // Legacy format 1 document: raw multi-line trailer without evidence_quote, with trailing blank lines.
+  const dir = join(paths.root, 'manual-r89b');
+  mkdirSync(dir, { recursive: true });
+  writeFileSync(join(dir, 'legacy-v1.md'), ['---', 'format: 1', 'id: "m_r89legacyv1multiline0000001"', 'class: "episode"', 'scope: "workspace"', `scope_key: ${JSON.stringify(scopes.workspace)}`, 'title: "R89 legacy v1 multiline trailer"', 'status: "active"', 'tags: []', 'entities: []', 'source_ref: null', '---', '', 'Legacy body.', '', '> Evidence: “legacy line one', 'legacy line two”', '', ''].join('\n'), 'utf8');
+  const legacy = importMarkdown(store, paths, { dir });
+  assert.equal(legacy.imported, 1);
+  assert.deepEqual(legacy.errors, []);
+  const legacyRow = store.db.prepare("SELECT id FROM memory WHERE title = 'R89 legacy v1 multiline trailer' AND trust_source = 'import'").all().map((row) => store.get(row.id).entry)[0];
+  assert.ok(legacyRow);
+  assert.equal(legacyRow.body, 'Legacy body.', 'the legacy trailer is stripped from the body');
+  assert.equal(legacyRow.evidence.quote, 'legacy line one\nlegacy line two', 'the legacy multi-line quote is recovered');
+});
