@@ -1482,6 +1482,7 @@ mark.loci-hit { background: var(--pd-card-warn, var(--dsw-alias-state-warn-prima
 .loci-field select, .loci-field input[type="number"] { border: 1px solid var(--pd-card-border, var(--dsw-alias-border-l1)); background: var(--dsw-alias-bg-base); color: var(--pd-card-fg, var(--dsw-alias-label-primary)); border-radius: 6px; padding: 4px 8px; font: inherit; }
 .loci-error { color: var(--pd-card-danger, var(--dsw-alias-state-error-primary)); font-size: 12px; margin: 6px 0; }
 .loci-boundary-ops { margin: 14px 0 4px; padding: 2px 12px 12px; border: 1px solid var(--pd-card-border, var(--dsw-alias-border-l1)); border-radius: 8px; background: var(--dsw-alias-bg-layer-1); }
+.loci-boundary-notice { margin: 10px 0 0; }
 .loci-boundary-ops .loci-section { margin-top: 12px; }
 .loci-boundary-form { display: flex; flex-wrap: wrap; gap: 8px 12px; margin: 8px 0; }
 .loci-boundary-field { display: flex; flex-direction: column; gap: 4px; flex: 1 1 150px; min-width: 0; font-size: 12px; color: var(--pd-card-muted, var(--dsw-alias-label-secondary)); }
@@ -2872,14 +2873,15 @@ mark.loci-hit { background: var(--pd-card-warn, var(--dsw-alias-state-warn-prima
      * several rows and stay in the CLI/API. The server is the single authority for the algebra rules: the form sends
      * the current strength and exceptions, and a refusal (no change, wrong direction, empty reason) is shown inline
      * instead of being swallowed. A new revision, or retirement, reloads the detail and tells the list to refresh.
+     * The success line is reported to Detail (`onNotice`) rather than kept here: retiring sets archivedAt, which hides
+     * this card on reload, and the operator should still see that the retire succeeded (8.6.35).
      */
-    function BoundaryOps({ entry, t, onDone }) {
+    function BoundaryOps({ entry, t, onDone, onNotice }) {
       const [strength, setStrength] = useState(undefined);
       const [exceptionsText, setExceptionsText] = useState(undefined);
       const [reason, setReason] = useState('');
       const [busy, setBusy] = useState(undefined);
       const [failed, setFailed] = useState(undefined);
-      const [notice, setNotice] = useState(undefined);
       const [confirmingRetire, setConfirmingRetire] = useState(false);
       const LEVELS = ['hard', 'soft', 'advisory'];
       const currentStrength = LEVELS.includes(entry.strength) ? entry.strength : 'hard';
@@ -2889,18 +2891,26 @@ mark.loci-hit { background: var(--pd-card-warn, var(--dsw-alias-state-warn-prima
       const submit = async (op, body) => {
         setBusy(op);
         setFailed(undefined);
-        setNotice(undefined);
+        onNotice?.(undefined);
         setConfirmingRetire(false);
         try {
           const result = await apiFetch('/boundary-op', {
             method: 'POST',
             body: JSON.stringify({ op, id: entry.id, reason: trimmedReason, ...body }),
           });
-          const revision = result?.entry?.revision;
-          setNotice(`${op} ok${revision === undefined ? '' : ` · rev ${revision}`}`);
-          setStrength(undefined);
-          setExceptionsText(undefined);
+          const updated = result?.entry;
+          const revision = updated?.revision;
+          // Hold the server-confirmed values until /item lands: dropping the overrides here showed the old strength and
+          // exceptions next to the new-revision notice while the reload was in flight (8.6.35).
+          if (updated !== undefined && updated !== null) {
+            setStrength(LEVELS.includes(updated.strength) ? updated.strength : undefined);
+            setExceptionsText(Array.isArray(updated.exceptions) ? updated.exceptions.join('\n') : undefined);
+          } else {
+            setStrength(undefined);
+            setExceptionsText(undefined);
+          }
           setReason('');
+          onNotice?.(`${op} ok${revision === undefined ? '' : ` · rev ${revision}`}`);
           onDone?.();
         } catch (failure) {
           setFailed(String(failure?.message ?? failure));
@@ -2921,7 +2931,6 @@ mark.loci-hit { background: var(--pd-card-warn, var(--dsw-alias-state-warn-prima
         h('div', { className: 'loci-section' }, t('panel.boundaryOps')),
         h('div', { className: 'loci-muted' }, t('panel.boundaryOpsHint')),
         failed === undefined ? null : h('div', { className: 'loci-error', role: 'alert' }, failed),
-        notice === undefined ? null : h('div', { className: 'loci-muted', role: 'status' }, notice),
         h(
           'div',
           { className: 'loci-boundary-form' },
@@ -3006,6 +3015,7 @@ mark.loci-hit { background: var(--pd-card-warn, var(--dsw-alias-state-warn-prima
 
     function Detail({ id, t, onBack, onChange }) {
       const { data, error, loading, reload } = useJson(`/item?id=${encodeURIComponent(id)}&history=1`);
+      const [opNotice, setOpNotice] = useState(undefined);
       // `edges` is a sibling of `entry` in the API payload; fold it in so the detail view
       // can show declared relations without a second request.
       const entry = data?.entry === undefined ? undefined : { ...data.entry, edges: data.edges ?? [] };
@@ -3100,8 +3110,13 @@ mark.loci-hit { background: var(--pd-card-warn, var(--dsw-alias-state-warn-prima
               ),
               // Operator boundary operations (8.6.34): single-entry algebra on a live rule — relax / tighten / retire.
               // Multi-entry moves (merge, split, synthesize, resolve) need several ids, so they stay in the CLI/API.
+              // The result line lives in Detail so a retire (which archives the entry and hides the card) still reports
+              // its outcome; it is cleared when the next operation starts (8.6.35).
+              opNotice === undefined || entry.class !== 'boundary'
+                ? null
+                : h('div', { className: 'loci-muted loci-boundary-notice', role: 'status' }, opNotice),
               entry.class === 'boundary' && entry.status === 'active' && (entry.archivedAt === null || entry.archivedAt === undefined)
-                ? h(BoundaryOps, { entry, t, onDone: () => { reload(); onChange?.(); } })
+                ? h(BoundaryOps, { entry, t, onNotice: setOpNotice, onDone: () => { reload(); onChange?.(); } })
                 : null,
               // Every scalar the API returned. `body` gets its own section, `edges` its own, and the title is already the
               // heading — everything else is listed, including fields this file has never heard of.

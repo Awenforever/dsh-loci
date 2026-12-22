@@ -98,9 +98,9 @@ const COMMANDS = new Set([
 // command. Only the command token itself is dropped from argv, so a flag value equal to the command name
 // (`--reason archive`, `--home restore`) survives for the flag readers instead of being swallowed (8.6.32).
 const VALUE_FLAGS = new Set([
-  'allow', 'approve', 'as-of', 'cache', 'confirm', 'days', 'dir', 'from', 'home', 'id', 'input', 'input-file', 'label',
-  'last', 'limit', 'mode', 'model-root', 'query', 'reason', 'runtime-dir', 'scope', 'scope-key', 'scope-label',
-  'session', 'stage-root', 'status', 'target', 'text', 'text-file', 'weights-dir',
+  'approve', 'as-of', 'cache', 'confirm', 'dir', 'from', 'home', 'id', 'input', 'input-file', 'label', 'last', 'limit',
+  'mode', 'model-root', 'query', 'reason', 'runtime-dir', 'scope', 'scope-key', 'scope-label', 'session', 'stage-root',
+  'status', 'target', 'text', 'text-file', 'weights-dir',
 ]);
 let commandIndex = -1;
 for (let index = 0; index < rawArgv.length; index += 1) {
@@ -335,9 +335,6 @@ switch (command) {
       const result = await withStore((store) => {
         const before = store.get(id).entry;
         const wasArchived = before.archivedAt !== null && before.archivedAt !== undefined;
-        // A forgotten (soft-deleted) entry is gone from every surface; setting archived_at on it would only add noise to
-        // the archive/absence records. Refuse it instead of reporting a successful archive (8.6.32).
-        if (action === 'archive' && before.status === 'deleted') throw new Error(`${id} is deleted (forgotten); it cannot be archived`);
         if (action === 'restore' && !wasArchived) throw new Error(`${id} is not archived`);
         const entry = store.archive(id, action === 'archive', { actor: 'cli', ...(reason !== undefined ? { reason } : {}) });
         const nowArchived = entry.archivedAt !== null && entry.archivedAt !== undefined;

@@ -1016,6 +1016,12 @@ export class Store {
     this.#assertWritable();
     const head = this.#headRow(id);
     if (head === undefined) throw new MemoryNotFoundError(id);
+    // A forgotten (soft-deleted) entry is gone from every surface; giving it an archived_at would be a latent state that
+    // resurfaces if the deletion is later restored. One guard in the store covers every door — CLI, HTTP API, boundary
+    // algebra and any other caller (8.6.35).
+    if (archived && head.row.status === 'deleted') {
+      throw new Error(`${id} is deleted (forgotten); it cannot be archived`);
+    }
     const now = this.now();
     withTransaction(this.db, () => {
       // Unarchiving ends an absence. Record [archived_at, now) before the column is cleared (schema v23): it is the

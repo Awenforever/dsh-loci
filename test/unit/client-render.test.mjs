@@ -2296,7 +2296,7 @@ test('a live boundary detail posts relax/tighten/retire to boundary-op with stre
     assert.equal(relax.init.method, 'POST');
     assert.equal(relax.init.headers['content-type'], 'application/json');
     assert.deepEqual(JSON.parse(relax.init.body), { op: 'relax', id: 'm_b1', reason: 'broaden for canary', strength: 'soft', exceptions: ['emergency hotfix', 'canary waive'] });
-    const hints = () => collect(tree, (node) => node.props?.className === 'loci-muted').map(textOf);
+    const hints = () => collect(tree, (node) => typeof node.props?.className === 'string' && node.props.className.split(' ').includes('loci-muted')).map(textOf);
     assert.ok(hints().some((line) => line.includes('relax ok · rev 2')), 'a successful operation reports its new revision');
     assert.equal(collect(tree, (node) => node.props?.className === 'loci-boundary-reason')[0].props.value, '', 'the reason is cleared after success');
     assert.equal(calls.filter((call) => call.url.includes('/item?id=')).length >= 2, true, 'the detail reloads after success');
@@ -2370,5 +2370,102 @@ test('the boundary operations block is only offered on a live boundary: episodes
       OVERRIDES.length = 0;
       restore();
     }
+  }
+});
+
+/**
+ * Round 78 (8.6.35) — polish after independent review reviewer-r78: (N1) a retire success line is reported in Detail so
+ * it stays visible after the archived entry hides BoundaryOps; (N3) after a successful relax/tighten the form shows
+ * the server-confirmed values immediately, including while the post-success /item reload is still in flight.
+ */
+test('a retired boundary hides its card but Detail still reports the result, and a succeeded op keeps server values during reload', async () => {
+  let item = { revision: 1, strength: 'hard', exceptions: ['emergency hotfix'], archivedAt: null };
+  const entryView = () => ({ id: 'm_p1', revision: item.revision, class: 'boundary', status: 'active', title: 'polish rule', body: 'never deploy on fridays', whenCondition: 'never deploy on fridays', strength: item.strength, exceptions: item.exceptions.slice(), archivedAt: item.archivedAt, pinned: false, scope: 'workspace', scopeLabel: 'workspace', validFrom: 1_700_000_000_000, validTo: null, budget: null });
+  OVERRIDES.unshift([/\/activity/, () => ({ items: [{ id: 'm_p1', action: 'recorded', ts: 1_700_000_000_000, title: 'polish rule', chain: ['recorded'], class: 'boundary', scope: 'workspace' }] })]);
+  OVERRIDES.unshift([/\/item/, () => ({ entry: entryView(), edges: [], history: [{ revision: item.revision, status: 'active', validFrom: 1_700_000_000_000, validTo: null }] })]);
+  const { renderer, registrations, restore } = await mountClient({ dock: null });
+  const calls = [];
+  const feed = globalThis.fetch;
+  let heldItem = null;
+  let holdNextItem = false;
+  let reply = null;
+  globalThis.fetch = (url, init) => {
+    calls.push({ url: String(url), init });
+    const target = String(url);
+    if (target.includes('/item') && holdNextItem) {
+      holdNextItem = false;
+      return new Promise((resolve) => {
+        heldItem = () => resolve({ ok: true, status: 200, text: () => Promise.resolve(JSON.stringify({ entry: entryView(), edges: [], history: [] })) });
+      });
+    }
+    if (target.includes('/boundary-op') && reply !== null) {
+      const r = reply;
+      if (r.status === 200 && r.body?.entry) {
+        item = {
+          revision: r.body.entry.revision ?? item.revision,
+          strength: r.body.entry.strength ?? item.strength,
+          exceptions: Array.isArray(r.body.entry.exceptions) ? r.body.entry.exceptions.slice() : item.exceptions,
+          archivedAt: r.body.entry.archived === true ? 1_700_000_999_000 : item.archivedAt,
+        };
+      }
+      return Promise.resolve({ ok: r.status === 200, status: r.status, text: () => Promise.resolve(JSON.stringify(r.body)) });
+    }
+    return feed(url, init);
+  };
+  try {
+    const panel = registrations.find((entry) => entry.slot === 'main');
+    const props = { t: (key) => key };
+    const render = async () => {
+      renderer.reset();
+      const tree = renderer.render(panel.component, props);
+      await renderer.runEffects();
+      return tree;
+    };
+    const textOf = (node) => (Array.isArray(node.children) ? node.children.join('') : String(node.children ?? ''));
+    await render();
+    let tree = await render();
+    const row = collect(tree, (node) => node.type === 'button' && typeof node.props?.className === 'string' && node.props.className.includes('loci-feed-row'))[0];
+    assert.ok(row, 'feed row is reachable');
+    row.props.onClick();
+    await render();
+    tree = await render();
+    const statuses = () => collect(tree, (node) => node.props?.role === 'status').map(textOf);
+    const field = (cls) => collect(tree, (node) => node.props?.className === cls)[0];
+    const button = (label) => collect(tree, (node) => node.type === 'button').find((node) => textOf(node) === label);
+    // N3: while the post-success /item reload is still pending, the form already shows the server-confirmed values.
+    field('loci-boundary-reason').props.onChange({ target: { value: 'broaden for canary' } });
+    tree = await render();
+    field('loci-boundary-strength').props.onChange({ target: { value: 'soft' } });
+    tree = await render();
+    field('loci-boundary-exceptions').props.onChange({ target: { value: 'emergency hotfix\ncanary waive' } });
+    tree = await render();
+    reply = { status: 200, body: { op: 'relax', id: 'm_p1', archived: [], entry: { id: 'm_p1', revision: 2, strength: 'soft', exceptions: ['emergency hotfix', 'canary waive'], archived: false } } };
+    holdNextItem = true;
+    button('panel.boundaryRelax').props.onClick();
+    await render();
+    tree = await render();
+    assert.ok(statuses().some((line) => line.includes('relax ok · rev 2')), `status reports the new revision: ${JSON.stringify(statuses())}`);
+    assert.equal(field('loci-boundary-strength').props.value, 'soft', 'during the reload the select already shows the server value, not the stale hard');
+    assert.equal(field('loci-boundary-exceptions').props.value, 'emergency hotfix\ncanary waive', 'during the reload the textarea already shows the server exceptions');
+    if (heldItem) heldItem();
+    await render();
+    tree = await render();
+    assert.equal(field('loci-boundary-strength').props.value, 'soft');
+    assert.ok(statuses().some((line) => line.includes('relax ok · rev 2')));
+    // N1: retiring archives the entry, the card disappears after reload, but Detail keeps the success line.
+    field('loci-boundary-reason').props.onChange({ target: { value: 'end of freeze' } });
+    tree = await render();
+    button('panel.boundaryRetire').props.onClick();
+    tree = await render();
+    reply = { status: 200, body: { op: 'retire', id: 'm_p1', archived: ['m_p1'], entry: { id: 'm_p1', revision: 2, strength: 'soft', exceptions: ['emergency hotfix', 'canary waive'], archived: true } } };
+    button('panel.confirmRetire').props.onClick();
+    await render();
+    tree = await render();
+    assert.equal(collect(tree, (node) => node.props?.className === 'loci-boundary-ops').length, 0, 'a retired entry hides the Boundary operations card after reload');
+    assert.ok(statuses().some((line) => line.includes('retire ok · rev 2')), `retire success line survives the card unmount: ${JSON.stringify(statuses())}`);
+  } finally {
+    globalThis.fetch = feed;
+    OVERRIDES.length = 0;
+    restore();
   }
 });
