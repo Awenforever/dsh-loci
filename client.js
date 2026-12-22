@@ -870,6 +870,8 @@ window.__ModuleLoader__.load({
       'panel.boundaryRetire': 'Retire',
       'panel.confirmRetire': 'Retire it?',
       'panel.boundaryWorking': 'Working…',
+      'panel.boundaryMultilineWarning':
+        'This rule has a stored exception that spans several lines. The panel edits one exception per line, so submitting as-is would split it. Edit the Exceptions field to put each exception on one line before relaxing or tightening (Retire is unaffected).',
       'panel.error': 'Request failed',
       'panel.updated': 'Updated',
       'panel.version': 'version',
@@ -2890,6 +2892,14 @@ mark.loci-hit { background: var(--pd-card-warn, var(--dsw-alias-state-warn-prima
       const currentStrength = LEVELS.includes(entry.strength) ? entry.strength : 'hard';
       const strengthValue = strength ?? currentStrength;
       const exceptionsValue = exceptionsText ?? (Array.isArray(entry.exceptions) ? entry.exceptions.join('\n') : '');
+      // A boundary written before 8.6.36 (or through a direct Store.write) may hold one exception with an embedded line
+      // break. The textarea cannot tell that apart from two separate exceptions, and submitting the untouched text would
+      // silently split it (found by the 8.6.36 real-browser run). Until the operator edits the Exceptions field, the two
+      // list-rewriting operations are blocked with this warning; Retire never sends exceptions and stays available (8.6.37).
+      const legacyMultiline =
+        Array.isArray(entry.exceptions) &&
+        entry.exceptions.some((item) => /[\r\n]/.test(String(item))) &&
+        exceptionsValue === entry.exceptions.join('\n');
       const trimmedReason = reason.trim();
       const submit = async (op, body) => {
         setBusy(op);
@@ -2942,6 +2952,7 @@ mark.loci-hit { background: var(--pd-card-warn, var(--dsw-alias-state-warn-prima
         { className: 'loci-boundary-ops', 'aria-busy': locked },
         h('div', { className: 'loci-section' }, t('panel.boundaryOps')),
         h('div', { className: 'loci-muted' }, t('panel.boundaryOpsHint')),
+        legacyMultiline ? h('div', { className: 'loci-error', role: 'alert', 'data-loci-warning': 'legacy-multiline' }, t('panel.boundaryMultilineWarning')) : null,
         failed === undefined ? null : h('div', { className: 'loci-error', role: 'alert' }, failed),
         h(
           'div',
@@ -2993,12 +3004,12 @@ mark.loci-hit { background: var(--pd-card-warn, var(--dsw-alias-state-warn-prima
           { className: 'loci-actions' },
           h(
             'button',
-            { type: 'button', className: 'loci-btn', disabled: locked || noReason, onClick: () => submitStrengthOp('relax') },
+            { type: 'button', className: 'loci-btn', disabled: locked || noReason || legacyMultiline, onClick: () => submitStrengthOp('relax') },
             busy === 'relax' ? t('panel.boundaryWorking') : t('panel.boundaryRelax'),
           ),
           h(
             'button',
-            { type: 'button', className: 'loci-btn', disabled: locked || noReason, onClick: () => submitStrengthOp('tighten') },
+            { type: 'button', className: 'loci-btn', disabled: locked || noReason || legacyMultiline, onClick: () => submitStrengthOp('tighten') },
             busy === 'tighten' ? t('panel.boundaryWorking') : t('panel.boundaryTighten'),
           ),
           confirmingRetire

@@ -2617,3 +2617,68 @@ test("the Archive tab's Restore and Release confirmations put Cancel in the clic
     restore();
   }
 });
+
+/**
+ * Round 79 (8.6.37) — a real-browser run of 8.6.36 found that a stored exception containing a line break (legacy row,
+ * only writable through a direct Store.write before 8.6.36) is shown as several lines in the textarea and, when the
+ * untouched text is submitted, is split into separate single-line exceptions and accepted silently. BoundaryOps now
+ * warns about untouched legacy multi-line exceptions and blocks Relax / Tighten until the operator edits the Exceptions
+ * field; Retire is unaffected; once edited the split becomes an explicit decision.
+ */
+test('an untouched legacy multi-line exception blocks Relax and Tighten with a warning; editing Exceptions unlocks them', async () => {
+  const entry = { id: 'm_leg', revision: 1, class: 'boundary', status: 'active', title: 'legacy multiline rule', body: 'legacy body', whenCondition: 'must keep legacy rule', strength: 'hard', exceptions: ['single line', 'multi\nline exception'], archivedAt: null, pinned: false, scope: 'workspace', scopeLabel: 'workspace', validFrom: 1_700_000_000_000, validTo: null, budget: null };
+  OVERRIDES.unshift([/\/activity/, () => ({ items: [{ id: 'm_leg', action: 'recorded', ts: 1_700_000_000_000, title: 'legacy multiline rule', chain: ['recorded'], class: 'boundary', scope: 'workspace' }] })]);
+  OVERRIDES.unshift([/\/item/, () => ({ entry, edges: [], history: [] })]);
+  OVERRIDES.unshift([/\/boundary-op/, () => ({ op: 'relax', id: 'm_leg', archived: [], entry: { id: 'm_leg', revision: 2, strength: 'soft', exceptions: ['single line', 'multi line exception'], archived: false } })]);
+  const { renderer, registrations, restore } = await mountClient({ dock: null });
+  const calls = [];
+  const feed = globalThis.fetch;
+  globalThis.fetch = (url, init) => { calls.push({ url: String(url), init }); return feed(url, init); };
+  try {
+    const panel = registrations.find((item) => item.slot === 'main');
+    const props = { t: (key) => key };
+    const render = async () => {
+      renderer.reset();
+      const tree = renderer.render(panel.component, props);
+      await renderer.runEffects();
+      return tree;
+    };
+    const textOf = (node) => (Array.isArray(node.children) ? node.children.join('') : String(node.children ?? ''));
+    await render();
+    let tree = await render();
+    const row = collect(tree, (node) => node.type === 'button' && typeof node.props?.className === 'string' && node.props.className.includes('loci-feed-row'))[0];
+    assert.ok(row, 'feed row is reachable');
+    row.props.onClick();
+    await render();
+    tree = await render();
+    const field = (cls) => collect(tree, (node) => node.props?.className === cls)[0];
+    const button = (label) => collect(tree, (node) => node.type === 'button').find((node) => textOf(node) === label);
+    const warning = () => collect(tree, (node) => node.props?.['data-loci-warning'] === 'legacy-multiline')[0];
+    assert.equal(field('loci-boundary-exceptions').props.value, 'single line\nmulti\nline exception', 'the stored multi-line exception is laid out as three lines');
+    assert.ok(warning(), 'the legacy multi-line warning is shown');
+    assert.equal(textOf(warning()), 'panel.boundaryMultilineWarning');
+    // With a reason typed, Relax and Tighten stay blocked while the warning is active; Retire does not send exceptions.
+    field('loci-boundary-reason').props.onChange({ target: { value: 'try relaxing' } });
+    tree = await render();
+    assert.equal(button('panel.boundaryRelax').props.disabled, true, 'Relax is blocked until the Exceptions field is edited');
+    assert.equal(button('panel.boundaryTighten').props.disabled, true, 'Tighten is blocked too');
+    assert.equal(button('panel.boundaryRetire').props.disabled, false, 'Retire does not send exceptions and stays available');
+    assert.equal(calls.some((call) => call.url.includes('/boundary-op')), false, 'nothing was posted');
+    // Editing the Exceptions field is the operator's explicit decision to re-state the list; the warning clears and Relax unlocks.
+    field('loci-boundary-exceptions').props.onChange({ target: { value: 'single line\nmulti line exception' } });
+    tree = await render();
+    assert.equal(warning(), undefined, 'editing the field clears the warning');
+    assert.equal(button('panel.boundaryRelax').props.disabled, false, 'Relax unlocks once the operator has edited the list');
+    button('panel.boundaryRelax').props.onClick();
+    await render();
+    tree = await render();
+    const post = calls.find((call) => call.url.includes('/boundary-op'));
+    assert.ok(post, 'Relax now posts');
+    assert.deepEqual(JSON.parse(post.init.body), { op: 'relax', id: 'm_leg', reason: 'try relaxing', strength: 'hard', exceptions: ['single line', 'multi line exception'] });
+    assert.equal(warning(), undefined, 'no warning after the server-confirmed single-line list');
+  } finally {
+    globalThis.fetch = feed;
+    OVERRIDES.length = 0;
+    restore();
+  }
+});
