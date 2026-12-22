@@ -2890,6 +2890,18 @@ mark.loci-hit { background: var(--pd-card-warn, var(--dsw-alias-state-warn-prima
       const retireWidthRef = useRef(0);
       const cancelRetireRef = useRef(null);
       const retireConfirmPrev = useRef(false);
+      const relaxRef = useRef(null);
+      const tightenRef = useRef(null);
+      // 8.6.41 (reviewer-r81 N4): a disabled button cannot keep focus, so focus is restored once a request settles.
+      // pendingFocusRef remembers which op was in flight; outcomeRef its result. On failure focus goes back to the
+      // acting button (the form is still editable and the reason is still there); on success the reason has been
+      // cleared (Relax/Tighten disabled) or the card unmounts (Retire), and Detail moves focus to the result notice.
+      const pendingFocusRef = useRef(undefined);
+      const outcomeRef = useRef(undefined);
+      // 8.6.41 (reviewer-r81 N5): the POST-response overrides bridge the gap until the reload lands. Remember the
+      // revision they belong to so the effect below can drop them as soon as the entry prop shows that revision;
+      // from then on the form reads the server's entry, never a stale local copy.
+      const heldRevisionRef = useRef(undefined);
       const LEVELS = ['hard', 'soft', 'advisory'];
       const currentStrength = LEVELS.includes(entry.strength) ? entry.strength : 'hard';
       const strengthValue = strength ?? currentStrength;
@@ -2911,6 +2923,8 @@ mark.loci-hit { background: var(--pd-card-warn, var(--dsw-alias-state-warn-prima
       const trimmedReason = reason.trim();
       const submit = async (op, body) => {
         setBusy(op);
+        outcomeRef.current = undefined;
+        pendingFocusRef.current = op;
         setFailed(undefined);
         onNotice?.(undefined);
         setConfirmingRetire(false);
@@ -2921,6 +2935,7 @@ mark.loci-hit { background: var(--pd-card-warn, var(--dsw-alias-state-warn-prima
           });
           const updated = result?.entry;
           const revision = updated?.revision;
+          heldRevisionRef.current = typeof revision === 'number' ? revision : undefined;
           // Hold the server-confirmed values until /item lands: dropping the overrides here showed the old strength and
           // exceptions next to the new-revision notice while the reload was in flight (8.6.35).
           if (updated !== undefined && updated !== null) {
@@ -2933,8 +2948,10 @@ mark.loci-hit { background: var(--pd-card-warn, var(--dsw-alias-state-warn-prima
           setReason('');
           onNotice?.(`${op} ok${revision === undefined ? '' : ` · rev ${revision}`}`);
           onDone?.();
+          outcomeRef.current = 'ok';
         } catch (failure) {
           setFailed(String(failure?.message ?? failure));
+          outcomeRef.current = 'failed';
         } finally {
           setBusy(undefined);
         }
@@ -2952,9 +2969,32 @@ mark.loci-hit { background: var(--pd-card-warn, var(--dsw-alias-state-warn-prima
       // every access is optional.
       useEffect(() => {
         if (confirmingRetire) cancelRetireRef.current?.focus?.();
-        else if (retireConfirmPrev.current) retireRef.current?.focus?.();
+        else if (retireConfirmPrev.current && !locked) retireRef.current?.focus?.();
         retireConfirmPrev.current = confirmingRetire;
       }, [confirmingRetire]);
+      // 8.6.41 (N4): once busy is cleared the controls are enabled again. Only a failure returns focus to the acting
+      // button; a success leaves focus to Detail's result notice (see the notice effect there). Refs are null outside
+      // a real DOM, so every access is optional.
+      useEffect(() => {
+        if (busy !== undefined) return;
+        const op = pendingFocusRef.current;
+        const outcome = outcomeRef.current;
+        if (op === undefined) return;
+        pendingFocusRef.current = undefined;
+        outcomeRef.current = undefined;
+        if (outcome !== 'failed') return;
+        if (op === 'relax') relaxRef.current?.focus?.();
+        else if (op === 'tighten') tightenRef.current?.focus?.();
+        else if (op === 'retire') retireRef.current?.focus?.();
+      }, [busy]);
+      // 8.6.41 (N5): drop the overrides once the reloaded entry is the one the response announced.
+      useEffect(() => {
+        if (heldRevisionRef.current === undefined) return;
+        if (entry.revision !== heldRevisionRef.current) return;
+        heldRevisionRef.current = undefined;
+        setStrength(undefined);
+        setExceptionsText(undefined);
+      }, [entry.revision]);
       return h(
         'div',
         { className: 'loci-boundary-ops', 'aria-busy': locked },
@@ -3012,12 +3052,12 @@ mark.loci-hit { background: var(--pd-card-warn, var(--dsw-alias-state-warn-prima
           { className: 'loci-actions' },
           h(
             'button',
-            { type: 'button', className: 'loci-btn', disabled: locked || noReason || legacyMultiline, onClick: () => submitStrengthOp('relax') },
+            { type: 'button', ref: relaxRef, className: 'loci-btn', disabled: locked || noReason || legacyMultiline, onClick: () => submitStrengthOp('relax') },
             busy === 'relax' ? t('panel.boundaryWorking') : t('panel.boundaryRelax'),
           ),
           h(
             'button',
-            { type: 'button', className: 'loci-btn', disabled: locked || noReason || legacyMultiline, onClick: () => submitStrengthOp('tighten') },
+            { type: 'button', ref: tightenRef, className: 'loci-btn', disabled: locked || noReason || legacyMultiline, onClick: () => submitStrengthOp('tighten') },
             busy === 'tighten' ? t('panel.boundaryWorking') : t('panel.boundaryTighten'),
           ),
           confirmingRetire
@@ -3067,10 +3107,14 @@ mark.loci-hit { background: var(--pd-card-warn, var(--dsw-alias-state-warn-prima
     function Detail({ id, t, onBack, onChange }) {
       const { data, error, loading, reload } = useJson(`/item?id=${encodeURIComponent(id)}&history=1`);
       const [opNotice, setOpNotice] = useState(undefined);
+      const noticeRef = useRef(null);
       // `edges` is a sibling of `entry` in the API payload; fold it in so the detail view
       // can show declared relations without a second request.
       const entry = data?.entry === undefined ? undefined : { ...data.entry, edges: data.edges ?? [] };
       const act = async (path, body) => {
+        // 8.6.41 (reviewer-r81 N5): a boundary result line describes the last boundary operation only. Header actions
+        // (Pin/Unpin, Delete, Restore) start a different operation, so the old "relax ok · rev 2" must not linger.
+        setOpNotice(undefined);
         try {
           await apiFetch(path, { method: 'POST', body: JSON.stringify(body) });
           reload();
@@ -3079,6 +3123,13 @@ mark.loci-hit { background: var(--pd-card-warn, var(--dsw-alias-state-warn-prima
           window.console?.warn?.('loci: action failed', failure);
         }
       };
+      // 8.6.41 (reviewer-r81 N4): every successful boundary operation (relax, tighten, retire) reports through
+      // opNotice. After a success the acting buttons are disabled (the reason was cleared) or gone (retire hides the
+      // card), so without this focus fell back to the page body. Move it to the status line instead; role=status
+      // already announces it, and tabIndex -1 makes it a programmatic focus target without adding it to the tab order.
+      useEffect(() => {
+        if (typeof opNotice === 'string' && opNotice.length > 0) noticeRef.current?.focus?.();
+      }, [opNotice]);
       return h(
         'div',
         null,
@@ -3165,7 +3216,7 @@ mark.loci-hit { background: var(--pd-card-warn, var(--dsw-alias-state-warn-prima
               // its outcome; it is cleared when the next operation starts (8.6.35).
               opNotice === undefined || entry.class !== 'boundary'
                 ? null
-                : h('div', { className: 'loci-muted loci-boundary-notice', role: 'status' }, opNotice),
+                : h('div', { ref: noticeRef, tabIndex: -1, className: 'loci-muted loci-boundary-notice', role: 'status' }, opNotice),
               entry.class === 'boundary' && entry.status === 'active' && (entry.archivedAt === null || entry.archivedAt === undefined)
                 ? h(BoundaryOps, { entry, t, onNotice: setOpNotice, onDone: () => { reload(); onChange?.(); } })
                 : null,
@@ -3484,27 +3535,50 @@ mark.loci-hit { background: var(--pd-card-warn, var(--dsw-alias-state-warn-prima
       const openerWidthRef = useRef(0);
       const cancelOpRef = useRef(null);
       const confirmPrev = useRef(undefined);
+      // 8.6.41 (reviewer-r81 N4): where focus lands when a confirmed action settles. Buttons disabled while busy
+      // cannot hold focus, and a successful Restore / Release removes the opener's row when the list reloads. So on
+      // success focus moves to the tab root (tabIndex -1, it never unmounts), and on failure back to the opener,
+      // which is still there and enabled again. settleFocusRef carries the outcome from act() to the effect below.
+      const settleFocusRef = useRef(undefined);
+      const rootRef = useRef(null);
       // Same safe-slot rule as BoundaryOps (8.6.36): the confirm step opens with focus on Cancel, which sits in the slot
       // the acted button occupied; Cancel returns focus to the button that opened it.
       useEffect(() => {
         if (confirming !== undefined) cancelOpRef.current?.focus?.();
-        else if (confirmPrev.current !== undefined) openerRef.current?.focus?.();
+        else if (confirmPrev.current !== undefined && busy === undefined) openerRef.current?.focus?.();
         confirmPrev.current = confirming;
       }, [confirming]);
       const act = async (path, body, id) => {
         setBusy(id);
+        settleFocusRef.current = undefined;
         setFailed(undefined);
         try {
           await apiFetch(path, { method: 'POST', body: JSON.stringify(body) });
+          settleFocusRef.current = 'ok';
           archived.reload();
           onChanged?.();
         } catch (failure) {
           // A swallowed click is worse than a visible error: the user cannot tell "it worked" from "nothing happened".
+          settleFocusRef.current = 'failed';
           setFailed(`${body.id ?? 'bulk'}: ${String(failure?.message ?? failure)}`);
         } finally {
           setBusy(undefined);
         }
       };
+      // 8.6.41 (N4): restore focus once busy is cleared and the buttons are enabled again. Refs are null outside a
+      // real DOM, so every access is optional; a detached opener (undefined isConnected in exotic hosts) is still
+      // tried, a connected one on failure is focused.
+      useEffect(() => {
+        if (busy !== undefined) return;
+        const outcome = settleFocusRef.current;
+        if (outcome === undefined) return;
+        settleFocusRef.current = undefined;
+        if (outcome === 'ok') rootRef.current?.focus?.();
+        else if (outcome === 'failed') {
+          const opener = openerRef.current;
+          if (opener && opener.isConnected !== false) opener.focus?.();
+        }
+      }, [busy]);
       const row = (item, actions, confirmRow) => {
         const open = expanded === item.id;
         const quote = item.evidence?.quote;
@@ -3713,7 +3787,7 @@ mark.loci-hit { background: var(--pd-card-warn, var(--dsw-alias-state-warn-prima
       };
       return h(
         'div',
-        { 'aria-busy': busy !== undefined },
+        { ref: rootRef, tabIndex: -1, 'aria-busy': busy !== undefined },
         h(ErrorLine, { error: archived.error, t }),
         failed !== undefined ? h('div', { className: 'loci-error' }, `${t('panel.actionFailed')} ${failed}`) : null,
         h('div', { className: 'loci-muted' }, t('panel.archiveHint')),

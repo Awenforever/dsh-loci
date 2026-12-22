@@ -2865,3 +2865,97 @@ test("Archive Restore and Release give Cancel the clicked opener's width so the 
     restore();
   }
 });
+
+/**
+ * Round 83 (8.6.41) — reviewer-r81 N5: (a) the boundary result notice describes the last boundary operation only, so a
+ * header action (Pin/Unpin, Delete, Restore) clears it; (b) the POST-response overrides bridge the reload only — once
+ * the reloaded entry shows the announced revision they are dropped and the form reads the server's entry, so a later
+ * refresh returning different data (another tab, an external change) is shown instead of a stale local value.
+ */
+test('a boundary result notice is cleared by a header action, and reloaded entry values replace the POST overrides', async () => {
+  let item = { revision: 1, strength: 'hard', exceptions: ['emergency hotfix'], archivedAt: null };
+  let reply = null;
+  const entryView = () => ({ id: 'm_n5', revision: item.revision, class: 'boundary', status: 'active', title: 'notice rule', body: 'never deploy on fridays', whenCondition: 'never deploy on fridays', strength: item.strength, exceptions: item.exceptions.slice(), archivedAt: item.archivedAt, pinned: false, scope: 'workspace', scopeLabel: 'workspace', validFrom: 1_700_000_000_000, validTo: null, budget: null });
+  OVERRIDES.unshift([/\/activity/, () => ({ items: [{ id: 'm_n5', action: 'recorded', ts: 1_700_000_000_000, title: 'notice rule', chain: ['recorded'], class: 'boundary', scope: 'workspace' }] })]);
+  OVERRIDES.unshift([/\/item/, () => ({ entry: entryView(), edges: [], history: [{ revision: item.revision, status: 'active', validFrom: 1_700_000_000_000, validTo: null }] })]);
+  const { renderer, registrations, restore } = await mountClient({ dock: null });
+  const calls = [];
+  const feed = globalThis.fetch;
+  globalThis.fetch = (url, init) => {
+    calls.push({ url: String(url), init });
+    const target = String(url);
+    if (target.includes('/boundary-op') && reply !== null) {
+      const r = reply;
+      if (r.status === 200 && r.body?.entry) {
+        item = {
+          revision: r.body.entry.revision ?? item.revision,
+          strength: r.body.entry.strength ?? item.strength,
+          exceptions: Array.isArray(r.body.entry.exceptions) ? r.body.entry.exceptions.slice() : item.exceptions,
+          archivedAt: item.archivedAt,
+        };
+      }
+      return Promise.resolve({ ok: r.status === 200, status: r.status, text: () => Promise.resolve(JSON.stringify(r.body)) });
+    }
+    return feed(url, init);
+  };
+  try {
+    const panel = registrations.find((entry) => entry.slot === 'main');
+    const props = { t: (key) => key };
+    const render = async () => {
+      renderer.reset();
+      const tree = renderer.render(panel.component, props);
+      await renderer.runEffects();
+      return tree;
+    };
+    const textOf = (node) => (Array.isArray(node.children) ? node.children.join('') : String(node.children ?? ''));
+    await render();
+    let tree = await render();
+    const row = collect(tree, (node) => node.type === 'button' && typeof node.props?.className === 'string' && node.props.className.includes('loci-feed-row'))[0];
+    assert.ok(row, 'feed row is reachable');
+    row.props.onClick();
+    await render();
+    tree = await render();
+    const statuses = () => collect(tree, (node) => node.props?.role === 'status').map(textOf);
+    const field = (cls) => collect(tree, (node) => node.props?.className === cls)[0];
+    const button = (label) => collect(tree, (node) => node.type === 'button').find((node) => textOf(node) === label);
+
+    // A successful relax: the status line appears and the form shows the POST-response values while the reload lands.
+    field('loci-boundary-reason').props.onChange({ target: { value: 'broaden for canary' } });
+    tree = await render();
+    field('loci-boundary-strength').props.onChange({ target: { value: 'soft' } });
+    tree = await render();
+    field('loci-boundary-exceptions').props.onChange({ target: { value: 'emergency hotfix\ncanary waive' } });
+    tree = await render();
+    reply = { status: 200, body: { op: 'relax', id: 'm_n5', archived: [], entry: { id: 'm_n5', revision: 2, strength: 'soft', exceptions: ['emergency hotfix', 'canary waive'], archived: false } } };
+    button('panel.boundaryRelax').props.onClick();
+    await render();
+    tree = await render();
+    assert.ok(statuses().some((line) => line.includes('relax ok · rev 2')), `status reports the operation: ${JSON.stringify(statuses())}`);
+    assert.equal(field('loci-boundary-strength').props.value, 'soft');
+    assert.equal(field('loci-boundary-exceptions').props.value, 'emergency hotfix\ncanary waive');
+
+    // (a) N5: a header action clears the stale boundary result line (and posts the Pin).
+    assert.ok(button('panel.pin'), 'the header Pin action is reachable');
+    button('panel.pin').props.onClick();
+    await render();
+    tree = await render();
+    tree = await render();
+    assert.equal(calls.some((call) => call.url.includes('/verify')), true, 'Pin still posts its own action');
+    assert.equal(statuses().some((line) => line.includes('relax ok')), false, `a header action clears the boundary result line: ${JSON.stringify(statuses())}`);
+
+    // (b) N5: the overrides were dropped once the reloaded rev 2 entry arrived. An external change (rev 3, advisory,
+    // one exception) now shows through on the next reload instead of the stale POST overrides.
+    item = { revision: 3, strength: 'advisory', exceptions: ['only one'], archivedAt: null };
+    button('panel.pin').props.onClick();
+    await render();
+    tree = await render();
+    tree = await render();
+    assert.equal(field('loci-boundary-strength').props.value, 'advisory', 'after the reload the select reads the server entry, not the stale POST override "soft"');
+    assert.equal(field('loci-boundary-exceptions').props.value, 'only one', 'after the reload the textarea reads the server entry, not the stale POST override');
+    assert.equal(statuses().some((line) => line.includes('relax ok')), false, 'no stale boundary notice after header actions');
+  } finally {
+    globalThis.fetch = feed;
+    OVERRIDES.length = 0;
+    restore();
+  }
+});
