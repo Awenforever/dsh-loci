@@ -395,6 +395,21 @@ export const REVIEWABLE_KINDS = Object.freeze(['episode', 'boundary', 'procedure
 /** Flags the quarantine gate reads, and the only ones a human release removes (8.6.16). */
 export const QUARANTINE_FLAGS = Object.freeze(['instruction-like', 'index-echo']);
 
+/**
+ * 8.6.50 (round 92): flags stored on a row are the sanitizer's findings PLUS whatever the caller knows.
+ * Caller metadata (an importer's `imported`, a merge's inherited flags) used to REPLACE `prepared.flags`, so a row
+ * whose body was redacted or read like an instruction could be stored without `secret-redacted`/`instruction-like`
+ * and slip past the quarantine gate. Sanitizer flags come first; caller flags are appended and duplicates removed.
+ *
+ * @param preparedFlags - flags detected by prepareForStorage.
+ * @param callerFlags - optional flags supplied by the caller.
+ * @returns the flags to store.
+ */
+function flagsForStorage(preparedFlags, callerFlags) {
+  if (!Array.isArray(callerFlags)) return preparedFlags;
+  return [...new Set([...preparedFlags, ...callerFlags])];
+}
+
 /** The phrase a caller must echo before the whole store is forgotten. */
 export const CONFIRM_ALL = 'forget everything';
 
@@ -582,7 +597,7 @@ export class Store {
         entities: prepared.entities,
         status,
         trustSource,
-        flags: Array.isArray(input.flags) ? input.flags : prepared.flags,
+        flags: flagsForStorage(prepared.flags, input.flags),
         validFrom: Number.isFinite(input.validFrom) ? input.validFrom : now,
         validTo: Number.isFinite(input.validTo) ? input.validTo : null,
         supersedes: null,
@@ -775,7 +790,7 @@ export class Store {
         entities: prepared.entities,
         status,
         trustSource: input.trustSource ?? head.row.trust_source,
-        flags: Array.isArray(input.flags) ? input.flags : prepared.flags,
+        flags: flagsForStorage(prepared.flags, input.flags),
         validFrom: Number.isFinite(input.validFrom) ? input.validFrom : now,
         validTo: Number.isFinite(input.validTo) ? input.validTo : null,
         supersedes: `${id}@${Number(head.row.revision)}`,
@@ -1535,7 +1550,7 @@ export class Store {
           // `prepared.flags` only carries what the sanitiser detected. A caller that knows something else about the
           // entry — an importer knows where it came from — must be able to say so, or the origin is discarded between
           // the reader and the row.
-          flags: Array.isArray(input.flags) ? input.flags : prepared.flags,
+          flags: flagsForStorage(prepared.flags, input.flags),
           // The ancestor chain, for imports. Dropping it here was silently flattening every migration into rows that
           // claim to have appeared from nowhere.
           lineage: input.lineage ?? {},
