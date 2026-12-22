@@ -36,7 +36,7 @@ import { migrate, newestBackup, restoreDatabaseFile } from '../src/host/store/mi
 import { search } from '../src/host/store/search.js';
 import { Store } from '../src/host/store/store.js';
 import { readProcedureForest, formatProcedureForest } from '../src/host/store/procedure-tree.js';
-import { applyBoundaryOperation, boundaryView, BOUNDARY_OPERATIONS } from '../src/host/store/boundary-algebra.js';
+import { applyBoundaryOperation, boundaryOperationEnvelope, BOUNDARY_OPERATIONS } from '../src/host/store/boundary-algebra.js';
 import { parseAsOfInstant } from '../src/host/asof.js';
 import { buildVerifyPreview } from '../src/host/verify-cmd-preview.js';
 import { planVerifyRun } from '../src/host/verify-cmd-policy.js';
@@ -269,22 +269,10 @@ switch (command) {
     if (reasonFlag !== undefined && reasonFlag !== '') payload = { ...payload, reason: reasonFlag };
     try {
       const result = await withStore((store) => applyBoundaryOperation(store, op, payload));
-      const views = Array.isArray(result.entries) ? result.entries.map(boundaryView) : result.entry ? [boundaryView(result.entry)] : [];
-      // The algebra's `archived` list is the retired/absorbed ids of each operation. For merge those sources are
-      // superseded (status 'superseded', archivedAt still null), not archived — restore refuses them. Keep the CLI
-      // output truthful: merge reports `superseded` and an empty `archived`; synthesize also reports its new id under
-      // `created` like split does (8.6.30).
-      const superseded = result.op === 'merge' ? [...(result.merged ?? result.archived ?? [])] : [];
-      const archived = result.op === 'merge' ? [] : [...(result.archived ?? [])];
-      const created = result.created ? [...result.created] : result.op === 'synthesize' && result.id ? [result.id] : undefined;
-      const out = {
-        op: result.op,
-        id: result.id ?? null,
-        archived,
-        ...(superseded.length > 0 ? { superseded } : {}),
-        ...(created ? { created } : {}),
-        ...(Array.isArray(result.entries) ? { entries: views } : result.entry ? { entry: views[0] } : {}),
-      };
+      // One public envelope shared with POST /api/loci/boundary-op (8.6.31): merge sources are superseded, not
+      // archived; synthesize reports its new id under `created` like split; entry/entries are boundaryView shapes.
+      const out = boundaryOperationEnvelope(result);
+      const views = Array.isArray(out.entries) ? out.entries : out.entry ? [out.entry] : [];
       if (json) console.log(JSON.stringify(out, null, 2));
       else {
         const parts = [`boundary-op ${out.op}`, `${out.id ?? '(none)'}`];

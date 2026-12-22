@@ -15,7 +15,7 @@ import { exportMarkdown, importMarkdown } from '../store/export.js';
 import { renderIndexBody } from '../inject/index-section.js';
 import { buildActivity, buildKnowledge } from '../store/activity.js';
 import { readProcedureForest } from '../store/procedure-tree.js';
-import { applyBoundaryOperation, BOUNDARY_OPERATIONS, boundaryView } from '../store/boundary-algebra.js';
+import { applyBoundaryOperation, boundaryOperationEnvelope, BOUNDARY_OPERATIONS } from '../store/boundary-algebra.js';
 import { buildVerifyPreview } from '../verify-cmd-preview.js';
 import { importPeer } from '../store/importers.js';
 import { PANEL_DOCK_SPEC, PANEL_DOCK_VERSION, needsInstall, panelDockModulesDir, readInstalledVersion } from '../panel-dock.js';
@@ -560,11 +560,9 @@ export function registerApiRoutes(ctx, deps) {
     if (!BOUNDARY_OPERATIONS.includes(op)) return json({ error: `op must be one of ${BOUNDARY_OPERATIONS.join(', ')}` }, 400);
     try {
       const result = applyBoundaryOperation(store, op, input);
-      return json({
-        ...result,
-        entry: result.entry ? boundaryView(result.entry) : undefined,
-        entries: Array.isArray(result.entries) ? result.entries.map(boundaryView) : undefined,
-      });
+      // The same public envelope the CLI `boundary-op --json` prints (8.6.31): merge sources are superseded (archived
+      // is empty for merge), synthesize reports its new id under created, entry/entries are boundaryView shapes.
+      return json(boundaryOperationEnvelope(result));
     } catch (error) {
       return json({ error: error?.message ?? String(error) }, 400);
     }

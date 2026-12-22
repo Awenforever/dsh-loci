@@ -4,6 +4,24 @@ All notable changes to this project are documented here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/); the project follows
 [Semantic Versioning](https://semver.org/spec/v2.0.0.html) from 1.0.0.
 
+## [8.6.31] — 2026-12-22
+
+Patch release: one public boundary-algebra result envelope shared by the CLI and the HTTP API, closing the "API compatibility left for later" note of 8.6.30.
+
+### Changed
+- **Boundary algebra public envelope `boundaryOperationEnvelope(result)`** (new export in `src/host/store/boundary-algebra.js`, pure, no writes): `applyBoundaryOperation`'s raw result keeps its legacy `archived` list for internal callers; the public envelope is `{op, id, archived, superseded?, created?, entry?, entries?}`:
+  - `archived` lists only entries that really received an `archivedAt` (retire, split/synthesize sources, resolve losers); for `merge` it is always `[]`.
+  - `superseded` appears for `merge` when non-empty (the absorbed sources, which the Store marks `status: 'superseded'` with `archivedAt` still null; `restore` refuses them with `is not archived`).
+  - `created` stays the child-id list for `split` and is `[result.id]` for `synthesize`; other operations have no such key.
+  - `entry` / `entries` are `boundaryView` shapes (split carries `entries`; every other operation that returns an entry carries `entry`).
+- **HTTP `POST /api/loci/boundary-op`** now returns `json(boundaryOperationEnvelope(result))` instead of spreading the raw result: `merge` responses carry `archived: []` and `superseded: [source ids]` and no longer leak the internal `merged` key; `synthesize` responses carry `created: [newId]`; relax/tighten/split/resolve/retire keep their previous shapes; 400 error paths are unchanged.
+- **CLI `boundary-op`** (`scripts/cli.mjs`) drops its 8.6.30 inline normalization and calls the shared envelope; its `--json` and human output are field-for-field identical to 8.6.30 (the two 8.6.30 CLI tests pass untouched). `docs/HOW-TO-LOOK.md` section 3 now says CLI `--json` and the API return the same envelope.
+
+### Tests
+- `test/unit/api-tree-boundary.test.mjs` +1 `POST /api/loci/boundary-op reports merge sources as superseded (not archived), synthesize as created, and keeps archived for split/resolve/retire` (8 boundaries a–g through the real mounted routes): merge target c ← source d returns 200 with `op merge`, `id c`, `archived []`, `superseded [d]`, no `created`/`merged`, entry id c revision 2 title `api merged cd` strength soft constraint still `must api envelope c` archived false; Store shows d `status 'superseded'` and `archivedAt null`. synthesize a+b returns 200 with `created === [body.id]`, `archived [a, b]`, no `superseded`, entry id === body.id revision 1 title `api synth ab` and `lineage.synthesizedFrom [a, b]`. resolve e over f returns 200 with `archived [f]`, no `superseded`, entry e revision 2 advisory, Store f archivedAt non-null. retire g returns 200 with `archived [g]`, no `superseded`/`created`, `entry.archived true`. Existing API tests (relax view key set, bad op / bad merge 400 without writes) pass untouched.
+- Targeted api-tree-boundary (3) + boundary-algebra (8) + cli-boundary-op (3) + cli-boundary-op-complete (2) + cli-archive-restore (3) = 19/19. `npm test` **756 tests / 755 pass / 0 fail / 1 conditional skip** (symlink permissions, by design; 755 → 756); `check-manifest` ok; `doc-authority` 6/6; coverage over `src/host`: lines 92.99% / branches 79.03% / functions 89%; schema stays v23; host tool schema parameters still 6975.
+- **Not changed:** the raw `applyBoundaryOperation` result and `boundaryView`; the HTTP success response deliberately no longer includes the undocumented internal `merged` key (no in-repo consumer used it: only `routes.js`, tests and docs mention `boundary-op`); no model-facing archive/restore/boundary-algebra tool; panel UI and semantic helper remain future work; `merge` still cannot change `constraint`; `boundary-op`/`archive`/`restore` write the target store (this round only isolated instance/test homes, never live); C5b stays lab-only pending an explicit user choice (product detector stays opt-in C2b 0.6/0.4 @ 0.46); audit warning-only behaviour for store operations other than release-from-quarantine; `loci_get asOf` semantics; `stats.byKind`; unused legacy client label keys; verifyCmd state. Docs: ARCHITECTURE Z.65 + status row; READMEs 8.6.31.
+
 ## [8.6.30] — 2026-12-22
 
 Patch release: truthful and consistent output for two boundary-algebra CLI operations, plus end-to-end CLI tests for the remaining three operations.

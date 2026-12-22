@@ -267,3 +267,32 @@ export function boundaryView(entry) {
     archived: entry.archivedAt !== undefined && entry.archivedAt !== null,
   };
 }
+
+/**
+ * Public, caller-facing envelope of one boundary-algebra result (8.6.31) — the single shape both the CLI `--json`
+ * output and `POST /api/loci/boundary-op` return.
+ *
+ * `archived` lists only entries that really received an `archivedAt` (retire, split/synthesize sources, resolve
+ * losers). `merge` absorbs its sources as superseded (`status: 'superseded'`, `archivedAt` still null; `restore`
+ * refuses them with `is not archived`), so merge reports them under `superseded` with an empty `archived` list.
+ * `synthesize`, like `split`, reports its new boundary id under `created`. `entry` / `entries` are boundaryView
+ * shapes. The raw result returned by `applyBoundaryOperation` keeps its legacy `archived` list for internal callers.
+ */
+export function boundaryOperationEnvelope(result) {
+  const views = Array.isArray(result.entries)
+    ? result.entries.map(boundaryView)
+    : result.entry
+      ? [boundaryView(result.entry)]
+      : [];
+  const superseded = result.op === 'merge' ? [...(result.merged ?? result.archived ?? [])] : [];
+  const archived = result.op === 'merge' ? [] : [...(result.archived ?? [])];
+  const created = result.created ? [...result.created] : result.op === 'synthesize' && result.id ? [result.id] : undefined;
+  return {
+    op: result.op,
+    id: result.id ?? null,
+    archived,
+    ...(superseded.length > 0 ? { superseded } : {}),
+    ...(created ? { created } : {}),
+    ...(Array.isArray(result.entries) ? { entries: views } : result.entry ? { entry: views[0] } : {}),
+  };
+}
