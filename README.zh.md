@@ -36,8 +36,8 @@ _截至 2026-12-19（Asia/Shanghai）。_
 
 | 项 | 现在 |
 |---|---|
-| 版本 | **8.6.37**，schema v23 |
-| 发布 | **已发布 npm `latest`**——tag `v8.6.37`，带 OIDC provenance；仓库内也可安装 |
+| 版本 | **8.6.38**，schema v23 |
+| 发布 | **已发布 npm `latest`**——tag `v8.6.38`，带 OIDC provenance；仓库内也可安装 |
 | DSH 兼容 | **已在 DSH 0.3.0-rc.4 验证**——官方桌面安装 + 隔离宿主：dock 内 Memory 卡、真实 `loci_record`/`loci_recall` 回合、无 dock 三卡 fallback、Memory 五页 + Refresh、dock 位置切换；`engines.dsh` `>=0.2.2-rc.1 <0.4.0-0` |
 | 真实模型端到端 | **已验证**——在提示词不点名任何工具的隔离 profile 里，真实模型自己记录了一条约束（2026-11-21）；rc.4 上真实 `loci_record` → `loci_recall` 回合返回了写入的条目（2026-12-18） |
 | 触发面 | **system prompt 具名段**，经 `dsh-prompt-registry`（`loci-rules`）投递；`AGENTS.md` 协议块只在注册表条目缺席时作为回退 |
@@ -60,7 +60,7 @@ dsh plugin --profile <profile> add dsh-loci
 ```powershell
 npm pack --quiet
 $env:DSH_HOME = "$env:TEMP\loci-test"
-dsh plugin --profile web add <path>\dsh-loci-8.6.37.tgz
+dsh plugin --profile web add <path>\dsh-loci-8.6.38.tgz
 dsh --profile web --dump-config      # 应出现 - id: dsh-loci
 ```
 
@@ -131,6 +131,7 @@ node "$HOME/.dsh/profiles/<profile>/node_modules/dsh-loci/scripts/cli.mjs" docto
 | `doctor` | 健康检查，三态结论，失败时退出码 1 |
 | `stats` | 计数、预算使用、通道健康 |
 | `search <text>` | 与模型用同一个检索引擎 |
+| `show <id> [--rev <n>] [--as-of <iso>] [--json]` | 只读查看单条记忆全文：正文、类别字段、证据、lineage 与修订历史；`--rev` 选某一修订，`--as-of` 看某个瞬间当前是哪一修订；从不执行 `verifyCmd`、不计入使用次数 |
 | `semantic-search --query <text>` | 实验性 **opt-in** 语义/混合检索（需自备本地运行时与 ONNX 模型；recall 不用它；只读；见 `docs/SEMANTIC-SEARCH.md`） |
 | `semantic-detect --text <text>` / `semantic-verify-assets` | **opt-in** 实验室来源的指令形态检测候选 C2b（阈值 0.46，同 `semantic-search` 的自备运行时/模型；不接入 record/recall；见 `docs/SEMANTIC-DETECTOR.md`） |
 | `review` | **库扣留的** + **人归档的** |

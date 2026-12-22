@@ -33,7 +33,7 @@ import { positionOf } from '../src/host/store/axis.js';
 import { exportMarkdown, importMarkdown } from '../src/host/store/export.js';
 import { importPeer } from '../src/host/store/importers.js';
 import { migrate, newestBackup, restoreDatabaseFile } from '../src/host/store/migrate.js';
-import { search } from '../src/host/store/search.js';
+import { search, attachPathLabels } from '../src/host/store/search.js';
 import { Store } from '../src/host/store/store.js';
 import { readProcedureForest, formatProcedureForest } from '../src/host/store/procedure-tree.js';
 import { applyBoundaryOperation, boundaryOperationEnvelope, BOUNDARY_OPERATIONS } from '../src/host/store/boundary-algebra.js';
@@ -79,6 +79,7 @@ const COMMANDS = new Set([
   'semantic-verify-assets',
   'semantic-search',
   'search',
+  'show',
   'review',
   'exempt',
   'export',
@@ -99,7 +100,7 @@ const COMMANDS = new Set([
 // (`--reason archive`, `--home restore`) survives for the flag readers instead of being swallowed (8.6.32).
 const VALUE_FLAGS = new Set([
   'approve', 'as-of', 'cache', 'confirm', 'dir', 'from', 'home', 'id', 'input', 'input-file', 'label', 'last', 'limit',
-  'mode', 'model-root', 'query', 'reason', 'runtime-dir', 'scope', 'scope-key', 'scope-label', 'session', 'stage-root',
+  'mode', 'model-root', 'query', 'reason', 'rev', 'runtime-dir', 'scope', 'scope-key', 'scope-label', 'session', 'stage-root',
   'status', 'target', 'text', 'text-file', 'weights-dir',
 ]);
 let commandIndex = -1;
@@ -669,6 +670,131 @@ switch (command) {
     }
     break;
   }
+  case 'show': {
+    // Read-only full view of one memory by id: the operator counterpart of the model's loci_get and of the panel's
+    // detail view. Search returns snippets and a list; before this there was no terminal way to read one known id in
+    // full (body, class fields, evidence, lineage, revision history) without opening the SQLite file. Explicit by-id
+    // reads are store-wide like archive/restore/verify/boundary-op — the CLI operator names the id. Reading never
+    // counts as usage, and verifyCmd is only printed as text, never executed.
+    const SHOW_VALUE_FLAGS = new Set(['--home', '--rev', '--as-of']);
+    let showId;
+    for (let i = 1; i < argv.length; i += 1) {
+      const token = argv[i];
+      if (SHOW_VALUE_FLAGS.has(token)) { i += 1; continue; }
+      if (token.startsWith('--')) continue;
+      if (showId === undefined) { showId = token; break; }
+    }
+    if (showId === undefined || showId === '') {
+      console.error('usage: dsh-loci show <id> [--rev <n>] [--as-of <iso>] [--json]');
+      process.exitCode = 2;
+      break;
+    }
+    const revRaw = flag('rev');
+    let showRevision;
+    if (revRaw !== undefined) {
+      if (!/^[1-9][0-9]*$/.test(String(revRaw)) || !Number.isSafeInteger(Number(revRaw))) {
+        console.error('--rev must be a positive integer');
+        process.exitCode = 2;
+        break;
+      }
+      showRevision = Number(revRaw);
+    }
+    const showAsOfRaw = flag('as-of');
+    let showAsOf;
+    if (showAsOfRaw !== undefined) {
+      try {
+        showAsOf = parseAsOfInstant(String(showAsOfRaw));
+      } catch {
+        console.error('--as-of must be an ISO 8601 date or timestamp');
+        process.exitCode = 2;
+        break;
+      }
+    }
+    if (showRevision !== undefined && showAsOf !== undefined) {
+      console.error('pass either --rev or --as-of, not both');
+      process.exitCode = 2;
+      break;
+    }
+    let shown;
+    try {
+      shown = await withStore((store) => {
+        const read = showAsOf !== undefined
+          ? store.getAsOf(showId, showAsOf, { includeHistory: true })
+          : store.get(showId, { ...(showRevision !== undefined ? { revision: showRevision } : {}), includeHistory: true });
+        if (read.entry !== undefined && read.entry !== null) attachPathLabels(store, [read.entry]);
+        return read;
+      });
+    } catch (error) {
+      if (json) console.log(JSON.stringify({ error: String(error?.message ?? error), id: showId }, null, 2));
+      else console.error('show failed: ' + String(error?.message ?? error));
+      process.exitCode = 1;
+      break;
+    }
+    if (shown === undefined) break;
+    const entry = shown.entry ?? null;
+    if (json) {
+      console.log(JSON.stringify({ entry, history: shown.history ?? [], ...(showAsOf !== undefined ? { asOf: shown.asOf } : {}) }, null, 2));
+      break;
+    }
+    const stamp = (ms) => (typeof ms === 'number' && Number.isFinite(ms) ? new Date(ms).toISOString() : '—');
+    if (entry === null) {
+      console.log(`no revision of ${showId} was current at ${new Date(shown.asOf ?? showAsOf).toISOString()}`);
+      break;
+    }
+    const historical = showAsOf !== undefined;
+    const statusText = historical && (entry.status === 'superseded' || entry.status === 'deleted') ? `${entry.status} later` : entry.status;
+    const lines = [];
+    lines.push(`${entry.id}@${entry.revision} · ${entry.class ?? 'episode'} · ${statusText} · ${entry.scope}:${entry.scopeLabel}${historical ? ` · as of ${new Date(shown.asOf ?? showAsOf).toISOString()}` : ''}`);
+    lines.push(`title: ${entry.title}`);
+    lines.push(`saved: ${stamp(entry.recordedAt ?? entry.createdAt)}`);
+    lines.push(`valid: ${stamp(entry.validFrom)} → ${entry.validTo === null || entry.validTo === undefined ? 'now' : stamp(entry.validTo)}`);
+    if (typeof entry.archivedAt === 'number') lines.push(`archived: ${stamp(entry.archivedAt)}`);
+    if (typeof entry.deletedAt === 'number') lines.push(`deleted: ${stamp(entry.deletedAt)}`);
+    if (entry.pinned) lines.push('pinned');
+    if (Array.isArray(entry.tags) && entry.tags.length > 0) lines.push(`tags: ${entry.tags.join(', ')}`);
+    if (typeof entry.sourceRef === 'string' && entry.sourceRef.length > 0) lines.push(`source: ${entry.sourceRef}`);
+    if (Array.isArray(entry.pathLabels) && entry.pathLabels.length > 0) {
+      lines.push(`from: ${entry.pathLabels.map((node) => `${node.label || node.id} [${node.kind}]`).join(' › ')}`);
+    }
+    lines.push('', String(entry.body ?? ''));
+    for (const [label, value] of [
+      ['attempt', entry.attempt],
+      ['next', entry.next],
+      ['outcome', entry.outcome],
+      ['when', entry.whenCondition],
+      ['pattern', entry.pattern],
+      ['fix', entry.fix],
+      ['prevents', entry.prevents],
+    ]) {
+      if (typeof value === 'string' && value.length > 0) lines.push(`${label}: ${value}`);
+    }
+    if (entry.class === 'procedure') {
+      if (typeof entry.goal === 'string' && entry.goal.length > 0) lines.push(`goal: ${entry.goal}`);
+      if (typeof entry.outcomeKey === 'string' && entry.outcomeKey.length > 0) lines.push(`outcome key: ${entry.outcomeKey}`);
+      if (Array.isArray(entry.steps) && entry.steps.length > 0) entry.steps.forEach((step, index) => lines.push(`step ${index + 1}: ${step}`));
+      if (typeof entry.verifyCmd === 'string' && entry.verifyCmd.length > 0) lines.push(`verify (not run yet): ${entry.verifyCmd}`);
+    }
+    if (entry.class === 'boundary') {
+      lines.push(`strength: ${entry.strength ?? 'hard'}`);
+      if (Array.isArray(entry.exceptions) && entry.exceptions.length > 0) {
+        for (const exception of entry.exceptions) lines.push(`exception: ${JSON.stringify(String(exception))}`);
+      }
+      if (entry.lineage && typeof entry.lineage === 'object' && Object.keys(entry.lineage).length > 0) {
+        lines.push(`lineage: ${JSON.stringify(entry.lineage).slice(0, 400)}`);
+      }
+    }
+    const quote = entry.evidence?.quote;
+    if (typeof quote === 'string' && quote.length > 0) lines.push('', `evidence: "${quote}"${entry.sourceSession ? ` (session ${entry.sourceSession})` : ''}`);
+    const history = Array.isArray(shown.history) ? shown.history : [];
+    if (history.length > 0) {
+      lines.push('', `history: ${history.length} revision${history.length === 1 ? '' : 's'}`);
+      for (const revision of history) {
+        lines.push(`- r${revision.revision} ${revision.status} ${formatDate(revision.validFrom)}→${revision.validTo === null || revision.validTo === undefined ? 'now' : formatDate(revision.validTo)}${revision.supersededBy ? ` → ${revision.supersededBy}` : ''}`);
+      }
+    }
+    console.log(lines.join('\n'));
+    break;
+  }
   case 'exempt': {
     // The memory manager must never be shown memory. This command is how an operator declares
     // or lifts that, because the exemption has to be a stored fact: a manager that has already
@@ -1033,6 +1159,9 @@ switch (command) {
   doctor | stats | journal | export | reindex | maintenance | snapshots
   search <query> [--all] [--as-of <iso>]   ranked hits; default scope = this directory (the model's recall scope),
                                           --all searches every scope in the store
+  show <id> [--rev <n>] [--as-of <iso>] [--json]   read-only full view of one entry: body, class fields, evidence,
+                                          lineage and revision history; --rev picks a stored revision, --as-of asks
+                                          what was current at an instant (never runs verifyCmd; no usage counted)
   import --dir <path> [--from auto-memory|claude] [--scope-key <key>] [--dry-run]
   snapshot [--label <name>]
   migrate [--target <n>]
