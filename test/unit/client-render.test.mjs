@@ -2959,3 +2959,72 @@ test('a boundary result notice is cleared by a header action, and reloaded entry
     restore();
   }
 });
+
+/**
+ * Round 85 (8.6.43) — reviewer-r85 F2: the POST-response overrides must drop when the reloaded entry reaches the
+ * announced revision OR A LATER ONE. A Relax returns rev 2 (soft, two exceptions) but the follow-up /item reload
+ * already returns rev 3 (advisory, ['only one']) — another edit landed in between. Before 8.6.43 the exact-equality
+ * check never fired again and the form kept the stale rev 2 POST values forever while Properties showed rev 3.
+ */
+test('R85-F2: a reload landing a later revision than the relax response still drops the POST overrides', async () => {
+  let item = { revision: 1, strength: 'hard', exceptions: ['emergency hotfix'], archivedAt: null };
+  let raceAhead = false;
+  const entryView = () => ({ id: 'm_race', revision: item.revision, class: 'boundary', status: 'active', title: 'race rule', body: 'never deploy on fridays', whenCondition: 'never deploy on fridays', strength: item.strength, exceptions: item.exceptions.slice(), archivedAt: item.archivedAt, pinned: false, scope: 'workspace', scopeLabel: 'workspace', validFrom: 1_700_000_000_000, validTo: null, budget: null });
+  OVERRIDES.unshift([/\/activity/, () => ({ items: [{ id: 'm_race', action: 'recorded', ts: 1_700_000_000_000, title: 'race rule', chain: ['recorded'], class: 'boundary', scope: 'workspace' }] })]);
+  OVERRIDES.unshift([/\/item/, () => ({ entry: entryView(), edges: [], history: [{ revision: item.revision, status: 'active', validFrom: 1_700_000_000_000, validTo: null }] })]);
+  const { renderer, registrations, restore } = await mountClient({ dock: null });
+  const feed = globalThis.fetch;
+  globalThis.fetch = (url, init) => {
+    const target = String(url);
+    if (target.includes('/boundary-op')) {
+      item = { revision: 2, strength: 'soft', exceptions: ['emergency hotfix', 'canary waive'], archivedAt: null };
+      if (raceAhead) item = { revision: 3, strength: 'advisory', exceptions: ['only one'], archivedAt: null };
+      return Promise.resolve({ ok: true, status: 200, text: () => Promise.resolve(JSON.stringify({ op: 'relax', id: 'm_race', archived: [], entry: { id: 'm_race', revision: 2, strength: 'soft', exceptions: ['emergency hotfix', 'canary waive'], archived: false } })) });
+    }
+    return feed(url, init);
+  };
+  try {
+    const panel = registrations.find((entry) => entry.slot === 'main');
+    const props = { t: (key) => key };
+    const render = async () => {
+      renderer.reset();
+      const tree = renderer.render(panel.component, props);
+      await renderer.runEffects();
+      return tree;
+    };
+    const textOf = (node) => (Array.isArray(node.children) ? node.children.join('') : String(node.children ?? ''));
+    await render();
+    let tree = await render();
+    const row = collect(tree, (node) => node.type === 'button' && typeof node.props?.className === 'string' && node.props.className.includes('loci-feed-row'))[0];
+    assert.ok(row, 'feed row is reachable');
+    row.props.onClick();
+    await render();
+    tree = await render();
+    const statuses = () => collect(tree, (node) => node.props?.role === 'status').map(textOf);
+    const field = (cls) => collect(tree, (node) => node.props?.className === cls)[0];
+    const button = (label) => collect(tree, (node) => node.type === 'button').find((node) => textOf(node) === label);
+    field('loci-boundary-reason').props.onChange({ target: { value: 'broaden for canary' } });
+    tree = await render();
+    field('loci-boundary-strength').props.onChange({ target: { value: 'soft' } });
+    tree = await render();
+    field('loci-boundary-exceptions').props.onChange({ target: { value: 'emergency hotfix\ncanary waive' } });
+    tree = await render();
+    raceAhead = true;
+    button('panel.boundaryRelax').props.onClick();
+    await render();
+    tree = await render();
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    tree = await render();
+    tree = await render();
+    tree = await render();
+    assert.ok(statuses().some((line) => line.includes('relax ok · rev 2')), `status still reports the operation: ${JSON.stringify(statuses())}`);
+    const chips = collect(tree, (node) => typeof node.props?.className === 'string' && node.props.className === 'loci-id').map(textOf);
+    assert.ok(chips.some((line) => line.includes('@3')), `Properties shows the reloaded revision: ${JSON.stringify(chips)}`);
+    assert.equal(field('loci-boundary-strength').props.value, 'advisory', 'form reads the reloaded rev 3 strength, not the stale rev 2 POST override "soft"');
+    assert.equal(field('loci-boundary-exceptions').props.value, 'only one', 'form reads the reloaded rev 3 exceptions, not the stale rev 2 override');
+  } finally {
+    globalThis.fetch = feed;
+    OVERRIDES.length = 0;
+    restore();
+  }
+});

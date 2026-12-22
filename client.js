@@ -2899,8 +2899,11 @@ mark.loci-hit { background: var(--pd-card-warn, var(--dsw-alias-state-warn-prima
       const pendingFocusRef = useRef(undefined);
       const outcomeRef = useRef(undefined);
       // 8.6.41 (reviewer-r81 N5): the POST-response overrides bridge the gap until the reload lands. Remember the
-      // revision they belong to so the effect below can drop them as soon as the entry prop shows that revision;
+      // revision they belong to so the effect below can drop them as soon as the entry prop reaches that revision;
       // from then on the form reads the server's entry, never a stale local copy.
+      // 8.6.43 (reviewer-r85 F2): it is a floor, not an equality — a reload that already shows a LATER revision (an
+      // edit landed in between) must win over the older POST values; and the effect also depends on the two override
+      // values so that setting them when the entry prop is already at the announced revision clears them again.
       const heldRevisionRef = useRef(undefined);
       const LEVELS = ['hard', 'soft', 'advisory'];
       const currentStrength = LEVELS.includes(entry.strength) ? entry.strength : 'hard';
@@ -2987,14 +2990,18 @@ mark.loci-hit { background: var(--pd-card-warn, var(--dsw-alias-state-warn-prima
         else if (op === 'tighten') tightenRef.current?.focus?.();
         else if (op === 'retire') retireRef.current?.focus?.();
       }, [busy]);
-      // 8.6.41 (N5): drop the overrides once the reloaded entry is the one the response announced.
+      // 8.6.41 (N5) / 8.6.43 (F2): drop the overrides once the reloaded entry reaches the revision the response
+      // announced (or a later one). Listing the override values as dependencies makes the check run when they are
+      // set, not only when entry.revision changes; run against the harness and reproduced with a reload landing rev 3
+      // while the response announced rev 2 (before this fix the form stayed on the POST values forever).
       useEffect(() => {
-        if (heldRevisionRef.current === undefined) return;
-        if (entry.revision !== heldRevisionRef.current) return;
+        const held = heldRevisionRef.current;
+        if (held === undefined) return;
+        if (typeof entry.revision !== 'number' || entry.revision < held) return;
         heldRevisionRef.current = undefined;
         setStrength(undefined);
         setExceptionsText(undefined);
-      }, [entry.revision]);
+      }, [entry.revision, strength, exceptionsText]);
       return h(
         'div',
         { className: 'loci-boundary-ops', 'aria-busy': locked },
@@ -3531,7 +3538,13 @@ mark.loci-hit { background: var(--pd-card-warn, var(--dsw-alias-state-warn-prima
       // Which row is showing its quoted evidence in place: "why was this trusted" should be
       // answerable without leaving the list for the detail view.
       const [expanded, setExpanded] = useState(undefined);
-      const openerRef = useRef(null);
+      // 8.6.43 (reviewer-r85 F1): one opener node per acting row/verb, bound by a ref callback so it always points
+      // at the button that is mounted NOW. The opener unmounts while its confirmation is showing and a fresh button
+      // mounts on Cancel or after a settled failure; the old openerRef was assigned only in onClick, so it kept
+      // pointing at the detached node and both focus returns were no-ops in a real DOM. confirmKeyRef remembers which
+      // key was opened most recently ('<id>' for Restore, 'release:<id>' for Release).
+      const openerRefs = useRef(new Map());
+      const confirmKeyRef = useRef(undefined);
       const openerWidthRef = useRef(0);
       const cancelOpRef = useRef(null);
       const confirmPrev = useRef(undefined);
@@ -3542,10 +3555,11 @@ mark.loci-hit { background: var(--pd-card-warn, var(--dsw-alias-state-warn-prima
       const settleFocusRef = useRef(undefined);
       const rootRef = useRef(null);
       // Same safe-slot rule as BoundaryOps (8.6.36): the confirm step opens with focus on Cancel, which sits in the slot
-      // the acted button occupied; Cancel returns focus to the button that opened it.
+      // the acted button occupied; Cancel returns focus to the fresh opener node that replaced it (8.6.43: looked up
+      // in openerRefs by the key that was opened, not a stale ref captured before the swap).
       useEffect(() => {
         if (confirming !== undefined) cancelOpRef.current?.focus?.();
-        else if (confirmPrev.current !== undefined && busy === undefined) openerRef.current?.focus?.();
+        else if (confirmPrev.current !== undefined && busy === undefined) openerRefs.current.get(confirmKeyRef.current)?.focus?.();
         confirmPrev.current = confirming;
       }, [confirming]);
       const act = async (path, body, id) => {
@@ -3565,9 +3579,10 @@ mark.loci-hit { background: var(--pd-card-warn, var(--dsw-alias-state-warn-prima
           setBusy(undefined);
         }
       };
-      // 8.6.41 (N4): restore focus once busy is cleared and the buttons are enabled again. Refs are null outside a
-      // real DOM, so every access is optional; a detached opener (undefined isConnected in exotic hosts) is still
-      // tried, a connected one on failure is focused.
+      // 8.6.41 (N4) / 8.6.43 (F1): restore focus once busy is cleared and the buttons are enabled again. The opener
+      // for this key is the node that mounted when the confirmation closed (the ref callback above refreshed the
+      // map), so on failure focus really returns to the enabled button; the isConnected guard stays as a safety net
+      // for hosts where the map could still hold a detached node. Refs are null outside a real DOM (all optional).
       useEffect(() => {
         if (busy !== undefined) return;
         const outcome = settleFocusRef.current;
@@ -3575,7 +3590,7 @@ mark.loci-hit { background: var(--pd-card-warn, var(--dsw-alias-state-warn-prima
         settleFocusRef.current = undefined;
         if (outcome === 'ok') rootRef.current?.focus?.();
         else if (outcome === 'failed') {
-          const opener = openerRef.current;
+          const opener = openerRefs.current.get(confirmKeyRef.current);
           if (opener && opener.isConnected !== false) opener.focus?.();
         }
       }, [busy]);
@@ -3660,9 +3675,15 @@ mark.loci-hit { background: var(--pd-card-warn, var(--dsw-alias-state-warn-prima
                   key: 'u',
                   type: 'button',
                   className: 'loci-btn',
+                  // 8.6.43 (F1): bind the current node under this row's key; unmount removes it, a remount (Cancel or
+                  // a failed POST) puts the fresh button back so focus can be returned to it.
+                  ref: (node) => {
+                    if (node) openerRefs.current.set(item.id, node);
+                    else openerRefs.current.delete(item.id);
+                  },
                   disabled: busy !== undefined,
                   onClick: (event) => {
-                    openerRef.current = event?.currentTarget ?? null;
+                    confirmKeyRef.current = item.id;
                     openerWidthRef.current = event?.currentTarget?.getBoundingClientRect?.().width ?? 0;
                     setConfirming(item.id);
                   },
@@ -3732,9 +3753,14 @@ mark.loci-hit { background: var(--pd-card-warn, var(--dsw-alias-state-warn-prima
                   key: 'r',
                   type: 'button',
                   className: 'loci-btn',
+                  // 8.6.43 (F1): same per-key binding as the Restore opener above.
+                  ref: (node) => {
+                    if (node) openerRefs.current.set('release:' + item.id, node);
+                    else openerRefs.current.delete('release:' + item.id);
+                  },
                   disabled: busy !== undefined,
                   onClick: (event) => {
-                    openerRef.current = event?.currentTarget ?? null;
+                    confirmKeyRef.current = 'release:' + item.id;
                     openerWidthRef.current = event?.currentTarget?.getBoundingClientRect?.().width ?? 0;
                     setConfirming('release:' + item.id);
                   },

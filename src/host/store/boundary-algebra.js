@@ -27,8 +27,11 @@
  * The audit log is a separate append-only file, not part of that transaction: lines emitted by inner calls before a
  * later failure may already have been written there even though the rows were rolled back. Since v0.3 a `merge` patch
  * is validated up front (inside the transaction) before any source is superseded; since 8.6.42 (round 84) the
- * `synthesize` / `split` children are all validated before the first one is written, so a refused child neither
- * writes a row nor emits an audit line.
+ * `synthesize` / `split` children are all validated before the first one is written. Since 8.6.43 (reviewer-r85 F3)
+ * that validation runs the same `prepareForStorage` preparation `Store.write` runs (cleanText strips unsafe control
+ * characters; under secretPolicy "reject" a high-confidence secret is refused), and the prepared values are what gets
+ * written — so a child refused for a control-character-only title/body or a rejected secret is refused there too and
+ * neither writes a row nor emits an audit line.
  *
  * Single-line exceptions (8.6.36, widened in 8.6.42): one exception is one line of text. Lists passed by callers are
  * normalized (trim, drop empties, de-duplicate, refuse CR/LF). Carried lists — relax/tighten with only a strength,
@@ -41,6 +44,8 @@
 
 import { withTransaction } from './db.js';
 import { SINGLE_LINE_EXCEPTIONS_MESSAGE, hasLineBreakExceptions } from './boundary-exceptions.js';
+import { MemoryRejectedError } from './store.js';
+import { prepareForStorage } from '../inject/sanitize.js';
 
 export const STRENGTH_RANK = Object.freeze({ advisory: 1, soft: 2, hard: 3 });
 export const BOUNDARY_OPERATIONS = Object.freeze(['synthesize', 'split', 'relax', 'tighten', 'merge', 'resolve', 'retire']);
@@ -116,16 +121,28 @@ function revisionPatch(entry, patch, lineageExtra, reason) {
 /**
  * Validate one new boundary from synthesize/split without writing anything (8.6.42). Every child is checked before
  * the first write, so a refused second child cannot leave a rolled-back first child in the audit file either.
+ *
+ * 8.6.43 (reviewer-r85 F3): the check used to stop at the algebra's own rules. Store.write then runs
+ * prepareForStorage, which strips unsafe control characters (a title made only of them becomes empty) and refuses a
+ * high-confidence secret under secretPolicy "reject" — those refusals fired only after an earlier child had been
+ * written and audited. Run the very same preparation here with the store's live policy and pass its prepared values on
+ * to Store.write, so the two layers cannot drift apart and every child Store.write would refuse is refused up front.
  */
-function validateChild(parent, child) {
-  const title = typeof child?.title === 'string' ? child.title.trim() : '';
-  const body = typeof child?.body === 'string' ? child.body.trim() : '';
-  if (!title || !body) throw new Error('each new boundary needs a non-empty title and body');
+function validateChild(store, parent, child) {
+  const rawTitle = typeof child?.title === 'string' ? child.title.trim() : '';
+  const rawBody = typeof child?.body === 'string' ? child.body.trim() : '';
+  if (!rawTitle || !rawBody) throw new Error('each new boundary needs a non-empty title and body');
   const constraint = requireConstraint(child.constraint ?? child.when);
   const strength = requireStrength(child.strength, parent.strength ?? 'hard');
   const exceptions = child.exceptions === undefined ? [] : normalizeExceptions(child.exceptions);
   const evidence = child.evidence ?? evidenceQuote(parent);
-  return { title, body, constraint, strength, exceptions, evidence };
+  const prepared = prepareForStorage({ title: rawTitle, body: rawBody, evidence }, { secretPolicy: store.live('secretPolicy') });
+  if (prepared.rejected) {
+    throw new MemoryRejectedError(`memory contains a high-confidence secret (${prepared.redactions.join(', ')}) and secretPolicy is "reject"`);
+  }
+  if (prepared.title.length === 0) throw new MemoryRejectedError('memory title must not be empty');
+  if (prepared.body.length === 0) throw new MemoryRejectedError('memory body must not be empty');
+  return { title: prepared.title, body: prepared.body, constraint, strength, exceptions, evidence: prepared.evidence };
 }
 
 function writeChild(store, parent, spec, lineage, reason) {
@@ -234,7 +251,7 @@ export function applyBoundaryOperation(store, op, input = {}) {
     const sourceIds = Array.isArray(input.sourceIds) ? [...new Set(input.sourceIds)] : [];
     if (sourceIds.length < 2) throw new Error('synthesize requires at least two sourceIds');
     const sources = sourceIds.map((id) => getBoundary(store, id));
-    const spec = validateChild(sources[0], input.boundary ?? input);
+    const spec = validateChild(store, sources[0], input.boundary ?? input);
     const created = writeChild(store, sources[0], spec, { operation: 'synthesize', synthesizedFrom: sourceIds }, `synthesize: ${reason}`);
     for (const source of sources) store.archive(source.id, true, { actor: 'tool', reason: `synthesized into ${created.id}: ${reason}` });
     return { op, id: created.id, entry: created, archived: sourceIds };
@@ -244,8 +261,9 @@ export function applyBoundaryOperation(store, op, input = {}) {
     const parent = getBoundary(store, input.id);
     const children = Array.isArray(input.children) ? input.children : [];
     if (children.length < 2) throw new Error('split requires at least two children');
-    // 8.6.42: validate every child first; a refused later child must not write (or audit) the earlier ones.
-    const specs = children.map((child) => validateChild(parent, child));
+    // 8.6.42 / 8.6.43: validate every child first — including Store.write's own preparation (F3); a refused later
+    // child must not write (or audit) the earlier ones.
+    const specs = children.map((child) => validateChild(store, parent, child));
     const created = specs.map((spec) =>
       writeChild(store, parent, spec, { operation: 'split', splitFrom: parent.id }, `split from ${parent.id}: ${reason}`),
     );

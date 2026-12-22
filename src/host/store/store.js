@@ -70,6 +70,17 @@ export class MemoryRejectedError extends Error {
   }
 }
 
+/**
+ * Exceptions as they are stored (8.6.43, reviewer-r85 F4): always a JSON array of strings. Non-arrays become [] (the
+ * coercion write()/writeMany() always applied); every item goes through String(item) BEFORE the single-line predicate
+ * runs, so the check sees exactly the text that is serialised — an object whose toJSON() emits a line break cannot
+ * smuggle one past a String()-based check. The boundary algebra's normalizeExceptions still trims/dedupes/rejects
+ * non-arrays for its own callers; this is the storage rule for direct Store callers.
+ */
+function storedExceptions(value) {
+  return Array.isArray(value) ? value.map((item) => String(item)) : [];
+}
+
 /** Fields an entry exposes to callers, without the internal `ord`. */
 function mapRow(row) {
   if (row === undefined) return undefined;
@@ -496,6 +507,14 @@ export class Store {
       .digest('hex');
     const titleNorm = normalizeTitle(prepared.title);
 
+    // 8.6.43 (reviewer-r85 F5): validate the caller's list before the dedupe shortcut below can return an existing
+    // row. With the check only in #insertRevision, an identical same-scope write carrying ["bad\nline"] came back as
+    // deduplicated:true instead of being refused (nothing was written, but the caller never learned the list is invalid).
+    assertSingleLineExceptions(
+      input.class === 'boundary' || input.class === 'procedure' ? input.class : 'episode',
+      storedExceptions(input.exceptions),
+    );
+
     const existing = this.#findByHash(scopeKey, contentHash);
     if (existing !== undefined && input.force !== true) {
       return {
@@ -783,7 +802,9 @@ export class Store {
         steps: input.steps ?? parseJsonArray(head.row.steps),
         verifyCmd: input.verifyCmd ?? head.row.verify_cmd ?? null,
         strength: input.strength ?? head.row.strength ?? 'hard',
-        exceptions: input.exceptions ?? parseJsonArray(head.row.exceptions),
+        // 8.6.43 (reviewer-r85 F4): a caller-supplied non-array used to pass through raw (stored as a JSON string that
+        // read back as []); it is now coerced the way write()/writeMany() always did — non-array → [], items → String.
+        exceptions: input.exceptions === undefined ? parseJsonArray(head.row.exceptions) : storedExceptions(input.exceptions),
         // The birth reading belongs to the knowledge, not to the wording — for a wording change. When the claim
         // itself changed, the new claim is new knowledge and its age starts now: an updated fact is current, not
         // ancient, and carrying the old birth reading would make the store believe a fresh correction is stale.
@@ -3513,7 +3534,13 @@ export class Store {
     // (relax/tighten with only a strength, resolve without an exceptions patch, merge that inherits a legacy list)
     // and an import are refused by the same rule the boundary algebra normalizes with. Legacy rows already in the
     // database stay readable; a new revision over one needs an explicit single-line list.
-    assertSingleLineExceptions(row.class, row.exceptions);
+    // 8.6.43 (reviewer-r85 F4): canonicalise before checking and storing — exceptions are always a JSON array of
+    // strings (non-array → [], each item via String), matching write()/writeMany()/normalizeExceptions. The predicate
+    // then checks exactly the text that is serialised, so an object whose toJSON() would emit a line break (while
+    // String() is clean) cannot smuggle one into the column, and a raw non-array can no longer be stored as a JSON
+    // string. write() also runs the same predicate before its dedupe shortcut (F5).
+    const exceptions = storedExceptions(row.exceptions);
+    assertSingleLineExceptions(row.class, exceptions);
     const result = this.db
       .prepare(
         `INSERT INTO memory (
@@ -3573,7 +3600,7 @@ export class Store {
         row.steps === undefined || row.steps === null ? null : JSON.stringify(row.steps),
         row.verifyCmd ?? null,
         row.strength ?? 'hard',
-        JSON.stringify(row.exceptions ?? []),
+        JSON.stringify(exceptions),
         JSON.stringify(row.lineage ?? {}),
         JSON.stringify(row.aliases ?? []),
         row.revisionReason ?? null,
