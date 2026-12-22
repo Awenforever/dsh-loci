@@ -270,16 +270,26 @@ switch (command) {
     try {
       const result = await withStore((store) => applyBoundaryOperation(store, op, payload));
       const views = Array.isArray(result.entries) ? result.entries.map(boundaryView) : result.entry ? [boundaryView(result.entry)] : [];
+      // The algebra's `archived` list is the retired/absorbed ids of each operation. For merge those sources are
+      // superseded (status 'superseded', archivedAt still null), not archived — restore refuses them. Keep the CLI
+      // output truthful: merge reports `superseded` and an empty `archived`; synthesize also reports its new id under
+      // `created` like split does (8.6.30).
+      const superseded = result.op === 'merge' ? [...(result.merged ?? result.archived ?? [])] : [];
+      const archived = result.op === 'merge' ? [] : [...(result.archived ?? [])];
+      const created = result.created ? [...result.created] : result.op === 'synthesize' && result.id ? [result.id] : undefined;
       const out = {
         op: result.op,
         id: result.id ?? null,
-        archived: result.archived ?? [],
-        ...(result.created ? { created: result.created } : {}),
+        archived,
+        ...(superseded.length > 0 ? { superseded } : {}),
+        ...(created ? { created } : {}),
         ...(Array.isArray(result.entries) ? { entries: views } : result.entry ? { entry: views[0] } : {}),
       };
       if (json) console.log(JSON.stringify(out, null, 2));
       else {
-        const parts = [`boundary-op ${out.op}`, `${out.id ?? '(none)'}`, `archived ${out.archived.length > 0 ? out.archived.join(', ') : 'none'}`];
+        const parts = [`boundary-op ${out.op}`, `${out.id ?? '(none)'}`];
+        if (out.op === 'merge') parts.push(`superseded ${out.superseded && out.superseded.length > 0 ? out.superseded.join(', ') : 'none'}`);
+        else parts.push(`archived ${out.archived.length > 0 ? out.archived.join(', ') : 'none'}`);
         if (out.created) parts.push(`created ${out.created.join(', ')}`);
         console.log(parts.join(' · '));
         for (const view of views) {

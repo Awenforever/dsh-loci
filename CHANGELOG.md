@@ -4,6 +4,24 @@ All notable changes to this project are documented here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/); the project follows
 [Semantic Versioning](https://semver.org/spec/v2.0.0.html) from 1.0.0.
 
+## [8.6.30] — 2026-12-22
+
+Patch release: truthful and consistent output for two boundary-algebra CLI operations, plus end-to-end CLI tests for the remaining three operations.
+
+### Fixed
+- **`dsh-loci boundary-op merge` no longer calls its absorbed sources "archived"** (`scripts/cli.mjs` output layer). The Store marks merge sources `status: 'superseded'` with `archivedAt` still null (they are absorbed, not archived; `dsh-loci restore` refuses them with `is not archived`). The CLI now emits `"archived": []` and, when non-empty, `"superseded": [source ids]` in `--json` output, and the human header reads `boundary-op merge · <targetId> · superseded <ids>` instead of `archived …`. Other operations keep `archived` for entries that really received an `archivedAt` (split/synthesize sources, resolve losers, retire). `boundary-algebra`, Store and the HTTP API are unchanged; the API merge response still carries the algebra's legacy `archived` list, which is left for a later compatibility decision.
+
+### Added
+- **`boundary-op synthesize --json` reports `created: [<newId>]`**, the same field `split` uses; the human header gains ` · created <newId>`. `id` and `entry` are unchanged.
+- **`docs/HOW-TO-LOOK.md`** section 3 now explains the merge = superseded (not archived, restore refuses) distinction and the synthesize `created` field.
+
+### Tests
+- New `test/unit/cli-boundary-op-complete.test.mjs` (2, spawning the real CLI against temporary homes; fixtures a–f are boundaries):
+  1. `synthesize --json` over a+b: exit 0, `op synthesize`, new `id` distinct from a/b, `created === [id]`, `archived === [a.id, b.id]`, no `superseded`, entry revision 1, title, constraint `must synthesized ab`, strength soft, archived false, `lineage.synthesizedFrom === [a, b]`. `merge --json` target c, source d: exit 0, `op merge`, `id === c.id`, `archived === []`, `superseded === [d.id]`, no `created`, entry revision 2, title `merged cd`, strength soft, original constraint `must complete c` kept, `lineage.operation === 'merge'`. `resolve --json` winner e, loser f: exit 0, `op resolve`, `id === e.id`, `archived === [f.id]`, no `superseded`/`created`, entry revision 2, new constraint `must resolved e`, strength advisory, exceptions `['probe exception']`, `lineage.resolvedConflictWith === [f.id]`. Reopened Store: a, b, f archivedAt non-null; synthesized boundary, c and e active with archivedAt null; **d `status === 'superseded'` and archivedAt null**; c revision 2. `restore d.id --json` then exits 1 with `is not archived`.
+  2. Human headers: `merge` first line is exactly `boundary-op merge · <g.id> · superseded <h.id>` and contains no `archived`, next line starts `  <g.id>@2 · strength hard`, output includes the merge lineage; a second home's `synthesize` first line matches `boundary-op synthesize · <newId> · archived <i.id>, <j.id> · created <sameNewId>`, next line `  <newId>@1 · strength hard`.
+- Targeted new (2) + cli-boundary-op (3) + cli-archive-restore (3) + doc-authority (6) = 14/14. `npm test` **755 tests / 754 pass / 0 fail / 1 conditional skip** (symlink permissions, by design; 753 → 755); `check-manifest` ok; coverage over `src/host`: lines 92.98% / branches 78.86% / functions 88.99%; schema stays v23; host tool schema parameters still 6975 (no model tool added).
+- **Not changed:** boundary-algebra and Store semantics; HTTP `POST /api/loci/boundary-op` merge response still uses the legacy `archived` field; `merge` still cannot change `constraint`; still no model-facing archive/restore/boundary-algebra tool; panel UI and semantic helper remain future work; `boundary-op` / `archive` / `restore` write the target store (this round only isolated instance/test homes, never live); a reason on the command line can land in shell history; C5b stays lab-only pending an explicit user choice (product detector stays opt-in C2b 0.6/0.4 @ 0.46); audit warning-only behaviour for store operations other than release-from-quarantine; `loci_get asOf` semantics; `stats.byKind`; unused legacy client label keys; verifyCmd state. Docs: ARCHITECTURE Z.64 + status row; READMEs 8.6.30.
+
 ## [8.6.29] — 2026-12-22
 
 Patch release: the CLI counterpart of the panel's Archive / Restore, closing the loop opened by 8.6.28's boundary-algebra CLI. A boundary retired from the command line can now be restored from the command line and then operated on again; any entry class can be set aside or brought back the same way.
