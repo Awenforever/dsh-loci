@@ -219,7 +219,10 @@ async function callTool(name, args) {
       // entries are already outside its result set.
       if (result.hits.some((hit) => hit.class === 'procedure')) {
         try {
-          const branchForest = readProcedureForest(store.db, { scopeKeys });
+          // Count over the same readable scopes MCP `loci_get` uses below (`readScopeKeys(scopes)` — the caller's
+          // full readable set, not the narrowed `scope` argument), so the hint's count and the list loci_get prints
+          // agree even when the search was scoped (8.6.32).
+          const branchForest = readProcedureForest(store.db, { scopeKeys: readScopeKeys(scopes) });
           for (const hit of result.hits) {
             if (hit.class !== 'procedure') continue;
             const found = store.get(hit.id, { revision: Number.isSafeInteger(hit.revision) ? hit.revision : undefined }).entry;

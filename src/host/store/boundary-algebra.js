@@ -58,7 +58,11 @@ function getBoundary(store, id) {
 
 function requireStrength(value, fallback) {
   if (value === undefined) return fallback;
-  if (!(value in STRENGTH_RANK)) throw new Error('strength must be hard, soft or advisory');
+  // Own properties only: `in` also accepts Object.prototype names such as "toString" or "constructor", which then hit
+  // the SQLite CHECK constraint with a raw error instead of this message (8.6.32).
+  if (typeof value !== 'string' || !Object.prototype.hasOwnProperty.call(STRENGTH_RANK, value)) {
+    throw new Error('strength must be hard, soft or advisory');
+  }
   return value;
 }
 

@@ -354,7 +354,14 @@ export function createTools(deps) {
           withReading.pathLabels = hit.pathLabels ?? [];
           if (kind === 'procedure' && asOf === undefined) {
             try {
-              if (branchForest === undefined) branchForest = readProcedureForest(store.db, { scopeKeys });
+              if (branchForest === undefined) {
+                // The hint must count the same live branches `loci_get` lists for this caller: loci_get reads every
+                // readable scope (session+workspace+project+global as configured), not the narrowed `scope` a recall
+                // may have asked for. Counting with the narrowed keys made a scoped recall say "2 live" while the
+                // loci_get it points to said 3 (8.6.32).
+                const readableKeys = readScopeKeys(context.scopes, { includeGlobal: config('includeGlobal') });
+                branchForest = readProcedureForest(store.db, { scopeKeys: readableKeys });
+              }
               const branchContext = branchContextFromForest(branchForest, entry);
               if (branchContext !== null) withReading.procedureBranches = branchContext;
             } catch {

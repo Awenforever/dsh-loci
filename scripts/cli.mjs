@@ -93,9 +93,27 @@ const COMMANDS = new Set([
   'snapshots',
   'help',
 ]);
-const command = rawArgv.find((token) => COMMANDS.has(token)) ?? 'help';
-// Keep the original token order for the flag readers below.
-const argv = [command, ...rawArgv.filter((token) => token !== command)];
+// Flags whose following token is a value, never the subcommand name. The command scan skips those values, so a
+// directory or label that happens to be named like a command (`--home archive archive <id>`) still selects the real
+// command. Only the command token itself is dropped from argv, so a flag value equal to the command name
+// (`--reason archive`, `--home restore`) survives for the flag readers instead of being swallowed (8.6.32).
+const VALUE_FLAGS = new Set([
+  'allow', 'approve', 'as-of', 'cache', 'confirm', 'days', 'dir', 'from', 'home', 'id', 'input', 'input-file', 'label',
+  'last', 'limit', 'mode', 'model-root', 'query', 'reason', 'runtime-dir', 'scope', 'scope-key', 'scope-label',
+  'session', 'stage-root', 'status', 'target', 'text', 'text-file', 'weights-dir',
+]);
+let commandIndex = -1;
+for (let index = 0; index < rawArgv.length; index += 1) {
+  const token = rawArgv[index];
+  const previous = index > 0 ? rawArgv[index - 1] : undefined;
+  if (COMMANDS.has(token) && !(typeof previous === 'string' && VALUE_FLAGS.has(previous.replace(/^--/, '')))) {
+    commandIndex = index;
+    break;
+  }
+}
+const command = commandIndex >= 0 ? rawArgv[commandIndex] : 'help';
+// Keep the original token order for the flag readers below, dropping only the command token itself.
+const argv = [command, ...rawArgv.filter((_, index) => index !== commandIndex)];
 
 // `dsh-loci --version` is the first thing anyone types. It used to fall through
 // to the help text, which looks like the version flag is unsupported rather than
@@ -255,7 +273,9 @@ switch (command) {
     }
     let payload;
     try {
-      payload = JSON.parse(raw);
+      // Windows PowerShell 5.1 writes a UTF-8 BOM by default (Set-Content / Out-File -Encoding UTF8); a payload file
+      // produced that way is still a valid JSON object, so strip one leading BOM before parsing (8.6.32).
+      payload = JSON.parse(String(raw).replace(/^\uFEFF/, ''));
     } catch (error) {
       console.error('boundary-op: invalid JSON input: ' + String(error?.message ?? error));
       process.exitCode = 2;
@@ -315,6 +335,9 @@ switch (command) {
       const result = await withStore((store) => {
         const before = store.get(id).entry;
         const wasArchived = before.archivedAt !== null && before.archivedAt !== undefined;
+        // A forgotten (soft-deleted) entry is gone from every surface; setting archived_at on it would only add noise to
+        // the archive/absence records. Refuse it instead of reporting a successful archive (8.6.32).
+        if (action === 'archive' && before.status === 'deleted') throw new Error(`${id} is deleted (forgotten); it cannot be archived`);
         if (action === 'restore' && !wasArchived) throw new Error(`${id} is not archived`);
         const entry = store.archive(id, action === 'archive', { actor: 'cli', ...(reason !== undefined ? { reason } : {}) });
         const nowArchived = entry.archivedAt !== null && entry.archivedAt !== undefined;
@@ -695,7 +718,7 @@ switch (command) {
         if (withheld.total === 0 && archived.total === 0) console.log('nothing withheld or archived in this scope');
         if (withheld.total > withheld.entries.length || archived.total > archived.entries.length) console.log('(listing the first 50 of each; totals are complete)');
         if (withheld.total > 0) console.log('withheld entries stay out of recall and injection; they are listed here and in the panel Archive tab, where a person can release one from quarantine (Release from quarantine)');
-        if (archived.total > 0) console.log('archived entries are kept aside; restore one from the panel (Memory → Archive) or POST /api/loci/archive');
+    if (archived.total > 0) console.log('archived entries are kept aside; restore one from the panel (Memory → Archive), POST /api/loci/archive, or dsh-loci restore <id>');
       }
     });
     break;

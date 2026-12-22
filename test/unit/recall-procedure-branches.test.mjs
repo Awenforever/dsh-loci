@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { DEFAULTS } from '../../src/host/config.js';
+import { resolveScopes, selectScope } from '../../src/host/scope.js';
 import { createTools } from '../../src/host/tools/tools.js';
 import { openTestStore, workspaceFields } from '../helpers.mjs';
 
@@ -78,4 +79,41 @@ test('loci_recall adds one branch hint per listed procedure with live siblings, 
   const procedures = Array.isArray(groups.procedure) ? groups.procedure : [];
   assert.ok(procedures.length >= 3);
   assert.ok(procedures.every((entry) => entry.procedureBranches === undefined || entry.class === 'procedure'));
+});
+
+/**
+ * Round 75 — a scoped recall must still count every live branch the caller can read, exactly the list the pointed-to
+ * `loci_get` renders. Counting with the narrowed scope made a session-scoped recall say "2 live" while `loci_get`
+ * printed 3 (independent review `reviewer-r75`, finding 2).
+ */
+test('a scoped loci_recall counts the same live branches loci_get lists for the same procedure', async (t) => {
+  const { store, scopes, home } = openTestStore(t);
+  const callerScopes = resolveScopes({ sessionId: 'session-recall-branches', cwd: home });
+  const sessionFields = selectScope(callerScopes, 'session');
+  const wf = workspaceFields(scopes);
+  const write = (title, fields) => store.write({
+    scope: fields.scope, scopeKey: fields.key ?? fields.scopeKey, scopeLabel: fields.label ?? fields.scopeLabel,
+    class: 'procedure', title, body: `scopehint fixture body for ${title}`, goal: 'scoped branch hint goal',
+    whenCondition: `when ${title}`, outcomeKey: `outcome ${title}`, steps: ['one'], verifyCmd: 'node --check example.js',
+    evidence: { quote: 'observed in a test' }, trustSource: 'tool', status: 'active',
+  }).entry;
+  const a = write('scopehint session first', sessionFields);
+  const a2 = write('scopehint session second', sessionFields);
+  const b = write('scopehint workspace route', wf);
+
+  const { value, text } = await recallText(store, home, { query: 'scopehint', scope: 'session', detail: 'full', limit: 10 });
+  assert.ok(text.includes(a.title) && text.includes(a2.title), 'the session-scoped recall lists the session procedures');
+  assert.equal(text.includes(b.title), false, 'the workspace procedure is outside the session-scoped recall');
+  // ... yet the hint counts all three readable live branches, which is what loci_get prints for the same procedure.
+  assert.ok(text.includes(`branches: 3 live under this goal · no interchangeable alternative · loci_get ${a.id} lists them`), text);
+  assert.ok(text.includes(`branches: 3 live under this goal · no interchangeable alternative · loci_get ${a2.id} lists them`), text);
+  const listed = value.groups.procedure.find((entry) => entry.id === a.id);
+  assert.equal(listed.procedureBranches.branches.length, 3, 'the returned context carries the same three readable branches');
+
+  const defs = createTools({ store, config: (key) => DEFAULTS[key], log: undefined });
+  const get = defs.find((d) => d.name === 'loci_get');
+  const exec = { agent: { session: { id: 'session-recall-branches', header: { cwd: home } } }, signal: { aborted: false } };
+  const got = await get.execute({ id: a.id }, exec);
+  const getText = get.output.render({}, got).map((block) => block.text).join('\n');
+  assert.ok(getText.includes('branches under this goal (in use): 3'), getText);
 });

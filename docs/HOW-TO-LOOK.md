@@ -27,7 +27,7 @@
 | 最近记了什么、改了哪些、删了哪些 | 面板 **Feed**，或 `dsh-loci journal` | 最近事件流（最新在前）与使用情况 |
 | 模型实际会看到哪段索引 | 面板 **Index** | 协议驱动召回最可能先给出的条目，以及字节成本 |
 | 某条具体记忆 | 面板 **Search**，或 `dsh-loci search <词>` | 标题与正文全文检索；`--all` 查全部作用域；`--as-of <ISO 8601>` 看某个过去瞬间的修订 |
-| 哪些条目被隔离或归档、要不要放回 | 面板 **Archive**，或 `dsh-loci review [--all]` | 只读查看被扣留（withheld）与已设 aside 的条目；恢复动作在面板里 |
+| 哪些条目被隔离或归档、要不要放回 | 面板 **Archive**，或 `dsh-loci review [--all]` | 只读查看被扣留（withheld）与已设 aside 的条目；恢复用面板 Archive / Release、`POST /api/loci/archive` 或 CLI `dsh-loci restore <id>`（解除扣留见 §3 ④） |
 | 库健康吗、计数与来源 | `dsh-loci doctor` / `dsh-loci stats`，或面板 **Stats** | `doctor` 逐项 ok / warn / fail（失败退出码 1）；`stats` 计数；Stats 页还含 **Memory Yggdrasil** 来源树（user → device → agent → workspace → session） |
 
 面板五个页签与用途：
@@ -91,12 +91,12 @@ procedure 里的 `verifyCmd` 永远只显示为 `verify (not run yet): …`。�
 ### ⑤ 做法树与边界现在在工具里也看得见
 
 - 用 `loci_get` 打开一条**当前** procedure（宿主工具或 MCP 门面）时，会同时列出同一 goal 下的**在用**分支，并标记与你同 outcome 的可互换路线；已归档（set aside）的 procedure 不再作为活分支出现，取消归档后重新出现。历史读取（`revision` / `asOf`）只谈过去，不混入今天的树。
-- 模型先走 `loci_recall` 时：如果召回的 procedure 在同一 goal 下还有别的**在用**分支，它旁边会多一行 `branches: N live under this goal · M interchangeable with this · loci_get <id> lists them`（没有可互换路线时写 `no interchangeable alternative`）；完整分支列表仍用 `loci_get` 看。只有一条活分支、或 `asOf` 历史读取时不显示这一行。
+- 模型先走 `loci_recall` 时：如果召回的 procedure 在同一 goal 下还有别的**在用**分支，它旁边会多一行 `branches: N live under this goal · M interchangeable with this · loci_get <id> lists them`（没有可互换路线时写 `no interchangeable alternative`）；完整分支列表仍用 `loci_get` 看。只有一条活分支、或 `asOf` 历史读取时不显示这一行提示计数按调用者全部可读作用域计算，与 `loci_get` 列出的列表一致。
 - MCP 门面的 `loci_search` 命中 procedure 时也会在命中标题下打印**同样一行**分支提示（与宿主 `loci_recall` 的措辞相同；独立 procedure 或只剩一条活分支时不打印），完整列表仍用 `loci_get` 看。
 - `dsh-loci procedure-tree` 打印整棵在用做法森林（goal → when → outcome；`verify: not run`）。
 - boundary 在 `loci_recall` / `loci_get` 里会显示 `strength`、`exceptions` 与 `lineage`（哪些操作从哪条规则派生/合并而来）。
 - 边界操作（`relax` / `tighten` / `merge` / `synthesize` / `split` / `resolve` / `retire`）由人或调用者显式驱动：CLI `dsh-loci boundary-op <op> --input '<json>'`（也支持 `--input-file <path>`、`--input -` 从标准输入读，`--reason '<text>'` 覆盖 payload 的 reason，`--json` 输出结构化结果）与 API `POST /api/loci/boundary-op`。内容（标题、约束、例外、补丁）总由调用者给出，每次操作必须带非空 `reason`；v0.2 起整个操作在一个 SQLite 事务内（失败回滚数据库改动）。对已归档（set aside / retired 等）的边界，边界代数操作会被拒绝（`<id> is archived; restore it before changing it with boundary algebra`）：先用面板 Restore、`store.archive(id, false)` 或 CLI `dsh-loci restore <id>` 恢复，再操作。`merge` 的来源条目是被**取代**（`superseded`，`archivedAt` 仍为空，`restore` 会以 `is not archived` 拒绝），CLI `--json` 与 API `POST /api/loci/boundary-op` 返回同一个外壳（`boundaryOperationEnvelope`）：对 `merge` 用 `superseded` 字段、`archived` 为空（CLI 人读首行写 `superseded <ids>`）；其它操作归档的条目仍列在 `archived`。`synthesize` 与 `split` 一样在 `created` 里给出新边界 id（CLI 人读首行也有 `created <id>`）。系统没有给模型的边界代数工具，也不自动判定自然语言约束的语义等价。
-- 归档 / 恢复任何条目也可以从命令行做：`dsh-loci archive <id> [--reason '<text>'] [--json]` 把条目停用（可逆，不产生新 revision；重复归档保留原 `archived_at`）；`dsh-loci restore <id> [--reason '<text>'] [--json]` 把已归档条目拿回来（v23 起记下这段缺席区间，`asOf` 历史读取仍知道它当时不可用；对未归档条目会拒绝并以退出码 1 结束）。参数/未知 id 等错误退出码 2/1；两条命令都与面板 Archive / Restore 等价（`actor` 记为 `cli`），不改变任何条目的 revision。
+- 归档 / 恢复任何条目也可以从命令行做：`dsh-loci archive <id> [--reason '<text>'] [--json]` 把条目停用（可逆，不产生新 revision；重复归档保留原 `archived_at`）；`dsh-loci restore <id> [--reason '<text>'] [--json]` 把已归档条目拿回来（v23 起记下这段缺席区间，`asOf` 历史读取仍知道它当时不可用；对未归档条目会拒绝并以退出码 1 结束；已软删（forgotten）的条目会被 `archive` 拒绝：`<id> is deleted (forgotten); it cannot be archived`）。参数/未知 id 等错误退出码 2/1；两条命令都与面板 Archive / Restore 等价（`actor` 记为 `cli`），不改变任何条目的 revision。
 
 ## 4. 什么时候该你动手
 

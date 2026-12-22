@@ -638,3 +638,40 @@ test('MCP loci_search prints the procedure branch hint under each hit with live 
   assert.ok(archivedText.includes(a.id), 'the remaining staging route is still returned');
   assert.equal(archivedText.includes(b.id), false, 'the archived production route is outside MCP search results');
 });
+
+/**
+ * Round 75 — a scoped MCP loci_search counts live branches over the caller's readable scopes, the same set MCP
+ * loci_get lists, so its hint agrees with the loci_get it points to (independent review reviewer-r75, finding 2).
+ */
+test('MCP loci_search with a scope still counts every readable live branch, matching MCP loci_get', async (t) => {
+  const home = mkdtempSync(join(tmpdir(), 'loci-mcp-search-scoped-'));
+  const root = ensureMemoryRoot(join(home, 'memory', 'loci'));
+  const paths = layout(root);
+  const store = new Store({ memoryRoot: root, paths, config: effectiveConfig({ home }), pluginVersion: '8.6.32' });
+  const scopes = resolveScopes({ sessionId: 'scoped-session-75', cwd: home });
+  const write = (title, scope) => store.write({
+    scope, scopeKey: scopes[scope], scopeLabel: scopes.labels[scope], class: 'procedure', trustSource: 'tool',
+    title, body: `scopemcp75 fixture body for ${title}`, goal: 'mcp scoped branch goal', whenCondition: `when ${title}`,
+    outcomeKey: `outcome ${title}`, steps: ['one'], verifyCmd: 'node --check example.js', evidence: { quote: 'observed' }, status: 'active',
+  }).entry;
+  const a = write('scopemcp75 workspace first', 'workspace');
+  const b = write('scopemcp75 workspace second', 'workspace');
+  // The third live branch lives in the MCP server's own session scope: readable by loci_get, outside a
+  // `scope: "workspace"` search result (workspace + global only).
+  const c = write('scopemcp75 session third', 'session');
+  store.close();
+  t.after(() => rmSync(home, { recursive: true, force: true }));
+
+  const { messages } = await withServer(
+    home,
+    [hello, rpc(2, 'loci_search', { query: 'scopemcp75', scope: 'workspace', detail: 'snippet', limit: 10 }), rpc(3, 'loci_get', { id: a.id })],
+    { args: ['--cwd', home, '--session', 'scoped-session-75'] },
+  );
+  const searchText = textOf(messages, 2);
+  assert.ok(searchText.includes(a.id) && searchText.includes(b.id), searchText);
+  assert.equal(searchText.includes(c.id), false, 'the session procedure is outside the workspace-scoped search');
+  assert.ok(searchText.includes(`  branches: 3 live under this goal · no interchangeable alternative · loci_get ${a.id} lists them`), searchText);
+  assert.ok(searchText.includes(`  branches: 3 live under this goal · no interchangeable alternative · loci_get ${b.id} lists them`), searchText);
+  const getText = textOf(messages, 3);
+  assert.ok(getText.includes('branches under this goal (in use): 3'), getText);
+});
