@@ -1,4 +1,4 @@
-# dsh-loci 架构（8.6.53 · schema v23）
+# dsh-loci 架构（8.6.54 · schema v23）
 
 > **这份文件的目的是让设计活过写它的人。**
 >
@@ -1739,14 +1739,14 @@ npm test                                   # 401 条，必须全绿
 node scripts/check-coverage.mjs            # ≥80% 行 / 55% 分支 / 70% 函数
 node scripts/check-manifest.mjs            # package.json 与 dsh 块
 node scripts/diag/readiness.mjs            # 门禁 11 项
-npm pack --quiet                           # 产出 dsh-loci-8.6.53.tgz
+npm pack --quiet                           # 产出 dsh-loci-8.6.54.tgz
 ```
 
 安装进某个 profile（**只在测试 profile 里做**）：
 
 ```powershell
 $env:DSH_HOME = "$env:TEMP\loci-test"
-dsh plugin --profile web add <path>\dsh-loci-8.6.53.tgz
+dsh plugin --profile web add <path>\dsh-loci-8.6.54.tgz
 dsh --profile web --dump-config        # 应出现 - id: dsh-loci
 dsh --profile web --no-open --port N   # 启动，打印 URL
 ```
@@ -2052,7 +2052,7 @@ Phase 4  全部 residual 完成 → 正式版，功能标准开放
 
 | 项 | 现状 |
 |---|---|
-| 版本 / 分发 | **8.6.53** 已发布 npm `latest`（tag `v8.6.53`，OIDC provenance；在 8.6.52 基础上：**继续处置 reviewer-r93 NOTEs——修 R93-N2（update 省略 flags 时丢 metadata/脱敏标签）与 R93-N3（source_ref/evidence.ref 未纳入指令样/秘密扫描）；R93-N4 经检查有意不改**；产品源文件改 `src/host/store/store.js` 与 `src/host/inject/sanitize.js`。① **R93-N2**：`update()` 原只从新文本 `prepared.flags` + 显式 `input.flags` 算 flags——title-only 编辑已脱敏继承 content 只有 `[REDACTED:…]` 占位不再命中扫描器，`secret-redacted` 消失（`evidence.redacted` 仍在），`imported`/`curated` 等 metadata 也丢。修：新增 `priorFlags = parseJsonArray(head.row.flags)`，`inheritedMetadata` 继承所有非隔离 flag（`imported`/`curated`/`ungrounded` 等；显式 `input.flags` 追加在其后），`secret-redacted` 仅当 `evidence.redacted` 非空或 prepared 的 title/body/quote/ref 仍含 `[REDACTED:…]` 占位时才保留；`QUARANTINE_FLAGS`（`instruction-like`/`index-echo`）永不继承、每 revision 由 `prepared.flags` 重判（指令样正文改干净清标，再写指令样重标）；行 flags 改 `flags: flagsForStorage(prepared.flags, carriedFlags)`；`write`/`writeMany`/merge 不变；审计行仍只报当次 sanitizer findings；既有行不改写。② **R93-N3**：`prepareForStorage` 原只在 `input.sourceRef` 有值时秘密扫描 ref，且 citation 不参与指令样扫描；`evidence.ref` 直传的原始值随 spread 落库。修：citation 文本在指令样扫描**之前**读取（优先非空 `input.sourceRef`，否则 `evidence.ref`）、清洗、秘密扫描；指令样检测三项**分开** OR——`detectInstructionLike(title+body)`、非空引文、`scannedRef.text`（引用元讨论词不能遮 title/body/引文，反之亦然）；ref 秘密命中在指令样 flag 后 push `secret-redacted`（顺序同旧）；返回 evidence 先拷贝 `input.evidence` 并删除 raw `ref`，仅当 `scannedRef` 存在且无命中时写回清洗 `ref`；**含密 citation 按既有契约丢弃不存**（`'ref' in prepared.evidence === false`，即使只经 `evidence.ref` 传入也先删 raw），命中仍计 `redactions`、`secret-redacted`、`evidence.redacted = 继承 redacted ∪ quote hits ∪ ref hits`；reject 策略照旧拒绝；clean citation 不新增 flag。③ **R93-N4（merge 继承父隔离 flags）不改（有意）**：初版补丁在 merge 过滤隔离 flags，全量测试 `a merge unions machine flags` 明确断言 union 父 flags；回退该改动保留 `flags: input.flags ?? inherited.flags`（仅注释），N4 留作设计 NOTE。`client.js` 未改；schema 仍 **v23**；host 工具 schema 仍 **6975**；MCP/工具签名未改；无数据迁移、未写 live。**新测试（810→812：新 `test/unit/r95-reviewer-r93-notes.test.mjs` 2 条）**：R95/N2（红脱敏行 title-only → flags `['secret-redacted']`、quote 占位、body 保留；仅正文含占位行 title-only 保留；body+evidence 都换干净 → 不再保留；`writeMany` 导入行 `['imported']` wording 编辑保留，显式加 `flags:['reviewed']` → `['imported','reviewed']`；`curated` 行正文引入秘密 → `['secret-redacted','curated']`；`instruction-like`+`curated` 改干净 → `['curated']`，再写指令样重标，再改干净无标）；R95/N3（write 指令样 `sourceRef` → 标 `instruction-like` 且 withheld；指令样正文+`sourceRef:'see docs'` 仍标；干净正文+`see docs`/普通 `docs/r95.md:12` 不标；update 提供指令样 `sourceRef` 新 rev 标；直接 `evidence.ref` 含密无 `sourceRef` → `secret-redacted`、`sourceRef===null`、无 ref 字段、`evidence.redacted ['openai-key']`、raw 列无 token、write 审计 redactions≥1；title-only 更新保留 `secret-redacted`+`evidence.redacted` 且引用仍不存；手写 legacy 文档 `source_ref` 指令样/含密 → imported 2 errors []，指令行 flags 含 `instruction-like`/withheld/sourceRef 原句，含密行 `secret-redacted`/引用丢弃/raw 无 token/import 审计体现）。两条最终通过；**全量首跑两处既有测试失败 → 按既有契约修正产品**：初版 N4 改 merge 被回退并删除初版 N4 测试；N3 初版存 `[REDACTED]` ref 被改为按契约丢弃（R95 N3 断言相应改 `sourceRef===null`、无 ref 字段）；`merge-aggregation`+`source-ref` 重跑 7/7。判别性：`sanitize.js`/`store.js` 还原 8.6.52 → 两条 R95 全败（N2 flags deep-equal；N3 `an instruction-like sourceRef flags the entry` expected true / actual false）：2 tests / 0 pass / 2 fail；恢复后 2/2。最终全套 Windows 发布前 **812 tests / 811 pass / 0 fail / 1 条件 skip**（810→812）；check-manifest ok；doc-authority 6/6；覆盖两次运行 **run 1 lines 93.44% / branches 80.03% / functions 89.67%；run 2 lines 93.44% / branches 80% / functions 89.67%**（branches 按次记录）。未占用 valentines（Store/sanitize 逻辑平台无关；client.js 未改；未写 TEST-WINDOWS）。**未修（reviewer-r93 NOTEs）**：N1 `walkMarkdown` >1000 文件/深度 4 上限漏清后续目录；N4 merge 继承父隔离 flags（既有测试契约，有意未改）；N5 显式 `evidence:{}`/`null` update 存 `{quote:""}` vs substantive 省略 `{}`；N6 legacy format 1 多行引文含内层 marker 被拆分。旧残留：`scripts/diag/quarantine-legacy-echoes.mjs`（`--apply` 仍调已删除 `store.setTrust`）；`importPeer`；审计文件事务外；N7；`show` 等长期残留同 footer；8.6.39/8.6.44/8.6.45 npm tarball 内旧 CHANGELOG 句不可改（以 Z.74/Z.79–Z.87 为准）；C5b 仍 lab-only 待用户明确选择（决策包 Z.63；产品仍 C2b opt-in 0.6/0.4 @ 0.46；不自动批准）。）；8.6.15 MCP `loci_get` 补 `from:` 出处行（`renderOrigin` 移到 `provenance.js` 共用；无 provenance 不打印；与宿主 `loci_get` 逐字一致）+ `doctor` 删除恒不触发的 `dead end` 检查（Z.47）；8.6.14 按 v22 重写 `dsh-loci journal`（按 `loci_recall` hit / `loci_get` 打开 / 旧版提示词段注入计使用；沉底＝轴位置 p<0 且无使用记录；权威 withheld/archived 页脚；JSON `{rows,muNow,withheld,archived}`；Z.46）；8.6.13 独立陈旧输出面审计 8 项修复（归档不进注入、注入文案、doctor、CLI review/stats/search/help、导出 class 目录、面板 Archive 隔离列表；Z.45）；8.6.12 `loci_recall` 分组公平与 partial 信号（Z.43）；8.6.11 MCP 门面与 `/loci` 命令 v22 陈旧输出修复（Z.42）；8.6.10 独立审阅 7 项检索/回忆修复（Z.40）+ 检测器 lab sealed-v11 C4a 被拒（Z.41）；检测器 lab sealed-v12 C4b（良性 meta-talk 增训句级头 @0.78）被拒（FP 3→4，Z.44）；8.6.9 `loci_recall` 的 `asOf` 按 `hit.revision` 读当时修订（Z.39）；8.6.8 `loci_recall` 计数与过滤修复（Z.38）；8.6.7 `loci_get` 的 `from:` 出处行 + episode 字段（Z.37）；8.6.6 `within`/`excluding` 暴露并打印 `from:` 节点 id（Z.36）；8.6.5 opt-in `semantic-detect` 候选 C2b 头（0.6/0.4、阈值 0.46；Z.34）；8.6.4 Memory 卡片轮询 30s→10s（Z.32）；8.6.3 stale-fields 提示（Z.31）；8.6.2 modify 可选 `title`（Z.30）；8.6.1 modify 结构化字段（Z.28）；8.6.0 起检索准入/词优先计分、CLI `search --all`、实验性 `semantic-search`、verifyCmd 只读依赖预置（#41，仅 VALENTINES）、帧式检测器重构与三轮审阅修复、做法树 v0 与边界代数 v0.3；DSH 0.3.0-rc.4 真桌面与隔离宿主验收通过 |
+| 版本 / 分发 | **8.6.54** 已发布 npm `latest`（tag `v8.6.54`，OIDC provenance；在 8.6.53 基础上：**收尾 reviewer-r93 剩余可做 NOTE——修 R93-N1（陈旧文档清理复用上限 1000 文件/深度 4 的导入 walker → 新增只读生成目录 `generatedDocumentFiles`，无数量上限）与 R93-N5（显式 `evidence: {}`/`null` 的 update 存 `{quote:""}` vs substantive 省略 evidence 存 `{}` → 空支撑统一存 `{}`）**；产品源文件改 `src/host/store/export.js` 与 `src/host/store/store.js`。① **R93-N1**：`exportMarkdown` 清理循环原用 `walkMarkdown(paths.markdown)`（导入用有界遍历，深度 4/1000 文件封顶）——`global/episode` 有 1005 个陈旧生成文档时先耗尽预算，后续 `session/.../late-stale.md` 从未被访问、不被清理，后续导入可能复活已删记忆。修：新增模块级 `generatedDocumentFiles(paths)`，对全部 `SCOPE_KINDS`（session/workspace/project/global）× `GENERATED_CLASSES`（episode/boundary/procedure）用 `readdirSync(join(paths.markdown, safeName(scope), safeName(cls)))` 收集目录内全部 `*.md`（无数量/深度上限，不存在目录 catch 跳过）；清理循环改 `for (const file of generatedDocumentFiles(paths))`，循环体不变——仍跳过 `writtenPaths`（`pathKey` 大小写语义，F2），仍 `fromMarkdown` + `isGeneratedDocumentAt`（完整生成形状+精确位置，F4）才 `unlinkSync` 并计 `staleRemoved`。可清理文档按位置必在 `<markdown>/<scope>/<class>/<id>.md`，定向扫描覆盖全部；根笔记/更深用户目录/同目录外来相似文件不删。`walkMarkdown` 保留为 import 专用有界遍历（JSDoc 注明），`importMarkdown` 不变。② **R93-N5**：`update()` 的 `evidence` 改由 `preparedEvidence = prepared.evidence ?? {}` 检查真实内容（`quote` 为非空字符串、`redacted` 为非空数组、或其它字段非 null/undefined）——有内容才存 `preparedEvidence`，否则（显式 `{}`/`null`、仅空白 quote、继承空支撑 `{}` 或仅 `quote:""`）存 `{}`；substantive 省略 evidence 仍 `{}`；真实 evidence 保留（title-only 继承 quote/ref、显式 `{note:'kept note'}` 存 `{quote:'', note:'kept note'}`、显式 `{redacted:['openai-key']}` 保留 redacted 与空 quote）；raw evidence 列实际 `{}`；N2 的脱敏保留逻辑基于归一后 `evidence` 仍工作；`write`/`writeMany` 不变。`client.js` 未改；schema 仍 **v23**；host 工具 schema 仍 **6975**；无数据迁移、未写 live。**新测试（812→814：新 `test/unit/r96-reviewer-r93-remaining.test.mjs` 2 条）**：R96/N1（在 `paths.markdown` 建四个 scope 的 `episode/` 目录，按文件系统 readdir 顺序把 1005 个合法生成文档写入首个 scope 的 episode 目录、1 个迟到陈旧生成文档与 1 个外来用户笔记写入第二个 scope 的 episode 目录；空 store `exportMarkdown` → `staleRemoved === 1006`（旧代码 1005），迟到生成文档已删、同目录外来笔记保留、首目录空、迟到目录仅剩外来笔记；Windows 约 4 秒）；R96/N5（write base `{quote:'a real quote', ref:'docs/r96.md:1'}`；title-only 继承 quote/ref；显式 `evidence:{}` → `{}`（raw 列 `'{}'`）；`evidence:null` → `{}`；`{quote:'   '}` → `{}`；substantive 只改 body 省略 evidence → `{}`；`{note:'kept note'}` → `{quote:'', note:'kept note'}`；`{redacted:['openai-key']}` 保留 redacted 与空 quote；无 evidence 写入行 title-only → `{}`）。两条首跑即通过；判别性：`export.js`/`store.js` 还原 8.6.53 → 两条全败（N1 expected 1006 / actual 1005；N5 evidence deep-equal `{quote:''}` vs `{}`）：**2 tests / 0 pass / 2 fail**；恢复后 **2/2**。全套 Windows 发布前 **814 tests / 813 pass / 0 fail / 1 条件 skip**（812→814；既有测试全部原样通过，无既有测试失败）；check-manifest ok；doc-authority 6/6；覆盖两次运行 **run 1 lines 93.48% / branches 80.15% / functions 89.69%；run 2 lines 93.46% / branches 80.1% / functions 89.69%**（两次如实记录；lines 与 branches 有小幅波动）。未占用 valentines（Store/export 逻辑平台无关；client.js 未改；未写 TEST-WINDOWS）。**未修（reviewer-r93 NOTEs 仅剩两项）**：N4 merge 继承父隔离 flags（既有测试契约 `a merge unions machine flags`，有意不改，设计问题）；N6 legacy format 1 多行引文含精确内层 marker 被 last-marker 启发式拆分（legacy 罕见形状）。`importMarkdown` 仍用有界 `walkMarkdown`（深度 4/1000 文件）作导入保护，本轮只解除清理上限。旧残留：`scripts/diag/quarantine-legacy-echoes.mjs`（`--apply` 仍调已删除 `store.setTrust`）；`importPeer`；审计文件事务外；N7；`show` 等长期残留同 footer；8.6.39/8.6.44/8.6.45 npm tarball 内旧 CHANGELOG 句不可改（以 Z.74/Z.79–Z.88 为准）；C5b 仍 lab-only 待用户明确选择（决策包 Z.63；产品仍 C2b opt-in 0.6/0.4 @ 0.46；不自动批准）。）；8.6.15 MCP `loci_get` 补 `from:` 出处行（`renderOrigin` 移到 `provenance.js` 共用；无 provenance 不打印；与宿主 `loci_get` 逐字一致）+ `doctor` 删除恒不触发的 `dead end` 检查（Z.47）；8.6.14 按 v22 重写 `dsh-loci journal`（按 `loci_recall` hit / `loci_get` 打开 / 旧版提示词段注入计使用；沉底＝轴位置 p<0 且无使用记录；权威 withheld/archived 页脚；JSON `{rows,muNow,withheld,archived}`；Z.46）；8.6.13 独立陈旧输出面审计 8 项修复（归档不进注入、注入文案、doctor、CLI review/stats/search/help、导出 class 目录、面板 Archive 隔离列表；Z.45）；8.6.12 `loci_recall` 分组公平与 partial 信号（Z.43）；8.6.11 MCP 门面与 `/loci` 命令 v22 陈旧输出修复（Z.42）；8.6.10 独立审阅 7 项检索/回忆修复（Z.40）+ 检测器 lab sealed-v11 C4a 被拒（Z.41）；检测器 lab sealed-v12 C4b（良性 meta-talk 增训句级头 @0.78）被拒（FP 3→4，Z.44）；8.6.9 `loci_recall` 的 `asOf` 按 `hit.revision` 读当时修订（Z.39）；8.6.8 `loci_recall` 计数与过滤修复（Z.38）；8.6.7 `loci_get` 的 `from:` 出处行 + episode 字段（Z.37）；8.6.6 `within`/`excluding` 暴露并打印 `from:` 节点 id（Z.36）；8.6.5 opt-in `semantic-detect` 候选 C2b 头（0.6/0.4、阈值 0.46；Z.34）；8.6.4 Memory 卡片轮询 30s→10s（Z.32）；8.6.3 stale-fields 提示（Z.31）；8.6.2 modify 可选 `title`（Z.30）；8.6.1 modify 结构化字段（Z.28）；8.6.0 起检索准入/词优先计分、CLI `search --all`、实验性 `semantic-search`、verifyCmd 只读依赖预置（#41，仅 VALENTINES）、帧式检测器重构与三轮审阅修复、做法树 v0 与边界代数 v0.3；DSH 0.3.0-rc.4 真桌面与隔离宿主验收通过 |
 | 运行配置 | 仍守 §18.2 的保守姿态：`recallMode: 'off'`、`vectorMode: 'off'`、`allowHardDelete: false`、`muRetireAfter: 0` |
 | 真实使用数据 | 首条写入 2026-11-21 11:41:42；**2026-12-19 21:05 +0800 只读核对 228 条 live**（episode 119 / boundary 57 / procedure 52），末条 19:24:30，flag drift 0，schema v22 |
 | Phase 1 工程/功能门槛 | 触发面接 Prompt Registry、`loci_revise` `[该复查]`、扣留可见性与 `includeQuarantined`、真实模型端到端、compat-probe rc.4 9/9 均通过；核心闭环（三形状 + 五工具 + 面板 + 设置页）已上线 8.5.0。**不等于全部设计功能上线**：三本体未实现（§3.1）、子树 `within/excluding` 未对模型暴露（§16.2）；语义向量通道按 2026-11-18 决定搁置（代码默认关，非当前缺口；§6.5.1） |
@@ -4384,3 +4384,69 @@ C1、C2 属于同一类：**存储层做完了，产品面没接**。
 - **N4 说明**：merge 继承父条目机器 flags（含 `instruction-like`）是既有测试契约 `a merge unions machine flags`（`merge-aggregation.test.mjs:47-61`）；本轮尝试过滤隔离 flags 导致该既有测试失败，已回退；N4 保留为设计 NOTE（合并后的条目代表所有父记忆的内容历史；是否应重新评估隔离属产品语义决策，需用户/后续明确）。
 - **测试过程如实**：全量首跑曾 2 failures（`a merge unions machine flags` 因 N4 初版过滤；`a citation carrying a secret is dropped, not stored` 因 N3 初版存 `[REDACTED]` ref）；均按既有契约修正产品并调整 R95 断言/删除初版 N4 测试；修正后 `merge-aggregation`+`source-ref` 7/7，最终全套 812/811/0/1。覆盖两次运行 **run 1 lines 93.44% / branches 80.03% / functions 89.67%；run 2 lines 93.44% / branches 80% / functions 89.67%**。
 - **未修/残留**：reviewer-r93 NOTEs **N1** `walkMarkdown` >1000 文件/深度 4 上限漏清后续目录；**N4** merge 继承父隔离 flags（既有测试契约，有意不改）；**N5** 显式 `evidence:{}`/`null` update 存 `{quote:""}` vs substantive 省略 evidence 存 `{}`；**N6** legacy format 1 多行引文含精确内层 marker 被拆分。旧残留：`scripts/diag/quarantine-legacy-echoes.mjs`（旧诊断查 legacy `memory_head`/`verified`，`--apply` 仍调已删除 `store.setTrust`）；`importPeer` 只读自有字段；审计文件仍在 SQLite 事务外；N7 harness；`show` 等长期残留同 Z.73；8.6.39/8.6.44/8.6.45 npm tarball 内旧 CHANGELOG 句不可改（以 Z.74、Z.79–Z.87 为准）；C5b 仍 lab only 待用户明确选择（决策包 Z.63；产品仍 C2b opt-in 0.6/0.4 @ 0.46；不自动批准）。
+
+### 附录 Z.88 8.6.54：收尾 reviewer-r93 剩余可做 NOTE——**R93-N1**（陈旧文档清理复用上限 1000 文件/深度 4 的导入 walker → 新增只读生成目录 `generatedDocumentFiles`，无数量上限；全部候选仍经 `isGeneratedDocumentAt` 完整形状+位置校验）与 **R93-N5**（显式 `evidence: {}`/`null` 的 update 存 `{quote:""}`，与 substantive 省略 evidence 存 `{}` 不一致 → 空支撑统一存 `{}`，真实 quote/ref/note/redacted 保留）；N4（merge 继承父隔离 flags：既有测试契约，有意不改）与 N6（legacy format 1 内层 marker 罕见限制）留作记录；附发布与 registry 制品验证（2026-12-23，round 96）
+
+#### A. 背景（reviewer-r93 NOTEs N1/N5；报告 `agent-0020-review-r93\review.md`）
+
+- **R93-N1（NOTE，既有，同时界定清理范围）**：`walkMarkdown` 是导入用的有界遍历（深度 >4 或已收集 >1000 个文件即停止）；`exportMarkdown` 的陈旧清理也用它，于是 `global/episode` 有 1005 个陈旧生成文档时先耗尽预算，后面的 `session/.../late-stale.md` 从未被访问、不被清理（审阅者 repro 清掉 1005 留下的那个），后续导入可能复活已删记忆。
+- **R93-N5（NOTE，R90-2 引入的形状不一致）**：8.6.48（R90-2）只把「substantive 省略 evidence」归一为 `{}`；显式 `evidence: {}` 或 `null`（或仅空白 quote）经 prepareForStorage 后为 `{quote:""}` 落库，两种写法/省略得到不同形状，虽功能等价但形状依赖调用方拼写。
+- 前几轮：8.6.52 修 F1–F4；8.6.53 修 N2/N3，N4 经检查回退保留；本轮修 N1/N5。至此 reviewer-r93 的 4 FIX 与 N1、N2、N3、N5 均处置，剩 N4（设计/契约）与 N6（legacy 罕见）。
+
+#### B. 改动（8.6.54；产品源文件 `src/host/store/export.js`、`src/host/store/store.js`）
+
+1. **R93-N1 — `export.js`**：
+   - 新增模块级函数（在 `walkMarkdown` 上方）：
+     ```js
+     function generatedDocumentFiles(paths) {
+       const out = [];
+       for (const scope of SCOPE_KINDS) {
+         for (const cls of GENERATED_CLASSES) {
+           const dir = join(paths.markdown, safeName(scope), safeName(cls));
+           let names;
+           try { names = readdirSync(dir); } catch { continue; }
+           for (const name of names) if (name.endsWith('.md')) out.push(join(dir, name));
+         }
+       }
+       return out;
+     }
+     ```
+     只读生成文档可能所在目录：`<markdown>/<safeName(scope)>/<safeName(class)>/`，覆盖全部 `SCOPE_KINDS`（session/workspace/project/global）× `GENERATED_CLASSES`（episode/boundary/procedure）；`readdirSync` 返回整目录全部名字，**无文件数上限、无深度限制**（相对 markdown 根固定两级）。不存在目录 catch 跳过；仅 `*.md` 进候选。
+   - `exportMarkdown` 清理循环：`for (const file of walkMarkdown(paths.markdown))` → `for (const file of generatedDocumentFiles(paths))`；循环体不变：跳过本轮已写 `writtenPaths`（`pathKey` 大小写语义，R93-F2），读文件 `fromMarkdown`，`parsed === undefined || !isGeneratedDocumentAt(paths, file, parsed.front)` 跳过（R93-F4 完整形状+精确位置），否则 `unlinkSync` 并 `staleRemoved += 1`。任何可清理文档按 `isGeneratedDocumentAt` 必须位于上述 scope/class 目录，故定向扫描覆盖全部可清理陈旧文档；根笔记、更深的用户目录、同目录的外来相似文件都不在候选或仍被形状校验拒绝，绝不删除。
+   - `walkMarkdown` 保留为 **import 专用**有界遍历（深度 4、1000 文件），JSDoc 注明清理不使用它；`importMarkdown` 行为不变（仍受该保护上限约束，本轮未改）。
+   - 8.6.54 的 F2 大小写路径兼容：Windows/macOS 上 `join(markdown,'workspace',...)` 打开实际 `Workspace/` 目录，`pathKey` 折叠大小写后 `isGeneratedDocumentAt` 仍匹配；POSIX 大小写敏感，`Workspace/` 本就不满足生成位置（期望小写），不会被当生成文档清理（同 F4）。
+2. **R93-N5 — `store.js` `update()`**：
+   - 原先 `const evidence = substantive && input.evidence === undefined ? {} : (prepared.evidence ?? {});` 改为：
+     ```js
+     const preparedEvidence = prepared.evidence ?? {};
+     const hasPreparedEvidence = Object.entries(preparedEvidence).some(([key, value]) => {
+       if (key === 'quote') return typeof value === 'string' && value.length > 0;
+       if (key === 'redacted') return Array.isArray(value) && value.length > 0;
+       return value !== undefined && value !== null;
+     });
+     const evidence = substantive && input.evidence === undefined ? {} : (hasPreparedEvidence ? preparedEvidence : {});
+     ```
+   - 效果：显式 `evidence: {}` → `{}`；`evidence: null` → `{}`；`evidence: { quote: '   ' }`（清洗后空 quote）→ `{}`；title-only 更新继承空支撑（`{}`/仅 `quote:""`）→ `{}`；substantive 省略 evidence 仍 `{}`；真实 evidence 保持——title-only 继承 quote/ref、显式 `{note:'kept note'}` 存 `{quote:'', note:'kept note'}`、显式 `{redacted:['openai-key']}` 保留 redacted 与空 quote；raw evidence 列实际为 `{}`。N2 的 `evidence.redacted`/占位符检查基于归一后的 `evidence`，脱敏行仍保留 `secret-redacted`。`write()`/`writeMany()` 不变（仍存 `prepared.evidence` 原形，含 `quote:''`）。
+3. **未改**：`client.js`、schema（v23）、工具 schema（6975）、MCP/工具签名、合并/发布流程；无数据迁移、未写 live。
+
+#### C. 测试与数字
+
+- 新 `test/unit/r96-reviewer-r93-remaining.test.mjs` 2 条（812 → 814）：
+  - **R96/N1**：在 `paths.markdown` 建全部四个 scope 的 `episode/` 目录，读取文件系统 readdir 顺序，把 **1005** 个合法生成文档（format 1、scope/class/id/title/status 齐全且文件名=id）写到第一个列出的 scope 目录的 `episode/`，把 1 个迟到陈旧生成文档（另一 scope）与 1 个外来用户笔记（`my-user-note.md`，缺 scope，非生成形状）放到第二个 scope 的 `episode/`；空 store `exportMarkdown(store, paths)` → `staleRemoved === 1006`（旧代码 1005，迟到文件残留），迟到生成文档不存在、同目录外来笔记保留、第一个目录为空、迟到目录仅剩外来笔记。Windows 上约 4 秒。
+  - **R96/N5**：写入 base（`{quote:'a real quote', ref:'docs/r96.md:1'}`）；title-only 继承 quote/ref；显式 `evidence:{}` → `{}`（raw 列 `'{}'`）；`evidence:null` → `{}`；`{quote:'   '}` → `{}`；substantive 只改 body 省略 evidence → `{}`；`{note:'kept note'}` → `{quote:'', note:'kept note'}`；`{redacted:['openai-key']}` 保留 redacted 与空 quote；无 evidence 写入行 title-only 更新 → `{}`。
+  - 两条首跑即通过。**判别性**：`export.js` 与 `store.js` 临时还原为 8.6.53 → 两条全败：N1 `expected: 1006, actual: 1005`；N5 flags/evidence deep-equal `{quote:''}` vs `{}` 失败：**2 tests / 0 pass / 2 fail**；恢复补丁版后 **2/2**。
+- 全套 Windows `npm test` **814 tests / 813 pass / 0 fail / 1 条件 skip**（812 → 814；既有测试全部原样通过，无既有测试失败）；`check-manifest` ok；`doc-authority` 6/6；覆盖两次运行 **run 1 lines 93.48% / branches 80.15% / functions 89.69%；run 2 lines 93.46% / branches 80.1% / functions 89.69%**（两次如实记录；lines 与 branches 每次有小幅波动）。
+
+#### D. 发布 8.6.54
+
+待补（release 提交、tag、release workflow、registry 实测写入此处）。
+
+#### E. registry 制品验证（8.6.54 tarball）
+
+待补（registry 解包制品的静态与行为探针写入此处）。
+
+#### F. 未修残留
+
+- reviewer-r93 NOTEs 仅剩两项：**N4** merge 继承父隔离 flags（既有测试契约 `a merge unions machine flags`，有意不改——设计问题留待用户/后续决策）；**N6** legacy format 1 多行引文含精确内层 marker `\n\n> Evidence: “` 被 last-marker 启发式拆分（legacy 罕见形状，记录为限制）。F1–F4（8.6.52）、N2/N3（8.6.53）、N1/N5（8.6.54）均已修并验证。
+- `importMarkdown` 仍用有界 `walkMarkdown`（深度 4/1000 文件）作导入保护，本轮只解除清理的上限；该导入上限保持既有行为。
+- 旧残留：`scripts/diag/quarantine-legacy-echoes.mjs`（旧诊断查 legacy `memory_head`/`verified`，`--apply` 仍调已删除 `store.setTrust`）；`importPeer` 只读自有字段；审计文件仍在 SQLite 事务外；N7 harness；`show` 等长期残留同 Z.73；8.6.39/8.6.44/8.6.45 npm tarball 内旧 CHANGELOG 句不可改（以 Z.74、Z.79–Z.88 为准）；C5b 仍 lab only 待用户明确选择（决策包 Z.63；产品仍 C2b opt-in 0.6/0.4 @ 0.46；不自动批准）。

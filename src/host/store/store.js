@@ -759,7 +759,16 @@ export class Store {
     }
     // The row's evidence is the prepared one (redacted quote, policy-checked). A substantive edit that does not restate
     // evidence still stores {} — the old support belonged to the old words.
-    const evidence = substantive && input.evidence === undefined ? {} : (prepared.evidence ?? {});
+    const preparedEvidence = prepared.evidence ?? {};
+    const hasPreparedEvidence = Object.entries(preparedEvidence).some(([key, value]) => {
+      if (key === 'quote') return typeof value === 'string' && value.length > 0;
+      if (key === 'redacted') return Array.isArray(value) && value.length > 0;
+      return value !== undefined && value !== null;
+    });
+    // 8.6.54 (round 96, reviewer-r93 N5): an empty support is stored as {} whether it was omitted on a substantive
+    // edit, explicitly passed as {} / null, or reduced to an empty quote. R90-2 normalized only the omitted case, so
+    // explicit {} / null stored {quote:""}; the shape now follows the content, not the caller's spelling.
+    const evidence = substantive && input.evidence === undefined ? {} : (hasPreparedEvidence ? preparedEvidence : {});
     // 8.6.53 (round 95, reviewer-r93 N2): a revision inherits the row's non-quarantine metadata flags (imported /
     // curated / ungrounded …) whether or not the caller repeats them; `secret-redacted` is carried only while the
     // prepared content still carries a redaction (evidence.redacted or a [REDACTED:…] placeholder). Quarantine flags

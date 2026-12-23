@@ -277,7 +277,11 @@ export function exportMarkdown(store, paths) {
     bytes += Buffer.byteLength(text, 'utf8');
   }
   let staleRemoved = 0;
-  for (const file of walkMarkdown(paths.markdown)) {
+  // 8.6.54 (round 96, reviewer-r93 N1): prune by reading the generated directories directly instead of the capped
+  // import walker (walkMarkdown stops after 1000 files or depth 4, so stale documents in later directories were
+  // silently skipped). Every removable document must live at <markdown>/<scope>/<class>/<id>.md for a supported
+  // scope/class anyway (isGeneratedDocumentAt); readdirSync returns every name in each directory — no count cap.
+  for (const file of generatedDocumentFiles(paths)) {
     if (writtenPaths.has(pathKey(file))) continue;
     let parsed;
     try {
@@ -473,8 +477,36 @@ export function importMarkdown(store, paths, options = {}) {
 }
 
 /**
- * Recursively list `.md` files, bounded so a huge directory cannot stall a
- * tool call.
+ * 8.6.54 (round 96, reviewer-r93 N1): list candidate stale generated documents by reading only the directories where
+ * the exporter can place generated documents: `<markdown>/<safeName(scope)>/<safeName(class)>/` for every supported
+ * scope and class. Unlike the import walker there is NO file-count or depth cap, so a later scope/class directory is
+ * never skipped just because an earlier one holds more than 1000 documents. Each candidate is still checked by
+ * fromMarkdown + isGeneratedDocumentAt before anything is unlinked; directories that do not exist are skipped, and
+ * files that are not `*`.md` or cannot be read are ignored.
+ * @param paths - layout paths.
+ * @returns candidate file paths.
+ */
+function generatedDocumentFiles(paths) {
+  const out = [];
+  for (const scope of SCOPE_KINDS) {
+    for (const cls of GENERATED_CLASSES) {
+      const dir = join(paths.markdown, safeName(scope), safeName(cls));
+      let names;
+      try {
+        names = readdirSync(dir);
+      } catch {
+        continue;
+      }
+      for (const name of names) if (name.endsWith('.md')) out.push(join(dir, name));
+    }
+  }
+  return out;
+}
+
+/**
+ * Recursively list `.md` files for importMarkdown, bounded so a huge directory cannot stall a
+ * tool call (depth 4, 1000 files). Export pruning does NOT use this walker: it uses generatedDocumentFiles, which
+ * has no count cap and only visits the generated scope/class directories.
  * @param dir - root directory.
  * @returns file paths.
  */
