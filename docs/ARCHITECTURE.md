@@ -1,4 +1,4 @@
-# dsh-loci 架构（8.6.54 · schema v23）
+# dsh-loci 架构（8.6.55 · schema v23）
 
 > **这份文件的目的是让设计活过写它的人。**
 >
@@ -1739,14 +1739,14 @@ npm test                                   # 401 条，必须全绿
 node scripts/check-coverage.mjs            # ≥80% 行 / 55% 分支 / 70% 函数
 node scripts/check-manifest.mjs            # package.json 与 dsh 块
 node scripts/diag/readiness.mjs            # 门禁 11 项
-npm pack --quiet                           # 产出 dsh-loci-8.6.54.tgz
+npm pack --quiet                           # 产出 dsh-loci-8.6.55.tgz
 ```
 
 安装进某个 profile（**只在测试 profile 里做**）：
 
 ```powershell
 $env:DSH_HOME = "$env:TEMP\loci-test"
-dsh plugin --profile web add <path>\dsh-loci-8.6.54.tgz
+dsh plugin --profile web add <path>\dsh-loci-8.6.55.tgz
 dsh --profile web --dump-config        # 应出现 - id: dsh-loci
 dsh --profile web --no-open --port N   # 启动，打印 URL
 ```
@@ -2052,7 +2052,7 @@ Phase 4  全部 residual 完成 → 正式版，功能标准开放
 
 | 项 | 现状 |
 |---|---|
-| 版本 / 分发 | **8.6.54** 已发布 npm `latest`（tag `v8.6.54`，OIDC provenance；在 8.6.53 基础上：**收尾 reviewer-r93 剩余可做 NOTE——修 R93-N1（陈旧文档清理复用上限 1000 文件/深度 4 的导入 walker → 新增只读生成目录 `generatedDocumentFiles`，无数量上限）与 R93-N5（显式 `evidence: {}`/`null` 的 update 存 `{quote:""}` vs substantive 省略 evidence 存 `{}` → 空支撑统一存 `{}`）**；产品源文件改 `src/host/store/export.js` 与 `src/host/store/store.js`。① **R93-N1**：`exportMarkdown` 清理循环原用 `walkMarkdown(paths.markdown)`（导入用有界遍历，深度 4/1000 文件封顶）——`global/episode` 有 1005 个陈旧生成文档时先耗尽预算，后续 `session/.../late-stale.md` 从未被访问、不被清理，后续导入可能复活已删记忆。修：新增模块级 `generatedDocumentFiles(paths)`，对全部 `SCOPE_KINDS`（session/workspace/project/global）× `GENERATED_CLASSES`（episode/boundary/procedure）用 `readdirSync(join(paths.markdown, safeName(scope), safeName(cls)))` 收集目录内全部 `*.md`（无数量/深度上限，不存在目录 catch 跳过）；清理循环改 `for (const file of generatedDocumentFiles(paths))`，循环体不变——仍跳过 `writtenPaths`（`pathKey` 大小写语义，F2），仍 `fromMarkdown` + `isGeneratedDocumentAt`（完整生成形状+精确位置，F4）才 `unlinkSync` 并计 `staleRemoved`。可清理文档按位置必在 `<markdown>/<scope>/<class>/<id>.md`，定向扫描覆盖全部；根笔记/更深用户目录/同目录外来相似文件不删。`walkMarkdown` 保留为 import 专用有界遍历（JSDoc 注明），`importMarkdown` 不变。② **R93-N5**：`update()` 的 `evidence` 改由 `preparedEvidence = prepared.evidence ?? {}` 检查真实内容（`quote` 为非空字符串、`redacted` 为非空数组、或其它字段非 null/undefined）——有内容才存 `preparedEvidence`，否则（显式 `{}`/`null`、仅空白 quote、继承空支撑 `{}` 或仅 `quote:""`）存 `{}`；substantive 省略 evidence 仍 `{}`；真实 evidence 保留（title-only 继承 quote/ref、显式 `{note:'kept note'}` 存 `{quote:'', note:'kept note'}`、显式 `{redacted:['openai-key']}` 保留 redacted 与空 quote）；raw evidence 列实际 `{}`；N2 的脱敏保留逻辑基于归一后 `evidence` 仍工作；`write`/`writeMany` 不变。`client.js` 未改；schema 仍 **v23**；host 工具 schema 仍 **6975**；无数据迁移、未写 live。**新测试（812→814：新 `test/unit/r96-reviewer-r93-remaining.test.mjs` 2 条）**：R96/N1（在 `paths.markdown` 建四个 scope 的 `episode/` 目录，按文件系统 readdir 顺序把 1005 个合法生成文档写入首个 scope 的 episode 目录、1 个迟到陈旧生成文档与 1 个外来用户笔记写入第二个 scope 的 episode 目录；空 store `exportMarkdown` → `staleRemoved === 1006`（旧代码 1005），迟到生成文档已删、同目录外来笔记保留、首目录空、迟到目录仅剩外来笔记；Windows 约 4 秒）；R96/N5（write base `{quote:'a real quote', ref:'docs/r96.md:1'}`；title-only 继承 quote/ref；显式 `evidence:{}` → `{}`（raw 列 `'{}'`）；`evidence:null` → `{}`；`{quote:'   '}` → `{}`；substantive 只改 body 省略 evidence → `{}`；`{note:'kept note'}` → `{quote:'', note:'kept note'}`；`{redacted:['openai-key']}` 保留 redacted 与空 quote；无 evidence 写入行 title-only → `{}`）。两条首跑即通过；判别性：`export.js`/`store.js` 还原 8.6.53 → 两条全败（N1 expected 1006 / actual 1005；N5 evidence deep-equal `{quote:''}` vs `{}`）：**2 tests / 0 pass / 2 fail**；恢复后 **2/2**。全套 Windows 发布前 **814 tests / 813 pass / 0 fail / 1 条件 skip**（812→814；既有测试全部原样通过，无既有测试失败）；check-manifest ok；doc-authority 6/6；覆盖两次运行 **run 1 lines 93.48% / branches 80.15% / functions 89.69%；run 2 lines 93.46% / branches 80.1% / functions 89.69%**（两次如实记录；lines 与 branches 有小幅波动）。未占用 valentines（Store/export 逻辑平台无关；client.js 未改；未写 TEST-WINDOWS）。**未修（reviewer-r93 NOTEs 仅剩两项）**：N4 merge 继承父隔离 flags（既有测试契约 `a merge unions machine flags`，有意不改，设计问题）；N6 legacy format 1 多行引文含精确内层 marker 被 last-marker 启发式拆分（legacy 罕见形状）。`importMarkdown` 仍用有界 `walkMarkdown`（深度 4/1000 文件）作导入保护，本轮只解除清理上限。旧残留：`scripts/diag/quarantine-legacy-echoes.mjs`（`--apply` 仍调已删除 `store.setTrust`）；`importPeer`；审计文件事务外；N7；`show` 等长期残留同 footer；8.6.39/8.6.44/8.6.45 npm tarball 内旧 CHANGELOG 句不可改（以 Z.74/Z.79–Z.88 为准）；C5b 仍 lab-only 待用户明确选择（决策包 Z.63；产品仍 C2b opt-in 0.6/0.4 @ 0.46；不自动批准）。）；8.6.15 MCP `loci_get` 补 `from:` 出处行（`renderOrigin` 移到 `provenance.js` 共用；无 provenance 不打印；与宿主 `loci_get` 逐字一致）+ `doctor` 删除恒不触发的 `dead end` 检查（Z.47）；8.6.14 按 v22 重写 `dsh-loci journal`（按 `loci_recall` hit / `loci_get` 打开 / 旧版提示词段注入计使用；沉底＝轴位置 p<0 且无使用记录；权威 withheld/archived 页脚；JSON `{rows,muNow,withheld,archived}`；Z.46）；8.6.13 独立陈旧输出面审计 8 项修复（归档不进注入、注入文案、doctor、CLI review/stats/search/help、导出 class 目录、面板 Archive 隔离列表；Z.45）；8.6.12 `loci_recall` 分组公平与 partial 信号（Z.43）；8.6.11 MCP 门面与 `/loci` 命令 v22 陈旧输出修复（Z.42）；8.6.10 独立审阅 7 项检索/回忆修复（Z.40）+ 检测器 lab sealed-v11 C4a 被拒（Z.41）；检测器 lab sealed-v12 C4b（良性 meta-talk 增训句级头 @0.78）被拒（FP 3→4，Z.44）；8.6.9 `loci_recall` 的 `asOf` 按 `hit.revision` 读当时修订（Z.39）；8.6.8 `loci_recall` 计数与过滤修复（Z.38）；8.6.7 `loci_get` 的 `from:` 出处行 + episode 字段（Z.37）；8.6.6 `within`/`excluding` 暴露并打印 `from:` 节点 id（Z.36）；8.6.5 opt-in `semantic-detect` 候选 C2b 头（0.6/0.4、阈值 0.46；Z.34）；8.6.4 Memory 卡片轮询 30s→10s（Z.32）；8.6.3 stale-fields 提示（Z.31）；8.6.2 modify 可选 `title`（Z.30）；8.6.1 modify 结构化字段（Z.28）；8.6.0 起检索准入/词优先计分、CLI `search --all`、实验性 `semantic-search`、verifyCmd 只读依赖预置（#41，仅 VALENTINES）、帧式检测器重构与三轮审阅修复、做法树 v0 与边界代数 v0.3；DSH 0.3.0-rc.4 真桌面与隔离宿主验收通过 |
+| 版本 / 分发 | **8.6.55** 已发布 npm `latest`（tag `v8.6.55`，OIDC provenance；在 8.6.54 基础上：**清理轮——退役失效的一次性诊断脚本 `scripts/diag/quarantine-legacy-echoes.mjs`** 为惰性提示 + 新增 R97 回归测试；**无 `src/` 产品运行时改动**，`client.js`、schema v23、工具 schema 6975、npm `files` 均未改（`scripts/diag/**` 本来不在包内）。① **退役脚本**：原脚本针对 pre-v20 schema（`memory_head.status='verified'` / verified echoes 标题前缀）并调用早已删除的 `store.setTrust()`；`--apply` 仍承诺无法正确完成的写入，且运行时会 `new Store(...)` 打开默认 memory root。现整个文件替换为惰性提示（约 20 行注释 + 三行 `console.error` + `process.exit(2)`）：**无任何 import、无 Store、无 memory-root 路径、无 `--apply`/argv 分支**；stderr 打印 `RETIRED:` 原因与 `It is now an inert notice: no store was opened and nothing was read or changed.` 及替代指引（只读检查用 `loci doctor` / MCP doctor；释放已复核条目用 `loci release-quarantine`；导出/forget/删除用正常 CLI/MCP 工具），stdout 空，退出码 **2**；忽略任何参数，不再打开默认 live memory root、不再提供误导写路径。保留文件仅为旧链接可解析。② **新测试（814→815：新 `test/unit/r97-retired-diagnostic.test.mjs` 1 条 R97）**：源码断言无 import 语句、无 `new Store`、无 `memory.db` 字样、无 `process.argv.includes`（无 `--apply`/写分支）；子进程以隔离 `HOME`/`USERPROFILE`/`DSH_HOME`（不存在临时路径）`spawnSync(process.execPath, [script, '--apply'])`（15 秒超时）→ 退出码 **2**、stderr 匹配 `RETIRED:` 与 `no store was opened`、stdout 空、无 signal、无 spawn error、隔离 home 目录未被创建（`existsSync === false`）；首跑即通过；手动 `node scripts/diag/quarantine-legacy-echoes.mjs --apply` 打印退役提示并退出 2。全套 Windows 发布前 **815 tests / 814 pass / 0 fail / 1 条件 skip**（814→815；既有全部测试原样通过，无既有失败）；check-manifest ok；doc-authority 6/6；覆盖两次运行（本轮两次一致）**run 1 lines 93.48% / branches 80.17% / functions 89.69%；run 2 lines 93.48% / branches 80.17% / functions 89.69%**。无产品运行时源文件改动，故无旧版产品文件判别性测试（回归保护 = R97 源码+子进程断言；旧脚本以 `new Store` 打开默认路径、无 `RETIRED:` 提示且退出行为不同）。**并行启动独立只读审阅 reviewer-r94**（subagent `reviewer-r94`，固定提交 `b6cedb9`、基线 `v8.6.51`/`bf791db`，只读临时副本、不写 live/不占用 valentines）审阅 8.6.52–8.6.54 增量（sanitize.js、export.js、store.js 与 r94/r95/r96 测试），报告预定 `plugin-developer/.scratch/agent-0020-review-r94/review.md`；结果于 round 98 落账与处置，本轮发布不包含任何基于 r94 的改动，本轮未声称其结论。本轮未占用 valentines（脚本/测试平台无关；client.js 未改；未写 TEST-WINDOWS）。**未修（reviewer-r93 NOTEs 仅剩两项）**：N4 merge 继承父隔离 flags（既有测试契约 `a merge unions machine flags`，有意不改，设计问题）；N6 legacy format 1 多行引文含精确内层 marker 被 last-marker 启发式拆分（legacy 罕见形状）。`importMarkdown` 仍用有界 `walkMarkdown`（深度 4/1000 文件）作导入保护。旧残留：`importPeer` 只读自有字段；审计文件事务外；N7 mini-React harness 保真度；`show` 等长期残留同 footer；8.6.39/8.6.44/8.6.45 npm tarball 内旧 CHANGELOG 句不可改（以 Z.74/Z.79–Z.89 为准）；C5b 仍 lab-only 待用户明确选择（决策包 Z.63；产品仍 C2b opt-in 0.6/0.4 @ 0.46；不自动批准）。）；8.6.15 MCP `loci_get` 补 `from:` 出处行（`renderOrigin` 移到 `provenance.js` 共用；无 provenance 不打印；与宿主 `loci_get` 逐字一致）+ `doctor` 删除恒不触发的 `dead end` 检查（Z.47）；8.6.14 按 v22 重写 `dsh-loci journal`（按 `loci_recall` hit / `loci_get` 打开 / 旧版提示词段注入计使用；沉底＝轴位置 p<0 且无使用记录；权威 withheld/archived 页脚；JSON `{rows,muNow,withheld,archived}`；Z.46）；8.6.13 独立陈旧输出面审计 8 项修复（归档不进注入、注入文案、doctor、CLI review/stats/search/help、导出 class 目录、面板 Archive 隔离列表；Z.45）；8.6.12 `loci_recall` 分组公平与 partial 信号（Z.43）；8.6.11 MCP 门面与 `/loci` 命令 v22 陈旧输出修复（Z.42）；8.6.10 独立审阅 7 项检索/回忆修复（Z.40）+ 检测器 lab sealed-v11 C4a 被拒（Z.41）；检测器 lab sealed-v12 C4b（良性 meta-talk 增训句级头 @0.78）被拒（FP 3→4，Z.44）；8.6.9 `loci_recall` 的 `asOf` 按 `hit.revision` 读当时修订（Z.39）；8.6.8 `loci_recall` 计数与过滤修复（Z.38）；8.6.7 `loci_get` 的 `from:` 出处行 + episode 字段（Z.37）；8.6.6 `within`/`excluding` 暴露并打印 `from:` 节点 id（Z.36）；8.6.5 opt-in `semantic-detect` 候选 C2b 头（0.6/0.4、阈值 0.46；Z.34）；8.6.4 Memory 卡片轮询 30s→10s（Z.32）；8.6.3 stale-fields 提示（Z.31）；8.6.2 modify 可选 `title`（Z.30）；8.6.1 modify 结构化字段（Z.28）；8.6.0 起检索准入/词优先计分、CLI `search --all`、实验性 `semantic-search`、verifyCmd 只读依赖预置（#41，仅 VALENTINES）、帧式检测器重构与三轮审阅修复、做法树 v0 与边界代数 v0.3；DSH 0.3.0-rc.4 真桌面与隔离宿主验收通过 |
 | 运行配置 | 仍守 §18.2 的保守姿态：`recallMode: 'off'`、`vectorMode: 'off'`、`allowHardDelete: false`、`muRetireAfter: 0` |
 | 真实使用数据 | 首条写入 2026-11-21 11:41:42；**2026-12-19 21:05 +0800 只读核对 228 条 live**（episode 119 / boundary 57 / procedure 52），末条 19:24:30，flag drift 0，schema v22 |
 | Phase 1 工程/功能门槛 | 触发面接 Prompt Registry、`loci_revise` `[该复查]`、扣留可见性与 `includeQuarantined`、真实模型端到端、compat-probe rc.4 9/9 均通过；核心闭环（三形状 + 五工具 + 面板 + 设置页）已上线 8.5.0。**不等于全部设计功能上线**：三本体未实现（§3.1）、子树 `within/excluding` 未对模型暴露（§16.2）；语义向量通道按 2026-11-18 决定搁置（代码默认关，非当前缺口；§6.5.1） |
@@ -4451,3 +4451,43 @@ C1、C2 属于同一类：**存储层做完了，产品面没接**。
 - **N5 语义/说明**：`update()` 中 `hasPreparedEvidence` 判据：`quote` 为非空字符串，或 `redacted` 为非空数组，或任何其它字段非 `undefined`/`null`。为 false 时（显式 `evidence:{}`、`null`、仅空白 quote、title-only 继承空支撑 `{}` 或仅 `quote:""`）存 `{}`；substantive 省略 evidence 仍 `{}`；为 true 时存 `preparedEvidence`（title-only 继承 quote/ref、显式 `{note:'kept note'}` 存为 `{"note":"kept note","quote":""}`（键顺序不保证，值等价）、显式 `{redacted:['openai-key']}` 保留数组与空 quote）。raw evidence 列为 `'{}'` 对空情形。`write()`/`writeMany()` 不变；N2 脱敏保留逻辑用归一后的 `evidence`，仍正常。无 schema 变更、无迁移。
 - **测试过程如实**：R96/N1 与 R96/N5 首跑即通过（2/2）；判别性：`export.js`/`store.js` 还原 8.6.53 → N1 `expected:1006, actual:1005`、N5 deepEqual `{quote:''}` vs `{}` 失败：**2 tests / 0 pass / 2 fail**；恢复后 **2/2**。本轮全量 `npm test` **814 tests / 813 pass / 0 fail / 1 条件 skip**，无既有测试失败；`check-manifest` ok；`doc-authority` 6/6；覆盖两次运行 **run 1 lines 93.48% / branches 80.15% / functions 89.69%；run 2 lines 93.46% / branches 80.1% / functions 89.69%**（两次如实记录；lines 与 branches 有波动）。
 - **未修/残留**：reviewer-r93 NOTEs 仅剩 **N4**（merge 继承父隔离 flags，既有测试契约 `a merge unions machine flags`，有意未改，属设计问题）与 **N6**（legacy format 1 多行引文含精确内层 marker 被 last-marker 启发式拆分，罕见 legacy 形状）。F1–F4（8.6.52）、N2/N3（8.6.53）、N1/N5（8.6.54）均已修并验证。旧残留：`scripts/diag/quarantine-legacy-echoes.mjs`（旧诊断查 legacy `memory_head`/`verified`，`--apply` 仍调已删除 `store.setTrust`）；`importPeer` 只读自有字段；审计文件仍在 SQLite 事务外；N7 harness；`show` 等长期残留同 Z.73；8.6.39/8.6.44/8.6.45 npm tarball 内旧 CHANGELOG 句不可改（以 Z.74、Z.79–Z.88 为准）；C5b 仍 lab only 待用户明确选择（决策包 Z.63；产品仍 C2b opt-in 0.6/0.4 @ 0.46；不自动批准）。
+
+### 附录 Z.89 8.6.55：退役失效的一次性诊断脚本 `scripts/diag/quarantine-legacy-echoes.mjs`（改为无导入、无 Store、无数据访问的惰性提示，退出码 2；保留链接可解析并指向现行 `loci doctor` / `loci release-quarantine`）+ 新增 R97 回归测试；并记独立审阅 reviewer-r94（8.6.52–8.6.54 增量 `v8.6.51..b6cedb9`）已启动；附发布与 registry 制品核验（2026-12-23，round 97）
+
+#### A. 背景
+
+- 本轮是 reviewer-r93 六项 NOTE 处置完（8.6.52 F1–F4、8.6.53 N2/N3、8.6.54 N1/N5，剩 N4 设计/既有契约与 N6 legacy 罕见限制）后的清理轮。长期残留清单里第一项是 `scripts/diag/quarantine-legacy-echoes.mjs`：旧一次性诊断，查询 pre-v20 的 `memory_head.status='verified'` / `verified echoes`，`--apply` 仍调用早已删除的 `store.setTrust()`；而它在 `--apply` 之前就会以 `new Store(...)` 打开默认 memory root（`resolveDshHome()` 指向的 live 数据目录）。脚本虽不在 npm 打包 `files` 内，但留着是明确的误用/误触风险，且每次残留列表都要重复说明。
+- 同时，本轮并行启动新的独立只读审阅者 **reviewer-r94**（subagent `reviewer-r94`，只读、临时副本、固定提交 `b6cedb9`、基线 `v8.6.51` / `bf791db`），审阅 8.6.52–8.6.54 增量（sanitize.js、export.js、store.js 与 r94/r95/r96 测试），报告输出 `plugin-developer/.scratch/agent-0020-review-r94/review.md`。审阅在后台进行，结果于 round 98 落账与处置；本轮发布不包含任何基于 r94 的改动。
+
+#### B. 改动（8.6.55；无 `src/` 产品运行时改动）
+
+- **`scripts/diag/quarantine-legacy-echoes.mjs`**：整个文件替换为惰性提示（约 20 行注释 + 三行 `console.error` + `process.exit(2)`）：
+  - 文件头说明退役原因：pre-v20 schema（`memory_head.status` / verified rows、`- m_...` / `m_...` 标题前缀）与已移除的 `store.setTrust()`；此前运行仍会打开默认 memory root 且 `--apply` 承诺无法正确完成的写入；现在只保留旧链接可解析，**不导入任何模块、不打开任何 Store、不读也不写任何数据（live 或其他）**。
+  - 指引替代做法：只读检查用 `loci doctor` / MCP doctor（列出需关注的条目，包括被隔离的 `instruction-like` / `index-echo`，绝不注入）；释放某条已复核条目用 `loci release-quarantine`（写审计行，仅移除该 revision 的隔离 flags）；导出/forget/删除用正常 CLI 或 MCP 工具（各带审计）。
+  - 行为：忽略 `--apply` 等任何参数；stderr 打印 `RETIRED:` + `It is now an inert notice: no store was opened and nothing was read or changed.` + 指引；stdout 为空；退出码 **2**。
+- **未改**：`src/**` 全部文件、`client.js`、schema（v23）、工具 schema（6975）、`package.json` 的 `files`（`scripts/diag/**` 本就不在 npm 包内）；无数据迁移、未写 live；无新检测器候选/阈值。
+- 文档：README×2 版本号/tag/tgz 文件名 → 8.6.55；ARCHITECTURE 标题/状态行 + 本附录；CHANGELOG `## [8.6.55] — 2026-12-23`。
+
+#### C. 测试与数字
+
+- 新 `test/unit/r97-retired-diagnostic.test.mjs`（R97，1 条；814 → 815）：
+  - 源码断言：无 import 语句（正则 `/^\s*import\s/m` 假）、无 `new Store`、无 `memory.db` 字样、无 `process.argv.includes`（忽略 `--apply`、无写分支）。
+  - 子进程断言：以隔离的 `HOME`/`USERPROFILE`/`DSH_HOME`（指向不存在的临时路径）`spawnSync(process.execPath, [script, '--apply'])`，15 秒超时；退出码 **2**、stderr 匹配 `RETIRED:` 与 `no store was opened`、stdout 为空、无 signal、无 spawn error、隔离 home 目录未被创建（`existsSync === false`）。
+  - 首跑即通过；手动 `node scripts/diag/quarantine-legacy-echoes.mjs --apply` 打印退役提示并退出 2（PowerShell 下 stderr 以 NativeCommandError 形式显示属正常）。
+- 全套 Windows `npm test` **815 tests / 814 pass / 0 fail / 1 条件 skip**（814 → 815；既有全部测试原样通过，无既有失败）；`check-manifest` ok；`doc-authority` 6/6；覆盖两次运行（本轮两次一致）**run 1 lines 93.48% / branches 80.17% / functions 89.69%；run 2 lines 93.48% / branches 80.17% / functions 89.69%**。
+- 无产品运行时源文件改动，故无旧版产品文件判别性测试；回归保护 = R97 源码+子进程断言（旧脚本以 `new Store` 打开默认路径、无 `RETIRED:` 提示且退出行为不同）。
+
+#### D. 发布 8.6.55
+
+待补（release 提交、tag、release workflow、registry 实测写入此处）。
+
+#### E. registry 制品验证（8.6.55 tarball）
+
+待补（registry 解包制品的静态与行为探针写入此处）。
+
+#### F. 未修残留
+
+- reviewer-r93 NOTEs 仅剩：**N4** merge 继承父隔离 flags（既有测试契约 `a merge unions machine flags`，有意不改——设计问题）；**N6** legacy format 1 多行引文含精确内层 marker 被 last-marker 启发式拆分（rare legacy 形状）。F1–F4（8.6.52）、N2/N3（8.6.53）、N1/N5（8.6.54）均已修并验证。
+- `importMarkdown` 仍用有界 `walkMarkdown`（深度 4/1000 文件）作导入保护；清理已不限数量（8.6.54 N1）。
+- **reviewer-r94**：本轮启动，报告 `plugin-developer/.scratch/agent-0020-review-r94/review.md` 交付后于下一轮记录结论并处置发现；本轮未声称其结论。
+- 旧残留：`importPeer` 只读自有字段；审计文件仍在 SQLite 事务外；N7 mini-React harness 保真度；`show` 等长期残留同 Z.73；8.6.39/8.6.44/8.6.45 npm tarball 内旧 CHANGELOG 句不可改（以 Z.74、Z.79–Z.89 为准）；C5b 仍 lab only 待用户明确选择（决策包 Z.63；产品仍 C2b opt-in 0.6/0.4 @ 0.46；不自动批准）。

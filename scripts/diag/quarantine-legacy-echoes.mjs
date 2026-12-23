@@ -1,54 +1,23 @@
 #!/usr/bin/env node
 /**
- * Quarantine the echoes that were stored before the quarantine existed.
+ * RETIRED (8.6.55, round 97) — quarantine-legacy-echoes.
  *
- * `m_01M7M183T4J19GSYBCSY` was written at 13:56 with `flags: ["index-echo"]` and status `verified`: the
- * detector worked, the enforcement did not, and it was only added later. The entry is the plugin's own
- * rendered index line stored back as if a person had said it, so leaving it verified leaves one loop
- * iteration live in the store.
+ * This one-off diagnostic was written for the pre-v20 schema (memory_head.status / verified rows, title prefixes
+ * "- m_..." / "m_...") and for store.setTrust(), a method removed when trust grades became lifecycle states.
+ * It has not been runnable for many releases, but running it still opened the default memory root read-only and its
+ * --apply flag promised a write it could no longer perform correctly. It is kept only so old links resolve and now
+ * refuses to run: it imports nothing, opens no store, and reads or writes no data (live or otherwise).
  *
- * Sets `disputed` rather than deleting: disputed entries are kept, readable, and never injected. That is the
- * same treatment the current code applies, so the store ends up consistent with the rule either way.
+ * What to use instead (current tools, none of them triggered by this script):
+ *   - read-only inspection: `loci doctor` / the MCP doctor tool (lists entries needing attention, including
+ *     quarantined instruction-like / index-echo entries; never injects them);
+ *   - release a specific reviewed entry: `loci release-quarantine` (writes an audit line, removes only the
+ *     quarantine flags for that revision);
+ *   - export / forget / delete: the normal CLI or MCP tools, with their own audit trail.
  *
- * Usage: node scripts/diag/quarantine-legacy-echoes.mjs [--apply]
+ * Usage: node scripts/diag/quarantine-legacy-echoes.mjs   (prints this notice and exits 2)
  */
-import { effectiveConfig } from '../../src/host/config.js';
-import { layout, resolveDshHome, resolveMemoryRoot } from '../../src/host/paths.js';
-import { Store } from '../../src/host/store/store.js';
-
-const apply = process.argv.includes('--apply');
-const root = resolveMemoryRoot(resolveDshHome());
-const store = new Store({ memoryRoot: root, paths: layout(root), config: effectiveConfig({}), pluginVersion: '5.2.3' });
-
-const rows = store.db
-  .prepare(
-    `SELECT m.id, m.scope_key, m.title, m.flags, h.status
-       FROM memory m JOIN memory_head h ON h.ord = m.ord
-      WHERE h.status = 'verified' AND m.valid_to IS NULL
-        AND (m.title LIKE '- m\\_%' ESCAPE '\\' OR m.title LIKE 'm\\_%' ESCAPE '\\')`,
-  )
-  .all();
-
-console.log(`verified echoes: ${rows.length}`);
-for (const row of rows) {
-  console.log(`  ${row.id}  flags=${row.flags}`);
-  console.log(`    ${JSON.stringify(String(row.title).slice(0, 90))}`);
-  if (apply) {
-    // `setTrust` is the existing transition for a status-only change; it records the actor and an audit line.
-    store.setTrust(row.id, 'disputed', { actor: 'tool' });
-  }
-}
-
-if (!apply) {
-  console.log('\ndry run. Re-run with --apply to quarantine.');
-} else {
-  const left = store.db
-    .prepare(
-      `SELECT COUNT(*) AS n FROM memory m JOIN memory_head h ON h.ord = m.ord
-        WHERE h.status = 'verified' AND m.valid_to IS NULL
-          AND (m.title LIKE '- m\\_%' ESCAPE '\\' OR m.title LIKE 'm\\_%' ESCAPE '\\')`,
-    )
-    .get().n;
-  console.log(`\nquarantined; verified echoes remaining: ${left}`);
-}
-store.close();
+console.error('RETIRED: scripts/diag/quarantine-legacy-echoes.mjs targeted the pre-v20 schema and store.setTrust(), which no longer exist.');
+console.error('It is now an inert notice: no store was opened and nothing was read or changed.');
+console.error('Use `loci doctor` (read-only) to inspect entries needing attention, or `loci release-quarantine` for a reviewed entry.');
+process.exit(2);

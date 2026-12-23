@@ -4,6 +4,24 @@ All notable changes to this project are documented here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/); the project follows
 [Semantic Versioning](https://semver.org/spec/v2.0.0.html) from 1.0.0.
 
+## [8.6.55] — 2026-12-23
+
+Housekeeping patch release: retires the stale one-off diagnostic script `scripts/diag/quarantine-legacy-echoes.mjs` into an inert notice. No product runtime source changed (no `src/`, `client.js`, schema, tool schema or packaging change); `scripts/diag/**` is not part of the npm package. Independent read-only review **reviewer-r94** of the 8.6.52–8.6.54 delta (tag `v8.6.51` → `b6cedb9`) was also started this round in the background; its report is recorded in the next round's ledger once delivered.
+
+### Changed
+- **Retired `scripts/diag/quarantine-legacy-echoes.mjs`.** The script targeted the pre-v20 schema (`memory_head.status='verified'`, `verified echoes` title prefixes) and called `store.setTrust()`, a method removed when trust grades became lifecycle states; its `--apply` flag still promised a write it could no longer perform correctly. The file is replaced by an inert notice with **no imports, no `Store`, no memory-root path and no `--apply` branch**: it prints `RETIRED:` guidance (use `loci doctor` read-only to inspect entries needing attention, or `loci release-quarantine` for a specific reviewed entry) and exits with code 2. Running it can no longer open the default memory root or offer a misleading write path.
+- **Docs**: READMEs/package.json → 8.6.55; ARCHITECTURE title/status + new appendix **Z.89**; this entry. Older residuals otherwise unchanged (see below).
+
+### Tests (814 → 815)
+- New `test/unit/r97-retired-diagnostic.test.mjs` (**R97**, 1 test): reads the script source and asserts it has no imports, does not construct a `Store`, does not reference `memory.db`, and has no `process.argv.includes` / `--apply` branch; then spawns `node scripts/diag/quarantine-legacy-echoes.mjs --apply` with isolated `HOME`/`USERPROFILE`/`DSH_HOME` pointing at a nonexistent temp path and asserts exit code **2**, stderr matches `RETIRED:` and `no store was opened`, stdout is empty, no signal, no spawn error, and that the isolated home directory was never created. Passed on first run; manually running the script with `--apply` also printed the notice and exited 2.
+- Full Windows `npm test`: **815 tests / 814 pass / 0 fail / 1 conditional skip** (814 → 815; all existing tests pass unchanged); `check-manifest` ok; `doc-authority` 6/6; coverage over `src/host` two runs (both identical this time): **lines 93.48% / branches 80.17% / functions 89.69%**.
+- No product runtime file in `src/` changed; discrimination against 8.6.54 is simply that the old script would open the store path and fail with a missing `setTrust` on `--apply` rather than exit 2 with the inert notice (the source has no imports now). No valentines instance occupied; no TEST-WINDOWS entry.
+
+### Remaining / not done
+- reviewer-r93 NOTEs still open: **N4** merge inherits parent quarantine flags (existing tested contract `a merge unions machine flags`, deliberately unchanged — design question); **N6** legacy format-1 last-marker heuristic splits a multi-line quote containing the exact inner marker (rare legacy shape, documented residual). All other reviewer-r93 findings were addressed in 8.6.52–8.6.54.
+- reviewer-r94 independent review of 8.6.52–8.6.54 (`b6cedb9`) was launched this round; report path `plugin-developer/.scratch/agent-0020-review-r94/review.md` (to be summarized and handled in round 98).
+- Older residuals unchanged: `importPeer` readers only read their own fields; audit file outside the SQLite transaction; N7 mini-React harness fidelity; `show` limits as in Z.73; long-standing residuals as in the footer.
+
 ## [8.6.54] — 2026-12-23
 
 Patch release: fixes two more reviewer-r93 NOTEs — **R93-N1** (stale-document pruning was silently bounded by the import walker's 1000-file / depth-4 cap) and **R93-N5** (an update with explicit `evidence: {}` or `null` stored `{quote:""}` while an omitted evidence on a substantive edit stored `{}`). With this release all reviewer-r93 findings are closed except **N4** (merge inherits parent quarantine flags — an existing tested contract, left unchanged as a design note) and **N6** (legacy format-1 last-marker heuristic — rare legacy shape, documented residual). No UI change (`client.js` untouched), no schema or tool-schema change (v23 / 6975). Product source files changed: `src/host/store/export.js` and `src/host/store/store.js`.
