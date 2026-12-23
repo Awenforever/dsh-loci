@@ -85,7 +85,7 @@ test('R115/CJK quoted keys and JSON Authorization: quoted keys are detected; Chi
   }
 });
 
-test('R115/kind + tags + fields: quoted JSON credentials also work through entity kind (always redacted) and persist through store.write', async (t) => {
+test('R115/kind + fields: quoted JSON credentials also work through entity kind (always redacted, including under reject) and persist through store.write', async (t) => {
   const { openTestStore, workspaceFields } = await import('../helpers.mjs');
   const { store, scopes } = openTestStore(t);
   const fields = workspaceFields(scopes);
@@ -93,13 +93,18 @@ test('R115/kind + tags + fields: quoted JSON credentials also work through entit
   const r = prep(secretKind, 'reject');
   assert.ok(r.flags.includes('secret-redacted'));
   assert.equal(r.rejected, true);
-  // entities[].kind is scanned in redact mode even under reject (existing contract).
+  // entities[].kind is scanned in redact mode even under reject (existing contract): direct assertion added in 8.6.75.
   const input = { title: 'R115 json kind', body: 'clean body', entities: [{ name: 'Thing', kind: secretKind }] };
   const { prepareForStorage } = await import('../../src/host/inject/sanitize.js');
   const pk = prepareForStorage(input, { secretPolicy: 'redact' });
   assert.equal(pk.rejected, false);
   assert.ok(pk.flags.includes('secret-redacted'));
   assert.equal(pk.entities[0].kind.includes('QRSTUVWXYZ'), false);
+  const kr = prepareForStorage(input, { secretPolicy: 'reject' });
+  assert.equal(kr.rejected, true, 'kind under reject rejects');
+  assert.ok(kr.flags.includes('secret-redacted'), 'kind under reject flag');
+  assert.equal(kr.entities[0].kind.includes('QRSTUVWXYZ'), false, 'kind under reject has no raw tail');
+  assert.ok(kr.entities[0].kind.includes('[REDACTED:credential-assignment]'), 'kind under reject is placeholder');
   const written = store.write({ ...fields, class: 'episode', ...input }).entry;
   assert.equal(written.entities[0].kind.includes('QRSTUVWXYZ'), false);
   assert.ok(written.flags.includes('secret-redacted'));
