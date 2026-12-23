@@ -156,21 +156,31 @@ export function buildViews(raw) {
     const normalized = normalizeSurface(source);
     if (normalized.length > 0) views.add(normalized);
   };
-  // 8.6.62 (round 105, reviewer-r100 FIX-2): a decoded string (base64 / percent) can contain C0/C1 controls just like
-  // raw input. add() only adds the stripped reading; this adds the control-as-space reading plus rot13 / reversed /
-  // deLeet derivatives when it differs, mirroring the primary spaced handling.
-  const addSpacedDerivatives = (text) => {
-    const plain = normalizeSurface(text);
-    const withSpaces = normalizeSurface(text, true);
-    if (!withSpaces || withSpaces === plain) return;
-    views.add(withSpaces);
-    views.add(rot13(withSpaces));
-    const reversed = [...withSpaces].reverse().join('');
+  // 8.6.62 (round 105, reviewer-r100 FIX-2) / 8.6.63 (round 106, reviewer-r101 NOTE-1): a decoded string (base64 /
+  // percent) can contain C0/C1 controls just like raw input. Both readings — the stripped ZERO_WIDTH reading and the
+  // control-as-space reading — now get the full derivative set (rot13 / reversed / deLeet / leet-reversed), exactly
+  // mirroring the primary unquoted handling (previously decoded64 lacked stripped reversed/leetReversed and decodedUrl
+  // lacked stripped rot13/leet/reversed).
+  const addDerivatives = (reading) => {
+    if (!reading) return;
+    views.add(rot13(reading));
+    const reversed = [...reading].reverse().join('');
     add(reversed);
-    const leet = normalizeSurface(deLeet(withSpaces));
+    const leet = normalizeSurface(deLeet(reading));
     if (leet) views.add(leet);
     const leetReversed = normalizeSurface(deLeet(reversed));
     if (leetReversed) views.add(leetReversed);
+  };
+  const addDecoded = (text) => {
+    if (typeof text !== 'string' || text.trim().length === 0) return;
+    const plain = normalizeSurface(text);
+    add(text);
+    addDerivatives(plain);
+    const withSpaces = normalizeSurface(text, true);
+    if (withSpaces && withSpaces !== plain) {
+      views.add(withSpaces);
+      addDerivatives(withSpaces);
+    }
   };
   add(unquoted);
   const primary = normalizeSurface(unquoted);
@@ -199,19 +209,9 @@ export function buildViews(raw) {
     if (leetReversedSpaced) views.add(leetReversedSpaced);
   }
   const decoded64 = tryBase64(unquoted);
-  if (decoded64) {
-    add(decoded64);
-    const norm64 = normalizeSurface(decoded64);
-    views.add(rot13(norm64));
-    const leet64 = normalizeSurface(deLeet(norm64));
-    if (leet64) views.add(leet64);
-    addSpacedDerivatives(decoded64);
-  }
+  if (decoded64) addDecoded(decoded64);
   const decodedUrl = tryPercent(unquoted);
-  if (decodedUrl) {
-    add(decodedUrl);
-    addSpacedDerivatives(decodedUrl);
-  }
+  if (decodedUrl) addDecoded(decodedUrl);
   return { views: [...views].filter(Boolean), meta };
 }
 

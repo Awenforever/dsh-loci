@@ -324,6 +324,35 @@ function fieldSetInstructionLike(fields) {
 }
 
 /**
+ * 8.6.63 (round 106, reviewer-r101 FIX-2): scan one field for secrets in BOTH readings when the raw text contains
+ * C0/C1 controls. The stored (space-preserving) text is the primary cleaned text; controls turning into spaces make
+ * it one character longer per control than the legacy glued form, so a credential ending exactly at the field cap
+ * can fall off the primary text although the legacy glued text contained it whole (8.6.60 caught it; 8.6.61/62 missed
+ * it at every capped field). We therefore also clean the raw text with controls removed (same cap) and scan that:
+ *   - no control in raw, or identical cleaned text, or the glued form has no hits -> primary scan only;
+ *   - only the glued form hits -> return the glued scan (under redact policy its text has the placeholder instead of
+ *     a half-secret; under reject policy the hits make the result rejected and never written);
+ *   - both hit -> keep the primary redacted text but merge the distinct hit names.
+ * The primary path is unchanged for raw text without C0/C1 controls.
+ * @param rawText - raw input text (already string-coerced like cleanText).
+ * @param primaryCleaned - cleaned text that is actually stored/scanned normally.
+ * @param policy - 'redact' or 'reject'.
+ * @param gluedBuilder - returns the legacy glued-cleaned text at the same cap.
+ * @returns {{text: string, hits: string[]}} scan result to use.
+ */
+function scanSecretsWithGlued(rawText, primaryCleaned, policy, gluedBuilder) {
+  const primaryScan = scanSecrets(primaryCleaned, policy);
+  if (typeof rawText !== 'string' || !CONTROL_GAPS_TEST.test(rawText)) return primaryScan;
+  const gluedCleaned = gluedBuilder(rawText);
+  if (gluedCleaned === primaryCleaned) return primaryScan;
+  const gluedScan = scanSecrets(gluedCleaned, policy);
+  if (gluedScan.hits.length === 0) return primaryScan;
+  if (primaryScan.hits.length === 0) return gluedScan;
+  const merged = [...new Set([...primaryScan.hits, ...gluedScan.hits])];
+  return { ...primaryScan, hits: merged };
+}
+
+/**
  * Clean and vet one memory's content before it is stored.
  *
  * @param input - `{title, body, tags, entities, evidence}`.
@@ -335,13 +364,18 @@ export function prepareForStorage(input, config) {
   const flags = [];
   const redactions = [];
 
-  const title = cleanText(input?.title, LIMITS.titleChars);
-  let body = cleanText(input?.body, LIMITS.bodyChars);
-  let evidenceQuote = cleanText(input?.evidence?.quote, LIMITS.quoteChars);
+  // 8.6.63 (round 106, reviewer-r101 FIX-1): every raw field is string-coerced exactly like cleanText's primary path;
+  // reading only typeof string here dropped object values (e.g. title: {toString: () => 'Ig\u0001nore'}) from the glue set.
+  const rawTitle = String(input?.title ?? '');
+  const rawBody = String(input?.body ?? '');
+  const rawQuote = String(input?.evidence?.quote ?? '');
+  const title = cleanText(rawTitle, LIMITS.titleChars);
+  let body = cleanText(rawBody, LIMITS.bodyChars);
+  let evidenceQuote = cleanText(rawQuote, LIMITS.quoteChars);
 
-  const scannedBody = scanSecrets(body, policy);
-  const scannedTitle = scanSecrets(title, policy);
-  const scannedQuote = scanSecrets(evidenceQuote, policy);
+  const scannedBody = scanSecretsWithGlued(rawBody, body, policy, (raw) => cleanTextGlued(raw, LIMITS.bodyChars));
+  const scannedTitle = scanSecretsWithGlued(rawTitle, title, policy, (raw) => cleanTextGlued(raw, LIMITS.titleChars));
+  const scannedQuote = scanSecretsWithGlued(rawQuote, evidenceQuote, policy, (raw) => cleanTextGlued(raw, LIMITS.quoteChars));
   body = scannedBody.text;
   const safeTitle = scannedTitle.text;
   evidenceQuote = scannedQuote.text;
@@ -363,22 +397,30 @@ export function prepareForStorage(input, config) {
   // 8.6.57 (round 100, reviewer-r95 NOTE-3): priority is decided on the CLEANED sourceRef. A sourceRef made only of
   // zero-width / bidi controls (or whitespace) cleans to empty and falls back to evidence.ref like a blank one;
   // only an explicit '' clears the citation.
+  const rawSourceRef = typeof input?.sourceRef === 'string' ? input.sourceRef : '';
+  const rawEvidenceRef = typeof input?.evidence?.ref === 'string' ? input.evidence.ref : '';
+  const rawRef = explicitEmptyRef ? '' : (cleanedSourceRef.length > 0 ? rawSourceRef : (cleanedEvidenceRef.length > 0 ? rawEvidenceRef : ''));
   const sourceRef = explicitEmptyRef ? '' : (cleanedSourceRef.length > 0 ? cleanedSourceRef : cleanedEvidenceRef);
-  const scannedRef = sourceRef.length === 0 ? undefined : scanSecrets(sourceRef, policy);
+  const scannedRef = sourceRef.length === 0 ? undefined : scanSecretsWithGlued(rawRef, sourceRef, policy, (raw) => cleanTextGlued(raw, LIMITS.sourceRefChars));
   // Tags and entities are cleaned here because the instruction-like scan below also covers tags (R95-NOTE-1).
   // 8.6.58 (round 101, reviewer-r96 NOTE-4): a tag is a single-line label — internal newlines/tabs are flattened to
   // spaces at storage (and again at render for rows stored before this release), so a tag cannot split loci_get's
   // `tags:` line or forge a following `source:` line.
   // 8.6.60 (round 103, reviewer-r98 NOTE-3): flatten before capping (cleanTag), so long whitespace runs do not eat
   // the 48-char budget and drop later words.
-  const tags = Array.isArray(input?.tags)
-    ? [...new Set(input.tags.map((tag) => cleanTag(tag)).filter(Boolean))].slice(0, LIMITS.tagCount)
-    : [];
+  const rawTagInputs = Array.isArray(input?.tags) ? input.tags : [];
+  const rawTagByCleaned = new Map();
+  for (const rawTag of rawTagInputs) {
+    const cleanedTag = cleanTag(rawTag);
+    if (cleanedTag && !rawTagByCleaned.has(cleanedTag)) rawTagByCleaned.set(cleanedTag, String(rawTag ?? ''));
+  }
+  const tags = [...new Set(rawTagInputs.map((tag) => cleanTag(tag)).filter(Boolean))].slice(0, LIMITS.tagCount);
 
   const entities = Array.isArray(input?.entities)
     ? input.entities
         .map((entity) => {
-          const name = cleanText(typeof entity === 'string' ? entity : entity?.name, LIMITS.entityChars);
+          const rawName = String(typeof entity === 'string' ? entity : entity?.name ?? '');
+          const name = cleanText(rawName, LIMITS.entityChars);
           // 8.6.58 (round 101, reviewer-r96 FIX-1): clean kind with a longer ceiling; the 24-char display cap is applied
           // later by storedKind(). 8.6.59 (reviewer-r97 FIX-1 / NOTE-1): clean up to entityKindRawScanChars (2048) so a
           // legacy overlong redacted kind is not cut before its placeholder is recognised (storedKind then compacts it
@@ -387,7 +429,7 @@ export function prepareForStorage(input, config) {
           // not turned into spaces) so the 2048-char raw scan ceiling does not shift by one per control and a credential
           // ending at the ceiling is still detected/redacted/rejected. Display semantics: 'Releasenotes' (as in 8.6.60).
           const kind = cleanTextGlued(typeof entity === 'string' ? 'thing' : entity?.kind ?? 'thing', LIMITS.entityKindRawScanChars).replace(/\s+/g, ' ') || 'thing';
-          return name.length === 0 ? undefined : { name, kind };
+          return name.length === 0 ? undefined : { name, kind, rawName };
         })
         .filter(Boolean)
         .slice(0, LIMITS.entityCount)
@@ -426,13 +468,7 @@ export function prepareForStorage(input, config) {
   const instructionLike =
     fieldSetInstructionLike({ title: safeTitle, body, quote: evidenceQuote, tags, ref: scannedRef?.text ?? '' }) ||
     (() => {
-      const rawTitle = typeof input?.title === 'string' ? input.title : '';
-      const rawBody = typeof input?.body === 'string' ? input.body : '';
-      const rawQuote = typeof input?.evidence?.quote === 'string' ? input.evidence.quote : '';
-      const rawSourceRef = typeof input?.sourceRef === 'string' ? input.sourceRef : '';
-      const rawEvidenceRef = typeof input?.evidence?.ref === 'string' ? input.evidence.ref : '';
-      const rawTags = Array.isArray(input?.tags) ? input.tags : [];
-      const rawRef = explicitEmptyRef ? '' : (cleanedSourceRef.length > 0 ? rawSourceRef : (cleanedEvidenceRef.length > 0 ? rawEvidenceRef : ''));
+      const rawTags = rawTagInputs;
       const hasGaps = [rawTitle, rawBody, rawQuote, rawRef, ...rawTags.map((tag) => String(tag ?? ''))].some((value) => CONTROL_GAPS_TEST.test(value));
       if (!hasGaps) return false;
       // 8.6.62 (round 105, reviewer-r100 FIX-1): build the glue set from EVERY raw field (hasGaps only gates whether the
@@ -473,9 +509,9 @@ export function prepareForStorage(input, config) {
   // other field, so they get the same secret scan. Before this, a token pasted
   // into a tag was stored verbatim while the same token in the body was redacted.
   // 8.6.57 (round 100, reviewer-r95 NOTE-2): entity names AND kinds are both scanned (kind was stored raw before).
-  const scannedTags = tags.map((tag) => scanSecrets(tag, policy));
+  const scannedTags = tags.map((tag) => scanSecretsWithGlued(rawTagByCleaned.get(tag) ?? tag, tag, policy, (raw) => cleanTagVariant(raw, '')));
   const scannedEntities = entities.map((entity) => ({
-    name: scanSecrets(entity.name, policy),
+    name: scanSecretsWithGlued(entity.rawName ?? entity.name, entity.name, policy, (raw) => cleanTextGlued(raw, LIMITS.entityChars)),
     // 8.6.59 (reviewer-r97 NOTE-1): kind is always scanned in redact mode for the stored result, even when the policy
     // is reject (the hit set is identical). A rejected prepareForStorage result therefore no longer carries the raw
     // credential in entities[].kind; the public write paths still throw on rejected before anything is stored.
@@ -505,7 +541,6 @@ export function prepareForStorage(input, config) {
     body,
     tags: scannedTags.map((entry) => entry.text),
     entities: entities.map((entity, index) => ({
-      ...entity,
       name: scannedEntities[index].name.text,
       kind: storedKind(scannedEntities[index].kind.text, scannedEntities[index].kind.hits.length > 0),
     })),
