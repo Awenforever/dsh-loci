@@ -431,6 +431,13 @@ function cleanTagMapped(text, maxChars, gapReplacement) {
  * @param includeHighEntropy - whether the anonymous high-entropy rule runs on this reading.
  * @returns {{text: string, hits: string[], atoms: object[]}} redacted text, hit names, character atoms.
  */
+// 8.6.71 (reviewer-r109 FIX-2): cheap prefilter for the explicit named patterns. Every SECRET_PATTERNS entry has a
+// mandatory literal or keyword listed here (case-insensitive superset); if none is present no explicit pattern can
+// match the text, so the 17 regex scans are skipped (the anonymous high-entropy rule still runs when requested).
+// Placeholder text produced by earlier matches cannot introduce a new explicit anchor (placeholders are
+// [REDACTED:<pattern-name>] and none of the retained names contains an anchor literal followed by : / = value form).
+const EXPLICIT_SECRET_ANCHOR = /(?:sk-|akia|asia|gh[pousr]_|github_pat_|eyj|bearer|postgres|mysql|mongodb|redis|amqp|api[_-]?key|apikey|access[_-]?token|auth[_-]?token|client[_-]?secret|password|passwd|pwd|密码|口令|密钥|秘钥|令牌|私钥|访问令牌|aiza|xox[abprs]-|sk_(?:live|test)_|rk_(?:live|test)_|glpat-|npm_|[?&](?:x-amz-signature|x-amz-credential|signature|sig|token)=|authorization|private key)/i;
+
 function scanSecretsWithAtoms(text, policy, includeHighEntropy = true) {
   let atoms = [];
   for (let i = 0; i < text.length; i += 1) atoms.push({ ch: text[i], start: i, end: i + 1, placeholder: null });
@@ -453,18 +460,20 @@ function scanSecretsWithAtoms(text, policy, includeHighEntropy = true) {
     }
     atoms = nextAtoms;
   };
-  for (const pattern of SECRET_PATTERNS) {
-    pattern.re.lastIndex = 0;
-    const current = join();
-    const matches = [];
-    let m;
-    while ((m = pattern.re.exec(current)) !== null) {
-      if (m[0].length === 0) { pattern.re.lastIndex += 1; continue; }
-      matches.push([m.index, m.index + m[0].length]);
+  if (EXPLICIT_SECRET_ANCHOR.test(text)) {
+    for (const pattern of SECRET_PATTERNS) {
+      pattern.re.lastIndex = 0;
+      const current = join();
+      const matches = [];
+      let m;
+      while ((m = pattern.re.exec(current)) !== null) {
+        if (m[0].length === 0) { pattern.re.lastIndex += 1; continue; }
+        matches.push([m.index, m.index + m[0].length]);
+      }
+      if (matches.length === 0) continue;
+      hits.push(pattern.name);
+      if (policy === 'redact') applyMatches(matches, pattern.name);
     }
-    if (matches.length === 0) continue;
-    hits.push(pattern.name);
-    if (policy === 'redact') applyMatches(matches, pattern.name);
   }
   if (includeHighEntropy) {
     const blob = /[A-Za-z0-9+/_=-]{40,}/g;
@@ -488,11 +497,36 @@ function scanSecretsWithAtoms(text, policy, includeHighEntropy = true) {
 const SECRET_PATTERN_INDEX = new Map(SECRET_PATTERNS.map((pattern, index) => [pattern.name, index]));
 
 /**
+ * 8.6.71: maximum residual characters erased after one unmatched opener, maximum residual variants per raw, and the
+ * per-prepareForStorage work budget for residual variants (in scanned-character units). Base views always run.
+ */
+const FOLD_RESIDUAL_MAX_SKIP = 8;
+const FOLD_RESIDUAL_MAX_VARIANTS = 128;
+const FOLD_VARIANT_WORK_BUDGET = 20000000;
+const WS_TEST = /\s/;
+
+/** Create a per-call context holding the cleaned-text scan cache and the residual-variant work counter. */
+function createFoldContext() {
+  return { scanCache: new Map(), variantWork: 0 };
+}
+
+/** Scan a cleaned text with the shared per-call cache (hits/atoms depend only on the text and the high-entropy flag). */
+function scanFoldCleaned(ctx, text, includeHighEntropy) {
+  if (!ctx) return scanSecretsWithAtoms(text, 'redact', includeHighEntropy);
+  const key = (includeHighEntropy ? 'H|' : 'E|') + text;
+  let res = ctx.scanCache.get(key);
+  if (res === undefined) {
+    res = scanSecretsWithAtoms(text, 'redact', includeHighEntropy);
+    if (ctx.scanCache.size < 1024) ctx.scanCache.set(key, res);
+  }
+  return res;
+}
+
+/**
  * Turn placeholder atoms from a scan into raw-index intervals. Each atom covers cleaned indices whose gluedMap
  * supplies the raw start index (the opener that was folded away for the first kept character) and the optional
- * gluedEndMap supplies each character's own real raw end index (8.6.70, reviewer-r108 FIX-3: never reuse the remapped
- * start as the end, or a credential ending on that character loses its last UTF-16 unit). Without gluedEndMap the
- * start is also the end (plain cleanTextMapped/cleanTagMapped identity-character maps).
+ * gluedEndMap supplies each character's own real raw end index (8.6.70, reviewer-r108 FIX-3). Without gluedEndMap the
+ * start is also the end.
  * @param atoms - scan atoms (redact mode).
  * @param gluedMap - raw start index per cleaned character.
  * @param gluedEndMap - optional raw end index per cleaned character.
@@ -521,21 +555,7 @@ function collectGluedIntervals(atoms, gluedMap, gluedEndMap = null) {
   return [...byKey.values()].sort((x, y) => x.rs - y.rs || x.re - y.re);
 }
 
-/**
- * 8.6.69 (round 111, reviewer-r107 FIX-1 + NOTE-3) / 8.6.70 (round 112, reviewer-r108 FIX-2/FIX-3/FIX-4): build a
- * bracket-folded copy of the raw text for an extra scan view. Bracket matching is computed once with an O(n) stack
- * (reviewer-r108 FIX-4: no per-'[' 2048-char rescans). Any balanced ASCII [...] group (any content, nested brackets,
- * newlines allowed) is erased whole, together with immediately following extra ']' closers. Stray ']' is dropped.
- * An unmatched opener '[' / '[REDACTED:' is dropped and the first kept character afterwards records the opener's raw
- * index as its start; consecutive non-bracket residual characters after an unmatched opener are skipped up to
- * skipResidual characters, so variants with different skipResidual erase a short unclosed placeholder residue
- * ('x', 'fake', …). endMap[k] is the kept character's own real raw index; map[k] is its raw start (opener or itself),
- * so intervals span from opener to the actual final character (FIX-3). Raw text with no brackets returns unchanged.
- * @param rawText - raw text.
- * @param skipResidual - number of non-bracket characters to erase after each unmatched opener (0 = erase opener only).
- * @param closeOf - optional precomputed bracketCloseTable(raw) for this raw.
- * @returns {{text: string, map: number[]|null, endMap: number[]|null, changed: boolean}} folded view and maps.
- */
+/** O(n) stack matching of ASCII brackets; closeOf[i] is the matching ']' index for '[' at i, or -1. */
 function bracketCloseTable(raw) {
   const closeOf = new Array(raw.length).fill(-1);
   const stack = [];
@@ -546,13 +566,25 @@ function bracketCloseTable(raw) {
   return closeOf;
 }
 
-function foldBracketBlocksForScan(rawText, skipResidual = 0, closeOf = null) {
+/**
+ * 8.6.71 (round 113, reviewer-r109 FIX-1/FIX-2): build the base bracket-folded view once per raw. Balanced ASCII
+ * [...] groups (any content, nested brackets, newlines) are erased whole together with immediately following extra ']'
+ * closers; stray ']' is dropped; an unmatched '[' / '[REDACTED:' is dropped and its following non-bracket run is kept
+ * as residual characters (recorded in "unmatched" as { at, run } positions inside the folded text: at = folded index
+ * of the first residual char, run = number of residual chars). map[k] is the folded char's raw start (the unmatched
+ * opener for the first residual char, its own raw index otherwise); endMap[k] is the char's own real raw index.
+ * Residual variants are produced later by deleting 0..min(8, run) chars from each run (independent per opener).
+ * @param rawText - raw text.
+ * @returns {{text: string, map: number[]|null, endMap: number[]|null, changed: boolean, unmatched: {at:number,run:number}[]}}
+ */
+function foldBracketBlocksForScan(rawText) {
   const raw = String(rawText ?? '');
-  if (!raw.includes('[') && !raw.includes(']')) return { text: raw, map: null, endMap: null, changed: false };
-  const table = closeOf ?? bracketCloseTable(raw);
+  if (!raw.includes('[') && !raw.includes(']')) return { text: raw, map: null, endMap: null, changed: false, unmatched: [] };
+  const table = bracketCloseTable(raw);
   const chars = [];
   const map = [];
   const endMap = [];
+  const unmatched = [];
   let changed = false;
   let pendingPrefixStart = -1;
   let i = 0;
@@ -568,8 +600,15 @@ function foldBracketBlocksForScan(rawText, skipResidual = 0, closeOf = null) {
       }
       if (pendingPrefixStart < 0) pendingPrefixStart = i;
       i += raw.startsWith('[REDACTED:', i) ? '[REDACTED:'.length : 1;
-      let skipped = 0;
-      while (skipped < skipResidual && i < raw.length && raw[i] !== '[' && raw[i] !== ']') { i += 1; skipped += 1; }
+      const at = chars.length;
+      while (i < raw.length && raw[i] !== '[' && raw[i] !== ']') {
+        chars.push(raw[i]);
+        map.push(pendingPrefixStart >= 0 ? pendingPrefixStart : i);
+        endMap.push(i);
+        pendingPrefixStart = -1;
+        i += 1;
+      }
+      unmatched.push({ at, run: chars.length - at });
       changed = true;
       continue;
     }
@@ -580,59 +619,263 @@ function foldBracketBlocksForScan(rawText, skipResidual = 0, closeOf = null) {
     pendingPrefixStart = -1;
     i += 1;
   }
-  return { text: chars.join(''), map, endMap, changed };
+  return { text: chars.join(''), map, endMap, changed, unmatched };
+}
+
+/** Is base index idx inside one of the sorted deletion ranges [start, end) (search starting at pointer hint)? */
+function inDeletion(idx, dels, hint) {
+  for (let d = hint; d < dels.length && idx >= dels[d][0]; d += 1) if (idx < dels[d][1]) return true;
+  return false;
 }
 
 /**
- * 8.6.68 (round 110, reviewer-r106 FIX-1) / 8.6.69 / 8.6.70 (reviewer-r108 FIX-2/FIX-3/FIX-4): scan bracket-folded
- * copies of the raw field. Both the spaced (with the anonymous high-entropy rule) and glued (explicit-only) cleanings
- * are scanned. Unmatched openers may hide residual placeholder text, so up to 8 extra variants erase 0..K residual
- * characters after every unmatched opener (K = min(8, longest residual run)); this reconstructs keywords/prefixes/
- * fixed headers cut by residue like 'pass[REDACTED:xword:' or 's[REDACTED:xk-' while token-internal cases still
- * cover the whole credential. Mapping uses start+end raw maps (FIX-3). This is an extra detection view only: stored
- * text still comes from primary atoms; folded text is only removed where a matched raw interval covers it.
+ * 8.6.71 (reviewer-r109 FIX-2): streaming equivalent of cleanTextMapped over the base folded chars with deletion
+ * ranges removed. Mirrors CR/CRLF -> LF, C0/C1 controls -> gapReplacement, UNSAFE dropped, newline runs >= 4 -> 3,
+ * trimStart/trimEnd, cap with ellipsis. It stops as soon as the cap decision is final, so a 245 KB raw costs
+ * O(maxChars) instead of O(raw.length). Maps are composed straight to raw indices (start = opener for the first kept
+ * char after an unmatched opener, end = the char's own raw index; ellipsis maps -1).
+ * @param base - base fold result.
+ * @param dels - sorted [start, end) base-index deletion ranges.
+ * @param maxChars - field cap.
+ * @param gapReplacement - ' ' or ''.
+ * @returns {{text: string, map: number[], endMap: number[]}}
+ */
+function cleanFoldedFieldView(base, dels, maxChars, gapReplacement) {
+  const text = base.text;
+  const rawStart = base.map;
+  const rawEnd = base.endMap;
+  const outChars = [];
+  const outStart = [];
+  const outEnd = [];
+  const trailChars = [];
+  const trailStart = [];
+  const trailEnd = [];
+  let trailOverflow = false;
+  let started = false;
+  let truncated = false;
+  let nlCount = 0;
+  const nlS = [];
+  const nlE = [];
+  const emitTrimmed = (ch, s, e) => {
+    if (!started) {
+      if (WS_TEST.test(ch)) return;
+      started = true;
+      outChars.push(ch); outStart.push(s); outEnd.push(e);
+      if (outChars.length > maxChars) truncated = true;
+      return;
+    }
+    if (WS_TEST.test(ch)) {
+      if (outChars.length + trailChars.length < maxChars) { trailChars.push(ch); trailStart.push(s); trailEnd.push(e); }
+      else trailOverflow = true;
+      return;
+    }
+    if (trailChars.length > 0) {
+      for (let t = 0; t < trailChars.length; t += 1) { outChars.push(trailChars[t]); outStart.push(trailStart[t]); outEnd.push(trailEnd[t]); }
+      trailChars.length = 0; trailStart.length = 0; trailEnd.length = 0;
+    }
+    if (trailOverflow) { truncated = true; return; }
+    outChars.push(ch); outStart.push(s); outEnd.push(e);
+    if (outChars.length > maxChars) truncated = true;
+  };
+  const flushNewlines = () => {
+    if (nlCount === 0) return;
+    const keep = nlCount >= 4 ? 3 : nlCount;
+    for (let t = 0; t < keep && !truncated; t += 1) emitTrimmed('\n', nlS[t], nlE[t]);
+    nlCount = 0; nlS.length = 0; nlE.length = 0;
+  };
+  const feed = (ch, s, e) => {
+    if (ch === '\n') { if (nlCount < 3) { nlS.push(s); nlE.push(e); } nlCount += 1; return; }
+    if (nlCount > 0) { flushNewlines(); if (truncated) return; }
+    emitTrimmed(ch, s, e);
+  };
+  let i = 0;
+  let d = 0;
+  while (i < text.length && !truncated) {
+    while (d < dels.length && i >= dels[d][1]) d += 1;
+    if (d < dels.length && i >= dels[d][0]) { i = dels[d][1]; continue; }
+    const ch = text[i];
+    if (ch === '\r') {
+      feed('\n', rawStart[i], rawEnd[i]);
+      if (i + 1 < text.length && text[i + 1] === '\n' && !inDeletion(i + 1, dels, d)) i += 1;
+    } else if (CONTROL_GAPS_TEST.test(ch)) {
+      if (gapReplacement) for (const g of gapReplacement) feed(g, rawStart[i], rawEnd[i]);
+    } else if (!UNSAFE_TEST.test(ch)) {
+      feed(ch, rawStart[i], rawEnd[i]);
+    }
+    i += 1;
+  }
+  if (!truncated && nlCount > 0) flushNewlines();
+  if (truncated) {
+    const keep = Math.max(0, maxChars - 1);
+    return { text: outChars.slice(0, keep).join('') + '…', map: [...outStart.slice(0, keep), -1], endMap: [...outEnd.slice(0, keep), -1] };
+  }
+  return { text: outChars.join(''), map: outStart, endMap: outEnd };
+}
+
+/**
+ * 8.6.71 (reviewer-r109 FIX-2): streaming equivalent of cleanTagMapped over the base folded chars with deletions:
+ * controls -> gapReplacement, UNSAFE dropped, any whitespace run -> one space (kept if internal), trim, cap with
+ * ellipsis. Bounded by the tag/glued cap instead of raw length.
+ * @param base - base fold result.
+ * @param dels - sorted deletion ranges.
+ * @param maxChars - cap (48 stored / 2048 glued scan).
+ * @param gapReplacement - ' ' or ''.
+ * @returns {{text: string, map: number[], endMap: number[]}}
+ */
+function cleanFoldedTagView(base, dels, maxChars, gapReplacement) {
+  const text = base.text;
+  const rawStart = base.map;
+  const rawEnd = base.endMap;
+  const outChars = [];
+  const outStart = [];
+  const outEnd = [];
+  let started = false;
+  let truncated = false;
+  let wsPending = false;
+  let wsS = 0;
+  let wsE = 0;
+  const feed = (ch, s, e) => {
+    if (WS_TEST.test(ch)) {
+      if (!wsPending) { wsPending = true; wsS = s; wsE = e; }
+      return;
+    }
+    if (wsPending) {
+      wsPending = false;
+      if (started) {
+        outChars.push(' '); outStart.push(wsS); outEnd.push(wsE);
+        if (outChars.length > maxChars) { truncated = true; return; }
+      }
+    }
+    started = true;
+    outChars.push(ch); outStart.push(s); outEnd.push(e);
+    if (outChars.length > maxChars) truncated = true;
+  };
+  let i = 0;
+  let d = 0;
+  while (i < text.length && !truncated) {
+    while (d < dels.length && i >= dels[d][1]) d += 1;
+    if (d < dels.length && i >= dels[d][0]) { i = dels[d][1]; continue; }
+    const ch = text[i];
+    if (CONTROL_GAPS_TEST.test(ch)) {
+      if (gapReplacement) for (const g of gapReplacement) feed(g, rawStart[i], rawEnd[i]);
+    } else if (!UNSAFE_TEST.test(ch)) {
+      feed(ch, rawStart[i], rawEnd[i]);
+    }
+    i += 1;
+  }
+  if (truncated) {
+    const keep = Math.max(0, maxChars - 1);
+    return { text: outChars.slice(0, keep).join('') + '…', map: [...outStart.slice(0, keep), -1], endMap: [...outEnd.slice(0, keep), -1] };
+  }
+  return { text: outChars.join(''), map: outStart, endMap: outEnd };
+}
+
+/**
+ * 8.6.71 (reviewer-r109 FIX-1): enumerate independent per-opener residual skips. Each opener has options
+ * k = 0..min(8, run). When the full Cartesian product fits in FOLD_RESIDUAL_MAX_VARIANTS every combination is included
+ * (all mixed-length pairs up to 9x9); otherwise combinations are added by increasing total skipped chars up to the
+ * variant cap. The all-zero combination is excluded (it is the base view).
+ * @param openers - [{ at, run }] unmatched residual runs with run > 0.
+ * @returns {number[][]} skip count per opener.
+ */
+function buildResidualSkipCombinations(openers) {
+  if (openers.length === 0) return [];
+  const caps = openers.map((o) => Math.min(FOLD_RESIDUAL_MAX_SKIP, o.run));
+  const out = [];
+  const seen = new Set();
+  const push = (cur) => {
+    let any = false;
+    for (const v of cur) if (v > 0) { any = true; break; }
+    if (!any) return;
+    const key = cur.join(',');
+    if (seen.has(key)) return;
+    seen.add(key);
+    out.push(cur.slice());
+  };
+  // 8.6.71: with very many unmatched openers (e.g. thousands of '[REDACTED:x ' tokens) a per-opener Cartesian
+  // product is neither tractable nor meaningful; fall back to the eight uniform-skip views (k = 1..8, capped by each
+  // run). This bound also keeps the enumeration recursion shallow.
+  if (openers.length > 4) {
+    for (let k = 1; k <= FOLD_RESIDUAL_MAX_SKIP && out.length < FOLD_RESIDUAL_MAX_VARIANTS; k += 1) push(caps.map((c) => Math.min(k, c)));
+    return out;
+  }
+  let total = 1;
+  for (const c of caps) total *= c + 1;
+  if (total <= FOLD_RESIDUAL_MAX_VARIANTS) {
+    const cur = new Array(openers.length).fill(0);
+    const rec = (j) => {
+      if (j === openers.length) { push(cur); return; }
+      for (let k = 0; k <= caps[j]; k += 1) { cur[j] = k; rec(j + 1); }
+    };
+    rec(0);
+    out.sort((a, b) => a.reduce((x, y) => x + y, 0) - b.reduce((x, y) => x + y, 0));
+    return out;
+  }
+  const maxTotal = caps.reduce((acc, c) => acc + c, 0);
+  for (let limit = 1; limit <= maxTotal && out.length < FOLD_RESIDUAL_MAX_VARIANTS; limit += 1) {
+    const cur = new Array(openers.length).fill(0);
+    const rec = (j, remain) => {
+      if (out.length >= FOLD_RESIDUAL_MAX_VARIANTS) return;
+      if (j === openers.length) { push(cur); return; }
+      const mx = Math.min(caps[j], remain);
+      for (let k = 0; k <= mx; k += 1) { cur[j] = k; rec(j + 1, remain - k); }
+    };
+    rec(0, limit);
+  }
+  return out;
+}
+
+/**
+ * 8.6.68 (round 110, reviewer-r106 FIX-1) / 8.6.69 / 8.6.70 / 8.6.71 (reviewer-r109 FIX-1/FIX-2): scan bracket-folded
+ * views of the raw field. The base view removes balanced bracket groups and unclosed openers; residual variants
+ * additionally delete independent short prefixes of each unmatched opener's residual run, so several different
+ * residual lengths in one credential reconstruct keywords/prefixes/headers. All views are derived from one base fold
+ * and cleaned by streaming (bounded by the field/tag cap); scan results are cached per cleaned text in ctx.
  * @param raw - original raw field/tag text.
  * @param kind - 'field' or 'tag'.
  * @param maxChars - field cap (ignored for tags, which use their own 48/2048 ceilings).
+ * @param ctx - per-call fold context ({ scanCache, variantWork }) or null.
  * @returns {{hits: string[], intervals: object[]}} extra hits and raw intervals.
  */
-function foldedExplicitScan(raw, kind, maxChars) {
-  const closeOf = bracketCloseTable(raw);
-  const base = foldBracketBlocksForScan(raw, 0, closeOf);
+function foldedExplicitScan(raw, kind, maxChars, ctx = null) {
+  const base = foldBracketBlocksForScan(raw);
   if (!base.changed || !base.map) return { hits: [], intervals: [] };
   const hits = [];
   const intervals = [];
-  const scanView = (folded) => {
-    if (!folded.text) return;
-    const scanOne = (cleaned, includeHighEntropy) => {
-      if (!cleaned.text) return;
-      const scan = scanSecretsWithAtoms(cleaned.text, 'redact', includeHighEntropy);
-      for (const hit of scan.hits) if (!hits.includes(hit)) hits.push(hit);
-      const composedStart = cleaned.map.map((fi) => (fi >= 0 ? folded.map[fi] : -1));
-      const composedEnd = cleaned.map.map((fi) => (fi >= 0 ? folded.endMap[fi] : -1));
-      intervals.push(...collectGluedIntervals(scan.atoms, composedStart, composedEnd));
-    };
+  const scanCleaned = (cleaned, includeHighEntropy) => {
+    if (!cleaned.text) return;
+    const scan = scanFoldCleaned(ctx, cleaned.text, includeHighEntropy);
+    for (const hit of scan.hits) if (!hits.includes(hit)) hits.push(hit);
+    intervals.push(...collectGluedIntervals(scan.atoms, cleaned.map, cleaned.endMap));
+  };
+  const scanView = (dels) => {
     if (kind === 'tag') {
-      scanOne(cleanTagMapped(folded.text, LIMITS.tagChars, ' '), true);
-      scanOne(cleanTagMapped(folded.text, LIMITS.entityKindRawScanChars, ''), false);
+      scanCleaned(cleanFoldedTagView(base, dels, LIMITS.tagChars, ' '), true);
+      scanCleaned(cleanFoldedTagView(base, dels, LIMITS.entityKindRawScanChars, ''), false);
     } else {
-      scanOne(cleanTextMapped(folded.text, maxChars, ' '), true);
-      scanOne(cleanTextMapped(folded.text, maxChars, ''), false);
+      scanCleaned(cleanFoldedFieldView(base, dels, maxChars, ' '), true);
+      scanCleaned(cleanFoldedFieldView(base, dels, maxChars, ''), false);
     }
   };
-  scanView(base);
-  let maxResidual = 0;
-  for (let i = 0; i < raw.length; i += 1) {
-    if (raw[i] !== '[' || closeOf[i] >= 0) continue;
-    let j = i + (raw.startsWith('[REDACTED:', i) ? '[REDACTED:'.length : 1);
-    let run = 0;
-    while (j < raw.length && raw[j] !== '[' && raw[j] !== ']') { run += 1; j += 1; }
-    if (run > maxResidual) maxResidual = run;
-  }
-  const maxSkip = Math.min(8, maxResidual);
-  for (let k = 1; k <= maxSkip; k += 1) {
-    const variant = foldBracketBlocksForScan(raw, k, closeOf);
-    if (variant.text !== base.text || variant.map.length !== base.map.length) scanView(variant);
+  scanView([]);
+  const openers = (base.unmatched ?? []).filter((u) => u.run > 0).map((u) => ({ at: u.at, run: u.run }));
+  if (openers.length === 0) return { hits, intervals: mergeRawIntervals(intervals) };
+  const combos = buildResidualSkipCombinations(openers);
+  if (combos.length === 0) return { hits, intervals: mergeRawIntervals(intervals) };
+  const viewCost = kind === 'tag'
+    ? Math.min(base.text.length, LIMITS.tagChars) + Math.min(base.text.length, LIMITS.entityKindRawScanChars)
+    : Math.min(base.text.length, maxChars) * 2;
+  const cost = Math.max(1, viewCost + 16);
+  for (const combo of combos) {
+    if (ctx && ctx.variantWork + cost > FOLD_VARIANT_WORK_BUDGET) break;
+    if (ctx) ctx.variantWork += cost;
+    const dels = [];
+    for (let j = 0; j < openers.length; j += 1) {
+      const k = combo[j];
+      if (k > 0) dels.push([openers[j].at, openers[j].at + k]);
+    }
+    dels.sort((a, b) => a[0] - b[0]);
+    scanView(dels);
   }
   return { hits, intervals: mergeRawIntervals(intervals) };
 }
@@ -741,7 +984,7 @@ function applyGluedOverlay(primaryAtoms, variants) {
  * @returns {{text: string, hits: string[], instructionText: string}} stored spaced text, hit names, same text for
  *          instruction detection.
  */
-function scanFieldSecrets(rawText, maxChars, policy) {
+function scanFieldSecrets(rawText, maxChars, policy, ctx = null) {
   const raw = typeof rawText === 'string' ? rawText : String(rawText ?? '');
   const primaryMapped = cleanTextMapped(raw, maxChars, ' ');
   const primaryScan = scanSecretsWithAtoms(primaryMapped.text, policy, true);
@@ -756,7 +999,7 @@ function scanFieldSecrets(rawText, maxChars, policy) {
     }
   }
   if (raw.includes('[') || raw.includes(']')) {
-    const foldedScan = foldedExplicitScan(raw, 'field', maxChars);
+    const foldedScan = foldedExplicitScan(raw, 'field', maxChars, ctx);
     for (const hit of foldedScan.hits) if (!mergedHits.includes(hit)) mergedHits.push(hit);
     intervals.push(...foldedScan.intervals);
   }
@@ -780,7 +1023,7 @@ function scanFieldSecrets(rawText, maxChars, policy) {
  * @param policy - 'redact' or 'reject'.
  * @returns {{text: string, hits: string[], instructionText: string}} tag scan result.
  */
-function scanTagVariants(rawVariants, primaryTag, policy) {
+function scanTagVariants(rawVariants, primaryTag, policy, ctx = null) {
   const primaryScan = scanSecretsWithAtoms(primaryTag, policy, true);
   const hits = [...primaryScan.hits];
   const variants = [];
@@ -800,7 +1043,7 @@ function scanTagVariants(rawVariants, primaryTag, policy) {
       }
     }
     if (raw.includes('[') || raw.includes(']')) {
-      const foldedScan = foldedExplicitScan(raw, 'tag', LIMITS.tagChars);
+      const foldedScan = foldedExplicitScan(raw, 'tag', LIMITS.tagChars, ctx);
       for (const hit of foldedScan.hits) if (!hits.includes(hit)) hits.push(hit);
       variantIntervals.push(...foldedScan.intervals);
     }
@@ -828,6 +1071,7 @@ export function prepareForStorage(input, config) {
 
   // 8.6.63 (round 106, reviewer-r101 FIX-1): every raw field is string-coerced exactly like cleanText's primary path;
   // reading only typeof string here dropped object values (e.g. title: {toString: () => 'Ig\u0001nore'}) from the glue set.
+  const foldCtx = createFoldContext();
   const rawTitle = String(input?.title ?? '');
   const rawBody = String(input?.body ?? '');
   const rawQuote = String(input?.evidence?.quote ?? '');
@@ -835,9 +1079,9 @@ export function prepareForStorage(input, config) {
   let body = cleanText(rawBody, LIMITS.bodyChars);
   let evidenceQuote = cleanText(rawQuote, LIMITS.quoteChars);
 
-  const scannedBody = scanFieldSecrets(rawBody, LIMITS.bodyChars, policy);
-  const scannedTitle = scanFieldSecrets(rawTitle, LIMITS.titleChars, policy);
-  const scannedQuote = scanFieldSecrets(rawQuote, LIMITS.quoteChars, policy);
+  const scannedBody = scanFieldSecrets(rawBody, LIMITS.bodyChars, policy, foldCtx);
+  const scannedTitle = scanFieldSecrets(rawTitle, LIMITS.titleChars, policy, foldCtx);
+  const scannedQuote = scanFieldSecrets(rawQuote, LIMITS.quoteChars, policy, foldCtx);
   body = scannedBody.text;
   const safeTitle = scannedTitle.text;
   evidenceQuote = scannedQuote.text;
@@ -863,7 +1107,7 @@ export function prepareForStorage(input, config) {
   const rawEvidenceRef = typeof input?.evidence?.ref === 'string' ? input.evidence.ref : '';
   const rawRef = explicitEmptyRef ? '' : (cleanedSourceRef.length > 0 ? rawSourceRef : (cleanedEvidenceRef.length > 0 ? rawEvidenceRef : ''));
   const sourceRef = explicitEmptyRef ? '' : (cleanedSourceRef.length > 0 ? cleanedSourceRef : cleanedEvidenceRef);
-  const scannedRef = sourceRef.length === 0 ? undefined : scanFieldSecrets(rawRef, LIMITS.sourceRefChars, policy);
+  const scannedRef = sourceRef.length === 0 ? undefined : scanFieldSecrets(rawRef, LIMITS.sourceRefChars, policy, foldCtx);
   // Tags and entities are cleaned here because the instruction-like scan below also covers tags (R95-NOTE-1).
   // 8.6.58 (round 101, reviewer-r96 NOTE-4): a tag is a single-line label — internal newlines/tabs are flattened to
   // spaces at storage (and again at render for rows stored before this release), so a tag cannot split loci_get's
@@ -983,14 +1227,16 @@ export function prepareForStorage(input, config) {
   // other field, so they get the same secret scan. Before this, a token pasted
   // into a tag was stored verbatim while the same token in the body was redacted.
   // 8.6.57 (round 100, reviewer-r95 NOTE-2): entity names AND kinds are both scanned (kind was stored raw before).
-  const scannedTags = tags.map((tag) => scanTagVariants(rawTagsByCleaned.get(tag) ?? [tag], tag, policy));
+  const scannedTags = tags.map((tag) => scanTagVariants(rawTagsByCleaned.get(tag) ?? [tag], tag, policy, foldCtx));
   const scannedEntities = entities.map((entity) => ({
-    name: scanFieldSecrets(entity.rawName ?? entity.name, LIMITS.entityChars, policy),
-    // 8.6.59 (reviewer-r97 NOTE-1): kind is always scanned in redact mode for the stored result, even when the policy
-    // is reject (the hit set is identical). A rejected prepareForStorage result therefore no longer carries the raw
-    // credential in entities[].kind; the public write paths still throw on rejected before anything is stored.
+    name: scanFieldSecrets(entity.rawName ?? entity.name, LIMITS.entityChars, policy, foldCtx),
+    // 8.6.59 (reviewer-r97 NOTE-1) / 8.6.71 (reviewer-r109 NOTE-3): kind is always scanned in redact mode for the
+    // stored result, even when the policy is reject. Its hit names are the redact-mode hits (primary + glued/folded);
+    // under reject the body may additionally list later chained pattern names because reject keeps text unredacted.
+    // A rejected prepareForStorage result therefore never carries the raw credential in entities[].kind; the public
+    // write paths still throw on rejected before anything is stored.
     // 8.6.70 (round 112, reviewer-r108 FIX-1): kind goes through the same folded+span scan as every other rendered field (still always stored redacted, reject mode included).
-    kind: scanFieldSecrets(entity.kind, LIMITS.entityKindRawScanChars, 'redact'),
+    kind: scanFieldSecrets(entity.kind, LIMITS.entityKindRawScanChars, 'redact', foldCtx),
   }));
   for (const hit of [
     ...scannedTags.flatMap((s) => s.hits),
