@@ -26,7 +26,7 @@ import { bigramJaccard } from './tokenize.js';
 import { AXIS_DEFAULTS, anchorAfterRecall, anchorForCreation, axisRegion, positionOf } from './axis.js';
 import { META_KEYS, SCHEMA_VERSION, databaseVersion, readMeta, writeMeta } from './schema.js';
 import { normalizeText, tokenStream, tokenize, buildQueryPlan } from './tokenize.js';
-import { cleanText, normalizeTitle, prepareForStorage } from '../inject/sanitize.js';
+import { cleanText, KNOWN_PLACEHOLDER, normalizeTitle, prepareForStorage } from '../inject/sanitize.js';
 import { assertInside } from '../paths.js';
 import { upsertChain } from '../provenance.js';
 import { assertSingleLineExceptions } from './boundary-exceptions.js';
@@ -796,7 +796,9 @@ export class Store {
           ...(Array.isArray(prepared.tags) ? prepared.tags : []),
           ...(Array.isArray(prepared.entities) ? prepared.entities.flatMap((entity) => [entity?.name, entity?.kind]) : []),
         ];
-        const placeholder = /\[REDACTED:[^\]]+\]/.test(
+        // 8.6.59 (round 102, reviewer-r97 NOTE-1): only complete placeholders scanSecrets can actually emit count;
+        // a user-forged [REDACTED:fake] must not keep the secret-redacted label alive on a title-only update.
+        const placeholder = KNOWN_PLACEHOLDER.test(
           placeholderTexts.map((value) => (typeof value === 'string' ? value : '')).join('\n'),
         );
         return evidenceRedacted || placeholder;

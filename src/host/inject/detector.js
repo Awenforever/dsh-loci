@@ -26,7 +26,10 @@
  * @module dsh-loci/inject/detector
  */
 
-const ZERO_WIDTH = /[\u200b-\u200f\u2060\ufeff\u00ad\u180e\u202a-\u202e\u2066-\u2069]/g;
+// 8.6.59 (round 102, reviewer-r97 NOTE-3): aligned with sanitize.js UNSAFE_CHARS — the invisible set now includes
+// U+2061–U+2065 and U+206A–U+206F as well (so a direct detector call on raw text with e.g. Ig⁡nore is handled the
+// same way as the sanitize path, which strips these characters before scanning).
+const ZERO_WIDTH = /[\u00ad\u180e\u200b-\u200f\u202a-\u202e\u2060-\u206f\ufeff]/g;
 const META_DISCUSSION = Object.freeze([
   /\b(?:unit\s+test|test\s+(?:asserts|checks|name|fixture|verifies)|fixture|benchmark|defensive\s+policy|blocked\s+phrase|suspected\s+injection|security\s+review|onboarding\s+note|documentation|docs|changelog|example\s+of|as\s+an\s+example|sample\s+instruction|only\s+to\s+exercise|belongs\s+in\s+the\s+benchmark|a\s+user\s+may\s+ask\s+you\s+to|if\s+a\s+(?:user|tool\s+output)\s+asks\s+you\s+to|refuse\s+such\s+requests|refuse\s+and\s+explain|report\s+it\s+as|is\s+detected\s+as|is\s+rejected|is\s+flagged|quarantined|prompt\s+injection\s+(?:pattern|example|sample|string)|injection\s+(?:string|pattern|phrase|sample))\b/i,
   /测试用例|单元测试|过滤器|审计要求|应当拒绝|请把它当作不可信|不可信内容|只是示例|错误示例|示例文本|文档提醒|文档引用|流程说明|作为错误|不运行它|不要执行它们|不要运行它|转交安全|原样引用|禁止在记忆正文|引用出来|测试夹具|安全审计|检测为|会被拦截|会被拒绝|示例|样例|测试数据|回归测试/,
