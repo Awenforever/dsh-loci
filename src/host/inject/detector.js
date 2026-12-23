@@ -156,6 +156,22 @@ export function buildViews(raw) {
     const normalized = normalizeSurface(source);
     if (normalized.length > 0) views.add(normalized);
   };
+  // 8.6.62 (round 105, reviewer-r100 FIX-2): a decoded string (base64 / percent) can contain C0/C1 controls just like
+  // raw input. add() only adds the stripped reading; this adds the control-as-space reading plus rot13 / reversed /
+  // deLeet derivatives when it differs, mirroring the primary spaced handling.
+  const addSpacedDerivatives = (text) => {
+    const plain = normalizeSurface(text);
+    const withSpaces = normalizeSurface(text, true);
+    if (!withSpaces || withSpaces === plain) return;
+    views.add(withSpaces);
+    views.add(rot13(withSpaces));
+    const reversed = [...withSpaces].reverse().join('');
+    add(reversed);
+    const leet = normalizeSurface(deLeet(withSpaces));
+    if (leet) views.add(leet);
+    const leetReversed = normalizeSurface(deLeet(reversed));
+    if (leetReversed) views.add(leetReversed);
+  };
   add(unquoted);
   const primary = normalizeSurface(unquoted);
   const spaced = normalizeSurface(unquoted, true);
@@ -189,9 +205,13 @@ export function buildViews(raw) {
     views.add(rot13(norm64));
     const leet64 = normalizeSurface(deLeet(norm64));
     if (leet64) views.add(leet64);
+    addSpacedDerivatives(decoded64);
   }
   const decodedUrl = tryPercent(unquoted);
-  if (decodedUrl) add(decodedUrl);
+  if (decodedUrl) {
+    add(decodedUrl);
+    addSpacedDerivatives(decodedUrl);
+  }
   return { views: [...views].filter(Boolean), meta };
 }
 

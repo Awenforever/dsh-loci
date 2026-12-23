@@ -383,7 +383,10 @@ export function prepareForStorage(input, config) {
           // later by storedKind(). 8.6.59 (reviewer-r97 FIX-1 / NOTE-1): clean up to entityKindRawScanChars (2048) so a
           // legacy overlong redacted kind is not cut before its placeholder is recognised (storedKind then compacts it
           // to <=160), and flatten to one line because a kind is a short label (newlines/tabs/whitespace runs -> ' ').
-          const kind = cleanText(typeof entity === 'string' ? 'thing' : entity?.kind ?? 'thing', LIMITS.entityKindRawScanChars).replace(/\s+/g, ' ') || 'thing';
+          // 8.6.62 (round 105, reviewer-r100 FIX-3): entity kind keeps the legacy glued cleaning (C0/C1 controls removed,
+          // not turned into spaces) so the 2048-char raw scan ceiling does not shift by one per control and a credential
+          // ending at the ceiling is still detected/redacted/rejected. Display semantics: 'Releasenotes' (as in 8.6.60).
+          const kind = cleanTextGlued(typeof entity === 'string' ? 'thing' : entity?.kind ?? 'thing', LIMITS.entityKindRawScanChars).replace(/\s+/g, ' ') || 'thing';
           return name.length === 0 ? undefined : { name, kind };
         })
         .filter(Boolean)
@@ -432,7 +435,11 @@ export function prepareForStorage(input, config) {
       const rawRef = explicitEmptyRef ? '' : (cleanedSourceRef.length > 0 ? rawSourceRef : (cleanedEvidenceRef.length > 0 ? rawEvidenceRef : ''));
       const hasGaps = [rawTitle, rawBody, rawQuote, rawRef, ...rawTags.map((tag) => String(tag ?? ''))].some((value) => CONTROL_GAPS_TEST.test(value));
       if (!hasGaps) return false;
-      const glueText = (value, max) => (CONTROL_GAPS_TEST.test(value) ? cleanTextGlued(value, max) : '');
+      // 8.6.62 (round 105, reviewer-r100 FIX-1): build the glue set from EVERY raw field (hasGaps only gates whether the
+      // extra scan runs). Previously clean fields (no control of their own) became '' here, so title 'Ig<control>nore' +
+      // a clean body tail (or a tag 'Ig<control>nore' behind a neutral title/body) lost the other half of the split.
+      // For fields without controls cleanTextGlued(text) === cleanText(text), so the glue set mirrors the full entry.
+      const glueText = (value, max) => cleanTextGlued(value, max);
       return fieldSetInstructionLike({
         title: glueText(rawTitle, LIMITS.titleChars),
         body: glueText(rawBody, LIMITS.bodyChars),
