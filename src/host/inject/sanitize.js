@@ -149,7 +149,9 @@ const SECRET_PATTERNS = Object.freeze([
     // "password": "must be at least 16 characters"). Unquoted assignments keep the previous value rule. The output is
     // still a text-level placeholder for key+value ({"password":"…"} -> {"[REDACTED:credential-assignment]}), so the
     // known NOTE-2 residual that a redacted JSON/JSON5 object is no longer structurally valid is unchanged.
-    re: /\b(?:api[_-]?key|apikey|access[_-]?token|auth[_-]?token|client[_-]?secret|password|passwd|pwd)["']?\s*[:=]\s*(?:"[A-Za-z0-9_./+-]{16,}[^"\r\n]*"|'[A-Za-z0-9_./+-]{16,}[^'\r\n]*'|[A-Za-z0-9_./+-]{16,}["']?)/gi,
+    // 8.6.74 (round 116): the fallback branch also allows an opening quote, so an UNCLOSED quoted value (or a quoted
+    // value whose closing quote lies beyond the scan cap) still matches its token-class prefix — 8.6.73 regressed here.
+    re: /\b(?:api[_-]?key|apikey|access[_-]?token|auth[_-]?token|client[_-]?secret|password|passwd|pwd)["']?\s*[:=]\s*(?:"[A-Za-z0-9_./+-]{16,}[^"\r\n]*"|'[A-Za-z0-9_./+-]{16,}[^'\r\n]*'|["']?[A-Za-z0-9_./+-]{16,}["']?)/gi,
   },
   // The product is Chinese-first; a scanner that only knows English words misses
   // the most likely way a Chinese-speaking user leaks a credential.
@@ -160,7 +162,10 @@ const SECRET_PATTERNS = Object.freeze([
     // alphanumeric/._+-) characters and may then continue to its closing quote, so Chinese prose values such as
     // {"密码":"请输入至少六位字符"} are not flagged. Unquoted values keep the previous \S{6,} rule. Text-level
     // placeholder output shape is unchanged (NOTE-2 structure residual remains).
-    re: /(?:密码|口令|密钥|秘钥|令牌|私钥|访问令牌)["']?\s*[:：=]\s*(?:"[A-Za-z0-9_./+-]{6,}[^"\r\n]*"|'[A-Za-z0-9_./+-]{6,}[^'\r\n]*'|[^\s"']{6,})/g,
+    // 8.6.74 (round 116): an unclosed quoted value starting with >=6 ASCII token-class characters is matched too
+    // (opening quote + token prefix + rest of the non-space, non-quote run), fixing the 8.6.73 regression where
+    // 密码: "abcdefghijklmn (no closing quote) was stored verbatim. Chinese prose after a quote still does not match.
+    re: /(?:密码|口令|密钥|秘钥|令牌|私钥|访问令牌)["']?\s*[:：=]\s*(?:"[A-Za-z0-9_./+-]{6,}[^"\r\n]*"|'[A-Za-z0-9_./+-]{6,}[^'\r\n]*'|["'][A-Za-z0-9_./+-]{6,}[^\s"']*|[^\s"']{6,})/g,
   },
   { name: 'google-api-key', re: /\bAIza[0-9A-Za-z_-]{30,}\b/g },
   { name: 'slack-token', re: /\bxox[abprs]-[0-9A-Za-z-]{10,}\b/g },
