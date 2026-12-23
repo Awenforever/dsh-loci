@@ -17,9 +17,13 @@ const prep = (body, policy = 'redact') => prepareForStorage({ title: 'R118 clean
  *         and rejected.
  *  NOTE-2: the CJK unclosed branch body is now strictly disjoint (\\[^\s] or [^\s"'\\]), so a literal backslash+space
  *         is not swallowed as an escape (密码："abcdefgh\ SUFFIX123456 leaves \ SUFFIX123456 and flags/rejects).
- *  Lead fuzz: CJK quoted lookaheads use >=5 ASCII token-class chars (old \S{6,} counted the opening quote), so
- *         {"密码":"Basic dXNlcjpwYXNzd29yZA=="} and {"密码":"short"} are matched again while quoted Chinese prose stays
- *         unflagged.
+ *  Lead fuzz + reviewer-r113 FIX-2 correction: CJK quoted lookaheads use >=5 ASCII token-class chars. For the
+ *         UNQUOTED-KEY syntax 密码:"short" / 密码:"Basic …", 8.6.72's \S{6,} counted the opening quote, so lowering the
+ *         quoted lookahead to >=5 keeps that legacy behavior. For the QUOTED-KEY JSON syntax {"密码":"…"}, 8.6.72 did
+ *         not match at all (its CJK regex had no optional closing quote after the keyword; quoted keys arrived in 8.6.73),
+ *         so {"密码":"Basic dXNlcjpwYXNzd29yZA=="} and {"密码":"short"} are NEW 8.6.76 coverage, not a restoration of
+ *         8.6.72 behavior. Cost: ASCII-leading quoted values after 密码/口令 such as {"密码":"hello world"} are also
+ *         redacted whole (documented heuristic trade-off); quoted Chinese prose stays unflagged.
  */
 test('R118/FIX-1: English unclosed quoted values with literal backslash escapes / escaped quotes / punctuation are redacted through the whole non-space run', () => {
   const whole = [
@@ -63,7 +67,7 @@ test('R118/FIX-1: English unclosed quoted values with literal backslash escapes 
   assert.equal(prep(String.raw`密码："abcdefgh\ SUFFIX123456`, 'reject').rejected, true);
 });
 
-test('R118/CJK quoted threshold: quoted values starting with 5 ASCII token-class chars are detected again (Basic scheme / short) while quoted Chinese prose remains unflagged', () => {
+test('R118/CJK quoted threshold: quoted-key JSON values starting with >=5 ASCII token-class chars are detected (Basic scheme / short; new coverage) while quoted Chinese prose remains unflagged', () => {
   for (const [body, expected] of [
     ['{"密码":"Basic dXNlcjpwYXNzd29yZA=="}', '{"[REDACTED:credential-assignment-cjk]}'],
     ['{"口令":"Basic dXNlcjpwYXNzd29yZA=="}', '{"[REDACTED:credential-assignment-cjk]}'],

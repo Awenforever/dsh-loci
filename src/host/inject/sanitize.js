@@ -160,7 +160,12 @@ const SECRET_PATTERNS = Object.freeze([
     // token-class prefix (lookahead) + escape-aware non-space run (\\[^\s] or [^\s"'\\]), so escaped suffixes are
     // consumed whole again like 8.6.72/8.6.74 did (which treated the escaped quote as a closing quote). The final
     // optional-quote token fallback remains for inputs whose body cannot start the escape-aware run.
-    re: /\b(?:api[_-]?key|apikey|access[_-]?token|auth[_-]?token|client[_-]?secret|password|passwd|pwd)["']?\s*[:=]\s*(?:"(?=[A-Za-z0-9_./+-]{16,})(?:\\.|[^"\\\r\n])*"|'(?=[A-Za-z0-9_./+-]{16,})(?:\\.|[^'\\\r\n])*'|["'](?=[A-Za-z0-9_./+-]{16,})(?:\\[^\s]|[^\s"'\\])*|["']?[A-Za-z0-9_./+-]{16,}["']?)/gi,
+    // 8.6.77 (round 119, reviewer-r113 FIX-1): the closed-quote bodies refuse to consume a new credential-key assignment
+    // introducer (English or CJK keyword + optional quote + :=) at any position, so an opening quote of a LATER assignment
+    // can never be mistaken for the closing quote of an earlier UNCLOSED value (multiple-assignment leak). The unclosed
+    // branches are split per opening quote so the other quote type is ordinary text, and a lone trailing backslash at EOF
+    // is consumed (\\$); a backslash+space still stops before the backslash (reviewer-r113 NOTE-2).
+    re: /\b(?:api[_-]?key|apikey|access[_-]?token|auth[_-]?token|client[_-]?secret|password|passwd|pwd)["']?\s*[:=]\s*(?:"(?=[A-Za-z0-9_./+-]{16,})(?:(?!(?:api[_-]?key|apikey|access[_-]?token|auth[_-]?token|client[_-]?secret|password|passwd|pwd|密码|口令|密钥|秘钥|令牌|私钥|访问令牌)["']?\s*[:：=])(?:\\.|[^"\\\r\n]))*"|'(?=[A-Za-z0-9_./+-]{16,})(?:(?!(?:api[_-]?key|apikey|access[_-]?token|auth[_-]?token|client[_-]?secret|password|passwd|pwd|密码|口令|密钥|秘钥|令牌|私钥|访问令牌)["']?\s*[:：=])(?:\\.|[^'\\\r\n]))*'|"(?=[A-Za-z0-9_./+-]{16,})(?:\\$|\\[^\s]|[^\s"\\])*|'(?=[A-Za-z0-9_./+-]{16,})(?:\\$|\\[^\s]|[^\s'\\])*|["']?[A-Za-z0-9_./+-]{16,}["']?)/gi,
   },
   // The product is Chinese-first; a scanner that only knows English words misses
   // the most likely way a Chinese-speaking user leaks a credential.
@@ -182,7 +187,7 @@ const SECRET_PATTERNS = Object.freeze([
     // opening quote, so 密码:"Basic …"/"short" were matched before 8.6.75, regressed in 8.6.75's {6,} threshold, and work
     // again here; quoted Chinese prose has no ASCII start and stays unflagged). The unclosed-quote branch body is now
     // strictly disjoint (\\[^\s] or [^\s"'\\]) so it no longer treats a backslash+space as an escape (reviewer-r112 NOTE-2).
-    re: /(?:密码|口令|密钥|秘钥|令牌|私钥|访问令牌)["']?\s*[:：=]\s*(?:"(?=[A-Za-z0-9_./+-]{5,})(?:\\.|[^"\\\r\n])*"|'(?=[A-Za-z0-9_./+-]{5,})(?:\\.|[^'\\\r\n])*'|["'](?=[A-Za-z0-9_./+-]{5,})(?:\\[^\s]|[^\s"'\\])*|(?!["'])\S{6,})/g,
+    re: /(?:密码|口令|密钥|秘钥|令牌|私钥|访问令牌)["']?\s*[:：=]\s*(?:"(?=[A-Za-z0-9_./+-]{5,})(?:(?!(?:api[_-]?key|apikey|access[_-]?token|auth[_-]?token|client[_-]?secret|password|passwd|pwd|密码|口令|密钥|秘钥|令牌|私钥|访问令牌)["']?\s*[:：=])(?:\\.|[^"\\\r\n]))*"|'(?=[A-Za-z0-9_./+-]{5,})(?:(?!(?:api[_-]?key|apikey|access[_-]?token|auth[_-]?token|client[_-]?secret|password|passwd|pwd|密码|口令|密钥|秘钥|令牌|私钥|访问令牌)["']?\s*[:：=])(?:\\.|[^'\\\r\n]))*'|"(?=[A-Za-z0-9_./+-]{5,})(?:\\$|\\[^\s]|[^\s"\\])*|'(?=[A-Za-z0-9_./+-]{5,})(?:\\$|\\[^\s]|[^\s'\\])*|(?!["'])\S{6,})/g,
   },
   { name: 'google-api-key', re: /\bAIza[0-9A-Za-z_-]{30,}\b/g },
   { name: 'slack-token', re: /\bxox[abprs]-[0-9A-Za-z-]{10,}\b/g },
