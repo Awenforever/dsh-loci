@@ -28,6 +28,7 @@ test('R117/FIX-2 + FIX-3: CJK unquoted values with embedded quotes are consumed 
     ['JSON5 single-quoted escaped apostrophe', "{'password':'ABCDEFGHIJKLMNOP\\'SUFFIX123456'}", "{'[REDACTED:credential-assignment]}", 'credential-assignment'],
     ['JSON double-quoted unicode escape', '{"password":"ABCDEFGHIJKLMNOP\\u0051RSTUVWXYZ"}', '{"[REDACTED:credential-assignment]}', 'credential-assignment'],
     ['CJK quoted escaped double quote', '{"密码":"abcdefgh\\"ijkl"}', '{"[REDACTED:credential-assignment-cjk]}', 'credential-assignment-cjk'],
+    ['CJK quoted Basic scheme (5 ASCII token-class prefix)', '{"密码":"Basic dXNlcjpwYXNzd29yZA=="}', '{"[REDACTED:credential-assignment-cjk]}', 'credential-assignment-cjk'],
   ];
   for (const [name, body, expected, redaction] of cases) {
     const r = prep({ body });
@@ -50,13 +51,13 @@ test('R117/FIX-2 + FIX-3: CJK unquoted values with embedded quotes are consumed 
   }
 });
 
-test('R117/FIX-1 boundary: quoted credentials truncated by tags(48)/title(200)/quote(1000)/body(8192) caps or containing a real LF are still flagged, rejected and prefix-redacted', () => {
-  const json58 = '{"password":"ABCDEFGHIJKLMNOP!@#QRSTUVWXYZ012345"}';
-  const tagOnly = prep({ tags: [json58] });
+test('R117/FIX-1 boundary: quoted credentials truncated by tags(48)/title(200)/quote(1000)/body(8192) caps or containing a real LF are still flagged, rejected and prefix-redacted (jsonOver48 is 50 chars; tags cleanTag truncates it to 48 and drops the closing quote)', () => {
+  const jsonOver48 = '{"password":"ABCDEFGHIJKLMNOP!@#QRSTUVWXYZ012345"}';
+  const tagOnly = prep({ tags: [jsonOver48] });
   assert.ok(tagOnly.flags.includes('secret-redacted'), 'tags-only flagged');
   assert.ok(tagOnly.tags[0].includes('[REDACTED:credential-assignment]'), 'tags-only prefix redacted');
   assert.equal(tagOnly.tags[0].includes('ABCDEFGHIJKLMNOP'), false, 'tags-only raw prefix gone');
-  assert.equal(prep({ tags: [json58] }, 'reject').rejected, true, 'tags-only reject');
+  assert.equal(prep({ tags: [jsonOver48] }, 'reject').rejected, true, 'tags-only reject');
 
   const titleSecret = '{"password":"ABCDEFGHIJKLMNOP' + 'A'.repeat(180) + '"}';
   assert.ok(titleSecret.length > 200, 'title secret longer than title cap');

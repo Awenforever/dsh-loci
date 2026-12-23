@@ -155,7 +155,12 @@ const SECRET_PATTERNS = Object.freeze([
     // disjoint escape-aware body (?:\\.|[^"\\\r\n])*" so (a) JSON/JSON5 escaped closing quotes (\" / \') do not
     // truncate the value, and (b) an unclosed long token run no longer backtracks over overlapping {16,}/[^"]* runs
     // (the lookahead checks the prefix once; the body consumes deterministically).
-    re: /\b(?:api[_-]?key|apikey|access[_-]?token|auth[_-]?token|client[_-]?secret|password|passwd|pwd)["']?\s*[:=]\s*(?:"(?=[A-Za-z0-9_./+-]{16,})(?:\\.|[^"\\\r\n])*"|'(?=[A-Za-z0-9_./+-]{16,})(?:\\.|[^'\\\r\n])*'|["']?[A-Za-z0-9_./+-]{16,}["']?)/gi,
+    // 8.6.76 (round 118, reviewer-r112 FIX-1): an UNCLOSED quoted value (no real closing quote, possibly with literal
+    // backslash escapes such as \t or \" at the end) now has its own escape-aware branch: opening quote + >=16
+    // token-class prefix (lookahead) + escape-aware non-space run (\\[^\s] or [^\s"'\\]), so escaped suffixes are
+    // consumed whole again like 8.6.72/8.6.74 did (which treated the escaped quote as a closing quote). The final
+    // optional-quote token fallback remains for inputs whose body cannot start the escape-aware run.
+    re: /\b(?:api[_-]?key|apikey|access[_-]?token|auth[_-]?token|client[_-]?secret|password|passwd|pwd)["']?\s*[:=]\s*(?:"(?=[A-Za-z0-9_./+-]{16,})(?:\\.|[^"\\\r\n])*"|'(?=[A-Za-z0-9_./+-]{16,})(?:\\.|[^'\\\r\n])*'|["'](?=[A-Za-z0-9_./+-]{16,})(?:\\[^\s]|[^\s"'\\])*|["']?[A-Za-z0-9_./+-]{16,}["']?)/gi,
   },
   // The product is Chinese-first; a scanner that only knows English words misses
   // the most likely way a Chinese-speaking user leaks a credential.
@@ -173,8 +178,11 @@ const SECRET_PATTERNS = Object.freeze([
     // like credential-assignment; the unquoted branch is (?!["'])\S{6,} so an unquoted CJK value containing an embedded
     // quote/apostrophe (密码：abcdef"ghijkl) is consumed whole again (8.6.73/8.6.74 truncated it at the quote) while a
     // value that STARTS with a quote still has to pass the quoted branches (Chinese prose after a quote is not
-    // flagged). Unclosed quoted values use a deterministic escape-aware non-space non-quote run.
-    re: /(?:密码|口令|密钥|秘钥|令牌|私钥|访问令牌)["']?\s*[:：=]\s*(?:"(?=[A-Za-z0-9_./+-]{6,})(?:\\.|[^"\\\r\n])*"|'(?=[A-Za-z0-9_./+-]{6,})(?:\\.|[^'\\\r\n])*'|["'](?=[A-Za-z0-9_./+-]{6,})(?:\\.|[^\s"'])*|(?!["'])\S{6,})/g,
+    // flagged). 8.6.76 (round 118): quoted CJK lookaheads use >=5 ASCII token-class chars (old \S{6,} counted the
+    // opening quote, so 密码:"Basic …"/"short" were matched before 8.6.75, regressed in 8.6.75's {6,} threshold, and work
+    // again here; quoted Chinese prose has no ASCII start and stays unflagged). The unclosed-quote branch body is now
+    // strictly disjoint (\\[^\s] or [^\s"'\\]) so it no longer treats a backslash+space as an escape (reviewer-r112 NOTE-2).
+    re: /(?:密码|口令|密钥|秘钥|令牌|私钥|访问令牌)["']?\s*[:：=]\s*(?:"(?=[A-Za-z0-9_./+-]{5,})(?:\\.|[^"\\\r\n])*"|'(?=[A-Za-z0-9_./+-]{5,})(?:\\.|[^'\\\r\n])*'|["'](?=[A-Za-z0-9_./+-]{5,})(?:\\[^\s]|[^\s"'\\])*|(?!["'])\S{6,})/g,
   },
   { name: 'google-api-key', re: /\bAIza[0-9A-Za-z_-]{30,}\b/g },
   { name: 'slack-token', re: /\bxox[abprs]-[0-9A-Za-z-]{10,}\b/g },

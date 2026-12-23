@@ -11,15 +11,17 @@ const prep = (body, policy = 'redact') => prepareForStorage({ title: 'R116 clean
  * flags [] (e.g. password: "ABCDEFGHIJKLMNOPQRSTUVWXYZ, 密码: "abcdefghijklmn). 8.6.72 matched the token prefix through
  * its optional-opening-quote fallback. 8.6.74 restores that fallback for English and CJK while keeping the 8.6.73 wins:
  * closed quoted values with punctuation/spaces/escapes are still replaced whole, and quoted prose / Chinese prose
- * values are still not flagged. An unclosed quoted value with punctuation after the token prefix redacts only through
- * the token prefix (punctuation suffix remains, same as 8.6.72); it is flagged and rejected.
+ * values are still not flagged. 8.6.76 (round 118, reviewer-r112 FIX-1): an unclosed quoted value with an opening
+ * quote and >=16 token-class chars now consumes the whole escape-aware non-space run (literal \\t / \\n / \\" / \\'
+ * included), so punctuation and escaped suffixes after the token prefix are redacted too (superset of 8.6.72/8.6.74;
+ * whitespace still ends the run); it is flagged and rejected.
  */
 test('R116/unclosed quote regression: opening-quote credentials without a closing quote are detected and redacted again (English, JSON-like, CJK, single quote)', () => {
   const cases = [
     ['unclosed double quote token', 'password: "ABCDEFGHIJKLMNOPQRSTUVWXYZ', '[REDACTED:credential-assignment]', ''], 
     ['unclosed double quote JSON-like', '{"password":"ABCDEFGHIJKLMNOPQRSTUVWXYZ', '{"[REDACTED:credential-assignment]', ''], 
     ['unclosed single quote', "password: 'ABCDEFGHIJKLMNOPQRSTUVWXYZ", '[REDACTED:credential-assignment]', ''], 
-    ['unclosed double quote punctuation suffix', 'password: "ABCDEFGHIJKLMNOP!@#QRSTUVWXYZ', '[REDACTED:credential-assignment]!@#QRSTUVWXYZ', 'old-8.6.72-prefix-behavior'],
+    ['unclosed double quote punctuation suffix now consumed whole', 'password: "ABCDEFGHIJKLMNOP!@#QRSTUVWXYZ', '[REDACTED:credential-assignment]', '8.6.76-escape-aware-nonspace-run'],
     ['unclosed CJK double quote', '密码: "abcdefghijklmn', '[REDACTED:credential-assignment-cjk]', ''], 
     ['unclosed CJK double quote punctuation', '密码: "abcdefghijklmn!@#', '[REDACTED:credential-assignment-cjk]', ''], 
     ['unclosed CJK single quote', "口令: 'abcdefghijklmn", '[REDACTED:credential-assignment-cjk]', ''], 
