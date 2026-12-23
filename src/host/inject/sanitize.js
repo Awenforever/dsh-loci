@@ -142,13 +142,25 @@ const SECRET_PATTERNS = Object.freeze([
     name: 'credential-assignment',
     // 8.6.70 (round 112, reviewer-r108 NOTE-2): optional closing quote after the keyword so JSON/JSON5 keys such as
     // "password":"…" or 'api_key': '…' are matched; values keep the same length/shape rules and optional quotes.
-    re: /\b(?:api[_-]?key|apikey|access[_-]?token|auth[_-]?token|client[_-]?secret|password|passwd|pwd)["']?\s*[:=]\s*["']?[A-Za-z0-9_./+-]{16,}["']?/gi,
+    // 8.6.73 (round 115, reviewer-r109 NOTE-1/NOTE-2): a quoted value that starts with >=16 token-class characters may
+    // continue with ANY characters up to and including its closing quote (punctuation, spaces, escapes, e.g.
+    // "ABCDEFGHIJKLMNOP!@#QRSTUVWXYZ012345"), so the whole quoted value is replaced and no suffix stays in plaintext.
+    // Quoted values that do not start with that 16-char token-class prefix are left alone (avoids flagging prose like
+    // "password": "must be at least 16 characters"). Unquoted assignments keep the previous value rule. The output is
+    // still a text-level placeholder for key+value ({"password":"…"} -> {"[REDACTED:credential-assignment]}), so the
+    // known NOTE-2 residual that a redacted JSON/JSON5 object is no longer structurally valid is unchanged.
+    re: /\b(?:api[_-]?key|apikey|access[_-]?token|auth[_-]?token|client[_-]?secret|password|passwd|pwd)["']?\s*[:=]\s*(?:"[A-Za-z0-9_./+-]{16,}[^"\r\n]*"|'[A-Za-z0-9_./+-]{16,}[^'\r\n]*'|[A-Za-z0-9_./+-]{16,}["']?)/gi,
   },
   // The product is Chinese-first; a scanner that only knows English words misses
   // the most likely way a Chinese-speaking user leaks a credential.
   {
     name: 'credential-assignment-cjk',
-    re: /(?:密码|口令|密钥|秘钥|令牌|私钥|访问令牌)\s*[:：=]\s*\S{6,}/g,
+    // 8.6.73: optional closing quote after the keyword and quoted values in JSON/JSON5 (e.g. {"密码":"abcdefghijklmn"})
+    // are matched including their closing quote; a quoted value must START with >=6 token-class (ASCII
+    // alphanumeric/._+-) characters and may then continue to its closing quote, so Chinese prose values such as
+    // {"密码":"请输入至少六位字符"} are not flagged. Unquoted values keep the previous \S{6,} rule. Text-level
+    // placeholder output shape is unchanged (NOTE-2 structure residual remains).
+    re: /(?:密码|口令|密钥|秘钥|令牌|私钥|访问令牌)["']?\s*[:：=]\s*(?:"[A-Za-z0-9_./+-]{6,}[^"\r\n]*"|'[A-Za-z0-9_./+-]{6,}[^'\r\n]*'|[^\s"']{6,})/g,
   },
   { name: 'google-api-key', re: /\bAIza[0-9A-Za-z_-]{30,}\b/g },
   { name: 'slack-token', re: /\bxox[abprs]-[0-9A-Za-z-]{10,}\b/g },
@@ -158,7 +170,10 @@ const SECRET_PATTERNS = Object.freeze([
   // A presigned URL grants access without any header, so the signature segment is
   // the credential even though it looks like a hex blob.
   { name: 'presigned-url', re: /[?&](?:X-Amz-Signature|X-Amz-Credential|Signature|sig|token)=[0-9A-Za-z%._~-]{16,}/gi },
-  { name: 'basic-auth-header', re: /\bAuthorization\s*:\s*(?:Basic|Token)\s+[A-Za-z0-9+/=._-]{16,}/gi },
+  // 8.6.73: JSON/JSON5 quoted keys and quoted scheme values, e.g. {"Authorization":"Basic dXNlcjpwYXNzd29yZA=="};
+  // an optional closing quote after the token is consumed so no stray quote remains (text-level output shape
+  // {"[REDACTED:basic-auth-header]} keeps the known NOTE-2 JSON-structure residual).
+  { name: 'basic-auth-header', re: /\bAuthorization["']?\s*:\s*["']?(?:Basic|Token)\s+[A-Za-z0-9+/=._-]{16,}["']?/gi },
 ]);
 
 // 8.6.59 (round 102, reviewer-r97 FIX-1 / NOTE-1): the exact placeholder set scanSecrets can emit. Only these complete
