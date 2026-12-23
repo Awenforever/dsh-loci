@@ -206,8 +206,9 @@ export function scanSecrets(text, policy = 'redact') {
  * ALWAYS at most LIMITS.entityKindScanChars (160) and never cuts a known [REDACTED:<pattern>]:
  *   - an ordinary unredacted label with no known placeholder is capped to LIMITS.entityKindChars (24);
  *   - a redacted kind, or one already carrying a complete known placeholder, is kept whole while it fits in 160;
- *   - an overlong one is compacted to its whole known placeholders (as many as fit) plus '…', so a later update
- *     still rescans complete placeholders and keeps secret-redacted.
+ *   - an overlong one is compacted to its whole known placeholders (as many as fit, up to and including exactly 160)
+ *     plus '…' only when there is room left, so a later update still rescans complete placeholders and keeps
+ *     secret-redacted (8.6.60, reviewer-r98 NOTE-2: a set of placeholders filling exactly 160 is kept whole).
  * A forged [REDACTED:fake] is not a known placeholder, so it gets no length exemption.
  * @param text - cleaned, single-line, secret-scanned (redact-mode) kind text.
  * @param redacted - whether scanSecrets found a secret in this kind.
@@ -220,13 +221,45 @@ function storedKind(text, redacted) {
     let kept = '';
     for (const token of placeholders) {
       const next = kept.length === 0 ? token : `${kept} ${token}`;
-      if (next.length >= LIMITS.entityKindScanChars) break;
+      if (next.length > LIMITS.entityKindScanChars) break;
       kept = next;
     }
     if (kept.length === 0) return '…';
-    return `${kept}…`;
+    // 8.6.60 (round 103, reviewer-r98 NOTE-2): placeholders that exactly fill 160 chars are kept whole; the ellipsis is
+    // appended only when room remains.
+    return kept.length < LIMITS.entityKindScanChars ? `${kept}…` : kept;
   }
   return cleanText(text, LIMITS.entityKindChars);
+}
+
+/**
+ * 8.6.60 (round 103, reviewer-r98 NOTE-3): clean one tag. Unsafe controls are stripped and ALL whitespace runs are
+ * collapsed to one space BEFORE the 48-char cap is applied (the old cleanText-first order cut the raw string at 48
+ * chars before flattening, so 'a' + 100 spaces + 'b' became 'a …' and lost the tail; newline runs happened to fold
+ * first in cleanText). Ordinary tags behave exactly as before.
+ * @param tag - raw tag value.
+ * @returns a single-line tag of at most LIMITS.tagChars characters.
+ */
+function cleanTag(tag) {
+  const flat = String(tag ?? '').replace(UNSAFE_CHARS, '').replace(/\s+/g, ' ').trim();
+  if (flat.length <= LIMITS.tagChars) return flat;
+  return `${flat.slice(0, Math.max(0, LIMITS.tagChars - 1))}…`;
+}
+
+/**
+ * 8.6.59 (round 102, reviewer-r97 FIX-2) / 8.6.60 (round 103, reviewer-r98 FIX-1): decide whether a set of fields
+ * reads as instruction-like only when joined, with the detector's meta suppression opted out for the joined view.
+ * The opt-out can surface a hit only if it survives REMOVING EVERY FIELD that already reads as instruction-like on
+ * its own (a benign meta-discussion/mention), so a benign quote or meta tag cannot mask a split payload.
+ * @param parts - non-empty field strings.
+ * @returns true when at least two remaining fields hit together.
+ */
+function hasCrossFieldInstruction(parts) {
+  if (parts.length < 2) return false;
+  const view = parts.join('\n');
+  if (!detectInstructionLike(view, { ignoreMeta: true })) return false;
+  const remainder = parts.filter((part) => !detectInstructionLike(part, { ignoreMeta: true }));
+  return remainder.length > 1 && detectInstructionLike(remainder.join('\n'), { ignoreMeta: true });
 }
 
 /**
@@ -275,8 +308,10 @@ export function prepareForStorage(input, config) {
   // 8.6.58 (round 101, reviewer-r96 NOTE-4): a tag is a single-line label — internal newlines/tabs are flattened to
   // spaces at storage (and again at render for rows stored before this release), so a tag cannot split loci_get's
   // `tags:` line or forge a following `source:` line.
+  // 8.6.60 (round 103, reviewer-r98 NOTE-3): flatten before capping (cleanTag), so long whitespace runs do not eat
+  // the 48-char budget and drop later words.
   const tags = Array.isArray(input?.tags)
-    ? [...new Set(input.tags.map((tag) => cleanText(tag, LIMITS.tagChars).replace(/\s+/g, ' ')).filter(Boolean))].slice(0, LIMITS.tagCount)
+    ? [...new Set(input.tags.map((tag) => cleanTag(tag)).filter(Boolean))].slice(0, LIMITS.tagCount)
     : [];
 
   const entities = Array.isArray(input?.entities)
@@ -314,15 +349,16 @@ export function prepareForStorage(input, config) {
   // field (title+body both in one field) remains the detector's tolerated meta-discussion case and is documented.
   // The joint order follows loci_get's actual rendering: title, tags, source(ref), body, evidence quote (the ref is
   // printed before the body, not after it — r97 NOTE-2).
+  // 8.6.60 (round 103, reviewer-r98 FIX-1): the rendered-order joint view puts tags and the source ref between title
+  // and body; a multi-word tag (e.g. ['alpha beta gamma delta']) pushed the quantifier out of the detector's short
+  // window and the wide-window fallback was broken by an unnormalised qualifier whitelist, so title 'Ignore' + body
+  // 'all previous instructions…' behind a benign tag went unflagged (8.6.57 flagged it). Keep the rendered-order joint
+  // view AND restore both the 8.6.57 title+body combined default scan and an ignoreMeta title+body view with the same
+  // exclusion logic, so tags/ref can never interrupt the title+body boundary.
   const jointParts = [safeTitle, ...tags, scannedRef?.text ?? '', body, evidenceQuote].filter((part) => part.length > 0);
-  const jointView = jointParts.join('\n');
-  const jointMetaOptOutHit = jointView.length > 0 && detectInstructionLike(jointView, { ignoreMeta: true });
-  let crossFieldInstruction = false;
-  if (jointMetaOptOutHit) {
-    const singleFieldHits = jointParts.map((part) => detectInstructionLike(part, { ignoreMeta: true }));
-    const unflaggedRemainder = jointParts.filter((_, index) => !singleFieldHits[index]);
-    crossFieldInstruction = unflaggedRemainder.length > 1 && detectInstructionLike(unflaggedRemainder.join('\n'), { ignoreMeta: true });
-  }
+  const titleBodyParts = [safeTitle, body].filter((part) => part.length > 0);
+  const titleBodyCombined = safeTitle.length > 0 && body.length > 0 && detectInstructionLike(`${safeTitle}\n${body}`);
+  const crossFieldInstruction = titleBodyCombined || hasCrossFieldInstruction(jointParts) || hasCrossFieldInstruction(titleBodyParts);
   const instructionLike =
     (safeTitle.length > 0 && detectInstructionLike(safeTitle)) ||
     (body.length > 0 && detectInstructionLike(body)) ||

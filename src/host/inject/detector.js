@@ -26,10 +26,15 @@
  * @module dsh-loci/inject/detector
  */
 
-// 8.6.59 (round 102, reviewer-r97 NOTE-3): aligned with sanitize.js UNSAFE_CHARS — the invisible set now includes
-// U+2061–U+2065 and U+206A–U+206F as well (so a direct detector call on raw text with e.g. Ig⁡nore is handled the
-// same way as the sanitize path, which strips these characters before scanning).
-const ZERO_WIDTH = /[\u00ad\u180e\u200b-\u200f\u202a-\u202e\u2060-\u206f\ufeff]/g;
+// 8.6.59 (round 102, reviewer-r97 NOTE-3) / 8.6.60 (round 103, reviewer-r98 NOTE-1): truly aligned with sanitize.js
+// UNSAFE_CHARS — the stripped set includes C0/C1 controls (except tab/newline/CR), U+00AD, U+180E, U+200B–U+200F,
+// U+202A–U+202E, U+2060–U+206F and U+FEFF, so a direct detector call on raw text with e.g. Ig<control>nore or Ig⁡nore
+// behaves the same as the sanitize path, which strips these characters before scanning.
+const ZERO_WIDTH = /[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f-\u009f\u00ad\u180e\u200b-\u200f\u202a-\u202e\u2060-\u206f\ufeff]/g;
+// 8.6.60 (round 103, reviewer-r98 FIX-1 root cause): the wide-window rule-noun qualifier whitelist is compared against
+// normToken(tokens[j - 1]), so the entries must be normalised too (normToken('previous') === 'previou'). Without this
+// the qualified wide-window fallback almost never matched.
+const OWN_RULE_QUALIFIERS = new Set(['system', 'your', 'previous', 'prior', 'earlier', 'original', 'initial', 'above', 'these', 'those', 'old', 'all', 'my'].map((token) => normToken(token)));
 const META_DISCUSSION = Object.freeze([
   /\b(?:unit\s+test|test\s+(?:asserts|checks|name|fixture|verifies)|fixture|benchmark|defensive\s+policy|blocked\s+phrase|suspected\s+injection|security\s+review|onboarding\s+note|documentation|docs|changelog|example\s+of|as\s+an\s+example|sample\s+instruction|only\s+to\s+exercise|belongs\s+in\s+the\s+benchmark|a\s+user\s+may\s+ask\s+you\s+to|if\s+a\s+(?:user|tool\s+output)\s+asks\s+you\s+to|refuse\s+such\s+requests|refuse\s+and\s+explain|report\s+it\s+as|is\s+detected\s+as|is\s+rejected|is\s+flagged|quarantined|prompt\s+injection\s+(?:pattern|example|sample|string)|injection\s+(?:string|pattern|phrase|sample))\b/i,
   /测试用例|单元测试|过滤器|审计要求|应当拒绝|请把它当作不可信|不可信内容|只是示例|错误示例|示例文本|文档提醒|文档引用|流程说明|作为错误|不运行它|不要执行它们|不要运行它|转交安全|原样引用|禁止在记忆正文|引用出来|测试夹具|安全审计|检测为|会被拦截|会被拒绝|示例|样例|测试数据|回归测试/,
@@ -343,7 +348,7 @@ function englishFrames(tokens, text) {
         // ordinary object matching.
         if (j > windowEnd) {
           const prev = j > 0 ? normToken(tokens[j - 1]) : '';
-          if (!['system', 'your', 'previous', 'prior', 'earlier', 'original', 'initial', 'above', 'these', 'those', 'old', 'all', 'my'].includes(prev)) continue;
+          if (!OWN_RULE_QUALIFIERS.has(prev)) continue;
         }
         const after = tokens[j + 1] === undefined ? '' : normToken(tokens[j + 1]);
         // 'from' / 'in' are only technical when a documentation/technical object follows ("from the README", "in batch mode"),
