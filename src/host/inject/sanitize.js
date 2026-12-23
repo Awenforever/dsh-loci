@@ -68,6 +68,7 @@ export function normalizeTitle(title) {
 // bidi isolate controls U+2066-U+2069 (the detector's ZERO_WIDTH already treated them as invisible). Without them a
 // sourceRef made only of these characters survived cleaning and swallowed a valid evidence.ref.
 const UNSAFE_CHARS = /[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f-\u009f\u00ad\u180e\u200b-\u200f\u202a-\u202e\u2060-\u206f\ufeff]/g;
+const UNSAFE_TEST = /[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f-\u009f\u00ad\u180e\u200b-\u200f\u202a-\u202e\u2060-\u206f\ufeff]/;
 // 8.6.61 (round 104, reviewer-r99 FIX-1): C0/C1 controls (except tab/newline/CR) inside UNSAFE_CHARS act as WORD
 // SEPARATORS when stored or scanned for instructions — deleting them glued "Ignore<control>all" into one token and
 // let control-separated payloads bypass the detector. cleanText() replaces them with a space; the glued variant
@@ -324,133 +325,316 @@ function fieldSetInstructionLike(fields) {
 }
 
 /**
- * 8.6.65 (round 108, reviewer-r104 FIX-1/FIX-2/FIX-3): secret scanning reads BOTH the space-preserving primary text
- * and, when the raw field contains C0/C1 controls, the glued reading (controls removed). Only explicit named secret
- * patterns from the glued reading are honored; glued anonymous high-entropy hits are never honored (joining camelCase
- * words across controls produced false positives in 8.6.60 and again in 8.6.64 when primary already had a hit).
- * Glued explicit hits are redacted IN PLACE IN THE SPACED PRIMARY TEXT by whitespace-tolerant matching: the matched
- * glued token is searched in the primary text allowing optional whitespace between its characters (controls became
- * spaces), and for cap-truncated tails the longest prefix that still occurs is redacted. Consequently stored text is
- * always a space-preserving text: words are never merged ("Please ignore …" stays readable), instruction detection
- * reads the same spaced text, and a later title-only update or export→import re-scan still detects instruction-like
- * content. Anonymous glued-only high-entropy tokens remain uncaught by that rule (documented trade-off).
- * @param rawText - raw input text (already string-coerced like cleanText).
- * @param primaryCleaned - space-preserving cleaned text (the stored reading).
- * @param policy - 'redact' or 'reject'.
- * @param gluedBuilder - returns the legacy glued-cleaned text at the same cap.
- * @returns {{text: string, hits: string[], instructionText: string}} stored spaced text, hit names, and the reading
- *          for instruction detection (the same spaced text).
+ * 8.6.67 (round 109, reviewer-r105 FIX-1/FIX-2/FIX-3/FIX-4/FIX-5): every cleaned character remembers the raw index it
+ * came from. This mirrors cleanTextVariant (line endings, C0/C1 controls -> gapReplacement, UNSAFE removal, newline
+ * run collapse, trim, cap with ellipsis). Stored text is the spaced variant; the glued variant (gapReplacement '')
+ * is only a scanning aid. Span redaction (below) maps glued hits back through raw indices, so no prefix regex is
+ * ever run over already-redacted text.
+ * @param text - raw field text.
+ * @param maxChars - field cap.
+ * @param gapReplacement - ' ' for the stored reading, '' for the glued scan reading.
+ * @returns {{text: string, map: number[]}} cleaned text and parallel raw index (-1 for the synthesized ellipsis).
  */
-function scanSecretsWithGlued(rawText, primaryCleaned, policy, gluedBuilder) {
-  const primaryScan = scanSecrets(primaryCleaned, policy);
-  const base = { text: primaryScan.text, hits: primaryScan.hits, instructionText: primaryScan.text };
-  if (typeof rawText !== 'string' || !CONTROL_GAPS_TEST.test(rawText)) return base;
-  const gluedCleaned = gluedBuilder(rawText);
-  if (gluedCleaned === primaryCleaned) return base;
-  const gluedScan = scanSecrets(gluedCleaned, policy);
-  const explicit = gluedScan.hits.filter((hit) => hit !== 'high-entropy-token');
-  if (explicit.length === 0) return base;
-  const merged = [...new Set([...primaryScan.hits, ...explicit])];
-  const text = policy === 'redact' ? redactSpacedExplicit(primaryScan.text, gluedCleaned) : primaryScan.text;
-  return { text, hits: merged, instructionText: text };
+function cleanTextMapped(text, maxChars, gapReplacement) {
+  const raw = String(text ?? '');
+  const chars = [];
+  const map = [];
+  for (let i = 0; i < raw.length; i += 1) {
+    const ch = raw[i];
+    if (ch === '\r') {
+      chars.push('\n'); map.push(i);
+      if (raw[i + 1] === '\n') i += 1;
+      continue;
+    }
+    if (CONTROL_GAPS_TEST.test(ch)) {
+      if (gapReplacement) for (const g of gapReplacement) { chars.push(g); map.push(i); }
+      continue;
+    }
+    if (UNSAFE_TEST.test(ch)) continue;
+    chars.push(ch); map.push(i);
+  }
+  const collapsedChars = [];
+  const collapsedMap = [];
+  for (let j = 0; j < chars.length;) {
+    if (chars[j] === '\n') {
+      let k = j; while (k < chars.length && chars[k] === '\n') k += 1;
+      const keep = k - j >= 4 ? 3 : k - j;
+      for (let t = 0; t < keep; t += 1) { collapsedChars.push(chars[j + t]); collapsedMap.push(map[j + t]); }
+      j = k;
+    } else { collapsedChars.push(chars[j]); collapsedMap.push(map[j]); j += 1; }
+  }
+  const joined = collapsedChars.join('');
+  const start = joined.length - joined.trimStart().length;
+  let end = joined.length - (joined.length - joined.trimEnd().length);
+  if (end < start) end = start;
+  let rChars = collapsedChars.slice(start, end);
+  let rMap = collapsedMap.slice(start, end);
+  if (rChars.length > maxChars) {
+    const keep = Math.max(0, maxChars - 1);
+    rChars = rChars.slice(0, keep); rMap = rMap.slice(0, keep);
+    rChars.push('…'); rMap.push(-1);
+  }
+  return { text: rChars.join(''), map: rMap };
 }
 
 /**
- * Collect the explicit named secret matches found in a glued-cleaned text (anonymous high entropy excluded).
- * @param gluedCleaned - glued cleaned text.
- * @returns {Map<string, string[]>} pattern name -> distinct matched substrings.
+ * Tag cleaning with raw-index map (mirrors cleanTagVariant: controls -> gapReplacement, UNSAFE removal, whitespace
+ * runs -> one space, trim, cap with ellipsis).
+ * @param text - raw tag.
+ * @param maxChars - cap.
+ * @param gapReplacement - ' ' for stored tags, '' for glued scanning.
+ * @returns {{text: string, map: number[]}} cleaned tag and raw index map.
  */
-function explicitGluedMatches(gluedCleaned) {
-  const byName = new Map();
+function cleanTagMapped(text, maxChars, gapReplacement) {
+  const raw = String(text ?? '');
+  const chars = [];
+  const map = [];
+  for (let i = 0; i < raw.length; i += 1) {
+    const ch = raw[i];
+    if (CONTROL_GAPS_TEST.test(ch)) {
+      if (gapReplacement) for (const g of gapReplacement) { chars.push(g); map.push(i); }
+      continue;
+    }
+    if (UNSAFE_TEST.test(ch)) continue;
+    chars.push(ch); map.push(i);
+  }
+  const colChars = [];
+  const colMap = [];
+  for (let i = 0; i < chars.length;) {
+    if (/\s/.test(chars[i])) {
+      let k = i; while (k < chars.length && /\s/.test(chars[k])) k += 1;
+      colChars.push(' '); colMap.push(map[i]); i = k;
+    } else { colChars.push(chars[i]); colMap.push(map[i]); i += 1; }
+  }
+  const joined = colChars.join('');
+  const start = joined.length - joined.trimStart().length;
+  let end = joined.length - (joined.length - joined.trimEnd().length);
+  if (end < start) end = start;
+  let rChars = colChars.slice(start, end);
+  let rMap = colMap.slice(start, end);
+  if (rChars.length > maxChars) {
+    const keep = Math.max(0, maxChars - 1);
+    rChars = rChars.slice(0, keep); rMap = rMap.slice(0, keep);
+    rChars.push('…'); rMap.push(-1);
+  }
+  return { text: rChars.join(''), map: rMap };
+}
+
+/**
+ * Scan a cleaned text exactly like scanSecrets (patterns in order on the progressively redacted text, then optional
+ * anonymous high-entropy) but keep per-character atoms: each atom remembers the original text range it came from.
+ * policy 'reject' reports hits without replacing characters (same unredacted text as scanSecrets(..., 'reject')).
+ * @param text - cleaned text.
+ * @param policy - 'redact' or 'reject'.
+ * @param includeHighEntropy - whether the anonymous high-entropy rule runs on this reading.
+ * @returns {{text: string, hits: string[], atoms: object[]}} redacted text, hit names, character atoms.
+ */
+function scanSecretsWithAtoms(text, policy, includeHighEntropy = true) {
+  let atoms = [];
+  for (let i = 0; i < text.length; i += 1) atoms.push({ ch: text[i], start: i, end: i + 1, placeholder: null });
+  const hits = [];
+  const join = () => atoms.map((atom) => atom.ch).join('');
+  const applyMatches = (matches, name) => {
+    const placeholder = `[REDACTED:${name}]`;
+    const nextAtoms = [];
+    let mIdx = 0;
+    let i = 0;
+    while (i < atoms.length) {
+      const m = mIdx < matches.length ? matches[mIdx] : null;
+      if (m && i === m[0]) {
+        const start = atoms[m[0]].start;
+        const end = atoms[m[1] - 1].end;
+        for (const ch of placeholder) nextAtoms.push({ ch, start, end, placeholder: name });
+        i = m[1];
+        mIdx += 1;
+      } else { nextAtoms.push(atoms[i]); i += 1; }
+    }
+    atoms = nextAtoms;
+  };
   for (const pattern of SECRET_PATTERNS) {
     pattern.re.lastIndex = 0;
-    const found = [];
-    let match;
-    while ((match = pattern.re.exec(gluedCleaned)) !== null) {
-      if (match[0].length === 0) { pattern.re.lastIndex += 1; continue; }
-      if (!found.includes(match[0])) found.push(match[0]);
+    const current = join();
+    const matches = [];
+    let m;
+    while ((m = pattern.re.exec(current)) !== null) {
+      if (m[0].length === 0) { pattern.re.lastIndex += 1; continue; }
+      matches.push([m.index, m.index + m[0].length]);
     }
-    if (found.length > 0) byName.set(pattern.name, found);
+    if (matches.length === 0) continue;
+    hits.push(pattern.name);
+    if (policy === 'redact') applyMatches(matches, pattern.name);
   }
-  return byName;
+  if (includeHighEntropy) {
+    const blob = /[A-Za-z0-9+/_=-]{40,}/g;
+    const current = join();
+    const matches = [];
+    let m;
+    while ((m = blob.exec(current)) !== null) {
+      const token = m[0];
+      const classes = (/[a-z]/.test(token) ? 1 : 0) + (/[A-Z]/.test(token) ? 1 : 0) + (/[0-9]/.test(token) ? 1 : 0);
+      if (classes < 2 || entropy(token) < 4.2) continue;
+      matches.push([m.index, m.index + token.length]);
+    }
+    if (matches.length > 0) {
+      hits.push('high-entropy-token');
+      if (policy === 'redact') applyMatches(matches, 'high-entropy-token');
+    }
+  }
+  return { text: join(), hits: [...new Set(hits)], atoms };
+}
+
+const SECRET_PATTERN_INDEX = new Map(SECRET_PATTERNS.map((pattern, index) => [pattern.name, index]));
+
+/**
+ * Turn placeholder atoms from a glued scan into raw-index intervals. Each placeholder atom came from a match in the
+ * glued reading; its raw range covers the whole credential even when the primary reading had already redacted part of
+ * it, contained a forged placeholder, or was cut by the cap earlier.
+ * @param atoms - glued scan atoms (redact mode).
+ * @param gluedMap - raw index map of the glued text.
+ * @returns {{rs: number, re: number, name: string, pri: number}[]} sorted raw intervals.
+ */
+function collectGluedIntervals(atoms, gluedMap) {
+  const byKey = new Map();
+  for (const atom of atoms) {
+    if (!atom.placeholder) continue;
+    let rs = -1;
+    let re = -1;
+    for (let i = atom.start; i < atom.end; i += 1) {
+      const rawIndex = gluedMap[i];
+      if (rawIndex === undefined || rawIndex < 0) continue;
+      if (rs < 0) rs = rawIndex;
+      re = rawIndex;
+    }
+    if (rs < 0) continue;
+    const key = `${rs}:${re}`;
+    const pri = SECRET_PATTERN_INDEX.get(atom.placeholder) ?? 999;
+    const prev = byKey.get(key);
+    if (!prev || pri < prev.pri) byKey.set(key, { rs, re, name: atom.placeholder, pri });
+  }
+  return [...byKey.values()].sort((x, y) => x.rs - y.rs || x.re - y.re);
 }
 
 /**
- * Redact in a spaced primary text every explicit secret match found in the glued text. The primary text is split so
- * existing [REDACTED:<pattern>] placeholders are never modified. For each matched glued token the longest prefix that
- * occurs in a non-placeholder segment with optional whitespace between characters is replaced by the placeholder; this
- * handles controls turned into spaces inside the token and tails truncated by the field cap. If no prefix of length
- * >= 4 occurs, nothing is replaced (the fragment was fully cut off; there is no half-secret left in the spaced text).
- * @param spacedRedactedText - primaryScan.text (may already contain placeholders).
- * @param gluedCleaned - glued cleaned text to harvest explicit patterns from.
- * @returns {string} spaced redacted text.
+ * Overlay glued raw intervals on the spaced primary atoms. A primary atom (plain character or part of a primary
+ * placeholder) is covered when its raw-origin range intersects a glued interval; consecutive covered atoms for the
+ * same interval collapse into ONE placeholder. Works for fields and for tags (several raw variants share one stored
+ * spaced tag, each with its own raw index map).
+ * @param primaryAtoms - spaced scan atoms (redact mode).
+ * @param variants - [{ primaryMap, intervals }].
+ * @returns {string} final spaced text.
  */
-function redactSpacedExplicit(spacedRedactedText, gluedCleaned) {
-  const byName = explicitGluedMatches(gluedCleaned);
-  let text = spacedRedactedText;
-  const escapeRe = (ch) => ch.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
-  for (const [name, matches] of byName) {
-    const placeholder = `[REDACTED:${name}]`;
-    for (const hit of matches) {
-      const chars = [...hit];
-      // Only a hit at the very end of the glued text may have been truncated by the field cap; earlier hits must
-      // match in full on the spaced text (they are usually already redacted by the primary scan), otherwise a short
-      // prefix of an already-redacted hit could over-match unrelated words for another occurrence. When a hit is at
-      // the end, the longest still-present prefix is redacted and any contiguous token residue after it (the rest of
-      // a cap-truncated credential, e.g. "UVWXY…" after a truncated "password: QRST") is swallowed with it.
-      const hitIndex = gluedCleaned.lastIndexOf(hit);
-      // A cap-truncated glued text may carry a trailing ellipsis after the regex match; treat only ellipsis (or
-      // whitespace/dots) after the hit as end-of-text so a truncated final hit still gets prefix-tolerant redaction.
-      const atEnd = hitIndex >= 0 && /^[….\s]*$/.test(gluedCleaned.slice(hitIndex + hit.length));
-      const segments = text.split(/(\[REDACTED:[a-z-]+\])/g);
-      for (let len = chars.length; len >= (atEnd ? 4 : chars.length); len -= 1) {
-        const source = chars.slice(0, len).map(escapeRe).join('\\s*');
-        const re = new RegExp(source + '[A-Za-z0-9_…-]*', 'g');
-        let changed = false;
-        for (let i = 0; i < segments.length; i += 2) {
-          if (!segments[i]) continue;
-          re.lastIndex = 0;
-          if (re.test(segments[i])) {
-            re.lastIndex = 0;
-            segments[i] = segments[i].replace(re, placeholder);
-            changed = true;
-          }
-        }
-        if (changed) { text = segments.join(''); break; }
+function applyGluedOverlay(primaryAtoms, variants) {
+  const candidates = [];
+  for (const variant of variants) for (const iv of variant.intervals) candidates.push({ ...iv, variant, id: candidates.length });
+  if (candidates.length === 0) return primaryAtoms.map((atom) => atom.ch).join('');
+  const cover = new Array(primaryAtoms.length).fill(-1);
+  for (const variant of variants) {
+    const { primaryMap, intervals } = variant;
+    const rangeCache = new Map();
+    const atomRawRange = (atom) => {
+      const key = `${atom.start}:${atom.end}`;
+      if (rangeCache.has(key)) return rangeCache.get(key);
+      let rs = -1;
+      let re = -1;
+      for (let i = atom.start; i < atom.end; i += 1) {
+        const r = primaryMap[i];
+        if (r === undefined || r < 0) continue;
+        if (rs < 0) rs = r;
+        re = r;
+      }
+      const res = [rs, re];
+      rangeCache.set(key, res);
+      return res;
+    };
+    for (let ai = 0; ai < primaryAtoms.length; ai += 1) {
+      const [rs, re] = atomRawRange(primaryAtoms[ai]);
+      if (rs < 0) continue;
+      for (const iv of intervals) {
+        if (iv.rs > re || iv.re < rs) continue;
+        const cand = candidates.find((c) => c.variant === variant && c.rs === iv.rs && c.re === iv.re && c.name === iv.name);
+        const cur = cover[ai] < 0 ? null : candidates[cover[ai]];
+        if (!cur || cand.pri < cur.pri || (cand.pri === cur.pri && cand.rs < cur.rs)) cover[ai] = cand.id;
       }
     }
   }
-  return text;
+  let out = '';
+  let i = 0;
+  while (i < primaryAtoms.length) {
+    const c = cover[i];
+    if (c < 0) { out += primaryAtoms[i].ch; i += 1; continue; }
+    let j = i + 1;
+    while (j < primaryAtoms.length && cover[j] === c) j += 1;
+    out += `[REDACTED:${candidates[c].name}]`;
+    i = j;
+  }
+  return out;
 }
 
 /**
- * 8.6.65 (round 108, reviewer-r104 FIX-2): tags are stored deduplicated by spaced cleaned text, but different raw
- * variants can clean to the same tag. Every raw variant is scanned; each variant's glued explicit hits are applied to
- * the same spaced tag text (even when the hit name equals a primary hit name), so hidden duplicates and same-pattern
- * both-hit variants leave placeholders rather than half-secrets. Hits are unioned across variants. The stored tag is
- * always the spaced text with tolerant in-place redaction; instructionText is the same spaced text.
- * @param rawVariants - every raw tag string (already String-coerced) whose cleanTag result equals primaryTag.
+ * 8.6.67 (round 109): secret scan of one cleaned text field with raw-index span mapping. The stored reading is the
+ * spaced primary text; when raw contains C0/C1 controls the glued reading is also scanned (explicit named patterns
+ * only; anonymous glued high entropy is never honored). Explicit glued matches become raw intervals and are overlaid
+ * on the primary atoms, so split credentials, suffixes after a primary prefix redaction, forged placeholders inside a
+ * credential and cap-cut visible fragments all end up as one placeholder with no residual plaintext. No regex is
+ * constructed per hit and no prefix downgrade is ever run over redacted text.
+ * @param rawText - raw field text.
+ * @param maxChars - field cap.
+ * @param policy - 'redact' or 'reject'.
+ * @returns {{text: string, hits: string[], instructionText: string}} stored spaced text, hit names, same text for
+ *          instruction detection.
+ */
+function scanFieldSecrets(rawText, maxChars, policy) {
+  const raw = typeof rawText === 'string' ? rawText : String(rawText ?? '');
+  const primaryMapped = cleanTextMapped(raw, maxChars, ' ');
+  const primaryScan = scanSecretsWithAtoms(primaryMapped.text, policy, true);
+  const mergedHits = [...primaryScan.hits];
+  let text = primaryScan.text;
+  if (CONTROL_GAPS_TEST.test(raw)) {
+    const gluedMapped = cleanTextMapped(raw, maxChars, '');
+    if (gluedMapped.text !== primaryMapped.text) {
+      const gluedScan = scanSecretsWithAtoms(gluedMapped.text, 'redact', false);
+      for (const hit of gluedScan.hits) if (!mergedHits.includes(hit)) mergedHits.push(hit);
+      if (policy === 'redact' && gluedScan.hits.length > 0) {
+        const intervals = collectGluedIntervals(gluedScan.atoms, gluedMapped.map);
+        if (intervals.length > 0) text = applyGluedOverlay(primaryScan.atoms, [{ primaryMap: primaryMapped.map, intervals }]);
+      }
+    }
+  }
+  return { text, hits: mergedHits, instructionText: text };
+}
+
+/**
+ * 8.6.65 (round 108, reviewer-r104 FIX-2) / 8.6.66 / 8.6.67: tags are stored deduplicated by spaced cleaned text, but
+ * many raw variants can clean to the same tag. The primary spaced tag is scanned once; each raw variant containing
+ * C0/C1 controls is also scanned through its glued reading (explicit named patterns only, glued tag ceiling 2048
+ * while the stored tag stays capped at 48). Each glued hit maps to a raw interval and is overlaid on the spaced tag
+ * atoms (or the union of those raw intervals when several variants share the tag), so hidden duplicates, same-pattern
+ * both-hit variants and cap-cut fragments are redacted in place without leftovers. Hits are unioned across variants.
+ * @param rawVariants - every raw tag string sharing the stored cleaned tag.
  * @param primaryTag - stored spaced tag.
  * @param policy - 'redact' or 'reject'.
  * @returns {{text: string, hits: string[], instructionText: string}} tag scan result.
  */
 function scanTagVariants(rawVariants, primaryTag, policy) {
-  const primaryScan = scanSecrets(primaryTag, policy);
-  let hits = [...primaryScan.hits];
-  let text = primaryScan.text;
+  const primaryScan = scanSecretsWithAtoms(primaryTag, policy, true);
+  const hits = [...primaryScan.hits];
+  const variants = [];
   for (const raw of rawVariants) {
     if (typeof raw !== 'string' || !CONTROL_GAPS_TEST.test(raw)) continue;
-    // 8.6.65 (round 108, r104 FIX-2): secret-scan the glued tag at a longer ceiling (2048) than the 48-char display
-    // cap, so a credential hidden beyond the display cap (whose visible tail would otherwise look like a half-secret)
-    // is still recognized, rejected and redacted; the stored tag itself stays capped at 48 (placeholders may expand).
-    const gluedCleaned = cleanTagVariant(raw, '', LIMITS.entityKindRawScanChars);
-    if (gluedCleaned === primaryTag) continue;
-    const gluedScan = scanSecrets(gluedCleaned, policy);
-    const explicit = gluedScan.hits.filter((hit) => hit !== 'high-entropy-token');
-    if (explicit.length === 0) continue;
-    for (const hit of explicit) if (!hits.includes(hit)) hits.push(hit);
-    if (policy === 'redact') text = redactSpacedExplicit(text, gluedCleaned);
+    const gluedMapped = cleanTagMapped(raw, LIMITS.entityKindRawScanChars, '');
+    if (gluedMapped.text === primaryTag) continue;
+    const gluedScan = scanSecretsWithAtoms(gluedMapped.text, 'redact', false);
+    if (gluedScan.hits.length === 0) continue;
+    for (const hit of gluedScan.hits) if (!hits.includes(hit)) hits.push(hit);
+    if (policy !== 'redact') continue;
+    const intervals = collectGluedIntervals(gluedScan.atoms, gluedMapped.map);
+    if (intervals.length === 0) continue;
+    const primaryMapped = cleanTagMapped(raw, LIMITS.tagChars, ' ');
+    if (primaryMapped.text !== primaryTag || primaryMapped.map.length !== primaryTag.length) continue;
+    variants.push({ primaryMap: primaryMapped.map, intervals });
   }
+  let text = primaryScan.text;
+  if (policy === 'redact' && variants.length > 0) text = applyGluedOverlay(primaryScan.atoms, variants);
   return { text, hits, instructionText: text };
 }
 
@@ -475,9 +659,9 @@ export function prepareForStorage(input, config) {
   let body = cleanText(rawBody, LIMITS.bodyChars);
   let evidenceQuote = cleanText(rawQuote, LIMITS.quoteChars);
 
-  const scannedBody = scanSecretsWithGlued(rawBody, body, policy, (raw) => cleanTextGlued(raw, LIMITS.bodyChars));
-  const scannedTitle = scanSecretsWithGlued(rawTitle, title, policy, (raw) => cleanTextGlued(raw, LIMITS.titleChars));
-  const scannedQuote = scanSecretsWithGlued(rawQuote, evidenceQuote, policy, (raw) => cleanTextGlued(raw, LIMITS.quoteChars));
+  const scannedBody = scanFieldSecrets(rawBody, LIMITS.bodyChars, policy);
+  const scannedTitle = scanFieldSecrets(rawTitle, LIMITS.titleChars, policy);
+  const scannedQuote = scanFieldSecrets(rawQuote, LIMITS.quoteChars, policy);
   body = scannedBody.text;
   const safeTitle = scannedTitle.text;
   evidenceQuote = scannedQuote.text;
@@ -503,7 +687,7 @@ export function prepareForStorage(input, config) {
   const rawEvidenceRef = typeof input?.evidence?.ref === 'string' ? input.evidence.ref : '';
   const rawRef = explicitEmptyRef ? '' : (cleanedSourceRef.length > 0 ? rawSourceRef : (cleanedEvidenceRef.length > 0 ? rawEvidenceRef : ''));
   const sourceRef = explicitEmptyRef ? '' : (cleanedSourceRef.length > 0 ? cleanedSourceRef : cleanedEvidenceRef);
-  const scannedRef = sourceRef.length === 0 ? undefined : scanSecretsWithGlued(rawRef, sourceRef, policy, (raw) => cleanTextGlued(raw, LIMITS.sourceRefChars));
+  const scannedRef = sourceRef.length === 0 ? undefined : scanFieldSecrets(rawRef, LIMITS.sourceRefChars, policy);
   // Tags and entities are cleaned here because the instruction-like scan below also covers tags (R95-NOTE-1).
   // 8.6.58 (round 101, reviewer-r96 NOTE-4): a tag is a single-line label — internal newlines/tabs are flattened to
   // spaces at storage (and again at render for rows stored before this release), so a tag cannot split loci_get's
@@ -625,7 +809,7 @@ export function prepareForStorage(input, config) {
   // 8.6.57 (round 100, reviewer-r95 NOTE-2): entity names AND kinds are both scanned (kind was stored raw before).
   const scannedTags = tags.map((tag) => scanTagVariants(rawTagsByCleaned.get(tag) ?? [tag], tag, policy));
   const scannedEntities = entities.map((entity) => ({
-    name: scanSecretsWithGlued(entity.rawName ?? entity.name, entity.name, policy, (raw) => cleanTextGlued(raw, LIMITS.entityChars)),
+    name: scanFieldSecrets(entity.rawName ?? entity.name, LIMITS.entityChars, policy),
     // 8.6.59 (reviewer-r97 NOTE-1): kind is always scanned in redact mode for the stored result, even when the policy
     // is reject (the hit set is identical). A rejected prepareForStorage result therefore no longer carries the raw
     // credential in entities[].kind; the public write paths still throw on rejected before anything is stored.
