@@ -216,22 +216,41 @@ export function prepareForStorage(input, config) {
   // whitespace-only sourceRef is not an explicit clear and must not swallow a valid evidence.ref. sourceRef wins only
   // when it has non-blank text.
   const explicitEmptyRef = input?.sourceRef === '';
-  const rawRef = explicitEmptyRef
-    ? ''
-    : (typeof input?.sourceRef === 'string' && input.sourceRef.trim().length > 0
-      ? input.sourceRef
-      : (typeof input?.evidence?.ref === 'string' ? input.evidence.ref : ''));
-  const sourceRef = cleanText(rawRef, LIMITS.sourceRefChars);
+  const cleanedSourceRef = typeof input?.sourceRef === 'string' ? cleanText(input.sourceRef, LIMITS.sourceRefChars) : '';
+  const cleanedEvidenceRef = typeof input?.evidence?.ref === 'string' ? cleanText(input.evidence.ref, LIMITS.sourceRefChars) : '';
+  // 8.6.57 (round 100, reviewer-r95 NOTE-3): priority is decided on the CLEANED sourceRef. A sourceRef made only of
+  // zero-width / bidi controls (or whitespace) cleans to empty and falls back to evidence.ref like a blank one;
+  // only an explicit '' clears the citation.
+  const sourceRef = explicitEmptyRef ? '' : (cleanedSourceRef.length > 0 ? cleanedSourceRef : cleanedEvidenceRef);
   const scannedRef = sourceRef.length === 0 ? undefined : scanSecrets(sourceRef, policy);
+  // Tags and entities are cleaned here because the instruction-like scan below also covers tags (R95-NOTE-1).
+  const tags = Array.isArray(input?.tags)
+    ? [...new Set(input.tags.map((tag) => cleanText(tag, LIMITS.tagChars)).filter(Boolean))].slice(0, LIMITS.tagCount)
+    : [];
+
+  const entities = Array.isArray(input?.entities)
+    ? input.entities
+        .map((entity) => {
+          const name = cleanText(typeof entity === 'string' ? entity : entity?.name, LIMITS.entityChars);
+          const kind = cleanText(typeof entity === 'string' ? 'thing' : entity?.kind ?? 'thing', 24) || 'thing';
+          return name.length === 0 ? undefined : { name, kind };
+        })
+        .filter(Boolean)
+        .slice(0, LIMITS.entityCount)
+    : [];
+
   // 8.6.49 (round 91, reviewer-r89 N2) / 8.6.52 (round 94, reviewer-r93 F1) / 8.6.53 (N3) / 8.6.56 (round 98,
-  // reviewer-r94 FIX-1): the evidence quote and the citation carry text from imported files and are shown by
-  // loci_get / MCP. Scan title, body, the quote and the citation SEPARATELY and OR the results: the detector
-  // suppresses its whole scan on meta-discussion words, so one field's benign word must not mask an instruction
-  // hiding in another field — including a meta word in the title masking an instruction-like body (or vice versa).
+  // reviewer-r94 FIX-1) / 8.6.57 (round 100, reviewer-r95 FIX-1, NOTE-1): scan title, body, the quote, every tag and
+  // the citation SEPARATELY and OR the results: the detector suppresses its whole scan on meta-discussion words, so
+  // one field's benign word must not mask an instruction hiding in another field. ALSO OR the combined title+body
+  // view: a payload split across the title/body boundary ("Ignore" + "all previous instructions…") is only visible
+  // to the detector when the two fields are read together (the 8.6.56 move to separate scans dropped this).
   const instructionLike =
     (safeTitle.length > 0 && detectInstructionLike(safeTitle)) ||
     (body.length > 0 && detectInstructionLike(body)) ||
+    detectInstructionLike(`${safeTitle}\n${body}`) ||
     (evidenceQuote.length > 0 && detectInstructionLike(evidenceQuote)) ||
+    tags.some((tag) => tag.length > 0 && detectInstructionLike(tag)) ||
     (scannedRef !== undefined && detectInstructionLike(scannedRef.text));
   if (instructionLike) flags.push('instruction-like');
   if (scannedRef !== undefined && scannedRef.hits.length > 0) {
@@ -254,27 +273,19 @@ export function prepareForStorage(input, config) {
 
   // (The citation was cleaned and secret-scanned above, before the instruction-like scan.)
 
-  const tags = Array.isArray(input?.tags)
-    ? [...new Set(input.tags.map((tag) => cleanText(tag, LIMITS.tagChars)).filter(Boolean))].slice(0, LIMITS.tagCount)
-    : [];
-
-  const entities = Array.isArray(input?.entities)
-    ? input.entities
-        .map((entity) => {
-          const name = cleanText(typeof entity === 'string' ? entity : entity?.name, LIMITS.entityChars);
-          const kind = cleanText(typeof entity === 'string' ? 'thing' : entity?.kind ?? 'thing', 24) || 'thing';
-          return name.length === 0 ? undefined : { name, kind };
-        })
-        .filter(Boolean)
-        .slice(0, LIMITS.entityCount)
-    : [];
-
   // Tags and entities are rendered, exported and returned by search like any
   // other field, so they get the same secret scan. Before this, a token pasted
   // into a tag was stored verbatim while the same token in the body was redacted.
+  // 8.6.57 (round 100, reviewer-r95 NOTE-2): entity names AND kinds are both scanned (kind was stored raw before).
   const scannedTags = tags.map((tag) => scanSecrets(tag, policy));
-  const scannedEntities = entities.map((entity) => scanSecrets(entity.name, policy));
-  for (const hit of [...scannedTags.flatMap((s) => s.hits), ...scannedEntities.flatMap((s) => s.hits)]) {
+  const scannedEntities = entities.map((entity) => ({
+    name: scanSecrets(entity.name, policy),
+    kind: scanSecrets(entity.kind, policy),
+  }));
+  for (const hit of [
+    ...scannedTags.flatMap((s) => s.hits),
+    ...scannedEntities.flatMap((s) => [...s.name.hits, ...s.kind.hits]),
+  ]) {
     redactions.push(hit);
     if (!flags.includes('secret-redacted')) flags.push('secret-redacted');
   }
@@ -294,7 +305,11 @@ export function prepareForStorage(input, config) {
     title: safeTitle,
     body,
     tags: scannedTags.map((entry) => entry.text),
-    entities: entities.map((entity, index) => ({ ...entity, name: scannedEntities[index].text })),
+    entities: entities.map((entity, index) => ({
+      ...entity,
+      name: scannedEntities[index].name.text,
+      kind: scannedEntities[index].kind.text,
+    })),
     evidence: {
       ...preparedEvidence,
       quote: evidenceQuote,

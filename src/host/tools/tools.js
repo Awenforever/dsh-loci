@@ -1396,7 +1396,8 @@ function renderGet(value) {
   const origin = renderOrigin(entry);
   if (origin !== '') lines.push(`from: ${origin}`);
   if (entry.pinned) lines.push('pinned');
-  if (entry.tags.length > 0) lines.push(`tags: ${entry.tags.join(', ')}`);
+  // 8.6.57 (round 100, reviewer-r95 NOTE-1): tags are model-visible text too; escape them like title/body/source.
+  if (entry.tags.length > 0) lines.push(`tags: ${entry.tags.map((tag) => renderSafe(tag)).join(', ')}`);
   // A citation is only useful if the reader can see it next to the claim.
   if (typeof entry.sourceRef === 'string' && entry.sourceRef.length > 0) {
     lines.push(`source: ${renderSafe(entry.sourceRef)}`);

@@ -794,7 +794,7 @@ export class Store {
           typeof evidence.quote === 'string' ? evidence.quote : '',
           typeof evidence.ref === 'string' ? evidence.ref : '',
           ...(Array.isArray(prepared.tags) ? prepared.tags : []),
-          ...(Array.isArray(prepared.entities) ? prepared.entities.map((entity) => entity?.name) : []),
+          ...(Array.isArray(prepared.entities) ? prepared.entities.flatMap((entity) => [entity?.name, entity?.kind]) : []),
         ];
         const placeholder = /\[REDACTED:[^\]]+\]/.test(
           placeholderTexts.map((value) => (typeof value === 'string' ? value : '')).join('\n'),
