@@ -140,7 +140,9 @@ const SECRET_PATTERNS = Object.freeze([
   { name: 'connection-string', re: /\b(?:postgres(?:ql)?|mysql|mongodb(?:\+srv)?|redis|amqp):\/\/[^\s:@/]+:[^\s@/]+@/g },
   {
     name: 'credential-assignment',
-    re: /\b(?:api[_-]?key|apikey|access[_-]?token|auth[_-]?token|client[_-]?secret|password|passwd|pwd)\s*[:=]\s*["']?[A-Za-z0-9_./+-]{16,}["']?/gi,
+    // 8.6.70 (round 112, reviewer-r108 NOTE-2): optional closing quote after the keyword so JSON/JSON5 keys such as
+    // "password":"…" or 'api_key': '…' are matched; values keep the same length/shape rules and optional quotes.
+    re: /\b(?:api[_-]?key|apikey|access[_-]?token|auth[_-]?token|client[_-]?secret|password|passwd|pwd)["']?\s*[:=]\s*["']?[A-Za-z0-9_./+-]{16,}["']?/gi,
   },
   // The product is Chinese-first; a scanner that only knows English words misses
   // the most likely way a Chinese-speaking user leaks a credential.
@@ -486,24 +488,29 @@ function scanSecretsWithAtoms(text, policy, includeHighEntropy = true) {
 const SECRET_PATTERN_INDEX = new Map(SECRET_PATTERNS.map((pattern, index) => [pattern.name, index]));
 
 /**
- * Turn placeholder atoms from a glued scan into raw-index intervals. Each placeholder atom came from a match in the
- * glued reading; its raw range covers the whole credential even when the primary reading had already redacted part of
- * it, contained a forged placeholder, or was cut by the cap earlier.
- * @param atoms - glued scan atoms (redact mode).
- * @param gluedMap - raw index map of the glued text.
+ * Turn placeholder atoms from a scan into raw-index intervals. Each atom covers cleaned indices whose gluedMap
+ * supplies the raw start index (the opener that was folded away for the first kept character) and the optional
+ * gluedEndMap supplies each character's own real raw end index (8.6.70, reviewer-r108 FIX-3: never reuse the remapped
+ * start as the end, or a credential ending on that character loses its last UTF-16 unit). Without gluedEndMap the
+ * start is also the end (plain cleanTextMapped/cleanTagMapped identity-character maps).
+ * @param atoms - scan atoms (redact mode).
+ * @param gluedMap - raw start index per cleaned character.
+ * @param gluedEndMap - optional raw end index per cleaned character.
  * @returns {{rs: number, re: number, name: string, pri: number}[]} sorted raw intervals.
  */
-function collectGluedIntervals(atoms, gluedMap) {
+function collectGluedIntervals(atoms, gluedMap, gluedEndMap = null) {
   const byKey = new Map();
   for (const atom of atoms) {
     if (!atom.placeholder) continue;
     let rs = -1;
     let re = -1;
     for (let i = atom.start; i < atom.end; i += 1) {
-      const rawIndex = gluedMap[i];
-      if (rawIndex === undefined || rawIndex < 0) continue;
-      if (rs < 0) rs = rawIndex;
-      re = rawIndex;
+      const rawStart = gluedMap[i];
+      if (rawStart === undefined || rawStart < 0) continue;
+      if (rs < 0) rs = rawStart;
+      let rawEnd = gluedEndMap ? gluedEndMap[i] : rawStart;
+      if (rawEnd === undefined || rawEnd < 0) rawEnd = rawStart;
+      if (rawEnd > re) re = rawEnd;
     }
     if (rs < 0) continue;
     const key = `${rs}:${re}`;
@@ -515,40 +522,44 @@ function collectGluedIntervals(atoms, gluedMap) {
 }
 
 /**
- * 8.6.69 (round 111, reviewer-r107 FIX-1 + NOTE-3): build a bracket-folded copy of the raw text for an extra scan
- * view. Any balanced bracket group [...] (any content, nested brackets tracked by depth, newlines allowed, generous
- * 2048-char limit) is erased whole, together with immediately following extra ']' closers. A stray ']' or unmatched
- * '[' is transparent (dropped). An unmatched '[REDACTED:' erases the literal ten chars while keeping the following
- * text as token characters; the first kept character after an unmatched '[' or '[REDACTED:' maps back to that
- * bracket's raw index, so a credential detected right after it covers the bracket/literal in the final raw interval.
- * This closes the malformed placeholder bypasses (empty name [REDACTED:], extra ']', >64-char names, nested brackets,
- * newlines) and also joins tokens across arbitrary bracketed noise. Only runs when raw contains '[' or ']'.
- * map[k] is the raw index of folded character k, so any match in the folded view maps back to a raw span that
- * includes the erased brackets. Stored text still comes from the primary spaced atoms; brackets are only removed
- * when a matched raw interval covers them.
+ * 8.6.69 (round 111, reviewer-r107 FIX-1 + NOTE-3) / 8.6.70 (round 112, reviewer-r108 FIX-2/FIX-3/FIX-4): build a
+ * bracket-folded copy of the raw text for an extra scan view. Bracket matching is computed once with an O(n) stack
+ * (reviewer-r108 FIX-4: no per-'[' 2048-char rescans). Any balanced ASCII [...] group (any content, nested brackets,
+ * newlines allowed) is erased whole, together with immediately following extra ']' closers. Stray ']' is dropped.
+ * An unmatched opener '[' / '[REDACTED:' is dropped and the first kept character afterwards records the opener's raw
+ * index as its start; consecutive non-bracket residual characters after an unmatched opener are skipped up to
+ * skipResidual characters, so variants with different skipResidual erase a short unclosed placeholder residue
+ * ('x', 'fake', …). endMap[k] is the kept character's own real raw index; map[k] is its raw start (opener or itself),
+ * so intervals span from opener to the actual final character (FIX-3). Raw text with no brackets returns unchanged.
  * @param rawText - raw text.
- * @returns {{text: string, map: number[]|null, changed: boolean}} folded text and raw index map.
+ * @param skipResidual - number of non-bracket characters to erase after each unmatched opener (0 = erase opener only).
+ * @param closeOf - optional precomputed bracketCloseTable(raw) for this raw.
+ * @returns {{text: string, map: number[]|null, endMap: number[]|null, changed: boolean}} folded view and maps.
  */
-function foldBracketBlocksForScan(rawText) {
+function bracketCloseTable(raw) {
+  const closeOf = new Array(raw.length).fill(-1);
+  const stack = [];
+  for (let i = 0; i < raw.length; i += 1) {
+    if (raw[i] === '[') stack.push(i);
+    else if (raw[i] === ']' && stack.length > 0) { const open = stack.pop(); closeOf[open] = i; }
+  }
+  return closeOf;
+}
+
+function foldBracketBlocksForScan(rawText, skipResidual = 0, closeOf = null) {
   const raw = String(rawText ?? '');
-  if (!raw.includes('[') && !raw.includes(']')) return { text: raw, map: null, changed: false };
+  if (!raw.includes('[') && !raw.includes(']')) return { text: raw, map: null, endMap: null, changed: false };
+  const table = closeOf ?? bracketCloseTable(raw);
   const chars = [];
   const map = [];
+  const endMap = [];
   let changed = false;
   let pendingPrefixStart = -1;
   let i = 0;
   while (i < raw.length) {
     const ch = raw[i];
     if (ch === '[') {
-      const literal = raw.startsWith('[REDACTED:', i);
-      let depth = 1;
-      let close = -1;
-      const limit = Math.min(raw.length, i + 2048);
-      for (let j = i + 1; j < limit; j += 1) {
-        const c = raw[j];
-        if (c === '[') depth += 1;
-        else if (c === ']') { depth -= 1; if (depth === 0) { close = j; break; } }
-      }
+      const close = table[i];
       if (close >= 0) {
         i = close + 1;
         while (i < raw.length && raw[i] === ']') i += 1;
@@ -556,47 +567,72 @@ function foldBracketBlocksForScan(rawText) {
         continue;
       }
       if (pendingPrefixStart < 0) pendingPrefixStart = i;
-      if (literal) i += '[REDACTED:'.length; else i += 1;
+      i += raw.startsWith('[REDACTED:', i) ? '[REDACTED:'.length : 1;
+      let skipped = 0;
+      while (skipped < skipResidual && i < raw.length && raw[i] !== '[' && raw[i] !== ']') { i += 1; skipped += 1; }
       changed = true;
       continue;
     }
     if (ch === ']') { changed = true; i += 1; continue; }
     chars.push(ch);
     map.push(pendingPrefixStart >= 0 ? pendingPrefixStart : i);
+    endMap.push(i);
     pendingPrefixStart = -1;
     i += 1;
   }
-  return { text: chars.join(''), map, changed };
+  return { text: chars.join(''), map, endMap, changed };
 }
 
 /**
- * 8.6.68 (round 110, reviewer-r106 FIX-1): scan a placeholder-folded copy of the raw field. Both the spaced and the
- * glued cleanings are scanned (spaced with the anonymous high-entropy rule, glued explicit-only as everywhere else);
- * hits and raw intervals are merged. This is an extra detection view only: the stored text is still built from the
- * original raw text, and the folded blocks are only removed when a matched raw interval covers them.
- * @param raw - original raw field/tag text (must contain '[REDACTED:').
+ * 8.6.68 (round 110, reviewer-r106 FIX-1) / 8.6.69 / 8.6.70 (reviewer-r108 FIX-2/FIX-3/FIX-4): scan bracket-folded
+ * copies of the raw field. Both the spaced (with the anonymous high-entropy rule) and glued (explicit-only) cleanings
+ * are scanned. Unmatched openers may hide residual placeholder text, so up to 8 extra variants erase 0..K residual
+ * characters after every unmatched opener (K = min(8, longest residual run)); this reconstructs keywords/prefixes/
+ * fixed headers cut by residue like 'pass[REDACTED:xword:' or 's[REDACTED:xk-' while token-internal cases still
+ * cover the whole credential. Mapping uses start+end raw maps (FIX-3). This is an extra detection view only: stored
+ * text still comes from primary atoms; folded text is only removed where a matched raw interval covers it.
+ * @param raw - original raw field/tag text.
  * @param kind - 'field' or 'tag'.
  * @param maxChars - field cap (ignored for tags, which use their own 48/2048 ceilings).
  * @returns {{hits: string[], intervals: object[]}} extra hits and raw intervals.
  */
 function foldedExplicitScan(raw, kind, maxChars) {
-  const folded = foldBracketBlocksForScan(raw);
-  if (!folded.changed || !folded.map) return { hits: [], intervals: [] };
+  const closeOf = bracketCloseTable(raw);
+  const base = foldBracketBlocksForScan(raw, 0, closeOf);
+  if (!base.changed || !base.map) return { hits: [], intervals: [] };
   const hits = [];
   const intervals = [];
-  const scanOne = (cleaned, includeHighEntropy) => {
-    if (!cleaned.text) return;
-    const scan = scanSecretsWithAtoms(cleaned.text, 'redact', includeHighEntropy);
-    for (const hit of scan.hits) if (!hits.includes(hit)) hits.push(hit);
-    const composed = cleaned.map.map((fi) => (fi >= 0 ? folded.map[fi] : -1));
-    intervals.push(...collectGluedIntervals(scan.atoms, composed));
+  const scanView = (folded) => {
+    if (!folded.text) return;
+    const scanOne = (cleaned, includeHighEntropy) => {
+      if (!cleaned.text) return;
+      const scan = scanSecretsWithAtoms(cleaned.text, 'redact', includeHighEntropy);
+      for (const hit of scan.hits) if (!hits.includes(hit)) hits.push(hit);
+      const composedStart = cleaned.map.map((fi) => (fi >= 0 ? folded.map[fi] : -1));
+      const composedEnd = cleaned.map.map((fi) => (fi >= 0 ? folded.endMap[fi] : -1));
+      intervals.push(...collectGluedIntervals(scan.atoms, composedStart, composedEnd));
+    };
+    if (kind === 'tag') {
+      scanOne(cleanTagMapped(folded.text, LIMITS.tagChars, ' '), true);
+      scanOne(cleanTagMapped(folded.text, LIMITS.entityKindRawScanChars, ''), false);
+    } else {
+      scanOne(cleanTextMapped(folded.text, maxChars, ' '), true);
+      scanOne(cleanTextMapped(folded.text, maxChars, ''), false);
+    }
   };
-  if (kind === 'tag') {
-    scanOne(cleanTagMapped(folded.text, LIMITS.tagChars, ' '), true);
-    scanOne(cleanTagMapped(folded.text, LIMITS.entityKindRawScanChars, ''), false);
-  } else {
-    scanOne(cleanTextMapped(folded.text, maxChars, ' '), true);
-    scanOne(cleanTextMapped(folded.text, maxChars, ''), false);
+  scanView(base);
+  let maxResidual = 0;
+  for (let i = 0; i < raw.length; i += 1) {
+    if (raw[i] !== '[' || closeOf[i] >= 0) continue;
+    let j = i + (raw.startsWith('[REDACTED:', i) ? '[REDACTED:'.length : 1);
+    let run = 0;
+    while (j < raw.length && raw[j] !== '[' && raw[j] !== ']') { run += 1; j += 1; }
+    if (run > maxResidual) maxResidual = run;
+  }
+  const maxSkip = Math.min(8, maxResidual);
+  for (let k = 1; k <= maxSkip; k += 1) {
+    const variant = foldBracketBlocksForScan(raw, k, closeOf);
+    if (variant.text !== base.text || variant.map.length !== base.map.length) scanView(variant);
   }
   return { hits, intervals: mergeRawIntervals(intervals) };
 }
@@ -953,7 +989,8 @@ export function prepareForStorage(input, config) {
     // 8.6.59 (reviewer-r97 NOTE-1): kind is always scanned in redact mode for the stored result, even when the policy
     // is reject (the hit set is identical). A rejected prepareForStorage result therefore no longer carries the raw
     // credential in entities[].kind; the public write paths still throw on rejected before anything is stored.
-    kind: scanSecrets(entity.kind, 'redact'),
+    // 8.6.70 (round 112, reviewer-r108 FIX-1): kind goes through the same folded+span scan as every other rendered field (still always stored redacted, reject mode included).
+    kind: scanFieldSecrets(entity.kind, LIMITS.entityKindRawScanChars, 'redact'),
   }));
   for (const hit of [
     ...scannedTags.flatMap((s) => s.hits),
