@@ -257,11 +257,11 @@ function storedKind(text, redacted) {
  * @param tag - raw tag value.
  * @returns a single-line tag of at most LIMITS.tagChars characters.
  */
-function cleanTagVariant(tag, gapReplacement) {
+function cleanTagVariant(tag, gapReplacement, maxChars = LIMITS.tagChars) {
   // 8.6.61 (reviewer-r99 FIX-1): controls become spaces (or are deleted in the glued scan variant) like cleanText.
   const flat = String(tag ?? '').replace(CONTROL_GAPS, gapReplacement).replace(UNSAFE_CHARS, '').replace(/\s+/g, ' ').trim();
-  if (flat.length <= LIMITS.tagChars) return flat;
-  return `${flat.slice(0, Math.max(0, LIMITS.tagChars - 1))}…`;
+  if (flat.length <= maxChars) return flat;
+  return `${flat.slice(0, Math.max(0, maxChars - 1))}…`;
 }
 
 function cleanTag(tag) {
@@ -393,10 +393,19 @@ function redactSpacedExplicit(spacedRedactedText, gluedCleaned) {
     const placeholder = `[REDACTED:${name}]`;
     for (const hit of matches) {
       const chars = [...hit];
+      // Only a hit at the very end of the glued text may have been truncated by the field cap; earlier hits must
+      // match in full on the spaced text (they are usually already redacted by the primary scan), otherwise a short
+      // prefix of an already-redacted hit could over-match unrelated words for another occurrence. When a hit is at
+      // the end, the longest still-present prefix is redacted and any contiguous token residue after it (the rest of
+      // a cap-truncated credential, e.g. "UVWXY…" after a truncated "password: QRST") is swallowed with it.
+      const hitIndex = gluedCleaned.lastIndexOf(hit);
+      // A cap-truncated glued text may carry a trailing ellipsis after the regex match; treat only ellipsis (or
+      // whitespace/dots) after the hit as end-of-text so a truncated final hit still gets prefix-tolerant redaction.
+      const atEnd = hitIndex >= 0 && /^[….\s]*$/.test(gluedCleaned.slice(hitIndex + hit.length));
       const segments = text.split(/(\[REDACTED:[a-z-]+\])/g);
-      for (let len = chars.length; len >= 4; len -= 1) {
+      for (let len = chars.length; len >= (atEnd ? 4 : chars.length); len -= 1) {
         const source = chars.slice(0, len).map(escapeRe).join('\\s*');
-        const re = new RegExp(source, 'g');
+        const re = new RegExp(source + '[A-Za-z0-9_…-]*', 'g');
         let changed = false;
         for (let i = 0; i < segments.length; i += 2) {
           if (!segments[i]) continue;
@@ -431,7 +440,10 @@ function scanTagVariants(rawVariants, primaryTag, policy) {
   let text = primaryScan.text;
   for (const raw of rawVariants) {
     if (typeof raw !== 'string' || !CONTROL_GAPS_TEST.test(raw)) continue;
-    const gluedCleaned = cleanTagVariant(raw, '');
+    // 8.6.65 (round 108, r104 FIX-2): secret-scan the glued tag at a longer ceiling (2048) than the 48-char display
+    // cap, so a credential hidden beyond the display cap (whose visible tail would otherwise look like a half-secret)
+    // is still recognized, rejected and redacted; the stored tag itself stays capped at 48 (placeholders may expand).
+    const gluedCleaned = cleanTagVariant(raw, '', LIMITS.entityKindRawScanChars);
     if (gluedCleaned === primaryTag) continue;
     const gluedScan = scanSecrets(gluedCleaned, policy);
     const explicit = gluedScan.hits.filter((hit) => hit !== 'high-entropy-token');

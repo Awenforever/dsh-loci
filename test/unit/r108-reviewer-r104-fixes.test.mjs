@@ -70,7 +70,8 @@ test('R108/FIX-2: same-pattern both-hit tag variants redact every hidden occurre
   assert.ok(r1.flags.includes('secret-redacted'));
   assert.ok(r1.redactions.includes('credential-assignment'));
   assert.equal(r1.tags.length, 1);
-  assert.equal(r1.tags[0].includes('QRSTUVWXYZ'), false, 'hidden second credential must not remain as a half-secret');
+  assert.equal(r1.tags[0].includes('QRST'), false, 'hidden second credential (including its cap-truncated tail) must not remain as a half-secret');
+  assert.equal(r1.tags[0].includes('UVWXY'), false, 'no token residue may survive after the placeholder');
   assert.equal(r1.tags[0].includes('pass word'), false);
   assert.ok(r1.tags[0].includes('[REDACTED:credential-assignment]'));
   const r1j = prep({ tags: [tag1] }, 'reject');
