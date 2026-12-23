@@ -36,8 +36,8 @@ _截至 2026-12-19（Asia/Shanghai）。_
 
 | 项 | 现在 |
 |---|---|
-| 版本 | **8.6.60**，schema v23 |
-| 发布 | **已发布 npm `latest`**——tag `v8.6.60`，带 OIDC provenance；仓库内也可安装 |
+| 版本 | **8.6.61**，schema v23 |
+| 发布 | **已发布 npm `latest`**——tag `v8.6.61`，带 OIDC provenance；仓库内也可安装 |
 | DSH 兼容 | **已在 DSH 0.3.0-rc.4 验证**——官方桌面安装 + 隔离宿主：dock 内 Memory 卡、真实 `loci_record`/`loci_recall` 回合、无 dock 三卡 fallback、Memory 五页 + Refresh、dock 位置切换；`engines.dsh` `>=0.2.2-rc.1 <0.4.0-0` |
 | 真实模型端到端 | **已验证**——在提示词不点名任何工具的隔离 profile 里，真实模型自己记录了一条约束（2026-11-21）；rc.4 上真实 `loci_record` → `loci_recall` 回合返回了写入的条目（2026-12-18） |
 | 触发面 | **system prompt 具名段**，经 `dsh-prompt-registry`（`loci-rules`）投递；`AGENTS.md` 协议块只在注册表条目缺席时作为回退 |
@@ -60,7 +60,7 @@ dsh plugin --profile <profile> add dsh-loci
 ```powershell
 npm pack --quiet
 $env:DSH_HOME = "$env:TEMP\loci-test"
-dsh plugin --profile web add <path>\dsh-loci-8.6.60.tgz
+dsh plugin --profile web add <path>\dsh-loci-8.6.61.tgz
 dsh --profile web --dump-config      # 应出现 - id: dsh-loci
 ```
 
@@ -213,7 +213,7 @@ exports/           导出包与导入投放
 | 0.2.2-rc.1 | 24.13 | 完整验证（安装、激活、写入、跨会话召回、面板） |
 | 0.2.2-rc.1 | 22 / 24 | Linux（WSL2 Ubuntu 24.04）通过 |
 | 0.2.2-rc.3 | 24.21 | API 面验证（`scripts/compat-probe.mjs`），非启动测试 |
-| **0.2.2-rc.5** | 24.13 | **本机 asar 实测 API 面 9/9（2026-12-14）** —— 仍是 probe，不是启动测试 |
+| **0.2.2-rc.5** | 24.13 | **本轮测试环境 asar 实测 API 面 9/9（2026-12-14）** —— 仍是 probe，不是启动测试 |
 | **0.3.0-rc.1** | 24.24 | **完整验证（2026-12-14，`valentines` 隔离 profile）**：激活、协议块、schema v22、面板 API 4/4、client 五页 + dock frame、真实回合的 section 注入与 `loci_recall` 调用 |
 | **0.3.0-rc.2** | 24.x | **已验证（2026-12-16/17，真桌面 + 隔离宿主）**：激活、面板 API、停靠的 Memory 卡与右侧栏共存（`invictus`）；无 dock 三卡纵向栈、fallback 白卡面、按卡片版本记忆的可关闭提示、左上角 logo 安装弹窗（`ustc-wjh` TokenWorks 0.3.2，dsh-loci 8.3.0/8.4.0）；隔离 rc.2 headless 上真实调用 `loci_answer_eval`，隔离 rc.2 web 上工具热注册实证 |
 | **0.3.0-rc.3** | 24.22.3 | **已在真桌面验证（2026-12-17，`ustc-wjh` TokenWorks 0.3.3，npm 安装的 dsh-loci 8.4.1）**：激活；Memory 卡停靠在 dock（右侧，`Memory v8.4.1`，`Nothing saved yet`）；位置切换右→左→右；Memory 面板五页（`Feed Index Search Archive Stats`）+ Refresh；六条面板 API 路由全部 200（`version`、`stats`、`knowledge`、`config`、`update`、`preview`），schema v22；宿主日志无 dsh-loci 错误或警告（只有已豁免的 `image-gen` 配置警告）。未在 rc.3 上重跑真实写入/召回回合（工具面与 rc.2 相同）。8.4.2 在 8.4.1 之后还含客户端修复（弹窗点击冒泡、卡片跟随主视图会话、compact 星标内缩、null 数值不显示为 0；在下方 rc.4 已验证）及 doctor/CI 修复 |

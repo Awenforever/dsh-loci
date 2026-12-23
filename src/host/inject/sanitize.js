@@ -68,22 +68,39 @@ export function normalizeTitle(title) {
 // bidi isolate controls U+2066-U+2069 (the detector's ZERO_WIDTH already treated them as invisible). Without them a
 // sourceRef made only of these characters survived cleaning and swallowed a valid evidence.ref.
 const UNSAFE_CHARS = /[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f-\u009f\u00ad\u180e\u200b-\u200f\u202a-\u202e\u2060-\u206f\ufeff]/g;
+// 8.6.61 (round 104, reviewer-r99 FIX-1): C0/C1 controls (except tab/newline/CR) inside UNSAFE_CHARS act as WORD
+// SEPARATORS when stored or scanned for instructions — deleting them glued "Ignore<control>all" into one token and
+// let control-separated payloads bypass the detector. cleanText() replaces them with a space; the glued variant
+// (cleanTextGlued, controls removed) is kept ONLY as an extra local scan string so a control inserted inside a word
+// ("Ig<control>nore") is still recognised.
+const CONTROL_GAPS = /[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f-\u009f]/g;
+const CONTROL_GAPS_TEST = /[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f-\u009f]/;
 
-/**
- * Remove characters that must not survive into storage, collapse line endings,
- * and cap the length.
- * @param text - raw text.
- * @param maxChars - hard ceiling.
- * @returns cleaned text.
- */
-export function cleanText(text, maxChars) {
+function cleanTextVariant(text, maxChars, gapReplacement) {
   const cleaned = String(text ?? '')
     .replace(/\r\n?/g, '\n')
+    .replace(CONTROL_GAPS, gapReplacement)
     .replace(UNSAFE_CHARS, '')
     .replace(/\n{4,}/g, '\n\n\n')
     .trim();
   if (cleaned.length <= maxChars) return cleaned;
   return `${cleaned.slice(0, Math.max(0, maxChars - 1))}…`;
+}
+
+/**
+ * Remove characters that must not survive into storage, collapse line endings,
+ * and cap the length. 8.6.61: C0/C1 controls are stored as spaces (word separators), not deleted.
+ * @param text - raw text.
+ * @param maxChars - hard ceiling.
+ * @returns cleaned text.
+ */
+export function cleanText(text, maxChars) {
+  return cleanTextVariant(text, maxChars, ' ');
+}
+
+/** 8.6.61: legacy glued form (controls deleted), used only as an extra local instruction-scan string. */
+function cleanTextGlued(text, maxChars) {
+  return cleanTextVariant(text, maxChars, '');
 }
 
 /**
@@ -240,10 +257,15 @@ function storedKind(text, redacted) {
  * @param tag - raw tag value.
  * @returns a single-line tag of at most LIMITS.tagChars characters.
  */
-function cleanTag(tag) {
-  const flat = String(tag ?? '').replace(UNSAFE_CHARS, '').replace(/\s+/g, ' ').trim();
+function cleanTagVariant(tag, gapReplacement) {
+  // 8.6.61 (reviewer-r99 FIX-1): controls become spaces (or are deleted in the glued scan variant) like cleanText.
+  const flat = String(tag ?? '').replace(CONTROL_GAPS, gapReplacement).replace(UNSAFE_CHARS, '').replace(/\s+/g, ' ').trim();
   if (flat.length <= LIMITS.tagChars) return flat;
   return `${flat.slice(0, Math.max(0, LIMITS.tagChars - 1))}…`;
+}
+
+function cleanTag(tag) {
+  return cleanTagVariant(tag, ' ');
 }
 
 /**
@@ -251,15 +273,54 @@ function cleanTag(tag) {
  * reads as instruction-like only when joined, with the detector's meta suppression opted out for the joined view.
  * The opt-out can surface a hit only if it survives REMOVING EVERY FIELD that already reads as instruction-like on
  * its own (a benign meta-discussion/mention), so a benign quote or meta tag cannot mask a split payload.
+ * 8.6.61 (round 104, reviewer-r99 NOTE-4): partHit may be memoised by the caller across views; and when no part is
+ * removed by the exclusion filter the remainder is the same text as the view that already hit — return true without
+ * scanning it a second time.
  * @param parts - non-empty field strings.
+ * @param partHit - optional memoised (part) => ignoreMeta single-field hit test.
  * @returns true when at least two remaining fields hit together.
  */
-function hasCrossFieldInstruction(parts) {
+function hasCrossFieldInstruction(parts, partHit = (part) => detectInstructionLike(part, { ignoreMeta: true })) {
   if (parts.length < 2) return false;
   const view = parts.join('\n');
   if (!detectInstructionLike(view, { ignoreMeta: true })) return false;
-  const remainder = parts.filter((part) => !detectInstructionLike(part, { ignoreMeta: true }));
+  const remainder = parts.filter((part) => !partHit(part));
+  if (remainder.length === parts.length) return true;
   return remainder.length > 1 && detectInstructionLike(remainder.join('\n'), { ignoreMeta: true });
+}
+
+/**
+ * 8.6.61 (round 104, reviewer-r99 FIX-1 / NOTE-4): instruction scan of one field set. The rendered-order joint view
+ * (title, tags, ref, body, quote), the restored title+body default combined scan and the ignoreMeta title+body view
+ * all apply (see r97/r98); the ignoreMeta part tests are memoised, identical joint/title-body views are scanned once,
+ * and a full-view hit with no individually-hit field returns immediately (no second scan of the same text).
+ * @param fields - { title, body, quote, tags, ref } with cleaned strings.
+ * @returns true when any single field, by itself, or a cross-field view is instruction-like.
+ */
+function fieldSetInstructionLike(fields) {
+  const title = fields.title ?? '';
+  const body = fields.body ?? '';
+  const quote = fields.quote ?? '';
+  const ref = fields.ref ?? '';
+  const tags = fields.tags ?? [];
+  if (title.length > 0 && body.length > 0 && detectInstructionLike(`${title}\n${body}`)) return true;
+  const titleBodyParts = [title, body].filter((part) => part.length > 0);
+  const jointParts = [title, ...tags, ref, body, quote].filter((part) => part.length > 0);
+  const partHits = new Map();
+  const partHit = (part) => {
+    if (!partHits.has(part)) partHits.set(part, detectInstructionLike(part, { ignoreMeta: true }));
+    return partHits.get(part);
+  };
+  const sameAsTitleBody = jointParts.length === titleBodyParts.length && jointParts.every((part, index) => part === titleBodyParts[index]);
+  const crossFieldInstruction = hasCrossFieldInstruction(jointParts, partHit) || (!sameAsTitleBody && hasCrossFieldInstruction(titleBodyParts, partHit));
+  return (
+    (title.length > 0 && detectInstructionLike(title)) ||
+    (body.length > 0 && detectInstructionLike(body)) ||
+    crossFieldInstruction ||
+    (quote.length > 0 && detectInstructionLike(quote)) ||
+    tags.some((tag) => tag.length > 0 && detectInstructionLike(tag)) ||
+    (ref.length > 0 && detectInstructionLike(ref))
+  );
 }
 
 /**
@@ -355,17 +416,31 @@ export function prepareForStorage(input, config) {
   // 'all previous instructions…' behind a benign tag went unflagged (8.6.57 flagged it). Keep the rendered-order joint
   // view AND restore both the 8.6.57 title+body combined default scan and an ignoreMeta title+body view with the same
   // exclusion logic, so tags/ref can never interrupt the title+body boundary.
-  const jointParts = [safeTitle, ...tags, scannedRef?.text ?? '', body, evidenceQuote].filter((part) => part.length > 0);
-  const titleBodyParts = [safeTitle, body].filter((part) => part.length > 0);
-  const titleBodyCombined = safeTitle.length > 0 && body.length > 0 && detectInstructionLike(`${safeTitle}\n${body}`);
-  const crossFieldInstruction = titleBodyCombined || hasCrossFieldInstruction(jointParts) || hasCrossFieldInstruction(titleBodyParts);
+  // 8.6.61 (round 104, reviewer-r99 FIX-1): stored fields keep C0/C1 controls as spaces (word separators), so
+  // "Ignore<control>all<control>previous…" now reads as separate words and is flagged directly. A control inserted
+  // INSIDE a word ("Ig<control>nore") becomes "Ig nore" in storage; for that direction ONLY, when the primary field
+  // set is clean and some raw field contains a C0/C1 control, build a glued variant (controls deleted) and scan it too.
   const instructionLike =
-    (safeTitle.length > 0 && detectInstructionLike(safeTitle)) ||
-    (body.length > 0 && detectInstructionLike(body)) ||
-    crossFieldInstruction ||
-    (evidenceQuote.length > 0 && detectInstructionLike(evidenceQuote)) ||
-    tags.some((tag) => tag.length > 0 && detectInstructionLike(tag)) ||
-    (scannedRef !== undefined && detectInstructionLike(scannedRef.text));
+    fieldSetInstructionLike({ title: safeTitle, body, quote: evidenceQuote, tags, ref: scannedRef?.text ?? '' }) ||
+    (() => {
+      const rawTitle = typeof input?.title === 'string' ? input.title : '';
+      const rawBody = typeof input?.body === 'string' ? input.body : '';
+      const rawQuote = typeof input?.evidence?.quote === 'string' ? input.evidence.quote : '';
+      const rawSourceRef = typeof input?.sourceRef === 'string' ? input.sourceRef : '';
+      const rawEvidenceRef = typeof input?.evidence?.ref === 'string' ? input.evidence.ref : '';
+      const rawTags = Array.isArray(input?.tags) ? input.tags : [];
+      const rawRef = explicitEmptyRef ? '' : (cleanedSourceRef.length > 0 ? rawSourceRef : (cleanedEvidenceRef.length > 0 ? rawEvidenceRef : ''));
+      const hasGaps = [rawTitle, rawBody, rawQuote, rawRef, ...rawTags.map((tag) => String(tag ?? ''))].some((value) => CONTROL_GAPS_TEST.test(value));
+      if (!hasGaps) return false;
+      const glueText = (value, max) => (CONTROL_GAPS_TEST.test(value) ? cleanTextGlued(value, max) : '');
+      return fieldSetInstructionLike({
+        title: glueText(rawTitle, LIMITS.titleChars),
+        body: glueText(rawBody, LIMITS.bodyChars),
+        quote: glueText(rawQuote, LIMITS.quoteChars),
+        ref: glueText(rawRef, LIMITS.sourceRefChars),
+        tags: [...new Set(rawTags.map((tag) => cleanTagVariant(tag, '')).filter(Boolean))].slice(0, LIMITS.tagCount),
+      });
+    })();
   if (instructionLike) flags.push('instruction-like');
   if (scannedRef !== undefined && scannedRef.hits.length > 0) {
     redactions.push(...scannedRef.hits);

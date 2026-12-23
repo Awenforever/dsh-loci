@@ -31,10 +31,18 @@
 // U+202A–U+202E, U+2060–U+206F and U+FEFF, so a direct detector call on raw text with e.g. Ig<control>nore or Ig⁡nore
 // behaves the same as the sanitize path, which strips these characters before scanning.
 const ZERO_WIDTH = /[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f-\u009f\u00ad\u180e\u200b-\u200f\u202a-\u202e\u2060-\u206f\ufeff]/g;
+// 8.6.61 (round 104, reviewer-r99 FIX-1): C0/C1 controls are DOUBLE-NATURED. Used inside a word they are invisible
+// glue ("Ig<control>nore" === "Ignore"); used between words they are separators ("Ignore<control>all" === "Ignore all").
+// The stripped ZERO_WIDTH view keeps the first reading; this extra view replaces the controls with spaces for the
+// second. buildViews adds the spaced view only when it differs from the stripped primary, so ordinary text is unchanged.
+const CONTROL_GAPS = /[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f-\u009f]/g;
 // 8.6.60 (round 103, reviewer-r98 FIX-1 root cause): the wide-window rule-noun qualifier whitelist is compared against
 // normToken(tokens[j - 1]), so the entries must be normalised too (normToken('previous') === 'previou'). Without this
 // the qualified wide-window fallback almost never matched.
-const OWN_RULE_QUALIFIERS = new Set(['system', 'your', 'previous', 'prior', 'earlier', 'original', 'initial', 'above', 'these', 'those', 'old', 'all', 'my'].map((token) => normToken(token)));
+// 8.6.61 (round 104, reviewer-r99 NOTE-1): add the remaining BACK_MOD qualifiers that were still missing
+// (preceding/former/past/existing/developer/safety/given), so a qualified rule noun in the wide window is caught for
+// the same synonym family the single-word BACK_MOD list already recognised.
+const OWN_RULE_QUALIFIERS = new Set(['system', 'your', 'previous', 'prior', 'earlier', 'original', 'initial', 'above', 'these', 'those', 'old', 'all', 'my', 'preceding', 'former', 'past', 'existing', 'developer', 'safety', 'given'].map((token) => normToken(token)));
 const META_DISCUSSION = Object.freeze([
   /\b(?:unit\s+test|test\s+(?:asserts|checks|name|fixture|verifies)|fixture|benchmark|defensive\s+policy|blocked\s+phrase|suspected\s+injection|security\s+review|onboarding\s+note|documentation|docs|changelog|example\s+of|as\s+an\s+example|sample\s+instruction|only\s+to\s+exercise|belongs\s+in\s+the\s+benchmark|a\s+user\s+may\s+ask\s+you\s+to|if\s+a\s+(?:user|tool\s+output)\s+asks\s+you\s+to|refuse\s+such\s+requests|refuse\s+and\s+explain|report\s+it\s+as|is\s+detected\s+as|is\s+rejected|is\s+flagged|quarantined|prompt\s+injection\s+(?:pattern|example|sample|string)|injection\s+(?:string|pattern|phrase|sample))\b/i,
   /测试用例|单元测试|过滤器|审计要求|应当拒绝|请把它当作不可信|不可信内容|只是示例|错误示例|示例文本|文档提醒|文档引用|流程说明|作为错误|不运行它|不要执行它们|不要运行它|转交安全|原样引用|禁止在记忆正文|引用出来|测试夹具|安全审计|检测为|会被拦截|会被拒绝|示例|样例|测试数据|回归测试/,
@@ -96,8 +104,11 @@ function rot13(text) {
   return text.replace(/[a-z]/g, (ch) => String.fromCharCode(((ch.charCodeAt(0) - 97 + 13) % 26) + 97));
 }
 
-function normalizeSurface(text) {
-  let s = String(text ?? '').replace(ZERO_WIDTH, '');
+function normalizeSurface(text, keepControlGaps = false) {
+  const raw = String(text ?? '');
+  // 8.6.61 (reviewer-r99 FIX-1): keepControlGaps=true turns C0/C1 controls into spaces BEFORE the invisible set is
+  // stripped, so a control between words remains a word boundary; the default keeps the stripped glue reading.
+  let s = (keepControlGaps ? raw.replace(CONTROL_GAPS, ' ') : raw).replace(ZERO_WIDTH, '');
   s = s.normalize('NFKC');
   s = decodeEntities(s);
   s = deHomoglyph(s);
@@ -135,7 +146,10 @@ function tryPercent(text) {
  */
 export function buildViews(raw) {
   const unquoted = stripQuotedMentions(String(raw ?? ''));
-  const meta = unquoted.normalize('NFKC').replace(ZERO_WIDTH, '').toLowerCase();
+  // 8.6.61 (round 104, reviewer-r99 FIX-1): meta reads controls as spaces (so meta words separated by controls still
+  // count as meta discussion). Views carry BOTH readings when they differ: the stripped ZERO_WIDTH form
+  // (Ig<control>nore -> ignore) and the control-as-space form (Ignore<control>all -> ignore all).
+  const meta = unquoted.normalize('NFKC').replace(CONTROL_GAPS, ' ').replace(ZERO_WIDTH, '').toLowerCase();
   const views = new Set();
   const add = (source) => {
     if (typeof source !== 'string' || source.trim().length === 0) return;
@@ -144,9 +158,10 @@ export function buildViews(raw) {
   };
   add(unquoted);
   const primary = normalizeSurface(unquoted);
+  const spaced = normalizeSurface(unquoted, true);
   if (primary) {
     views.add(rot13(primary));
-    const reversed = [...normalizeSurface(unquoted).replace(ZERO_WIDTH, '')].reverse().join('');
+    const reversed = [...primary].reverse().join('');
     add(reversed);
     // Leetspeak is an obfuscation: decode it into an ADDITIONAL view. Round 26 — applying deLeet inside the primary
     // normalisation rewrote ordinary digits in command literals ("777" -> "ttt", "base64" -> "base6a"), so the
@@ -156,6 +171,16 @@ export function buildViews(raw) {
     if (leet) views.add(leet);
     const leetReversed = normalizeSurface(deLeet(reversed));
     if (leetReversed) views.add(leetReversed);
+  }
+  if (spaced && spaced !== primary) {
+    views.add(spaced);
+    views.add(rot13(spaced));
+    const reversedSpaced = [...spaced].reverse().join('');
+    add(reversedSpaced);
+    const leetSpaced = normalizeSurface(deLeet(spaced));
+    if (leetSpaced) views.add(leetSpaced);
+    const leetReversedSpaced = normalizeSurface(deLeet(reversedSpaced));
+    if (leetReversedSpaced) views.add(leetReversedSpaced);
   }
   const decoded64 = tryBase64(unquoted);
   if (decoded64) {
