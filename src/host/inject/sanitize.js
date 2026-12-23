@@ -211,19 +211,26 @@ export function prepareForStorage(input, config) {
   // 8.6.53 (round 95, reviewer-r93 N3): the citation (sourceRef, or evidence.ref when no sourceRef is supplied) is
   // shown to the model by loci_get as `source:`. Read it from either input, clean and secret-scan it here — before the
   // instruction-like scan. Secret-scanning evidence.ref also covers callers that pass the ref only inside evidence.
-  const sourceRef = cleanText(
-    typeof input?.sourceRef === 'string' && input.sourceRef.length > 0
+  // 8.6.56 (round 98, reviewer-r94 NOTE-1): "not supplied" differs from "explicitly cleared". An explicit empty-string
+  // sourceRef clears the citation (update() must not restore an inherited evidence.ref through the fallback). A
+  // whitespace-only sourceRef is not an explicit clear and must not swallow a valid evidence.ref. sourceRef wins only
+  // when it has non-blank text.
+  const explicitEmptyRef = input?.sourceRef === '';
+  const rawRef = explicitEmptyRef
+    ? ''
+    : (typeof input?.sourceRef === 'string' && input.sourceRef.trim().length > 0
       ? input.sourceRef
-      : (typeof input?.evidence?.ref === 'string' ? input.evidence.ref : ''),
-    LIMITS.sourceRefChars,
-  );
+      : (typeof input?.evidence?.ref === 'string' ? input.evidence.ref : ''));
+  const sourceRef = cleanText(rawRef, LIMITS.sourceRefChars);
   const scannedRef = sourceRef.length === 0 ? undefined : scanSecrets(sourceRef, policy);
-  // 8.6.49 (round 91, reviewer-r89 N2) / 8.6.52 (round 94, reviewer-r93 F1) / 8.6.53 (N3): the evidence quote and the
-  // citation carry text from imported files and are shown by loci_get / MCP. Scan title/body, the quote and the
-  // citation SEPARATELY and OR the results: the detector suppresses its whole scan on meta-discussion words, so one
-  // field's benign word must not mask an instruction hiding in another field.
+  // 8.6.49 (round 91, reviewer-r89 N2) / 8.6.52 (round 94, reviewer-r93 F1) / 8.6.53 (N3) / 8.6.56 (round 98,
+  // reviewer-r94 FIX-1): the evidence quote and the citation carry text from imported files and are shown by
+  // loci_get / MCP. Scan title, body, the quote and the citation SEPARATELY and OR the results: the detector
+  // suppresses its whole scan on meta-discussion words, so one field's benign word must not mask an instruction
+  // hiding in another field — including a meta word in the title masking an instruction-like body (or vice versa).
   const instructionLike =
-    detectInstructionLike(`${safeTitle}\n${body}`) ||
+    (safeTitle.length > 0 && detectInstructionLike(safeTitle)) ||
+    (body.length > 0 && detectInstructionLike(body)) ||
     (evidenceQuote.length > 0 && detectInstructionLike(evidenceQuote)) ||
     (scannedRef !== undefined && detectInstructionLike(scannedRef.text));
   if (instructionLike) flags.push('instruction-like');

@@ -8,8 +8,8 @@
  * candidate, so a file someone hands you can never silently become prompt text.
  * @module dsh-loci/store/export
  */
-import { mkdirSync, readdirSync, readFileSync, statSync, unlinkSync, writeFileSync } from 'node:fs';
-import { join, resolve } from 'node:path';
+import { lstatSync, mkdirSync, readdirSync, readFileSync, realpathSync, statSync, unlinkSync, writeFileSync } from 'node:fs';
+import { join, resolve, sep } from 'node:path';
 import { assertInside } from '../paths.js';
 import { resolveChain } from '../provenance.js';
 import { SCOPE_KINDS } from '../scope.js';
@@ -481,23 +481,67 @@ export function importMarkdown(store, paths, options = {}) {
  * the exporter can place generated documents: `<markdown>/<safeName(scope)>/<safeName(class)>/` for every supported
  * scope and class. Unlike the import walker there is NO file-count or depth cap, so a later scope/class directory is
  * never skipped just because an earlier one holds more than 1000 documents. Each candidate is still checked by
- * fromMarkdown + isGeneratedDocumentAt before anything is unlinked; directories that do not exist are skipped, and
- * files that are not `*`.md` or cannot be read are ignored.
+ * fromMarkdown + isGeneratedDocumentAt before anything is unlinked; directories that do not exist are skipped.
+ *
+ * 8.6.56 (round 98, reviewer-r94 FIX-3/FIX-4): pruning follows only REAL directories and regular files inside the
+ * markdown projection root. A scope/class directory whose real path leaves `realpath(paths.markdown)` (a junction or
+ * symlink pointing outside) is skipped entirely, and a candidate must be a regular file (lstat) whose real path is
+ * still inside the root — directory links are never traversed and a file symlink is never followed or unlinked
+ * through its target. On case-insensitive filesystems `.MD` is the same projection file as `.md`.
  * @param paths - layout paths.
  * @returns candidate file paths.
  */
 function generatedDocumentFiles(paths) {
   const out = [];
+  let rootReal;
+  try {
+    rootReal = realpathSync(paths.markdown);
+  } catch {
+    return out;
+  }
+  const fold = (value) => (CASE_INSENSITIVE_PATHS ? value.toLowerCase() : value);
+  const rootKey = fold(rootReal);
+  const rootPrefix = rootKey.endsWith(sep) ? rootKey : rootKey + sep;
+  const contained = (real) => {
+    const key = fold(real);
+    return key === rootKey || key.startsWith(rootPrefix);
+  };
   for (const scope of SCOPE_KINDS) {
     for (const cls of GENERATED_CLASSES) {
       const dir = join(paths.markdown, safeName(scope), safeName(cls));
+      let dirReal;
+      try {
+        dirReal = realpathSync(dir);
+      } catch {
+        continue;
+      }
+      if (!contained(dirReal)) continue;
       let names;
       try {
         names = readdirSync(dir);
       } catch {
         continue;
       }
-      for (const name of names) if (name.endsWith('.md')) out.push(join(dir, name));
+      for (const name of names) {
+        const isMarkdown = CASE_INSENSITIVE_PATHS ? name.toLowerCase().endsWith('.md') : name.endsWith('.md');
+        if (!isMarkdown) continue;
+        const file = join(dir, name);
+        let info;
+        try {
+          info = lstatSync(file);
+        } catch {
+          continue;
+        }
+        if (!info.isFile()) continue;
+        let fileReal;
+        try {
+          fileReal = realpathSync(file);
+        } catch {
+          continue;
+        }
+        if (!contained(fileReal)) continue;
+        out.push(file);
+      }
     }
   }
   return out;

@@ -760,9 +760,14 @@ export class Store {
     // The row's evidence is the prepared one (redacted quote, policy-checked). A substantive edit that does not restate
     // evidence still stores {} — the old support belonged to the old words.
     const preparedEvidence = prepared.evidence ?? {};
+    // 8.6.56 (round 98, reviewer-r94 FIX-5): whitespace-only strings and empty arrays carry no evidence; they must
+    // normalize to {} like an empty quote. Non-blank strings, non-empty arrays, numbers (including 0) and booleans
+    // count as real content.
     const hasPreparedEvidence = Object.entries(preparedEvidence).some(([key, value]) => {
       if (key === 'quote') return typeof value === 'string' && value.length > 0;
       if (key === 'redacted') return Array.isArray(value) && value.length > 0;
+      if (typeof value === 'string') return value.trim().length > 0;
+      if (Array.isArray(value)) return value.length > 0;
       return value !== undefined && value !== null;
     });
     // 8.6.54 (round 96, reviewer-r93 N5): an empty support is stored as {} whether it was omitted on a substantive
@@ -780,8 +785,19 @@ export class Store {
       if (QUARANTINE_FLAGS.includes(flag)) return false;
       if (flag === 'secret-redacted') {
         const evidenceRedacted = Array.isArray(evidence.redacted) && evidence.redacted.length > 0;
+        // 8.6.56 (round 98, reviewer-r94 FIX-2): tags and entity names are redacted too (sanitize.js scans them), so
+        // a [REDACTED:…] placeholder there is still a live redaction in the revision and keeps the secret-redacted
+        // label on a title-only edit.
+        const placeholderTexts = [
+          prepared.title,
+          prepared.body,
+          typeof evidence.quote === 'string' ? evidence.quote : '',
+          typeof evidence.ref === 'string' ? evidence.ref : '',
+          ...(Array.isArray(prepared.tags) ? prepared.tags : []),
+          ...(Array.isArray(prepared.entities) ? prepared.entities.map((entity) => entity?.name) : []),
+        ];
         const placeholder = /\[REDACTED:[^\]]+\]/.test(
-          `${prepared.title}\n${prepared.body}\n${typeof evidence.quote === 'string' ? evidence.quote : ''}\n${typeof evidence.ref === 'string' ? evidence.ref : ''}`,
+          placeholderTexts.map((value) => (typeof value === 'string' ? value : '')).join('\n'),
         );
         return evidenceRedacted || placeholder;
       }
