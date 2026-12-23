@@ -324,29 +324,22 @@ function fieldSetInstructionLike(fields) {
 }
 
 /**
- * 8.6.63 (round 106, reviewer-r101 FIX-2) / 8.6.64 (round 107, reviewer-r102 FIX-1/FIX-3 + both-hit NOTE):
- * scan one field for secrets in BOTH readings when the raw text contains C0/C1 controls. Controls turning into spaces
- * make the space-preserving primary text one character longer per control than the legacy glued form, so a credential
- * ending at the field cap could fall off the primary text although the glued text contained it whole (8.6.60 caught
- * it; 8.6.61/62 missed it). The glued form is scanned as an extra safety reading, with three rules learned from r102:
- *   1. The glued reading is used ONLY for secret detection/redaction output. It is never the reading the
- *      instruction-like detector sees: controls between words disappear in the glued form ("Please\u0001ignore" ->
- *      "Pleaseignore"), which would hide a control-separated instruction. instructionText is ALWAYS the primary
- *      spaced (and primary-redacted) text, so a glued-only secret hit can no longer drop the instruction-like flag.
- *   2. A glued-only anonymous 'high-entropy-token' hit is ignored: joining camelCase words across controls
- *      ("Release\u0001Notes\u0001For…") produced long mixed-class tokens that 8.6.60 wrongly redacted as high
- *      entropy. Explicit named secret patterns are still honored on the glued form; primary high-entropy stays intact.
- *   3. On a real hit: glued-only -> stored text is the glued scan's redacted text (placeholder, no half-secret);
- *      both readings hit and the glued hits cover the primary hits -> stored text is the glued redacted text too, so
- *      a half-secret hidden in the other reading is not left behind while only its pattern name was merged; if the
- *      glued hits do not cover the primary hits, keep the primary redacted text and merge the hit names (fallback).
- *      Under reject policy the hits mark the result rejected; public write paths refuse rejected results.
- * No control in raw, identical cleaned text, or no real glued hits -> primary scan result (instructionText == text).
+ * 8.6.65 (round 108, reviewer-r104 FIX-1/FIX-2/FIX-3): secret scanning reads BOTH the space-preserving primary text
+ * and, when the raw field contains C0/C1 controls, the glued reading (controls removed). Only explicit named secret
+ * patterns from the glued reading are honored; glued anonymous high-entropy hits are never honored (joining camelCase
+ * words across controls produced false positives in 8.6.60 and again in 8.6.64 when primary already had a hit).
+ * Glued explicit hits are redacted IN PLACE IN THE SPACED PRIMARY TEXT by whitespace-tolerant matching: the matched
+ * glued token is searched in the primary text allowing optional whitespace between its characters (controls became
+ * spaces), and for cap-truncated tails the longest prefix that still occurs is redacted. Consequently stored text is
+ * always a space-preserving text: words are never merged ("Please ignore …" stays readable), instruction detection
+ * reads the same spaced text, and a later title-only update or export→import re-scan still detects instruction-like
+ * content. Anonymous glued-only high-entropy tokens remain uncaught by that rule (documented trade-off).
  * @param rawText - raw input text (already string-coerced like cleanText).
- * @param primaryCleaned - space-preserving cleaned text scanned normally and used for instruction detection.
+ * @param primaryCleaned - space-preserving cleaned text (the stored reading).
  * @param policy - 'redact' or 'reject'.
  * @param gluedBuilder - returns the legacy glued-cleaned text at the same cap.
- * @returns {{text: string, hits: string[], instructionText: string}} stored text, hit names, instruction-scan text.
+ * @returns {{text: string, hits: string[], instructionText: string}} stored spaced text, hit names, and the reading
+ *          for instruction detection (the same spaced text).
  */
 function scanSecretsWithGlued(rawText, primaryCleaned, policy, gluedBuilder) {
   const primaryScan = scanSecrets(primaryCleaned, policy);
@@ -355,28 +348,78 @@ function scanSecretsWithGlued(rawText, primaryCleaned, policy, gluedBuilder) {
   const gluedCleaned = gluedBuilder(rawText);
   if (gluedCleaned === primaryCleaned) return base;
   const gluedScan = scanSecrets(gluedCleaned, policy);
-  if (gluedScan.hits.length === 0) return base;
-  // r102 FIX-3: a glued-only anonymous high-entropy hit is the old 8.6.60 camelCase false positive, not a secret.
-  if (primaryScan.hits.length === 0 && gluedScan.hits.every((hit) => hit === 'high-entropy-token')) return base;
-  const merged = [...new Set([...primaryScan.hits, ...gluedScan.hits])];
-  if (primaryScan.hits.length === 0) return { text: gluedScan.text, hits: merged, instructionText: primaryScan.text };
-  // r102 NOTE (both-hit): prefer the glued redacted text when it already reports every primary hit name; then the
-  // hidden half-secret in the glued reading is redacted too and no raw fragment is left in the stored text.
-  if (primaryScan.hits.every((hit) => gluedScan.hits.includes(hit))) {
-    return { text: gluedScan.text, hits: merged, instructionText: primaryScan.text };
-  }
-  return { text: primaryScan.text, hits: merged, instructionText: primaryScan.text };
+  const explicit = gluedScan.hits.filter((hit) => hit !== 'high-entropy-token');
+  if (explicit.length === 0) return base;
+  const merged = [...new Set([...primaryScan.hits, ...explicit])];
+  const text = policy === 'redact' ? redactSpacedExplicit(primaryScan.text, gluedCleaned) : primaryScan.text;
+  return { text, hits: merged, instructionText: text };
 }
 
 /**
- * 8.6.64 (round 107, reviewer-r102 FIX-2): scan EVERY raw tag that cleans to the same stored tag. Tags are stored
- * deduplicated by their spaced cleaned text, but different raw strings can clean to the same tag: e.g. ['sk- BBB…',
- * 'sk-\u0001BBB…'] both clean to 'sk- BBB…'. 8.6.63 remembered only the first raw string per cleaned tag and scanned
- * only that one, so a later hidden (control-carrying) variant sharing the cleaned tag was never scanned and its
- * credential was neither redacted nor rejected. Each raw variant is scanned through scanSecretsWithGlued; the hit
- * names are unioned across all variants. Storage: if glued variants produced redacted text identical for every hitting
- * variant, use it; if hitting variants disagree, fall back to the deduplicated hit placeholders (never the unredacted
- * primary tag); primary-only hits keep the primary redacted text.
+ * Collect the explicit named secret matches found in a glued-cleaned text (anonymous high entropy excluded).
+ * @param gluedCleaned - glued cleaned text.
+ * @returns {Map<string, string[]>} pattern name -> distinct matched substrings.
+ */
+function explicitGluedMatches(gluedCleaned) {
+  const byName = new Map();
+  for (const pattern of SECRET_PATTERNS) {
+    pattern.re.lastIndex = 0;
+    const found = [];
+    let match;
+    while ((match = pattern.re.exec(gluedCleaned)) !== null) {
+      if (match[0].length === 0) { pattern.re.lastIndex += 1; continue; }
+      if (!found.includes(match[0])) found.push(match[0]);
+    }
+    if (found.length > 0) byName.set(pattern.name, found);
+  }
+  return byName;
+}
+
+/**
+ * Redact in a spaced primary text every explicit secret match found in the glued text. The primary text is split so
+ * existing [REDACTED:<pattern>] placeholders are never modified. For each matched glued token the longest prefix that
+ * occurs in a non-placeholder segment with optional whitespace between characters is replaced by the placeholder; this
+ * handles controls turned into spaces inside the token and tails truncated by the field cap. If no prefix of length
+ * >= 4 occurs, nothing is replaced (the fragment was fully cut off; there is no half-secret left in the spaced text).
+ * @param spacedRedactedText - primaryScan.text (may already contain placeholders).
+ * @param gluedCleaned - glued cleaned text to harvest explicit patterns from.
+ * @returns {string} spaced redacted text.
+ */
+function redactSpacedExplicit(spacedRedactedText, gluedCleaned) {
+  const byName = explicitGluedMatches(gluedCleaned);
+  let text = spacedRedactedText;
+  const escapeRe = (ch) => ch.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+  for (const [name, matches] of byName) {
+    const placeholder = `[REDACTED:${name}]`;
+    for (const hit of matches) {
+      const chars = [...hit];
+      const segments = text.split(/(\[REDACTED:[a-z-]+\])/g);
+      for (let len = chars.length; len >= 4; len -= 1) {
+        const source = chars.slice(0, len).map(escapeRe).join('\\s*');
+        const re = new RegExp(source, 'g');
+        let changed = false;
+        for (let i = 0; i < segments.length; i += 2) {
+          if (!segments[i]) continue;
+          re.lastIndex = 0;
+          if (re.test(segments[i])) {
+            re.lastIndex = 0;
+            segments[i] = segments[i].replace(re, placeholder);
+            changed = true;
+          }
+        }
+        if (changed) { text = segments.join(''); break; }
+      }
+    }
+  }
+  return text;
+}
+
+/**
+ * 8.6.65 (round 108, reviewer-r104 FIX-2): tags are stored deduplicated by spaced cleaned text, but different raw
+ * variants can clean to the same tag. Every raw variant is scanned; each variant's glued explicit hits are applied to
+ * the same spaced tag text (even when the hit name equals a primary hit name), so hidden duplicates and same-pattern
+ * both-hit variants leave placeholders rather than half-secrets. Hits are unioned across variants. The stored tag is
+ * always the spaced text with tolerant in-place redaction; instructionText is the same spaced text.
  * @param rawVariants - every raw tag string (already String-coerced) whose cleanTag result equals primaryTag.
  * @param primaryTag - stored spaced tag.
  * @param policy - 'redact' or 'reject'.
@@ -384,23 +427,19 @@ function scanSecretsWithGlued(rawText, primaryCleaned, policy, gluedBuilder) {
  */
 function scanTagVariants(rawVariants, primaryTag, policy) {
   const primaryScan = scanSecrets(primaryTag, policy);
-  const hits = [...primaryScan.hits];
-  let gluedText = null;
-  let conflict = false;
+  let hits = [...primaryScan.hits];
+  let text = primaryScan.text;
   for (const raw of rawVariants) {
-    const res = scanSecretsWithGlued(raw, primaryTag, policy, (text) => cleanTagVariant(text, ''));
-    for (const hit of res.hits) if (!hits.includes(hit)) hits.push(hit);
-    if (res.hits.some((hit) => !primaryScan.hits.includes(hit))) {
-      if (gluedText === null) gluedText = res.text;
-      else if (gluedText !== res.text) conflict = true;
-    }
+    if (typeof raw !== 'string' || !CONTROL_GAPS_TEST.test(raw)) continue;
+    const gluedCleaned = cleanTagVariant(raw, '');
+    if (gluedCleaned === primaryTag) continue;
+    const gluedScan = scanSecrets(gluedCleaned, policy);
+    const explicit = gluedScan.hits.filter((hit) => hit !== 'high-entropy-token');
+    if (explicit.length === 0) continue;
+    for (const hit of explicit) if (!hits.includes(hit)) hits.push(hit);
+    if (policy === 'redact') text = redactSpacedExplicit(text, gluedCleaned);
   }
-  if (hits.length === 0) return { text: primaryScan.text, hits, instructionText: primaryScan.text };
-  if (gluedText !== null) {
-    const text = conflict ? hits.map((hit) => `[REDACTED:${hit}]`).join(' ') : gluedText;
-    return { text, hits, instructionText: primaryScan.text };
-  }
-  return { text: primaryScan.text, hits, instructionText: primaryScan.text };
+  return { text, hits, instructionText: text };
 }
 
 /**
