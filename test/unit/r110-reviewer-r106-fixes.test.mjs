@@ -57,17 +57,21 @@ test('R110/FIX-2: many identical or near-identical raw tag variants sharing one 
   assert.equal((r.tags[0].match(/\[REDACTED:credential-assignment-cjk\]/g) || []).length, 4);
   assert.ok(msIdentical < 3000, `4000 identical raw tag variants took ${msIdentical} ms`);
 
-  // Distinct raw strings (leading spaces differ, so dedupe by raw cannot skip them) that all clean to the same tag.
-  const distinct = Array.from({ length: 1000 }, (_, i) => ' '.repeat(i % 37) + raw);
+  // Truly distinct raw strings (leading space counts 0..999 differ, so dedupe by raw cannot skip them) that all
+  // clean to the same tag. NOTE: an earlier version used i % 37 (only 37 unique); reviewer-r107 NOTE-2 caught that.
+  const distinct = Array.from({ length: 1000 }, (_, i) => ' '.repeat(i) + raw);
+  assert.equal(new Set(distinct).size, 1000);
+  assert.equal(new Set(distinct.map((tag) => tag.trim())).size, 1);
   const t1 = Date.now();
   const r2 = prep({ title: 'R110 perf title', body: 'R110 clean body', tags: distinct });
   const msDistinct = Date.now() - t1;
   assert.equal(r2.tags.length, 1);
   assert.equal(r2.tags[0], r.tags[0]);
-  assert.ok(msDistinct < 4000, `1000 distinct raw tag variants took ${msDistinct} ms`);
+  assert.ok(msDistinct < 4000, `1000 actually distinct raw tag variants took ${msDistinct} ms`);
 });
 
-test('R110/NOTE-2: glued scanning is always redact-mode, so reject redactions match redact redactions for chained hits', () => {
+test('R110/NOTE-2: glued/folded extra reads are always redact-mode, so their hits match redact; primary reject may still list extra chained pattern names', () => {
+  // Glued read: fixed to 'redact' mode, so the earlier presigned-url pattern cannot match across the placeholder.
   const body = '?si\u0001g=sk-' + A20;
   const rr = prep({ title: 'clean title', body });
   const rj = prep({ title: 'clean title', body }, 'reject');
@@ -76,4 +80,12 @@ test('R110/NOTE-2: glued scanning is always redact-mode, so reject redactions ma
   assert.deepEqual(rj.redactions, ['openai-key']);
   assert.equal(rj.rejected, true);
   assert.ok(rj.flags.includes('secret-redacted'));
+  // Primary read: reject keeps the unredacted text for a later pattern, so it can report an extra chained name.
+  const primary = prep({ title: 'clean title', body: 'password: sk-' + A20 });
+  const primaryRejected = prep({ title: 'clean title', body: 'password: sk-' + A20 }, 'reject');
+  assert.equal(primary.body, 'password: [REDACTED:openai-key]');
+  assert.deepEqual(primary.redactions, ['openai-key']);
+  assert.equal(primaryRejected.rejected, true);
+  assert.deepEqual(primaryRejected.redactions, ['openai-key', 'credential-assignment']);
+  assert.ok(primaryRejected.flags.includes('secret-redacted'));
 });

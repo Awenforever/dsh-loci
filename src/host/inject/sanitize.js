@@ -515,27 +515,56 @@ function collectGluedIntervals(atoms, gluedMap) {
 }
 
 /**
- * 8.6.68 (round 110, reviewer-r106 FIX-1): erase placeholder-looking blocks for an extra scan view. Closed
- * [REDACTED:...] blocks (up to 64 characters, no newline/nested brackets) are removed entirely; a leftover unclosed
- * '[REDACTED:' literal is removed while the attacker text after it stays as token characters. map[k] is the raw index
- * of folded character k, so any match in the folded view maps back to a raw span that includes the erased block.
+ * 8.6.69 (round 111, reviewer-r107 FIX-1 + NOTE-3): build a bracket-folded copy of the raw text for an extra scan
+ * view. Any balanced bracket group [...] (any content, nested brackets tracked by depth, newlines allowed, generous
+ * 2048-char limit) is erased whole, together with immediately following extra ']' closers. A stray ']' or unmatched
+ * '[' is transparent (dropped). An unmatched '[REDACTED:' erases the literal ten chars while keeping the following
+ * text as token characters; the first kept character after an unmatched '[' or '[REDACTED:' maps back to that
+ * bracket's raw index, so a credential detected right after it covers the bracket/literal in the final raw interval.
+ * This closes the malformed placeholder bypasses (empty name [REDACTED:], extra ']', >64-char names, nested brackets,
+ * newlines) and also joins tokens across arbitrary bracketed noise. Only runs when raw contains '[' or ']'.
+ * map[k] is the raw index of folded character k, so any match in the folded view maps back to a raw span that
+ * includes the erased brackets. Stored text still comes from the primary spaced atoms; brackets are only removed
+ * when a matched raw interval covers them.
  * @param rawText - raw text.
  * @returns {{text: string, map: number[]|null, changed: boolean}} folded text and raw index map.
  */
-function foldPlaceholderBlocksForScan(rawText) {
+function foldBracketBlocksForScan(rawText) {
   const raw = String(rawText ?? '');
-  if (!raw.includes('[REDACTED:')) return { text: raw, map: null, changed: false };
+  if (!raw.includes('[') && !raw.includes(']')) return { text: raw, map: null, changed: false };
   const chars = [];
   const map = [];
   let changed = false;
+  let pendingPrefixStart = -1;
   let i = 0;
   while (i < raw.length) {
-    if (raw.startsWith('[REDACTED:', i)) {
-      const closed = /^\[REDACTED:[^\[\]\r\n]{1,64}\]/.exec(raw.slice(i, i + 80));
-      if (closed) { i += closed[0].length; changed = true; continue; }
-      i += '[REDACTED:'.length; changed = true; continue;
+    const ch = raw[i];
+    if (ch === '[') {
+      const literal = raw.startsWith('[REDACTED:', i);
+      let depth = 1;
+      let close = -1;
+      const limit = Math.min(raw.length, i + 2048);
+      for (let j = i + 1; j < limit; j += 1) {
+        const c = raw[j];
+        if (c === '[') depth += 1;
+        else if (c === ']') { depth -= 1; if (depth === 0) { close = j; break; } }
+      }
+      if (close >= 0) {
+        i = close + 1;
+        while (i < raw.length && raw[i] === ']') i += 1;
+        changed = true;
+        continue;
+      }
+      if (pendingPrefixStart < 0) pendingPrefixStart = i;
+      if (literal) i += '[REDACTED:'.length; else i += 1;
+      changed = true;
+      continue;
     }
-    chars.push(raw[i]); map.push(i); i += 1;
+    if (ch === ']') { changed = true; i += 1; continue; }
+    chars.push(ch);
+    map.push(pendingPrefixStart >= 0 ? pendingPrefixStart : i);
+    pendingPrefixStart = -1;
+    i += 1;
   }
   return { text: chars.join(''), map, changed };
 }
@@ -551,7 +580,7 @@ function foldPlaceholderBlocksForScan(rawText) {
  * @returns {{hits: string[], intervals: object[]}} extra hits and raw intervals.
  */
 function foldedExplicitScan(raw, kind, maxChars) {
-  const folded = foldPlaceholderBlocksForScan(raw);
+  const folded = foldBracketBlocksForScan(raw);
   if (!folded.changed || !folded.map) return { hits: [], intervals: [] };
   const hits = [];
   const intervals = [];
@@ -690,7 +719,7 @@ function scanFieldSecrets(rawText, maxChars, policy) {
       if (gluedScan.hits.length > 0) intervals.push(...collectGluedIntervals(gluedScan.atoms, gluedMapped.map));
     }
   }
-  if (raw.includes('[REDACTED:')) {
+  if (raw.includes('[') || raw.includes(']')) {
     const foldedScan = foldedExplicitScan(raw, 'field', maxChars);
     for (const hit of foldedScan.hits) if (!mergedHits.includes(hit)) mergedHits.push(hit);
     intervals.push(...foldedScan.intervals);
@@ -734,7 +763,7 @@ function scanTagVariants(rawVariants, primaryTag, policy) {
         }
       }
     }
-    if (raw.includes('[REDACTED:')) {
+    if (raw.includes('[') || raw.includes(']')) {
       const foldedScan = foldedExplicitScan(raw, 'tag', LIMITS.tagChars);
       for (const hit of foldedScan.hits) if (!hits.includes(hit)) hits.push(hit);
       variantIntervals.push(...foldedScan.intervals);
