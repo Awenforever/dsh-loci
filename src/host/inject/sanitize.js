@@ -497,17 +497,44 @@ function scanSecretsWithAtoms(text, policy, includeHighEntropy = true) {
 const SECRET_PATTERN_INDEX = new Map(SECRET_PATTERNS.map((pattern, index) => [pattern.name, index]));
 
 /**
- * 8.6.71: maximum residual characters erased after one unmatched opener, maximum residual variants per raw, and the
- * per-prepareForStorage work budget for residual variants (in scanned-character units). Base views always run.
+ * 8.6.71 / 8.6.72 (reviewer probes): maximum residual characters erased after one unmatched opener. Full independent
+ * per-opener enumeration is used only for short raws (<= 128 chars) with at most 4 unmatched openers (Cartesian
+ * product <= 9^4 = 6561 variants), so short split credentials are covered for every combination of residual lengths.
+ * Longer raws use a deterministic per-raw bounded enumeration (64 variants by increasing total skipped chars); more
+ * than 4 unmatched openers use the eight uniform-skip views. There is NO shared cross-field budget: every raw gets the
+ * same treatment regardless of how many other fields/tags/entities precede it (no starvation bypass). Base views and
+ * the baseline primary/glued scans always run.
  */
 const FOLD_RESIDUAL_MAX_SKIP = 8;
-const FOLD_RESIDUAL_MAX_VARIANTS = 128;
-const FOLD_VARIANT_WORK_BUDGET = 20000000;
+const FOLD_RESIDUAL_FULL_RAW_MAX = 128;
+const FOLD_RESIDUAL_FULL_MAX_VARIANTS = 6561;
+const FOLD_RESIDUAL_LARGE_MAX_VARIANTS = 48;
+const FOLD_RESIDUAL_UNIFORM_MAX_VARIANTS = 8;
 const WS_TEST = /\s/;
 
-/** Create a per-call context holding the cleaned-text scan cache and the residual-variant work counter. */
+/** Create a per-call context holding the cleaned-text scan cache (no cross-field variant budget). */
 function createFoldContext() {
-  return { scanCache: new Map(), variantWork: 0 };
+  return { scanCache: new Map() };
+}
+
+/**
+ * 8.6.72: cheap negative test used by the folded/residual scan path only. Returns true when no explicit pattern can
+ * match (no EXPLICIT_SECRET_ANCHOR literal) and, if requested, no high-entropy blob can qualify either. The folded
+ * caller then skips building per-character atoms and running the regexes for this variant (most residual variants of
+ * long drain-like inputs are negative). Primary/glued scans still call scanSecretsWithAtoms directly because their
+ * atoms are needed for the overlay even when they have no hits.
+ */
+function quickNoFoldedSecret(text, includeHighEntropy) {
+  if (EXPLICIT_SECRET_ANCHOR.test(text)) return false;
+  if (!includeHighEntropy) return true;
+  const blob = /[A-Za-z0-9+/_=-]{40,}/g;
+  let m;
+  while ((m = blob.exec(text)) !== null) {
+    const token = m[0];
+    const classes = (/[a-z]/.test(token) ? 1 : 0) + (/[A-Z]/.test(token) ? 1 : 0) + (/[0-9]/.test(token) ? 1 : 0);
+    if (classes >= 2 && entropy(token) >= 4.2) return false;
+  }
+  return true;
 }
 
 /** Scan a cleaned text with the shared per-call cache (hits/atoms depend only on the text and the high-entropy flag). */
@@ -516,7 +543,9 @@ function scanFoldCleaned(ctx, text, includeHighEntropy) {
   const key = (includeHighEntropy ? 'H|' : 'E|') + text;
   let res = ctx.scanCache.get(key);
   if (res === undefined) {
-    res = scanSecretsWithAtoms(text, 'redact', includeHighEntropy);
+    res = quickNoFoldedSecret(text, includeHighEntropy)
+      ? { text, hits: [], atoms: [] }
+      : scanSecretsWithAtoms(text, 'redact', includeHighEntropy);
     if (ctx.scanCache.size < 1024) ctx.scanCache.set(key, res);
   }
   return res;
@@ -696,7 +725,18 @@ function cleanFoldedFieldView(base, dels, maxChars, gapReplacement) {
     const ch = text[i];
     if (ch === '\r') {
       feed('\n', rawStart[i], rawEnd[i]);
-      if (i + 1 < text.length && text[i + 1] === '\n' && !inDeletion(i + 1, dels, d)) i += 1;
+      // 8.6.72: after deletions a CR may be followed by the next KEPT character; if that character is LF the pair is
+      // still one CRLF in the variant text (reviewer-r110 fuzz mismatch: deleted LF between CR and LF produced two
+      // newlines instead of one). Skip all deletion ranges (including consecutive/overlapping ones) to find that char.
+      let j = i + 1;
+      let dj = d;
+      while (dj < dels.length) {
+        while (dj < dels.length && j >= dels[dj][1]) dj += 1;
+        if (dj >= dels.length || j < dels[dj][0]) break;
+        j = dels[dj][1];
+        dj += 1;
+      }
+      if (j < text.length && text[j] === '\n') i = j;
     } else if (CONTROL_GAPS_TEST.test(ch)) {
       if (gapReplacement) for (const g of gapReplacement) feed(g, rawStart[i], rawEnd[i]);
     } else if (!UNSAFE_TEST.test(ch)) {
@@ -771,14 +811,19 @@ function cleanFoldedTagView(base, dels, maxChars, gapReplacement) {
 }
 
 /**
- * 8.6.71 (reviewer-r109 FIX-1): enumerate independent per-opener residual skips. Each opener has options
- * k = 0..min(8, run). When the full Cartesian product fits in FOLD_RESIDUAL_MAX_VARIANTS every combination is included
- * (all mixed-length pairs up to 9x9); otherwise combinations are added by increasing total skipped chars up to the
- * variant cap. The all-zero combination is excluded (it is the base view).
+ * 8.6.71 (reviewer-r109 FIX-1) / 8.6.72 (reviewer probes FIX-1/FIX-2): enumerate independent per-opener residual
+ * skips. Each opener has options k = 0..min(8, run).
+ *  - rawLength <= 128 and 1..4 unmatched openers: the COMPLETE Cartesian product (max 9^4 = 6561, sorted by total
+ *    skipped chars) is returned. This closes the 8.6.71 truncation bypass where e.g. (5,3,0) among three openers was
+ *    beyond the first 128 combos.
+ *  - longer raws (or more than 4 openers): more than 4 openers use the eight uniform-skip views; otherwise up to 64
+ *    combinations are enumerated by increasing total skipped chars. Deterministic per raw, never shared across raws.
+ * The all-zero combination is excluded (it is the base view).
  * @param openers - [{ at, run }] unmatched residual runs with run > 0.
+ * @param rawLength - length of the raw text being scanned.
  * @returns {number[][]} skip count per opener.
  */
-function buildResidualSkipCombinations(openers) {
+function buildResidualSkipCombinations(openers, rawLength) {
   if (openers.length === 0) return [];
   const caps = openers.map((o) => Math.min(FOLD_RESIDUAL_MAX_SKIP, o.run));
   const out = [];
@@ -792,16 +837,15 @@ function buildResidualSkipCombinations(openers) {
     seen.add(key);
     out.push(cur.slice());
   };
-  // 8.6.71: with very many unmatched openers (e.g. thousands of '[REDACTED:x ' tokens) a per-opener Cartesian
-  // product is neither tractable nor meaningful; fall back to the eight uniform-skip views (k = 1..8, capped by each
-  // run). This bound also keeps the enumeration recursion shallow.
+  // With very many unmatched openers (e.g. thousands of '[REDACTED:x ' tokens) a per-opener Cartesian product is
+  // neither tractable nor meaningful; fall back to the eight uniform-skip views (k = 1..8, capped by each run).
   if (openers.length > 4) {
-    for (let k = 1; k <= FOLD_RESIDUAL_MAX_SKIP && out.length < FOLD_RESIDUAL_MAX_VARIANTS; k += 1) push(caps.map((c) => Math.min(k, c)));
+    for (let k = 1; k <= FOLD_RESIDUAL_MAX_SKIP && out.length < FOLD_RESIDUAL_UNIFORM_MAX_VARIANTS; k += 1) push(caps.map((c) => Math.min(k, c)));
     return out;
   }
   let total = 1;
   for (const c of caps) total *= c + 1;
-  if (total <= FOLD_RESIDUAL_MAX_VARIANTS) {
+  if (rawLength <= FOLD_RESIDUAL_FULL_RAW_MAX && total <= FOLD_RESIDUAL_FULL_MAX_VARIANTS) {
     const cur = new Array(openers.length).fill(0);
     const rec = (j) => {
       if (j === openers.length) { push(cur); return; }
@@ -812,10 +856,10 @@ function buildResidualSkipCombinations(openers) {
     return out;
   }
   const maxTotal = caps.reduce((acc, c) => acc + c, 0);
-  for (let limit = 1; limit <= maxTotal && out.length < FOLD_RESIDUAL_MAX_VARIANTS; limit += 1) {
+  for (let limit = 1; limit <= maxTotal && out.length < FOLD_RESIDUAL_LARGE_MAX_VARIANTS; limit += 1) {
     const cur = new Array(openers.length).fill(0);
     const rec = (j, remain) => {
-      if (out.length >= FOLD_RESIDUAL_MAX_VARIANTS) return;
+      if (out.length >= FOLD_RESIDUAL_LARGE_MAX_VARIANTS) return;
       if (j === openers.length) { push(cur); return; }
       const mx = Math.min(caps[j], remain);
       for (let k = 0; k <= mx; k += 1) { cur[j] = k; rec(j + 1, remain - k); }
@@ -826,7 +870,7 @@ function buildResidualSkipCombinations(openers) {
 }
 
 /**
- * 8.6.68 (round 110, reviewer-r106 FIX-1) / 8.6.69 / 8.6.70 / 8.6.71 (reviewer-r109 FIX-1/FIX-2): scan bracket-folded
+ * 8.6.68 (round 110, reviewer-r106 FIX-1) / 8.6.69 / 8.6.70 / 8.6.71 / 8.6.72: scan bracket-folded
  * views of the raw field. The base view removes balanced bracket groups and unclosed openers; residual variants
  * additionally delete independent short prefixes of each unmatched opener's residual run, so several different
  * residual lengths in one credential reconstruct keywords/prefixes/headers. All views are derived from one base fold
@@ -834,7 +878,7 @@ function buildResidualSkipCombinations(openers) {
  * @param raw - original raw field/tag text.
  * @param kind - 'field' or 'tag'.
  * @param maxChars - field cap (ignored for tags, which use their own 48/2048 ceilings).
- * @param ctx - per-call fold context ({ scanCache, variantWork }) or null.
+ * @param ctx - per-call fold context ({ scanCache }) or null.
  * @returns {{hits: string[], intervals: object[]}} extra hits and raw intervals.
  */
 function foldedExplicitScan(raw, kind, maxChars, ctx = null) {
@@ -848,27 +892,25 @@ function foldedExplicitScan(raw, kind, maxChars, ctx = null) {
     for (const hit of scan.hits) if (!hits.includes(hit)) hits.push(hit);
     intervals.push(...collectGluedIntervals(scan.atoms, cleaned.map, cleaned.endMap));
   };
+  // 8.6.72: without non-whitespace C0/C1 controls in the folded text, the spaced (' ') and glued ('') field cleanings
+  // are identical (gapReplacement is only consulted for those controls); scan once with high entropy. This halves the
+  // residual-variant cost for ordinary text. Tags still need both readings because their caps differ (48 vs 2048).
+  const hasGapControls = kind !== 'tag' && CONTROL_GAPS_TEST.test(base.text);
   const scanView = (dels) => {
     if (kind === 'tag') {
       scanCleaned(cleanFoldedTagView(base, dels, LIMITS.tagChars, ' '), true);
       scanCleaned(cleanFoldedTagView(base, dels, LIMITS.entityKindRawScanChars, ''), false);
     } else {
       scanCleaned(cleanFoldedFieldView(base, dels, maxChars, ' '), true);
-      scanCleaned(cleanFoldedFieldView(base, dels, maxChars, ''), false);
+      if (hasGapControls) scanCleaned(cleanFoldedFieldView(base, dels, maxChars, ''), false);
     }
   };
   scanView([]);
   const openers = (base.unmatched ?? []).filter((u) => u.run > 0).map((u) => ({ at: u.at, run: u.run }));
   if (openers.length === 0) return { hits, intervals: mergeRawIntervals(intervals) };
-  const combos = buildResidualSkipCombinations(openers);
+  const combos = buildResidualSkipCombinations(openers, raw.length);
   if (combos.length === 0) return { hits, intervals: mergeRawIntervals(intervals) };
-  const viewCost = kind === 'tag'
-    ? Math.min(base.text.length, LIMITS.tagChars) + Math.min(base.text.length, LIMITS.entityKindRawScanChars)
-    : Math.min(base.text.length, maxChars) * 2;
-  const cost = Math.max(1, viewCost + 16);
   for (const combo of combos) {
-    if (ctx && ctx.variantWork + cost > FOLD_VARIANT_WORK_BUDGET) break;
-    if (ctx) ctx.variantWork += cost;
     const dels = [];
     for (let j = 0; j < openers.length; j += 1) {
       const k = combo[j];
