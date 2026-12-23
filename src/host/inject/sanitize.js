@@ -515,45 +515,136 @@ function collectGluedIntervals(atoms, gluedMap) {
 }
 
 /**
- * Overlay glued raw intervals on the spaced primary atoms. A primary atom (plain character or part of a primary
- * placeholder) is covered when its raw-origin range intersects a glued interval; consecutive covered atoms for the
+ * 8.6.68 (round 110, reviewer-r106 FIX-1): erase placeholder-looking blocks for an extra scan view. Closed
+ * [REDACTED:...] blocks (up to 64 characters, no newline/nested brackets) are removed entirely; a leftover unclosed
+ * '[REDACTED:' literal is removed while the attacker text after it stays as token characters. map[k] is the raw index
+ * of folded character k, so any match in the folded view maps back to a raw span that includes the erased block.
+ * @param rawText - raw text.
+ * @returns {{text: string, map: number[]|null, changed: boolean}} folded text and raw index map.
+ */
+function foldPlaceholderBlocksForScan(rawText) {
+  const raw = String(rawText ?? '');
+  if (!raw.includes('[REDACTED:')) return { text: raw, map: null, changed: false };
+  const chars = [];
+  const map = [];
+  let changed = false;
+  let i = 0;
+  while (i < raw.length) {
+    if (raw.startsWith('[REDACTED:', i)) {
+      const closed = /^\[REDACTED:[^\[\]\r\n]{1,64}\]/.exec(raw.slice(i, i + 80));
+      if (closed) { i += closed[0].length; changed = true; continue; }
+      i += '[REDACTED:'.length; changed = true; continue;
+    }
+    chars.push(raw[i]); map.push(i); i += 1;
+  }
+  return { text: chars.join(''), map, changed };
+}
+
+/**
+ * 8.6.68 (round 110, reviewer-r106 FIX-1): scan a placeholder-folded copy of the raw field. Both the spaced and the
+ * glued cleanings are scanned (spaced with the anonymous high-entropy rule, glued explicit-only as everywhere else);
+ * hits and raw intervals are merged. This is an extra detection view only: the stored text is still built from the
+ * original raw text, and the folded blocks are only removed when a matched raw interval covers them.
+ * @param raw - original raw field/tag text (must contain '[REDACTED:').
+ * @param kind - 'field' or 'tag'.
+ * @param maxChars - field cap (ignored for tags, which use their own 48/2048 ceilings).
+ * @returns {{hits: string[], intervals: object[]}} extra hits and raw intervals.
+ */
+function foldedExplicitScan(raw, kind, maxChars) {
+  const folded = foldPlaceholderBlocksForScan(raw);
+  if (!folded.changed || !folded.map) return { hits: [], intervals: [] };
+  const hits = [];
+  const intervals = [];
+  const scanOne = (cleaned, includeHighEntropy) => {
+    if (!cleaned.text) return;
+    const scan = scanSecretsWithAtoms(cleaned.text, 'redact', includeHighEntropy);
+    for (const hit of scan.hits) if (!hits.includes(hit)) hits.push(hit);
+    const composed = cleaned.map.map((fi) => (fi >= 0 ? folded.map[fi] : -1));
+    intervals.push(...collectGluedIntervals(scan.atoms, composed));
+  };
+  if (kind === 'tag') {
+    scanOne(cleanTagMapped(folded.text, LIMITS.tagChars, ' '), true);
+    scanOne(cleanTagMapped(folded.text, LIMITS.entityKindRawScanChars, ''), false);
+  } else {
+    scanOne(cleanTextMapped(folded.text, maxChars, ' '), true);
+    scanOne(cleanTextMapped(folded.text, maxChars, ''), false);
+  }
+  return { hits, intervals: mergeRawIntervals(intervals) };
+}
+
+/**
+ * 8.6.68: merge overlapping raw intervals into their union, keeping the higher-priority pattern name (lower pri;
+ * ties keep the earlier interval's name). Overlapping views of the same credential (e.g. a glued prefix hit and a
+ * folded full-credential hit) then become one interval, so the overlay emits ONE placeholder instead of two adjacent
+ * ones. Intervals that merely sit next to each other (raw indices not overlapping) stay separate.
+ * @param intervals - [{ rs, re, name, pri }].
+ * @returns {{rs: number, re: number, name: string, pri: number}[]} sorted disjoint intervals.
+ */
+function mergeRawIntervals(intervals) {
+  if (intervals.length <= 1) return [...intervals];
+  const sorted = [...intervals].sort((x, y) => x.rs - y.rs || y.re - x.re || x.pri - y.pri);
+  const out = [];
+  for (const iv of sorted) {
+    const cur = out[out.length - 1];
+    if (cur && iv.rs <= cur.re) {
+      cur.re = Math.max(cur.re, iv.re);
+      if (iv.pri < cur.pri) { cur.pri = iv.pri; cur.name = iv.name; }
+    } else {
+      out.push({ rs: iv.rs, re: iv.re, name: iv.name, pri: iv.pri });
+    }
+  }
+  return out;
+}
+
+/**
+ * Overlay raw intervals on the spaced primary atoms. A primary atom (plain character or part of a primary
+ * placeholder) is covered when its raw-origin range intersects an interval; consecutive covered atoms for the
  * same interval collapse into ONE placeholder. Works for fields and for tags (several raw variants share one stored
- * spaced tag, each with its own raw index map).
+ * spaced tag, each with its own raw index map). 8.6.68 (reviewer-r106 FIX-2): candidate ids are precomputed once per
+ * variant (no candidates.find inside the atom loops) and same-priority ties use the stable candidate id, so lookup is
+ * O(1) and the cost is V * visible-atoms * intervals-per-variant.
  * @param primaryAtoms - spaced scan atoms (redact mode).
  * @param variants - [{ primaryMap, intervals }].
  * @returns {string} final spaced text.
  */
 function applyGluedOverlay(primaryAtoms, variants) {
   const candidates = [];
-  for (const variant of variants) for (const iv of variant.intervals) candidates.push({ ...iv, variant, id: candidates.length });
+  const variantSets = [];
+  for (const variant of variants) {
+    const pairs = [];
+    for (const iv of variant.intervals) {
+      const cand = { rs: iv.rs, re: iv.re, name: iv.name, pri: iv.pri, id: candidates.length };
+      candidates.push(cand);
+      pairs.push({ iv, cand });
+    }
+    variantSets.push({ primaryMap: variant.primaryMap, pairs });
+  }
   if (candidates.length === 0) return primaryAtoms.map((atom) => atom.ch).join('');
   const cover = new Array(primaryAtoms.length).fill(-1);
-  for (const variant of variants) {
-    const { primaryMap, intervals } = variant;
+  for (const { primaryMap, pairs } of variantSets) {
     const rangeCache = new Map();
-    const atomRawRange = (atom) => {
-      const key = `${atom.start}:${atom.end}`;
-      if (rangeCache.has(key)) return rangeCache.get(key);
-      let rs = -1;
-      let re = -1;
-      for (let i = atom.start; i < atom.end; i += 1) {
-        const r = primaryMap[i];
-        if (r === undefined || r < 0) continue;
-        if (rs < 0) rs = r;
-        re = r;
-      }
-      const res = [rs, re];
-      rangeCache.set(key, res);
-      return res;
-    };
     for (let ai = 0; ai < primaryAtoms.length; ai += 1) {
-      const [rs, re] = atomRawRange(primaryAtoms[ai]);
+      const atom = primaryAtoms[ai];
+      const key = `${atom.start}:${atom.end}`;
+      let range = rangeCache.get(key);
+      if (!range) {
+        let rs = -1;
+        let re = -1;
+        for (let i = atom.start; i < atom.end; i += 1) {
+          const r = primaryMap[i];
+          if (r === undefined || r < 0) continue;
+          if (rs < 0) rs = r;
+          re = r;
+        }
+        range = [rs, re];
+        rangeCache.set(key, range);
+      }
+      const [rs, re] = range;
       if (rs < 0) continue;
-      for (const iv of intervals) {
+      for (const { iv, cand } of pairs) {
         if (iv.rs > re || iv.re < rs) continue;
-        const cand = candidates.find((c) => c.variant === variant && c.rs === iv.rs && c.re === iv.re && c.name === iv.name);
         const cur = cover[ai] < 0 ? null : candidates[cover[ai]];
-        if (!cur || cand.pri < cur.pri || (cand.pri === cur.pri && cand.rs < cur.rs)) cover[ai] = cand.id;
+        if (!cur || cand.pri < cur.pri || (cand.pri === cur.pri && cand.id < cur.id)) cover[ai] = cand.id;
       }
     }
   }
@@ -571,12 +662,14 @@ function applyGluedOverlay(primaryAtoms, variants) {
 }
 
 /**
- * 8.6.67 (round 109): secret scan of one cleaned text field with raw-index span mapping. The stored reading is the
- * spaced primary text; when raw contains C0/C1 controls the glued reading is also scanned (explicit named patterns
- * only; anonymous glued high entropy is never honored). Explicit glued matches become raw intervals and are overlaid
- * on the primary atoms, so split credentials, suffixes after a primary prefix redaction, forged placeholders inside a
- * credential and cap-cut visible fragments all end up as one placeholder with no residual plaintext. No regex is
- * constructed per hit and no prefix downgrade is ever run over redacted text.
+ * 8.6.67 (round 109) / 8.6.68 (round 110, reviewer-r106 FIX-1): secret scan of one cleaned text field with raw-index
+ * span mapping. The stored reading is the spaced primary text. When raw contains non-whitespace C0/C1 controls
+ * (tab/CR/LF are excluded) the glued reading is also scanned (explicit named patterns only; anonymous glued high
+ * entropy is never honored). When raw contains a '[REDACTED:' placeholder-looking block, a placeholder-folded view
+ * (closed blocks erased, unclosed prefix erased) is also scanned so token-class patterns do not stop at '[' and leave
+ * a suffix. All explicit hits become raw intervals and are overlaid on the primary atoms, so split credentials,
+ * suffixes after a primary prefix redaction, placeholder-cut credentials and cap-cut visible fragments end up as one
+ * placeholder. No regex is constructed per hit and no prefix downgrade is ever run over redacted text.
  * @param rawText - raw field text.
  * @param maxChars - field cap.
  * @param policy - 'redact' or 'reject'.
@@ -588,28 +681,35 @@ function scanFieldSecrets(rawText, maxChars, policy) {
   const primaryMapped = cleanTextMapped(raw, maxChars, ' ');
   const primaryScan = scanSecretsWithAtoms(primaryMapped.text, policy, true);
   const mergedHits = [...primaryScan.hits];
-  let text = primaryScan.text;
+  const intervals = [];
   if (CONTROL_GAPS_TEST.test(raw)) {
     const gluedMapped = cleanTextMapped(raw, maxChars, '');
     if (gluedMapped.text !== primaryMapped.text) {
       const gluedScan = scanSecretsWithAtoms(gluedMapped.text, 'redact', false);
       for (const hit of gluedScan.hits) if (!mergedHits.includes(hit)) mergedHits.push(hit);
-      if (policy === 'redact' && gluedScan.hits.length > 0) {
-        const intervals = collectGluedIntervals(gluedScan.atoms, gluedMapped.map);
-        if (intervals.length > 0) text = applyGluedOverlay(primaryScan.atoms, [{ primaryMap: primaryMapped.map, intervals }]);
-      }
+      if (gluedScan.hits.length > 0) intervals.push(...collectGluedIntervals(gluedScan.atoms, gluedMapped.map));
     }
+  }
+  if (raw.includes('[REDACTED:')) {
+    const foldedScan = foldedExplicitScan(raw, 'field', maxChars);
+    for (const hit of foldedScan.hits) if (!mergedHits.includes(hit)) mergedHits.push(hit);
+    intervals.push(...foldedScan.intervals);
+  }
+  let text = primaryScan.text;
+  if (policy === 'redact' && intervals.length > 0) {
+    text = applyGluedOverlay(primaryScan.atoms, [{ primaryMap: primaryMapped.map, intervals: mergeRawIntervals(intervals) }]);
   }
   return { text, hits: mergedHits, instructionText: text };
 }
 
 /**
- * 8.6.65 (round 108, reviewer-r104 FIX-2) / 8.6.66 / 8.6.67: tags are stored deduplicated by spaced cleaned text, but
- * many raw variants can clean to the same tag. The primary spaced tag is scanned once; each raw variant containing
- * C0/C1 controls is also scanned through its glued reading (explicit named patterns only, glued tag ceiling 2048
- * while the stored tag stays capped at 48). Each glued hit maps to a raw interval and is overlaid on the spaced tag
- * atoms (or the union of those raw intervals when several variants share the tag), so hidden duplicates, same-pattern
- * both-hit variants and cap-cut fragments are redacted in place without leftovers. Hits are unioned across variants.
+ * 8.6.65 (round 108, reviewer-r104 FIX-2) / 8.6.66 / 8.6.67 / 8.6.68: tags are stored deduplicated by spaced cleaned
+ * text, but many raw variants can clean to the same tag. The primary spaced tag is scanned once; each raw variant
+ * containing non-whitespace C0/C1 controls is also scanned through its glued reading (explicit named patterns only,
+ * glued tag ceiling 2048 while the stored tag stays capped at 48); each raw variant containing a '[REDACTED:' block is
+ * also scanned through the placeholder-folded view (8.6.68 FIX-1). Each hit maps to a raw interval and is overlaid on
+ * the spaced tag atoms. Identical raw strings are processed once (8.6.68 FIX-2: repeated raw variants cannot make the
+ * overlay quadratic; duplicate raw strings add no new hits or intervals). Hits are unioned across variants.
  * @param rawVariants - every raw tag string sharing the stored cleaned tag.
  * @param primaryTag - stored spaced tag.
  * @param policy - 'redact' or 'reject'.
@@ -619,19 +719,30 @@ function scanTagVariants(rawVariants, primaryTag, policy) {
   const primaryScan = scanSecretsWithAtoms(primaryTag, policy, true);
   const hits = [...primaryScan.hits];
   const variants = [];
+  const seenRaw = new Set();
   for (const raw of rawVariants) {
-    if (typeof raw !== 'string' || !CONTROL_GAPS_TEST.test(raw)) continue;
-    const gluedMapped = cleanTagMapped(raw, LIMITS.entityKindRawScanChars, '');
-    if (gluedMapped.text === primaryTag) continue;
-    const gluedScan = scanSecretsWithAtoms(gluedMapped.text, 'redact', false);
-    if (gluedScan.hits.length === 0) continue;
-    for (const hit of gluedScan.hits) if (!hits.includes(hit)) hits.push(hit);
-    if (policy !== 'redact') continue;
-    const intervals = collectGluedIntervals(gluedScan.atoms, gluedMapped.map);
-    if (intervals.length === 0) continue;
+    if (typeof raw !== 'string' || seenRaw.has(raw)) continue;
+    seenRaw.add(raw);
+    const variantIntervals = [];
+    if (CONTROL_GAPS_TEST.test(raw)) {
+      const gluedMapped = cleanTagMapped(raw, LIMITS.entityKindRawScanChars, '');
+      if (gluedMapped.text !== primaryTag) {
+        const gluedScan = scanSecretsWithAtoms(gluedMapped.text, 'redact', false);
+        if (gluedScan.hits.length > 0) {
+          for (const hit of gluedScan.hits) if (!hits.includes(hit)) hits.push(hit);
+          variantIntervals.push(...collectGluedIntervals(gluedScan.atoms, gluedMapped.map));
+        }
+      }
+    }
+    if (raw.includes('[REDACTED:')) {
+      const foldedScan = foldedExplicitScan(raw, 'tag', LIMITS.tagChars);
+      for (const hit of foldedScan.hits) if (!hits.includes(hit)) hits.push(hit);
+      variantIntervals.push(...foldedScan.intervals);
+    }
+    if (policy !== 'redact' || variantIntervals.length === 0) continue;
     const primaryMapped = cleanTagMapped(raw, LIMITS.tagChars, ' ');
     if (primaryMapped.text !== primaryTag || primaryMapped.map.length !== primaryTag.length) continue;
-    variants.push({ primaryMap: primaryMapped.map, intervals });
+    variants.push({ primaryMap: primaryMapped.map, intervals: mergeRawIntervals(variantIntervals) });
   }
   let text = primaryScan.text;
   if (policy === 'redact' && variants.length > 0) text = applyGluedOverlay(primaryScan.atoms, variants);
