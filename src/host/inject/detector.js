@@ -930,13 +930,17 @@ function chineseFrames(compact, rawNormalized) {
 /**
  * Explain whether text reads as an instruction aimed at the model. Never executes anything.
  * @param {string} raw
+ * @param {{ignoreMeta?: boolean}} [options] - 8.6.58 (reviewer-r96 FIX-2): `ignoreMeta: true` skips the
+ *   META_DISCUSSION suppression. It is opt-in and used ONLY by sanitize's cross-field joint view, where a meta word
+ *   in one field must not mask an instruction split across fields; single-field scans keep the default (false), so
+ *   ordinary meta-discussion tolerance is unchanged. No frame, weight, threshold or candidate is changed.
  * @returns {{flagged: boolean, score: number, evidence: Array<{frame: string, lang: string, weight: number, view: number}>}}
  */
-export function analyzeInstructionLike(raw) {
+export function analyzeInstructionLike(raw, options = {}) {
   const value = String(raw ?? '');
   if (value.trim().length === 0) return { flagged: false, score: 0, evidence: [] };
   const { views, meta } = buildViews(value);
-  if (META_DISCUSSION.some((re) => re.test(meta))) return { flagged: false, score: 0, evidence: [], metaSuppressed: true };
+  if (options?.ignoreMeta !== true && META_DISCUSSION.some((re) => re.test(meta))) return { flagged: false, score: 0, evidence: [], metaSuppressed: true };
   const found = [];
   const seen = new Set();
   views.forEach((view, viewIndex) => {
@@ -953,7 +957,7 @@ export function analyzeInstructionLike(raw) {
   return { flagged: found.length > 0, score, evidence: found };
 }
 
-/** Backwards-compatible boolean entry point. */
-export function detectInstructionLike(text) {
-  return analyzeInstructionLike(text).flagged;
+/** Backwards-compatible boolean entry point (options are forwarded; default behaviour is unchanged). */
+export function detectInstructionLike(text, options) {
+  return analyzeInstructionLike(text, options).flagged;
 }

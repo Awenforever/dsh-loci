@@ -1397,7 +1397,9 @@ function renderGet(value) {
   if (origin !== '') lines.push(`from: ${origin}`);
   if (entry.pinned) lines.push('pinned');
   // 8.6.57 (round 100, reviewer-r95 NOTE-1): tags are model-visible text too; escape them like title/body/source.
-  if (entry.tags.length > 0) lines.push(`tags: ${entry.tags.map((tag) => renderSafe(tag)).join(', ')}`);
+  // 8.6.58 (round 101, reviewer-r96 NOTE-4): flatten whitespace at render as well, so a newline in a tag stored
+  // before 8.6.58 still cannot split the `tags:` line or forge a following `source:` line.
+  if (entry.tags.length > 0) lines.push(`tags: ${entry.tags.map((tag) => renderSafe(String(tag).replace(/\s+/g, ' '))).join(', ')}`);
   // A citation is only useful if the reader can see it next to the claim.
   if (typeof entry.sourceRef === 'string' && entry.sourceRef.length > 0) {
     lines.push(`source: ${renderSafe(entry.sourceRef)}`);

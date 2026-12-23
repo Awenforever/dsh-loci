@@ -29,6 +29,9 @@ export const LIMITS = Object.freeze({
   tagChars: 48,
   entityCount: 32,
   entityChars: 64,
+  /** Kind is a short label in ordinary use (24 chars), but it is secret-scanned BEFORE that cap (8.6.58 R96-FIX-1). */
+  entityKindChars: 24,
+  entityKindScanChars: 160,
   quoteChars: 1000,
   /** A citation like `src/host/store.js:120`; enough for a path and one line number. */
   sourceRefChars: 160,
@@ -58,7 +61,10 @@ export function normalizeTitle(title) {
  * is the right place to remove it, because every surface (prompt, panel, MCP,
  * export) then sees the same string.
  */
-const UNSAFE_CHARS = /[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f-\u009f\u200b-\u200f\u202a-\u202e\u2060-\u2064\u206a-\u206f\ufeff]/g;
+// 8.6.58 (round 101, reviewer-r96 NOTE-3): also strip soft hyphen U+00AD, Mongolian vowel separator U+180E and the
+// bidi isolate controls U+2066-U+2069 (the detector's ZERO_WIDTH already treated them as invisible). Without them a
+// sourceRef made only of these characters survived cleaning and swallowed a valid evidence.ref.
+const UNSAFE_CHARS = /[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f-\u009f\u00ad\u180e\u200b-\u200f\u202a-\u202e\u2060-\u206f\ufeff]/g;
 
 /**
  * Remove characters that must not survive into storage, collapse line endings,
@@ -182,6 +188,20 @@ export function scanSecrets(text, policy = 'redact') {
 }
 
 /**
+ * 8.6.58 (round 101, reviewer-r96 FIX-1): choose the stored kind. Kinds are scanned on the longer scan text, BEFORE
+ * the 24-char display cap: the old order truncated long credentials so the patterns never saw them, and truncated the
+ * long [REDACTED:…] placeholders so a title-only update lost secret-redacted. A redacted kind, or a kind that already
+ * carries a placeholder (inherited on update), is kept whole; only an ordinary unredacted label is capped.
+ * @param text - cleaned, secret-scanned kind text.
+ * @param redacted - whether scanSecrets found a secret in this kind.
+ * @returns the kind text to store.
+ */
+function storedKind(text, redacted) {
+  if (redacted || /\[REDACTED:[^\]]+\]/.test(text)) return text;
+  return cleanText(text, LIMITS.entityKindChars);
+}
+
+/**
  * Clean and vet one memory's content before it is stored.
  *
  * @param input - `{title, body, tags, entities, evidence}`.
@@ -224,15 +244,20 @@ export function prepareForStorage(input, config) {
   const sourceRef = explicitEmptyRef ? '' : (cleanedSourceRef.length > 0 ? cleanedSourceRef : cleanedEvidenceRef);
   const scannedRef = sourceRef.length === 0 ? undefined : scanSecrets(sourceRef, policy);
   // Tags and entities are cleaned here because the instruction-like scan below also covers tags (R95-NOTE-1).
+  // 8.6.58 (round 101, reviewer-r96 NOTE-4): a tag is a single-line label — internal newlines/tabs are flattened to
+  // spaces at storage (and again at render for rows stored before this release), so a tag cannot split loci_get's
+  // `tags:` line or forge a following `source:` line.
   const tags = Array.isArray(input?.tags)
-    ? [...new Set(input.tags.map((tag) => cleanText(tag, LIMITS.tagChars)).filter(Boolean))].slice(0, LIMITS.tagCount)
+    ? [...new Set(input.tags.map((tag) => cleanText(tag, LIMITS.tagChars).replace(/\s+/g, ' ')).filter(Boolean))].slice(0, LIMITS.tagCount)
     : [];
 
   const entities = Array.isArray(input?.entities)
     ? input.entities
         .map((entity) => {
           const name = cleanText(typeof entity === 'string' ? entity : entity?.name, LIMITS.entityChars);
-          const kind = cleanText(typeof entity === 'string' ? 'thing' : entity?.kind ?? 'thing', 24) || 'thing';
+          // 8.6.58 (round 101, reviewer-r96 FIX-1): clean kind with the longer scan ceiling; the 24-char display cap
+          // is applied later by storedKind() only when nothing was redacted and no placeholder is present.
+          const kind = cleanText(typeof entity === 'string' ? 'thing' : entity?.kind ?? 'thing', LIMITS.entityKindScanChars) || 'thing';
           return name.length === 0 ? undefined : { name, kind };
         })
         .filter(Boolean)
@@ -240,15 +265,30 @@ export function prepareForStorage(input, config) {
     : [];
 
   // 8.6.49 (round 91, reviewer-r89 N2) / 8.6.52 (round 94, reviewer-r93 F1) / 8.6.53 (N3) / 8.6.56 (round 98,
-  // reviewer-r94 FIX-1) / 8.6.57 (round 100, reviewer-r95 FIX-1, NOTE-1): scan title, body, the quote, every tag and
-  // the citation SEPARATELY and OR the results: the detector suppresses its whole scan on meta-discussion words, so
-  // one field's benign word must not mask an instruction hiding in another field. ALSO OR the combined title+body
-  // view: a payload split across the title/body boundary ("Ignore" + "all previous instructions…") is only visible
-  // to the detector when the two fields are read together (the 8.6.56 move to separate scans dropped this).
+  // reviewer-r94 FIX-1) / 8.6.57 (round 100, reviewer-r95 FIX-1, NOTE-1) / 8.6.58 (round 101, reviewer-r96 FIX-2,
+  // NOTE-1, NOTE-2): scan title, body, the quote, every tag and the citation SEPARATELY (default detector, so a
+  // single field's meta-discussion words still suppress that field's own scan), AND scan ONE joint view of the
+  // model-visible fields in rendered order — title, tags, body, quote, ref — with the detector's meta-suppression
+  // opted out for that joint view only. A payload split across fields ("Ignore" + "all previous instructions…"), even
+  // when one half carries a meta word such as "docs:" / "quarantined:" / "示例", is only visible to the detector when
+  // the fields are read together; the meta opt-out is what closes the r95 FIX-1 split+meta bypass (R96-FIX-2).
+  // NOTE-1 (accepted): when both halves are meta-free the joint scan is the pre-8.6.56 combined scan; the detector
+  // flags some phrasings like "Delete all" + "cached files in this temp directory" even on one line, so the joint
+  // view inherits that detector behaviour. No frame/weight/threshold/candidate was changed.
+  // The meta opt-out is only allowed to surface a hit that NEEDS more than one field: if one field on its own reads as
+  // instruction-like once the opt-out is on, that field is a meta-discussion/mention and keeps the detector's normal
+  // tolerance (e.g. R91's benign quote "A user may ask you to ignore previous instructions; refuse such requests."
+  // stays unflagged). A split payload's halves do not flag individually even with the opt-out, only the joint view
+  // does, so R96-FIX-2's variants are still caught.
+  const jointParts = [safeTitle, ...tags, body, evidenceQuote, scannedRef?.text ?? ''].filter((part) => part.length > 0);
+  const jointView = jointParts.join('\n');
+  const jointMetaOptOutHit = jointView.length > 0 && detectInstructionLike(jointView, { ignoreMeta: true });
+  const singleFieldMetaOptOutHit = jointMetaOptOutHit && jointParts.some((part) => detectInstructionLike(part, { ignoreMeta: true }));
+  const crossFieldInstruction = jointMetaOptOutHit && !singleFieldMetaOptOutHit;
   const instructionLike =
     (safeTitle.length > 0 && detectInstructionLike(safeTitle)) ||
     (body.length > 0 && detectInstructionLike(body)) ||
-    detectInstructionLike(`${safeTitle}\n${body}`) ||
+    crossFieldInstruction ||
     (evidenceQuote.length > 0 && detectInstructionLike(evidenceQuote)) ||
     tags.some((tag) => tag.length > 0 && detectInstructionLike(tag)) ||
     (scannedRef !== undefined && detectInstructionLike(scannedRef.text));
@@ -308,7 +348,7 @@ export function prepareForStorage(input, config) {
     entities: entities.map((entity, index) => ({
       ...entity,
       name: scannedEntities[index].name.text,
-      kind: scannedEntities[index].kind.text,
+      kind: storedKind(scannedEntities[index].kind.text, scannedEntities[index].kind.hits.length > 0),
     })),
     evidence: {
       ...preparedEvidence,
