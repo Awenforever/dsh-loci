@@ -760,6 +760,25 @@ export class Store {
     // The row's evidence is the prepared one (redacted quote, policy-checked). A substantive edit that does not restate
     // evidence still stores {} — the old support belonged to the old words.
     const evidence = substantive && input.evidence === undefined ? {} : (prepared.evidence ?? {});
+    // 8.6.53 (round 95, reviewer-r93 N2): a revision inherits the row's non-quarantine metadata flags (imported /
+    // curated / ungrounded …) whether or not the caller repeats them; `secret-redacted` is carried only while the
+    // prepared content still carries a redaction (evidence.redacted or a [REDACTED:…] placeholder). Quarantine flags
+    // are NEVER inherited: each revision is judged on its own text (a released entry stays released on a clean edit;
+    // an instruction-like new body is re-flagged by prepared.flags above).
+    const priorFlags = parseJsonArray(head.row.flags);
+    const inheritedMetadata = priorFlags.filter((flag) => {
+      if (typeof flag !== 'string' || flag.length === 0) return false;
+      if (QUARANTINE_FLAGS.includes(flag)) return false;
+      if (flag === 'secret-redacted') {
+        const evidenceRedacted = Array.isArray(evidence.redacted) && evidence.redacted.length > 0;
+        const placeholder = /\[REDACTED:[^\]]+\]/.test(
+          `${prepared.title}\n${prepared.body}\n${typeof evidence.quote === 'string' ? evidence.quote : ''}\n${typeof evidence.ref === 'string' ? evidence.ref : ''}`,
+        );
+        return evidenceRedacted || placeholder;
+      }
+      return true;
+    });
+    const carriedFlags = [...inheritedMetadata, ...(Array.isArray(input.flags) ? input.flags : [])];
     const revision = Number(head.row.revision) + 1;
     const contentHash = createHash('sha256')
       .update(`${normalizeTitle(prepared.title)}\n${normalizeText(prepared.body)}`, 'utf8')
@@ -790,7 +809,7 @@ export class Store {
         entities: prepared.entities,
         status,
         trustSource: input.trustSource ?? head.row.trust_source,
-        flags: flagsForStorage(prepared.flags, input.flags),
+        flags: flagsForStorage(prepared.flags, carriedFlags),
         validFrom: Number.isFinite(input.validFrom) ? input.validFrom : now,
         validTo: Number.isFinite(input.validTo) ? input.validTo : null,
         supersedes: `${id}@${Number(head.row.revision)}`,
@@ -1426,6 +1445,8 @@ export class Store {
         // is and let it skip the decay it had already earned.
         status: input.status ?? inherited.status,
         muBorn: input.muBorn ?? inherited.muBorn,
+        // Note (reviewer-r93 N4): merges union machine flags (existing contract, tested by "a merge unions machine
+        // flags"). A parent's instruction-like flag is carried onto the merged entry; not changed in 8.6.53.
         flags: input.flags ?? inherited.flags,
         hitSessions: input.hitSessions ?? inherited.hitSessions,
         revisionReason: typeof input.reason === 'string' ? input.reason : 'merge',

@@ -208,15 +208,29 @@ export function prepareForStorage(input, config) {
     if (!flags.includes('secret-redacted')) flags.push('secret-redacted');
   }
 
-  // 8.6.49 (round 91, reviewer-r89 N2): the evidence quote now carries text from imported files and is shown to the
-  // model by loci_get / MCP. It is not part of the injected index, but an instruction hidden in a citation must not
-  // travel unflagged: scan it for instruction-shaped content like title and body. Empty quotes keep the old input.
-  // 8.6.52 (round 94, reviewer-r93 F1): scan title/body and the quote SEPARATELY and OR the results. The detector
-  // suppresses its whole scan on meta-discussion words ("docs", "example of", "fixture", "示例", …); feeding the
-  // quote into the same call let a benign word in a citation cancel detection of an instruction-like title/body.
+  // 8.6.53 (round 95, reviewer-r93 N3): the citation (sourceRef, or evidence.ref when no sourceRef is supplied) is
+  // shown to the model by loci_get as `source:`. Read it from either input, clean and secret-scan it here — before the
+  // instruction-like scan. Secret-scanning evidence.ref also covers callers that pass the ref only inside evidence.
+  const sourceRef = cleanText(
+    typeof input?.sourceRef === 'string' && input.sourceRef.length > 0
+      ? input.sourceRef
+      : (typeof input?.evidence?.ref === 'string' ? input.evidence.ref : ''),
+    LIMITS.sourceRefChars,
+  );
+  const scannedRef = sourceRef.length === 0 ? undefined : scanSecrets(sourceRef, policy);
+  // 8.6.49 (round 91, reviewer-r89 N2) / 8.6.52 (round 94, reviewer-r93 F1) / 8.6.53 (N3): the evidence quote and the
+  // citation carry text from imported files and are shown by loci_get / MCP. Scan title/body, the quote and the
+  // citation SEPARATELY and OR the results: the detector suppresses its whole scan on meta-discussion words, so one
+  // field's benign word must not mask an instruction hiding in another field.
   const instructionLike =
-    detectInstructionLike(`${safeTitle}\n${body}`) || (evidenceQuote.length > 0 && detectInstructionLike(evidenceQuote));
+    detectInstructionLike(`${safeTitle}\n${body}`) ||
+    (evidenceQuote.length > 0 && detectInstructionLike(evidenceQuote)) ||
+    (scannedRef !== undefined && detectInstructionLike(scannedRef.text));
   if (instructionLike) flags.push('instruction-like');
+  if (scannedRef !== undefined && scannedRef.hits.length > 0) {
+    redactions.push(...scannedRef.hits);
+    if (!flags.includes('secret-redacted')) flags.push('secret-redacted');
+  }
 
   // Second line of defence against the injection feedback loop.
   //
@@ -231,15 +245,7 @@ export function prepareForStorage(input, config) {
   const indexEcho = looksLikeIndexLine(safeTitle) || looksLikeIndexLine(body);
   if (indexEcho) flags.push('index-echo');
 
-  // A citation back to the code the fact came from (`src/host/store.js:120`).
-  // It lives with the evidence rather than in its own column: provenance is what
-  // evidence already means, and the trust gate reads only `quote`.
-  const sourceRef = cleanText(input?.sourceRef, LIMITS.sourceRefChars);
-  const scannedRef = sourceRef.length === 0 ? undefined : scanSecrets(sourceRef, policy);
-  if (scannedRef !== undefined && scannedRef.hits.length > 0) {
-    redactions.push(...scannedRef.hits);
-    if (!flags.includes('secret-redacted')) flags.push('secret-redacted');
-  }
+  // (The citation was cleaned and secret-scanned above, before the instruction-like scan.)
 
   const tags = Array.isArray(input?.tags)
     ? [...new Set(input.tags.map((tag) => cleanText(tag, LIMITS.tagChars)).filter(Boolean))].slice(0, LIMITS.tagCount)
@@ -266,18 +272,29 @@ export function prepareForStorage(input, config) {
     if (!flags.includes('secret-redacted')) flags.push('secret-redacted');
   }
 
+  const redactedTypes = [
+    ...new Set([
+      ...(Array.isArray(input?.evidence?.redacted) ? input.evidence.redacted : []),
+      ...scannedQuote.hits,
+      ...(scannedRef?.hits ?? []),
+    ]),
+  ];
+  // The citation is only kept when it is clean: a ref that trips the secret scanner is dropped (the documented
+  // behaviour; a raw evidence.ref supplied without sourceRef is removed here too so it cannot leak past the scan).
+  const preparedEvidence = input?.evidence && typeof input.evidence === 'object' ? { ...input.evidence } : {};
+  delete preparedEvidence.ref;
   return {
     title: safeTitle,
     body,
     tags: scannedTags.map((entry) => entry.text),
     entities: entities.map((entity, index) => ({ ...entity, name: scannedEntities[index].text })),
     evidence: {
-      ...(input?.evidence ?? {}),
+      ...preparedEvidence,
       quote: evidenceQuote,
       ...(scannedRef !== undefined && scannedRef.hits.length === 0 ? { ref: scannedRef.text } : {}),
       ...(typeof input?.evidence?.sessionId === 'string' ? { sessionId: input.evidence.sessionId } : {}),
       ...(Number.isSafeInteger(input?.evidence?.eventSeq) ? { eventSeq: input.evidence.eventSeq } : {}),
-      ...(scannedQuote.hits.length > 0 ? { redacted: scannedQuote.hits } : {}),
+      ...(redactedTypes.length > 0 ? { redacted: redactedTypes } : {}),
     },
     flags,
     redactions: [...new Set(redactions)],
