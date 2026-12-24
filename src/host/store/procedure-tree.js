@@ -41,14 +41,40 @@ function parseSteps(value) {
 }
 
 /**
+ * 8.6.81: flags the store treats as quarantine — the entry stays `active` but is withheld from the model until a
+ * person releases it (same names as `QUARANTINE_FLAGS` in store.js; duplicated so this module stays dependency-free).
+ * A withheld procedure is not "in use": showing its title/when/outcome in the live branch block beside a readable
+ * sibling would hand the model the very text the gate keeps out of recall and injection.
+ */
+const QUARANTINE_FLAGS = Object.freeze(['instruction-like', 'index-echo']);
+
+/** True when a row's `flags` (JSON text, array, or anything else) names a quarantine flag. */
+function isWithheld(row) {
+  const raw = row?.flags;
+  if (raw === null || raw === undefined) return false;
+  let flags = raw;
+  if (typeof raw === 'string') {
+    try {
+      flags = JSON.parse(raw);
+    } catch {
+      return false;
+    }
+  }
+  return Array.isArray(flags) && flags.some((flag) => QUARANTINE_FLAGS.includes(flag));
+}
+
+/**
  * Build a deterministic forest from procedure rows (plain objects as returned by Store.get / SQL).
  * Unknown/missing goal is kept under an explicit placeholder root rather than dropped.
+ * 8.6.81: rows carrying a quarantine flag (`instruction-like`, `index-echo`) are skipped — same set the store
+ * withholds from recall; a plain row without `flags` is unaffected.
  */
 export function buildProcedureForest(entries) {
   const roots = new Map();
   let procedureCount = 0;
   const ordered = [...(entries ?? [])].sort((a, b) => String(a.id).localeCompare(String(b.id)));
   for (const row of ordered) {
+    if (isWithheld(row)) continue;
     procedureCount += 1;
     const goal = row.goal === null || row.goal === undefined ? '' : String(row.goal).trim();
     const goalKey = normalizeTreeKey(goal) || '(missing goal)';
@@ -119,9 +145,11 @@ export function buildProcedureForest(entries) {
  * Read the procedures currently in use from a Store's SQLite handle and build the forest; read-only.
  *
  * "In use" excludes what other retrieval surfaces exclude: superseded/closed rows (`valid_to`), rows not `active`
- * (soft-deleted), and archived rows (`archived_at`). An archived procedure is one a person deliberately set aside
- * ("I know this exists and I am not using it"); listing it as a live branch would present a retired route as current.
- * Unarchiving brings the branch back on the next read — this function only reads.
+ * (soft-deleted), archived rows (`archived_at`), and quarantined rows (`instruction-like` / `index-echo` flags —
+ * 8.6.81). An archived procedure is one a person deliberately set aside ("I know this exists and I am not using it");
+ * a quarantined one is withheld from the model by the store's gate until a person releases it. Listing either as a
+ * live branch would present a retired route as current or print withheld text beside a readable sibling.
+ * Unarchiving / releasing the quarantine brings the branch back on the next read — this function only reads.
  */
 export function readProcedureForest(db, options = {}) {
   const scopeKeys = Array.isArray(options.scopeKeys) && options.scopeKeys.length > 0 ? options.scopeKeys : null;
@@ -129,9 +157,11 @@ export function readProcedureForest(db, options = {}) {
   const rows = db
     .prepare(
       `SELECT m.id, m.revision, m.title, m.goal, m.when_condition, m.outcome_key, m.steps, m.verify_cmd,
-              m.scope_key
+              m.scope_key, m.flags
        FROM memory m
-       WHERE m.class = 'procedure' AND m.status = 'active' AND m.valid_to IS NULL AND m.archived_at IS NULL${scopeClause}
+       WHERE m.class = 'procedure' AND m.status = 'active' AND m.valid_to IS NULL AND m.archived_at IS NULL
+         AND COALESCE(m.flags, '[]') NOT LIKE '%"instruction-like"%'
+         AND COALESCE(m.flags, '[]') NOT LIKE '%"index-echo"%'${scopeClause}
        ORDER BY m.ord ASC`,
     )
     .all(...(scopeKeys ?? []));
@@ -164,8 +194,8 @@ export function formatProcedureForest(forest) {
  * with this procedure marked and the other branches that share its normalized outcome flagged as interchangeable.
  * Pure; the forest is produced by `readProcedureForest` (or passed directly by tests).
  *
- * If the procedure is not among the live branches (archived, soft-deleted or closed) the goal's live branches are
- * still reported — "here is what is still in use under this goal" — with `entryListed: false`.
+ * If the procedure is not among the live branches (archived, soft-deleted, closed or withheld) the goal's live
+ * branches are still reported — "here is what is still in use under this goal" — with `entryListed: false`.
  */
 export function branchContextFromForest(forest, entry) {
   if (entry?.class !== 'procedure') return null;
@@ -228,7 +258,7 @@ export function formatProcedureBranchLines(context, safe = (value) => String(val
       );
     }
   }
-  if (!context.entryListed) lines.push('  - (this procedure is not among the live branches now: archived, soft-deleted or closed)');
+  if (!context.entryListed) lines.push('  - (this procedure is not among the live branches now: archived, soft-deleted, closed or withheld)');
   return lines;
 }
 

@@ -137,6 +137,6 @@ test('loci_get shows the live branches under the procedure goal, marks interchan
   const archivedText = await getText(store, home, b.id);
   assert.match(archivedText, /other live branches under the same goal \(in use\): 1/);
   assert.ok(archivedText.includes(`- ${a.id}: when: staging · outcome: service healthy`), archivedText);
-  assert.match(archivedText, /this procedure is not among the live branches now: archived, soft-deleted or closed/);
+  assert.match(archivedText, /this procedure is not among the live branches now: archived, soft-deleted, closed or withheld/);
   assert.equal(archivedText.includes(`- ${c.id}:`), false, 'the other archived branch is not offered');
 });

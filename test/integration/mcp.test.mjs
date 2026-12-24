@@ -564,7 +564,7 @@ test('MCP loci_get shows the procedure goal branches and interchangeable outcome
   const archivedText = textOf(archivedRun.messages, 3);
   assert.ok(archivedText.includes('other live branches under the same goal (in use): 1'), archivedText);
   assert.ok(archivedText.includes(`- ${a.id}: when: staging · outcome: service healthy · title: staging route`), archivedText);
-  assert.ok(archivedText.includes('this procedure is not among the live branches now: archived, soft-deleted or closed'));
+  assert.ok(archivedText.includes('this procedure is not among the live branches now: archived, soft-deleted, closed or withheld'));
 });
 
 /**
