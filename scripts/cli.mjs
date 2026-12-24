@@ -219,7 +219,8 @@ switch (command) {
       console.log(`rows        ${result.revisions} revisions · ${result.heads} entries · ${result.dbBytes} bytes`);
       console.log(`status      ${statuses}`);
       console.log(`class       ${classes}`);
-      console.log(`withheld    ${result.withheld} instruction-shaped (kept out of recall)`);
+      // 8.6.89: the gate holds instruction-like AND index-echo entries, out of recall, search and injection.
+      console.log(`withheld    ${result.withheld} instruction-like or index-echo (kept out of recall, search and injection)`);
       console.log(
         `injection   ${result.lastInjection === null ? 'none yet' : `${result.lastInjection.bytes} bytes (${result.lastInjection.listed} listed, ${result.lastInjection.hidden} hidden)`}`,
       );

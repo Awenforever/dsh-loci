@@ -64,7 +64,10 @@ export function registerCommands(ctx, deps) {
                 `schema v${stats.schemaVersion} · index rev ${stats.indexRev} · ${stats.revisions} revisions · ${stats.dbBytes} bytes`,
                 `status: ${statuses || 'empty'}`,
                 `class: ${kinds || 'empty'}`,
-                `withheld: ${stats.withheld} (instruction-shaped, kept out of recall)`,
+                // 8.6.89: withheld is the quarantine gate (instruction-like AND index-echo flags), and such entries stay
+                // out of recall, search and injection — the two older labels ("instruction-shaped", "kept out of recall")
+                // described only half of the gate. Same wording family as the CLI stats line.
+                `withheld: ${stats.withheld} (instruction-like or index-echo; kept out of recall, search and injection)`,
                 `last injection: ${stats.lastInjection === null ? 'none yet' : `${stats.lastInjection.bytes} bytes (${stats.lastInjection.listed} listed, ${stats.lastInjection.hidden} hidden)`}`,
               ].join('\n'),
             };
@@ -88,6 +91,12 @@ export function registerCommands(ctx, deps) {
             for (const hit of result.hits) {
               lines.push(`${hit.id} · ${hit.class ?? 'entry'} · ${formatDate(hit.validFrom)} · ${hit.title}`);
             }
+            // 8.6.89: option C on the slash command too — when the gate holds entries in the scopes this search read,
+            // say how many (count only, never the withheld text). The number comes from search()'s `withheld`, which
+            // counts withheld entries under the structured filters (scope / status), not query matches.
+            if (Number(result.withheld) > 0) {
+              lines.push(`withheld: ${result.withheld} entr${Number(result.withheld) === 1 ? 'y' : 'ies'} in this project withheld by the safety gate (instruction-like or index-echo) and not searchable · /loci review lists them`);
+            }
             if (result.total === 0) lines.push('no match');
             return { kind: 'success', text: lines.join('\n') };
           }
@@ -98,11 +107,16 @@ export function registerCommands(ctx, deps) {
             const withheld = store.quarantinedEntries({ scopeKeys, limit: 15 });
             const archived = store.archivedEntries({ scopeKeys, limit: 15 });
             const lines = [`withheld (quarantined) · ${withheld.total}`, `archived · ${archived.total}`];
-            for (const item of withheld.entries) lines.push(`  withheld  ${item.id} · ${item.class ?? 'entry'} · ${item.title}`);
+            // 8.6.89: name WHY each withheld entry is held (the two quarantine flags, as the CLI review does), and point
+            // at both human release doors (panel two-click confirmation, or the CLI command added in 8.6.88).
+            for (const item of withheld.entries) {
+              const reasons = (Array.isArray(item.flags) ? item.flags : []).filter((flag) => flag === 'instruction-like' || flag === 'index-echo');
+              lines.push(`  withheld  ${item.id} · ${item.class ?? 'entry'} · ${item.title}${reasons.length > 0 ? ` · quarantine: ${reasons.join(', ')}` : ''}`);
+            }
             for (const item of archived.entries) lines.push(`  archived  ${item.id} · ${item.class ?? 'entry'} · ${item.title}`);
             if (withheld.total === 0 && archived.total === 0) lines.push('nothing withheld or archived in this project');
             lines.push('');
-            lines.push('withheld entries stay out of recall: they are listed here and in the panel Archive tab, where a person can release one from quarantine (Release from quarantine); search never returns them');
+            lines.push("withheld entries stay out of recall, search and injection: they are listed here and in the panel Archive tab, where a person can release one from quarantine (Release from quarantine), or from the command line: dsh-loci release-quarantine <id> [--reason '<text>']");
             lines.push('archived entries are kept aside: restore them from the panel (Memory → Archive) or the API');
             return { kind: 'success', text: lines.join('\n') };
           }
