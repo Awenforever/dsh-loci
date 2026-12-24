@@ -867,6 +867,9 @@ switch (command) {
     // listed as stored.
     const entryFlags = Array.isArray(entry.flags) ? entry.flags.filter((flag) => typeof flag === 'string' && flag.length > 0) : [];
     if (entryFlags.length > 0) lines.push(`flags: ${entryFlags.join(', ')}`);
+    // 8.6.87: the model-side loci_get render has always explained a secret-redacted flag; the operator view now does
+    // too (the redacted body alone does not say a credential was removed).
+    if (entryFlags.includes('secret-redacted')) lines.push('note: a credential-like string was redacted before storage');
     const quarantinedFlags = entryFlags.filter((flag) => flag === 'instruction-like' || flag === 'index-echo');
     if (quarantinedFlags.length > 0) {
       lines.push(`withheld (${quarantinedFlags.join(', ')}) — the safety gate keeps this out of recall, search and injection; a person can release it from quarantine (dsh-loci review · panel Archive → Quarantined)`);
@@ -991,7 +994,12 @@ switch (command) {
       else {
         console.log(`scope ${scopes.labels.workspace}`);
         console.log(`withheld (quarantined) ${withheld.total} · archived ${archived.total}`);
-        for (const item of withheld.entries) console.log(`  withheld  ${item.id} · ${item.class ?? 'entry'} · ${item.title}`);
+        // 8.6.87: a person reviewing withheld entries should see WHY each one is held — the quarantine flags the
+        // sanitiser wrote (instruction-like / index-echo) — before opening it with `show <id>` to read the text.
+        for (const item of withheld.entries) {
+          const reasons = (Array.isArray(item.flags) ? item.flags : []).filter((flag) => flag === 'instruction-like' || flag === 'index-echo');
+          console.log(`  withheld  ${item.id} · ${item.class ?? 'entry'} · ${item.title}${reasons.length > 0 ? ` · quarantine: ${reasons.join(', ')}` : ''}`);
+        }
         for (const item of archived.entries) console.log(`  archived  ${item.id} · ${item.class ?? 'entry'} · ${item.title}`);
         if (withheld.total === 0 && archived.total === 0) console.log('nothing withheld or archived in this scope');
         if (withheld.total > withheld.entries.length || archived.total > archived.entries.length) console.log('(listing the first 50 of each; totals are complete)');
@@ -1320,7 +1328,8 @@ switch (command) {
                                           Entry flags are printed when present (flags: …); an entry carrying
                                           instruction-like / index-echo is marked withheld, with a note that it stays
                                           out of recall, search and injection until a person releases it from
-                                          quarantine. --json carries the same flags on entry.flags.
+                                          quarantine; a secret-redacted entry adds the redaction note. --json
+                                          carries the same flags on entry.flags.
   version | --version | -v                print the package version and exit
   import --dir <path> [--from auto-memory|claude] [--scope-key <key>] [--dry-run]
   snapshot [--label <name>]
