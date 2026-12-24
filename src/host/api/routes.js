@@ -408,26 +408,17 @@ export function registerApiRoutes(ctx, deps) {
     if (id === null) return json({ error: 'id is required' }, 400);
     const includeHistory = url.searchParams.get('history') !== '0';
     const payload = store.get(id, { includeHistory });
-    // The detail view lists every property the API returns, so the budget is added here rather than being recomputed in the panel:
-    // two places computing the same curve is how the panel and the tool came to disagree before.
+    // The detail view lists every property the API returns, so the budget is added here rather than being recomputed in
+    // the panel. 8.6.84: the budget/p now come straight from the same muPositions() row the panel card and CLI `show`
+    // read (one evaluation, one parameter set from store.budgetParameters()); the route no longer rebuilds the
+    // parameter object from its own copy of config. A head that is not on the axis (soft-deleted) keeps the old
+    // shape: p null and a budget measured at the entrance, from store.budgetParameters().
     const position = store.muPositions().entries.find((row) => row.id === id);
     const entry = payload?.entry;
     if (entry !== undefined && entry !== null) {
-      const budget = budgetFor(
-        { bytes: utf8Bytes(entry.body), p: position?.p, class: entry.class },
-        {
-          entranceDepth: config.axisEntranceDepth,
-          anchorBytes: config.budgetAnchorBytes,
-          floorBytes: config.budgetFloorBytes,
-          floorByClass: {
-            boundary: config.budgetFloorBoundary,
-            episode: config.budgetFloorEpisode,
-            procedure: config.budgetFloorProcedure,
-          },
-          hardRatio: config.budgetHardRatio,
-          decay: config.budgetDecay,
-        },
-      );
+      const budget =
+        position?.budget ??
+        budgetFor({ bytes: utf8Bytes(entry.body), p: undefined, class: entry.class }, store.budgetParameters());
       payload.entry = { ...entry, p: position?.p ?? null, budget };
     }
     return json(payload);

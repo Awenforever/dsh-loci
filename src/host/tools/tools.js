@@ -211,19 +211,12 @@ export function createTools(deps) {
     }
   };
 
-  /** The byte budget's parameters, read once per call so the three exits cannot disagree about them. */
-  const budgetParameters = () => ({
-    entranceDepth: config('axisEntranceDepth'),
-    anchorBytes: config('budgetAnchorBytes'),
-    floorBytes: config('budgetFloorBytes'),
-    floorByClass: {
-      boundary: config('budgetFloorBoundary'),
-      episode: config('budgetFloorEpisode'),
-      procedure: config('budgetFloorProcedure'),
-    },
-    hardRatio: config('budgetHardRatio'),
-    decay: config('budgetDecay'),
-  });
+  /**
+   * The byte budget's parameters, read once per call so the three exits cannot disagree about them.
+   * 8.6.84: one source — the store's own `budgetParameters()` (the same parameters `muPositions()` uses for every
+   * card and axis budget). Tools no longer rebuild the object from a second copy of the config keys.
+   */
+  const budgetParameters = () => store.budgetParameters();
 
   /**
    * The single read entry point.
@@ -850,7 +843,7 @@ export function createTools(deps) {
 
       // A new entry sits at the entrance, so its allowance is the anchor. This is the one moment when a long memory is not a fault.
       const budget = budgetFor(
-        { bytes: utf8Bytes(body), p: Number(config('axisEntranceDepth') ?? 400), class: cls },
+        { bytes: utf8Bytes(body), p: Number(budgetParameters().entranceDepth ?? 400), class: cls },
         budgetParameters(),
       );
       const result = store.write({
