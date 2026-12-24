@@ -1178,6 +1178,15 @@ function renderRecall(value) {
           : entry.status;
       lines.push(`  ${entry.id} · ${statusText} ${clock} · saved ${observed}${size}`);
       lines.push(`    ${entry.title}`);
+      // 8.6.90: a recalled hit can carry flags too. Withheld rows only appear when the caller asked for them
+      // (includeQuarantined) — they must not then look like ordinary hits — and a redacted hit's body alone does not
+      // say that a credential was removed. Clean hits (the overwhelming majority) are unchanged.
+      const hitFlags = Array.isArray(entry.flags) ? entry.flags.filter((flag) => typeof flag === 'string') : [];
+      if (hitFlags.includes('secret-redacted')) lines.push('    note: a credential-like string was redacted before storage');
+      const hitWithheld = hitFlags.filter((flag) => flag === 'instruction-like' || flag === 'index-echo');
+      if (hitWithheld.length > 0) {
+        lines.push(`    withheld (${hitWithheld.join(', ')}) — the safety gate keeps this out of recall, search and injection; a person can release it from quarantine (dsh-loci review · panel Archive → Quarantined)`);
+      }
       if (key === 'procedure' && entry.goal) lines.push(`    goal: ${entry.goal}`);
       // Always show a boundary's strength in recall (hard too): the default hard rule and a relaxed soft/advisory
       // rule read differently, and a reader should never have to remember that "no line" meant "hard".
@@ -1390,6 +1399,17 @@ function renderGet(value) {
   const origin = renderOrigin(entry);
   if (origin !== '') lines.push(`from: ${origin}`);
   if (entry.pinned) lines.push('pinned');
+  // 8.6.90: flags are part of reading an entry correctly. The quarantine gate is a flag, not a status — a withheld
+  // entry stays `active`, so without this a model reading it by id (or getting it back from a recall that asked for
+  // includeQuarantined) saw it rendered exactly like an ordinary memory. Same lines the operator CLI `show` prints
+  // (8.6.86/8.6.87): the stored flags, the redaction note, and the withheld warning naming the human release doors.
+  const entryFlags = Array.isArray(entry.flags) ? entry.flags.filter((flag) => typeof flag === 'string' && flag.length > 0).map((flag) => renderSafe(flag.replace(/\s+/g, ' ').trim())) : [];
+  if (entryFlags.length > 0) lines.push(`flags: ${entryFlags.join(', ')}`);
+  if (entryFlags.includes('secret-redacted')) lines.push('note: a credential-like string was redacted before storage');
+  const withheldFlags = entryFlags.filter((flag) => flag === 'instruction-like' || flag === 'index-echo');
+  if (withheldFlags.length > 0) {
+    lines.push(`withheld (${withheldFlags.join(', ')}) — the safety gate keeps this out of recall, search and injection; a person can release it from quarantine (dsh-loci review · panel Archive → Quarantined)`);
+  }
   // 8.6.57 (round 100, reviewer-r95 NOTE-1): tags are model-visible text too; escape them like title/body/source.
   // 8.6.58 (round 101, reviewer-r96 NOTE-4): flatten whitespace at render as well, so a newline in a tag stored
   // before 8.6.58 still cannot split the `tags:` line or forge a following `source:` line.

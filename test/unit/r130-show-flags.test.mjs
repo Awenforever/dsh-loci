@@ -14,7 +14,9 @@ import { Store } from '../../src/host/store/store.js';
  *
  * The quarantine gate is a flag, not a status: a withheld entry has status `active` and, before this round, the
  * operator's `show` view looked exactly like an ordinary active entry — no hint that recall/search/injection leave it
- * out until a person releases it (the model's `loci_get` render already states `status: withheld (...)`). Now the
+ * out until a person releases it. (An earlier version of this comment claimed the model's `loci_get` render already
+ * stated `status: withheld (...)`; that was wrong — only the write result of `loci_record` did. The read renderers
+ * gained the marking in 8.6.90: host/MCP `loci_get` and flagged `loci_recall` hits.) Now the
  * human view prints `flags: …` when the entry carries any flags and, for instruction-like / index-echo, one withheld
  * line naming the gate and the human release doors. `--json` already carried `entry.flags`. Clean entries are
  * unchanged (no extra lines). Reading stays read-only and counts no usage.

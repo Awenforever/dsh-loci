@@ -281,6 +281,16 @@ async function callTool(name, args) {
       const statusText = asOf !== undefined && (shown.status === 'superseded' || shown.status === 'deleted') ? `${shown.status} later` : shown.status;
       const lines = [`${shown.id}@${shown.revision} · ${shown.class ?? 'episode'} · ${statusText}${asOf !== undefined ? ` · as of ${new Date(asOf).toISOString()}` : ''}`, shown.title];
       if (origin !== '') lines.push(`from: ${origin}`);
+      // 8.6.90: same as the host's loci_get and the CLI `show` — an entry's stored flags, the redaction note, and the
+      // withheld warning for quarantine flags (the gate is a flag, not a status, so `active` alone would mislead an
+      // external agent reading a withheld entry by id). Clean entries print no extra line.
+      const shownFlags = Array.isArray(shown.flags) ? shown.flags.filter((flag) => typeof flag === 'string' && flag.length > 0) : [];
+      if (shownFlags.length > 0) lines.push(`flags: ${shownFlags.join(', ')}`);
+      if (shownFlags.includes('secret-redacted')) lines.push('note: a credential-like string was redacted before storage');
+      const shownWithheld = shownFlags.filter((flag) => flag === 'instruction-like' || flag === 'index-echo');
+      if (shownWithheld.length > 0) {
+        lines.push(`withheld (${shownWithheld.join(', ')}) — the safety gate keeps this out of recall, search and injection; a person can release it from quarantine (dsh-loci review · panel Archive → Quarantined)`);
+      }
       lines.push('', shown.body);
       const fields = renderClassFields(shown);
       if (fields.length > 0) lines.push('', ...fields);
