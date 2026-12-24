@@ -1235,8 +1235,9 @@ function renderRecall(value) {
 
   // What the library withheld, said out loud.
   //
-  // The gate removes entries before ranking, so an empty result is ambiguous: nothing matched, or something matched and was
-  // taken away. Only this line distinguishes them, and the second case is the one a reader must not be left guessing about.
+  // The gate removes entries before ranking, so a thin or empty result is ambiguous: nothing in scope, or entries the
+  // gate is holding back. `withheld` counts withheld entries under the recall's structured filters (scope / class /
+  // as-of), not query matches. Only this line surfaces that, and a reader must not be left guessing about it.
   if (Number(value.withheld) > 0) {
     lines.push('', `${value.withheld} entr${value.withheld === 1 ? 'y' : 'ies'} withheld as instruction-shaped — pass includeQuarantined to see them`);
   }

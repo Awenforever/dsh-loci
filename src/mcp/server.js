@@ -140,6 +140,13 @@ function renderSearch(result) {
     if (origin !== '') lines.push(`  from: ${origin}`);
     if (hit.snippet) lines.push(`  ${hit.snippet.replace(/\s+/g, ' ').slice(0, 240)}`);
   }
+  // 8.6.85: same honesty rule as host loci_recall — when the safety gate withholds entries under this search's filters
+  // (scope, class — not the query text), say how many; otherwise an MCP caller cannot tell whether the store is
+  // empty or the gate is holding entries back. Count only: this facade has no includeQuarantined switch, so withheld
+  // text stays out of the tool output.
+  if (Number(result.withheld) > 0) {
+    lines.push(`withheld: ${result.withheld} entr${Number(result.withheld) === 1 ? 'y' : 'ies'} in your readable scopes withheld by the safety gate (instruction-shaped or index-echo) and not searchable · the user can review them in the panel Archive tab or with dsh-loci review`);
+  }
   if (result.hasMore) lines.push(`next cursor: ${result.cursor}`);
   return lines.join('\n');
 }

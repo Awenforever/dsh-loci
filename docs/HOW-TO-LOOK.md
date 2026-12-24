@@ -1,6 +1,6 @@
 # 怎么看懂你的记忆库
 
-> **状态：仅部分内容仍然生效（使用者指南，2026-12-22 按 8.6.24 / schema v23 的行为重写；2026-12-25 按 8.6.81 更新：withheld procedure 与做法树、verify 系列命令，见 §3 ⑤ 与 §3 ⑥；同日按 8.6.82 补：`show` 当前读取的轴向位置、字节预算与使用计数；同日再按 8.6.83 补：`show` 当前 procedure 读取同 goal 在用分支。均见 §1 表格 show 行；另将 §3 ⑤ 边界操作/归档恢复与 §5 导出导入的版本堆叠长段拆成小节（内容不变，同日可读性整理））。**
+> **状态：仅部分内容仍然生效（使用者指南，2026-12-22 按 8.6.24 / schema v23 的行为重写；2026-12-25 按 8.6.81 更新：withheld procedure 与做法树、verify 系列命令，见 §3 ⑤ 与 §3 ⑥；同日按 8.6.82 补：`show` 当前读取的轴向位置、字节预算与使用计数；同日再按 8.6.83 补：`show` 当前 procedure 读取同 goal 在用分支。均见 §1 表格 show 行；另将 §3 ⑤ 边界操作/归档恢复与 §5 导出导入的版本堆叠长段拆成小节（内容不变，同日可读性整理）；同日按 8.6.85 补检索的 withheld 提示（§1 检索行与表格下方 bullet））。**
 > 唯一权威架构文档是 **`docs/ARCHITECTURE.md`**：设计、schema、工具面与每轮补丁的附录以它为准。本文件只回答使用者的四个问题：**记了什么 / 哪些被用了 / 哪些沉了 / 该我做什么**；与 ARCHITECTURE.md 冲突时，以 ARCHITECTURE.md 为准。
 > 这是给使用者的说明，不是开发者文档。
 
@@ -26,14 +26,15 @@
 |---|---|---|
 | 最近记了什么、改了哪些、删了哪些 | 面板 **Feed**，或 `dsh-loci journal` | 最近事件流（最新在前）与使用情况 |
 | 模型实际会看到哪段索引 | 面板 **Index** | 协议驱动召回最可能先给出的条目，以及字节成本 |
-| 某条具体记忆 | 面板 **Search**，或 `dsh-loci search <词>`；已知 id 用 `dsh-loci show <id>` | 标题与正文全文检索；`--all` 查全部作用域；`--as-of <ISO 8601>` 看某个过去瞬间的修订。`show <id> [--rev <n>] [--as-of <iso>] [--json]` 只读打印这一条：标题、正文、类别字段（procedure 的 goal/outcome/steps/verify 仅作为文本标注 not run yet；boundary 的 strength/exceptions/lineage）、证据、修订历史；`--rev` 与 `--as-of` 互斥，`--as-of` 时没有当前修订会回答「那时没有当前修订」；按显式 id 整库可读，不执行 verifyCmd、不计使用次数。8.6.39 起：也接受 `--rev=N` / `--as-of=<iso>` 等号形态；第二个位置参数、重复的 `--rev`/`--as-of` 与未知选项都报错退出 2（不再静默忽略）；`--rev` 指向不存在的修订报 `<id> has no revision N`（与不存在的 id 区分）；以真正只读模式打开库——不存在的 home 不会被创建、旧库不会被迁移；显示只打印现行字段 attempt/next/outcome/when（v15 之前的 pattern/fix/prevents 列名不再列出）；证据 quote 以 JSON 转义打印在单行内（内嵌引号/反斜杠/换行不再破坏行结构），非字符串的 step 以 JSON 呈现（不再出现 `[object Object]`），人读视图把正文里的 CRLF/CR 显示为换行（`--json` 保留原样）；空库/全新 home 的 `show` 返回 `memory not found: <id>` 退出 1。`show` 当前读取的轴向位置/预算/使用计数（8.6.82）与 procedure 同 goal 分支（8.6.83）见表格下方。 |
+| 某条具体记忆 | 面板 **Search**，或 `dsh-loci search <词>`；已知 id 用 `dsh-loci show <id>` | 标题与正文全文检索；`--all` 查全部作用域；`--as-of <ISO 8601>` 看某个过去瞬间的修订。**8.6.85 起**：范围内有被扣留条目时，人读输出多一行 `withheld: N …`（只报数量，不显示被扣留文本；按作用域/类别/时点等过滤条件计数，不是查询命中数），见表格下方。`show <id> [--rev <n>] [--as-of <iso>] [--json]` 只读打印这一条：标题、正文、类别字段（procedure 的 goal/outcome/steps/verify 仅作为文本标注 not run yet；boundary 的 strength/exceptions/lineage）、证据、修订历史；`--rev` 与 `--as-of` 互斥，`--as-of` 时没有当前修订会回答「那时没有当前修订」；按显式 id 整库可读，不执行 verifyCmd、不计使用次数。8.6.39 起：也接受 `--rev=N` / `--as-of=<iso>` 等号形态；第二个位置参数、重复的 `--rev`/`--as-of` 与未知选项都报错退出 2（不再静默忽略）；`--rev` 指向不存在的修订报 `<id> has no revision N`（与不存在的 id 区分）；以真正只读模式打开库——不存在的 home 不会被创建、旧库不会被迁移；显示只打印现行字段 attempt/next/outcome/when（v15 之前的 pattern/fix/prevents 列名不再列出）；证据 quote 以 JSON 转义打印在单行内（内嵌引号/反斜杠/换行不再破坏行结构），非字符串的 step 以 JSON 呈现（不再出现 `[object Object]`），人读视图把正文里的 CRLF/CR 显示为换行（`--json` 保留原样）；空库/全新 home 的 `show` 返回 `memory not found: <id>` 退出 1。`show` 当前读取的轴向位置/预算/使用计数（8.6.82）与 procedure 同 goal 分支（8.6.83）见表格下方。 |
 | 哪些条目被隔离或归档、要不要放回 | 面板 **Archive**，或 `dsh-loci review [--all]` | 只读查看被扣留（withheld）与已设 aside 的条目；恢复用面板 Archive / Release、`POST /api/loci/archive` 或 CLI `dsh-loci restore <id>`（解除扣留见 §3 ④）；默认只看当前目录作用域，其它作用域还有此类条目时会提示用 `--all` 列出（只报数量，不列内容） |
 | 库健康吗、计数与来源 | `dsh-loci doctor` / `dsh-loci stats`，或面板 **Stats** | `doctor` 逐项 ok / warn / fail（失败退出码 1）；`stats` 计数；Stats 页还含 **Memory Yggdrasil** 来源树（user → device → agent → workspace → session） |
 
-**`show` 的补充（8.6.82 / 8.6.83）**
+**`show` 的补充（8.6.82 / 8.6.83）与检索的 withheld 提示（8.6.85）**
 
 - **8.6.82 起**：读当前条目（不带 `--rev` / `--as-of`）时还会打印它在轴上的位置与预算——`axis: region entrance · p 399.4 μ · age 0.6 μ · since recall …`（有使用过还会带 `since active …`）、`budget: 79 B / suggested 1850 B / hard 2467 B / floor 400 B · over none`、`usage: opened … · recalled … · injected …`（与面板卡片/详情同一套只读 `muPositions()` 计算；`--json` 当前读取多一个 `axis` 对象）。历史读取（`--rev` / `--as-of`）不显示这些；已软删（forgotten）条目不在轴上因此也没有；已归档条目仍被轴追踪、照常显示。这些只是读取，不计入使用次数。
 - **8.6.83 起**：读当前 procedure 时还在其字段后打印同 goal 的在用分支（与 `loci_get` 分支块、`procedure-tree` 同一棵森林）：`branches under this goal (in use): N`、`  - this: when: … · outcome: …`、`  - <id>: … · title: …`；同 outcome 的兄弟标 interchangeable；被扣留（withheld）的兄弟不列出，归档的兄弟离开活树；若该 procedure 自己不在活树（归档 / 软删 / 被扣留），显示 `other live branches under the same goal (in use): N` 与 `this procedure is not among the live branches now: archived, soft-deleted, closed or withheld` 回退行。`--json` 当前 procedure 读取再多一个 `procedureBranches` 对象；历史读取与 episode 没有
+- **8.6.85 起**：`dsh-loci search` 人读输出与 MCP `loci_search` 在检索范围内有被扣留（withheld）条目时，多打印一行 `withheld: N entr… withheld by the safety gate (instruction-shaped or index-echo) and not searchable …`——只报数量、不显示被扣留的 id/标题/正文；CLI 提示指向 `dsh-loci review`（`--all` 时指向 `dsh-loci review --all`），MCP 提示可到面板 Archive 或 `dsh-loci review` 查看。`--json` 的 `withheld` 字段一直在。**注意**：这个 N 是按本次检索的过滤条件（作用域 / 类别 / `--as-of` 时点；MCP 另有 class）计的范围内被扣留条数，不是「你这句查询命中了多少条被扣掉」——查询词不参与这个计数；范围内没有被扣留条目时不会多出这一行。
 
 面板五个页签与用途：
 

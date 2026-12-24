@@ -217,7 +217,7 @@ function filterSql(base, alias = 'm') {
   }
 
   // Optional class filter (`episode` / `boundary` / `procedure`). It runs before the withheld count is derived, so
-  // "matched but withheld" is scoped to the class the caller asked for. `classes` is the surviving taxonomy; the older
+  // the withheld count is scoped to the class the caller asked for. `classes` is the surviving taxonomy; the older
   // `kinds` key from the HTTP routes is mapped onto the same `m.class` column (schema v20 dropped memory.kind; Store.list()
   // already maps kinds → m.class the same way). Z.40 review fix: kinds used to emit m.kind IN (...) and crash.
   for (const key of ['kinds', 'classes']) {
@@ -235,9 +235,11 @@ function filterSql(base, alias = 'm') {
   // gains what a status never had: the flag travels with the entry, so a reader can be told why it was withheld.
   // The quarantine gate, and the count of what it withheld.
   //
-  // Naming the count is the point of option C: a model that is silently missing entries cannot tell "nothing matched" from
-  // "something matched and was removed", and the second is the case it most needs to know about. `withheld` is returned even
-  // when the caller asks for nothing else, so the absence is never invisible.
+  // Naming the count is the point of option C: a caller that cannot see withheld entries cannot tell an empty store from
+  // one whose entries the gate is holding back. `withheld` is returned even when the caller asks for nothing else, so
+  // the absence is never invisible. Note (8.6.85 comment correction): the count is taken over the structured filter
+  // only — scope / class / as-of / status — NOT over the query text; search is hybrid (lexical + entity + vector +
+  // admission), so "matched this query but withheld" is not what the number means.
   const quarantineCondition =
     `(COALESCE(${alias}.flags, '[]') LIKE '%"instruction-like"%'` +
     ` OR COALESCE(${alias}.flags, '[]') LIKE '%"index-echo"%')`;
@@ -258,8 +260,9 @@ function filterSql(base, alias = 'm') {
     parts.push(`(${alias}.valid_to IS NULL OR ${alias}.valid_to > ?)`);
     params.push(base.now);
   }
-  // Derived after every filter (including the as-of/deleted predicate), so "matched but withheld" describes exactly
-  // the rows this query could have returned. Z.40 review fix: it used to snapshot `parts` before as-of filters.
+  // Derived after every structured filter (including the as-of/deleted predicate), so it counts exactly the withheld
+  // rows those filters admit — not a query-match count (see the 8.6.85 note at the quarantine gate above). Z.40 review
+  // fix: it used to snapshot `parts` before as-of filters.
   withheldSql = quarantinedCountSql(alias, parts, params, quarantineCondition, base.includeQuarantined === true);
   return { sql: parts.join(' AND '), params, withheldSql };
 }
@@ -740,8 +743,8 @@ export async function search(store, request) {
     matchedTotal: fullText.matchedTotal,
     partial: fullText.matchedTotal === null || total < fullText.matchedTotal,
     returned: hits.length,
-    // What the gate removed. Present even at zero: a caller that cannot see the number cannot tell "nothing matched" from
-    // "something matched and was withheld", and the second is the case worth knowing about.
+    // How many withheld entries sit under this search's structured filters (not a query-match count; see the note at
+    // the quarantine gate in filterSql). Present even at zero so a caller can tell an empty scope from a gated one.
     withheld,
     limit,
     hasMore,

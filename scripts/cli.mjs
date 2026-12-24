@@ -666,6 +666,12 @@ switch (command) {
         console.log(`${hit.id} · ${hit.class ?? 'entry'} · ${formatDate(hit.validFrom)} · ${hit.title}`);
         if (hit.snippet) console.log(`   ${hit.snippet.replace(/\s+/g, ' ').slice(0, 200)}`);
       }
+      // 8.6.85: option C — the gate must not make withheld entries silently invisible on the search surface. `search()`
+      // always returns `withheld`: the count of withheld entries under this search's structured filters (scope, class,
+      // as-of — not the query text). The JSON path already carried it, the human path used to drop it.
+      if (Number(result.withheld) > 0) {
+        console.log(`withheld: ${result.withheld} entr${Number(result.withheld) === 1 ? 'y' : 'ies'} ${searchAllScopes ? 'in this store' : 'in this scope'} withheld by the safety gate (instruction-shaped or index-echo) and not searchable · ${searchAllScopes ? 'dsh-loci review --all' : 'dsh-loci review'} lists withheld entries`);
+      }
       if (result.total === 0 && !searchAllScopes) console.log('note: searched only the scope of the current directory. Pass --all to search every scope in this store.');
     }
     break;
@@ -1285,7 +1291,8 @@ switch (command) {
   journal [--days=N] [--json]  人类的视图：最近记了什么 / 什么在被召回（hit）或打开 / 什么沉了
   doctor | stats | journal | export | reindex | maintenance | snapshots
   search <query> [--all] [--as-of <iso>]   ranked hits; default scope = this directory (the model's recall scope),
-                                          --all searches every scope in the store
+                                          --all searches every scope in the store. When the safety gate withholds
+                                          entries in scope, a note reports how many (JSON carries the withheld count).
   show <id> [--rev <n>] [--as-of <iso>] [--json]   read-only full view of one entry: body, class fields, evidence,
                                           lineage and revision history; --rev picks a stored revision, --as-of asks
                                           what was current at an instant; --rev=N and --as-of=<iso> also accepted;
