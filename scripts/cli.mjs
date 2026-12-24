@@ -785,6 +785,37 @@ switch (command) {
           read = store.get(showId, { includeHistory: true });
         }
         if (read.entry !== undefined && read.entry !== null) attachPathLabels(store, [read.entry]);
+        // 8.6.82: a CURRENT-head read also answers "where does this entry stand right now" — the same read-only
+        // muPositions() evaluation the panel card and panel detail use (axis region, p, age, usage counters, and the
+        // byte budget against suggested/hard/floor). Historical reads (--rev / --as-of) describe a past revision and
+        // carry no present-day position. A soft-deleted row (status deleted) is not in muPositions() and carries
+        // none; an archived row is still tracked by the axis and keeps its position/budget. Best effort: axis context
+        // is optional and the entry itself is still a complete answer.
+        if (showAsOf === undefined && showRevision === undefined && read.entry !== undefined && read.entry !== null) {
+          try {
+            const position = store.muPositions().entries.find((row) => row.id === showId);
+            if (position !== undefined) {
+              return {
+                ...read,
+                axis: {
+                  region: position.region,
+                  tracked: position.tracked === true,
+                  p: position.p,
+                  age: position.age,
+                  sinceRecall: position.sinceRecall,
+                  sinceActive: position.sinceActive,
+                  reads: position.reads,
+                  hit: position.hit,
+                  injections: position.injections,
+                  bytes: position.bytes,
+                  budget: position.budget,
+                },
+              };
+            }
+          } catch {
+            /* axis context is optional; the entry itself is still a complete answer */
+          }
+        }
         return read;
       }, { readOnly: true });
     } catch (error) {
@@ -796,7 +827,7 @@ switch (command) {
     if (shown === undefined) break;
     const entry = shown.entry ?? null;
     if (json) {
-      console.log(JSON.stringify({ entry, history: shown.history ?? [], ...(showAsOf !== undefined ? { asOf: shown.asOf } : {}) }, null, 2));
+      console.log(JSON.stringify({ entry, history: shown.history ?? [], ...(shown.axis !== undefined ? { axis: shown.axis } : {}), ...(showAsOf !== undefined ? { asOf: shown.asOf } : {}) }, null, 2));
       break;
     }
     const stamp = (ms) => (typeof ms === 'number' && Number.isFinite(ms) ? new Date(ms).toISOString() : '—');
@@ -814,6 +845,21 @@ switch (command) {
     if (typeof entry.archivedAt === 'number') lines.push(`archived: ${stamp(entry.archivedAt)}`);
     if (typeof entry.deletedAt === 'number') lines.push(`deleted: ${stamp(entry.deletedAt)}`);
     if (entry.pinned) lines.push('pinned');
+    if (shown.axis !== undefined) {
+      const axis = shown.axis;
+      const mu = (value) => (typeof value === 'number' && Number.isFinite(value) ? `${value.toFixed(1)} μ` : null);
+      const where = [`region ${axis.region}`, axis.tracked ? `p ${mu(axis.p) ?? '?'}` : 'p not tracked'];
+      for (const [label, value] of [['age', axis.age], ['since recall', axis.sinceRecall], ['since active', axis.sinceActive]]) {
+        const text = mu(value);
+        if (text !== null) where.push(`${label} ${text}`);
+      }
+      lines.push(`axis: ${where.join(' · ')}`);
+      const budget = axis.budget;
+      if (budget !== null && typeof budget === 'object') {
+        lines.push(`budget: ${budget.bytes ?? '?'} B / suggested ${budget.suggested} B / hard ${budget.hard} B / floor ${budget.floor} B · over ${budget.over}`);
+      }
+      lines.push(`usage: opened ${axis.reads} · recalled ${axis.hit} · injected ${axis.injections}`);
+    }
     if (Array.isArray(entry.tags) && entry.tags.length > 0) lines.push(`tags: ${entry.tags.join(', ')}`);
     if (typeof entry.sourceRef === 'string' && entry.sourceRef.length > 0) lines.push(`source: ${entry.sourceRef}`);
     if (Array.isArray(entry.pathLabels) && entry.pathLabels.length > 0) {
@@ -1230,7 +1276,14 @@ switch (command) {
   show <id> [--rev <n>] [--as-of <iso>] [--json]   read-only full view of one entry: body, class fields, evidence,
                                           lineage and revision history; --rev picks a stored revision, --as-of asks
                                           what was current at an instant; --rev=N and --as-of=<iso> also accepted;
-                                          one id only, unknown options refused; never runs verifyCmd, no usage counted
+                                          one id only, unknown options refused; never runs verifyCmd, no usage counted.
+                                          A current-head read also prints where the entry stands on the axis (region,
+                                          p, age, since recall / since active), its byte budget (bytes / suggested /
+                                          hard / floor / over) and usage counts (opened / recalled / injected); --json
+                                          adds an axis object for that read. Historical reads (--rev / --as-of) print
+                                          none; soft-deleted rows carry no live position (archived rows are still
+                                          tracked by the axis and keep their position and budget).
+  version | --version | -v                print the package version and exit
   import --dir <path> [--from auto-memory|claude] [--scope-key <key>] [--dry-run]
   snapshot [--label <name>]
   migrate [--target <n>]
