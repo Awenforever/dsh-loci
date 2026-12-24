@@ -1,6 +1,6 @@
 # 怎么看懂你的记忆库
 
-> **状态：仅部分内容仍然生效（使用者指南；2026-12-22 按 8.6.24 / schema v23 的行为重写，2026-12-25 按 8.6.97 的行为核对，并把 §1「操作员视图补充」由按版本堆叠的条目改为按入口分组，事实不变；逐版本细节与测试数字见 CHANGELOG 与 ARCHITECTURE 各附录）。verify 系列命令见 §3 ⑥，做法树与边界操作见 §3 ⑤。**
+> **状态：仅部分内容仍然生效（使用者指南；2026-12-22 按 8.6.24 / schema v23 的行为重写，2026-12-25 按 8.6.98 的行为核对，并把 §1「操作员视图补充」由按版本堆叠的条目改为按入口分组，事实不变；逐版本细节与测试数字见 CHANGELOG 与 ARCHITECTURE 各附录）。verify 系列命令见 §3 ⑥，做法树与边界操作见 §3 ⑤。**
 > 唯一权威架构文档是 **`docs/ARCHITECTURE.md`**：设计、schema、工具面与每轮补丁的附录以它为准。本文件只回答使用者的四个问题：**记了什么 / 哪些被用了 / 哪些沉了 / 该我做什么**；与 ARCHITECTURE.md 冲突时，以 ARCHITECTURE.md 为准。
 > 这是给使用者的说明，不是开发者文档。
 
@@ -30,7 +30,7 @@
 | 哪些条目被隔离或归档、要不要放回 | 面板 **Archive**，或 `dsh-loci review [--all]` | 只读查看被扣留（withheld）与已设 aside 的条目；恢复用面板 Archive / Release、`POST /api/loci/archive` 或 CLI `dsh-loci restore <id>`；解除扣留用面板 Archive → Quarantined 的 `Release from quarantine`（两步确认）、`POST /api/loci/release-quarantine` 或 CLI `dsh-loci release-quarantine <id> [--reason '<text>']`（8.6.88 起；见下方 C 节）；默认只看当前目录作用域，其它作用域还有此类条目时会提示用 `--all` 列出（只报数量，不列内容） |
 | 库健康吗、计数与来源 | `dsh-loci doctor` / `dsh-loci stats`，或面板 **Stats** | `doctor` 逐项 ok / warn / fail（失败退出码 1）；`stats` 计数；Stats 页还含 **Memory Yggdrasil** 来源树（user → device → agent → workspace → session） |
 
-**操作员视图补充：CLI、宿主 `/loci` 与 MCP 门面（按当前行为核对到 8.6.97；同一件事只在一处说清，括号里是首次出现的版本；逐版本细节与测试数字见 CHANGELOG 与 ARCHITECTURE 对应附录）**
+**操作员视图补充：CLI、宿主 `/loci` 与 MCP 门面（按当前行为核对到 8.6.98；同一件事只在一处说清，括号里是首次出现的版本；逐版本细节与测试数字见 CHANGELOG 与 ARCHITECTURE 对应附录）**
 
 下面按入口组织：**A 读一条**（`show`）、**B 搜索**（CLI / `/loci search` / MCP `loci_search`）、**C 清单与人工放回**（`review` / `release-quarantine` / `/loci`）、**D 模型侧与导出看到的标注**（`loci_get` / `loci_recall` / MCP / export）。两个共同前提：被扣留（withheld）是 **flag** 不是 status——被扣留条目 `status` 仍是 `active`；归档（set aside）是独立生命周期状态，条目 status 也仍是 `active`，默认 recall / 搜索 / 注入都跳过它。
 
@@ -45,7 +45,7 @@
 
 - 三个面：CLI `dsh-loci search <query>`（默认当前目录作用域，`--all` 查全部，`--as-of <ISO 8601>` 看过去瞬间）、宿主 `/loci search <query>`、MCP `loci_search`（present-time only；有 `limit` / `cursor` / `detail` / `scope`）。过滤实现是 `search()` 既有的 `classes` / `tags`（AND；tag 匹配是对存储 tag 字符串的精确相等、大小写敏感）。
 - **`--class <episode|boundary|procedure>`**：只保留该类；大小写不敏感（trim 后小写化）；最多一次。**可重复 `--tag <tag>`**：只保留带有**每一个**指名标签的条目；trim，重复同一 tag 去重。`--class` 与 `--tag` 同时给出是 AND。
-  - CLI 与 `/loci search`：`--name value` 与 `--name=value` 两种写法都接受；过滤值不会混入查询文本（`search rollout --class boundary` 仍按 `rollout` 检索）；缺值、空 tag、未知或重复 class 被拒绝——CLI 在 stderr 打印问题行 + 用法行，退出码 2、stdout 空；`/loci search` 返回 `kind: error`，正文是问题行 + 用法行（`usage: /loci search <query> [--class <episode|boundary|procedure>] [--tag <tag>]...`；缺 query 只回用法行）。CLI 可与 `--all` / `--as-of` 组合；`/loci search` 目前没有 `--all` / `--as-of` / `--scope` 开关，也不把 `--` 当选项终止符。（8.6.96 CLI；8.6.97 `/loci`）
+  - CLI 与 `/loci search`：`--name value` 与 `--name=value` 两种写法都接受；过滤值不会混入查询文本（`search rollout --class boundary` 仍按 `rollout` 检索）；缺值、空 tag、未知或重复 class 被拒绝——CLI 在 stderr 打印问题行 + 用法行，退出码 2、stdout 空；`/loci search` 返回 `kind: error`，正文是问题行 + 用法行（`usage: /loci search <query> [--class <episode|boundary|procedure>] [--tag <tag>]...`；缺 query 只回用法行）。**不认识的 `--…` 选项也被拒绝（8.6.98 起）**：CLI 打印 `search: unknown option <token>` + 用法行、退出码 2、stdout 空（此前未知选项被静默跳过、其值被当作普通查询词搜索；认识的选项是 `--home` / `--as-of` / `--all` / `--json` / `--class` / `--tag` 及 `--class=` / `--tag=`）；`/loci search` 返回 `kind: error`，正文为 `search: unknown option <token>` + 用法行（认识的只有 `--class` / `--tag` 及等号形式；`--` 不是选项终止符，会作为未知选项被拒绝）。CLI 可与 `--all` / `--as-of` 组合；`/loci search` 目前没有 `--all` / `--as-of` / `--scope` 开关。（8.6.96 CLI；8.6.97 `/loci`；8.6.98 未知选项拒绝）
   - MCP `loci_search`：可选 `tags` 字符串数组（additive inputSchema 属性；`class` enum 本来就有，可一并使用）：每个指名 tag 都必须在；非字符串与空白项被忽略、trim、去重；空数组或省略等于不过滤。分页 cursor 带着同一组 `tags` 继续同一查询。（8.6.97）
 - **首行 / 计数**：CLI 人读首行在过滤生效时追加 ` · class <c>` 与 ` · tags <a> + <b>`；带 `--tag` 时多一行说明：`total` 是标签过滤后的命中数，而 `matched` / `partial` 是标签过滤前的词法计数（`search()` 既有语义）。CLI 的 `--json` 形状不变（既有键不变，`hits` / `total` / `withheld` 反映过滤）。宿主 `/loci search` 首行 `total=… returned=… hasMore=…` 同样追加 ` · class …` / ` · tags …`（这些数字都是过滤后的，故无说明行）。MCP 首行 `total=… returned=… hasMore=… [partial=true]`。`/loci help` 与 CLI `--help` / 用法行都列出过滤用法与说明。（8.6.96 / 8.6.97）
 - **withheld 提示行**（8.6.85 / 8.6.89）：CLI 人读输出与 MCP `loci_search` 在范围内有被扣留条目时多打印一行 `withheld: N entr… withheld by the safety gate (instruction-shaped or index-echo) and not searchable …`——只报数量、不显示被扣留的 id / 标题 / 正文；CLI 指向 `dsh-loci review`（`--all` 时指向 `dsh-loci review --all`），MCP 指向面板 Archive 或 `dsh-loci review`。宿主 `/loci search` 在范围内有被扣留条目时多一行 `withheld: N entries in this project withheld by the safety gate (instruction-like or index-echo) and not searchable · /loci review lists them`。**注意**：这个 N 是按本次检索的结构化过滤条件（作用域 / 类别 / `--as-of` 时点；MCP 另有 class）计的范围内被扣留条数，**不随 tags**，也不是「你这句查询命中了多少条被扣掉」——查询词不参与这个计数；范围内没有被扣留条目时不会多出这一行。`--json` 的 `withheld` 字段一直在。

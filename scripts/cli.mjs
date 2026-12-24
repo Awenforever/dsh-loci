@@ -694,6 +694,18 @@ switch (command) {
       break;
     }
     const searchTags = [...new Set(rawSearchTags)];
+    // 8.6.98: refuse options this subcommand does not know instead of silently skipping them — before this a typo like
+    // `search rollout --clas boundary` dropped `--clas` and searched the value as ordinary words. Only the options search
+    // reads are accepted: --home, --as-of, --all, --json, --class, --tag (plus the = forms of --class and --tag).
+    const SEARCH_OPTIONS = new Set(['--home', '--as-of', '--all', '--json', '--class', '--tag']);
+    const unknownOption = argv.slice(1).find((token) => token.startsWith('--')
+      && !SEARCH_OPTIONS.has(token) && !token.startsWith('--class=') && !token.startsWith('--tag='));
+    if (unknownOption !== undefined) {
+      console.error(`search: unknown option ${unknownOption}`);
+      console.error(SEARCH_USAGE);
+      process.exitCode = 2;
+      break;
+    }
     // Query text = every positional token. Flag values (--home <dir>, --as-of <date>, --class <c>, --tag <t>) must not
     // leak into the query: before this, `search semver --as-of 2026-12-20` searched for "semver 2026-12-20".
     const queryTokens = [];
@@ -1414,7 +1426,8 @@ switch (command) {
                                           When the safety gate withholds entries in scope, a note reports how many
                                           (JSON carries the withheld count). Under --tag, total counts tagged hits
                                           while matched/partial are the lexical counts before the tag filter; the
-                                          withheld count follows scope/class/as-of, not tags.
+                                          withheld count follows scope/class/as-of, not tags. Unknown --options are
+                                          refused before searching (search: unknown option <token>, exit 2).
   show <id> [--rev <n>] [--as-of <iso>] [--json]   read-only full view of one entry: body, class fields, evidence,
                                           lineage and revision history; --rev picks a stored revision, --as-of asks
                                           what was current at an instant; --rev=N and --as-of=<iso> also accepted;

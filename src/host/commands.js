@@ -100,6 +100,10 @@ export function registerCommands(ctx, deps) {
                   value = token.slice(name.length + 3);
                 }
                 (isClass ? classValues : rawTags).push(value);
+              } else if (token.startsWith('--')) {
+                // 8.6.98: an option the slash search does not know is refused instead of being folded into the query text
+                // (`/loci search rollout --bogus` used to search for "--bogus rollout" and report no match).
+                return { kind: 'error', text: `search: unknown option ${token}\n${SEARCH_USAGE}` };
               } else {
                 queryParts.push(token);
               }
