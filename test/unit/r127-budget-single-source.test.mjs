@@ -16,7 +16,7 @@ import { DEFAULTS } from '../../src/host/config.js';
  * back to `budgetFor(..., store.budgetParameters())` for a head that is not on the axis, e.g. soft-deleted), and the
  * tools' budgetParameters() delegates to the store. This test pins the divergence case: a store whose live budget
  * parameters are 3000 B / hardRatio 2.5 while the config object handed to the route and the tools still says the
- * defaults (1850 B / 2).
+ * defaults (anchor 1850 B, hard ratio 4/3 ≈ 1.3333, hard 2467).
  */
 const overrides = { budgetAnchorBytes: 3000, budgetHardRatio: 2.5 };
 
@@ -72,7 +72,7 @@ test('budget parameters have one source: /api/loci/item and the tools follow sto
     assert.equal(got.body.entry.budget.bytes, utf8Bytes(entry.body));
     assert.ok(got.body.entry.budget.suggested > 2500, `${entry.title}: live anchor 3000 is used, not the stale 1850 (got ${got.body.entry.budget.suggested})`);
     assert.ok(got.body.entry.budget.suggested <= 3000 && got.body.entry.budget.hard <= Math.round(3000 * 2.5), 'within the live curve');
-    assert.ok(got.body.entry.budget.hard >= Math.round(got.body.entry.budget.suggested * 2.49), 'live hardRatio 2.5 applied, not the stale 2');
+    assert.ok(got.body.entry.budget.hard >= Math.round(got.body.entry.budget.suggested * 2.49), 'live hardRatio 2.5 applied, not the stale default 4/3');
   }
 
   // --- soft-deleted head is off the axis: p null and a fallback budget from the SAME store parameters (entrance anchor) ---
