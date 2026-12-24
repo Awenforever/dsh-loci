@@ -90,6 +90,8 @@ export function registerCommands(ctx, deps) {
             const lines = [`total=${result.total} returned=${result.returned} hasMore=${result.hasMore}`];
             for (const hit of result.hits) {
               lines.push(`${hit.id} · ${hit.class ?? 'entry'} · ${formatDate(hit.validFrom)} · ${hit.title}`);
+              // 8.6.91: hits carry flags now — say when a credential-like value was redacted instead of showing it as ordinary.
+              if (Array.isArray(hit.flags) && hit.flags.includes('secret-redacted')) lines.push('  note: a credential-like string was redacted before storage');
             }
             // 8.6.89: option C on the slash command too — when the gate holds entries in the scopes this search read,
             // say how many (count only, never the withheld text). The number comes from search()'s `withheld`, which

@@ -139,6 +139,8 @@ function renderSearch(result) {
     const origin = renderOrigin(hit);
     if (origin !== '') lines.push(`  from: ${origin}`);
     if (hit.snippet) lines.push(`  ${hit.snippet.replace(/\s+/g, ' ').slice(0, 240)}`);
+    // 8.6.91: search hits carry flags now — a secret-redacted hit says a credential-like value was removed before storage.
+    if (Array.isArray(hit.flags) && hit.flags.includes('secret-redacted')) lines.push('  note: a credential-like string was redacted before storage');
   }
   // 8.6.85: same honesty rule as host loci_recall — when the safety gate withholds entries under this search's filters
   // (scope, class — not the query text), say how many; otherwise an MCP caller cannot tell whether the store is

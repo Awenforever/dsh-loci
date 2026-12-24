@@ -710,6 +710,8 @@ switch (command) {
       for (const hit of result.hits) {
         console.log(`${hit.id} · ${hit.class ?? 'entry'} · ${formatDate(hit.validFrom)} · ${hit.title}`);
         if (hit.snippet) console.log(`   ${hit.snippet.replace(/\s+/g, ' ').slice(0, 200)}`);
+        // 8.6.91: hits carry flags now; a secret-redacted hit explains its cut value (same sentence as loci_get / recall).
+        if (Array.isArray(hit.flags) && hit.flags.includes('secret-redacted')) console.log('   note: a credential-like string was redacted before storage');
       }
       // 8.6.85: option C — the gate must not make withheld entries silently invisible on the search surface. `search()`
       // always returns `withheld`: the count of withheld entries under this search's structured filters (scope, class,

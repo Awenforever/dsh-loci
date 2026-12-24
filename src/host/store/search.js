@@ -270,7 +270,10 @@ function filterSql(base, alias = 'm') {
 /** One row hydrated for scoring. */
 const ROW_COLUMNS =
   // `class` is here because the hit carries it: a result the panel cannot classify falls into "Other" and its class chip says nothing.
-  'm.ord, m.id, m.revision, m.scope, m.scope_key, m.scope_label, m.class, m.title, m.body, m.tags, m.aliases, m.path, m.status, m.valid_from, m.valid_to, m.recorded_at, m.updated_at, m.pinned';
+  // 8.6.91: `flags` travels with the hit too. A `secret-redacted` entry is otherwise indistinguishable from a clean
+  // one on every search surface; the renderers (CLI search, MCP loci_search, /loci search) can now say that a
+  // credential-like value was removed before storage. Additive: JSON consumers that ignore the field are unaffected.
+  'm.ord, m.id, m.revision, m.scope, m.scope_key, m.scope_label, m.class, m.title, m.body, m.tags, m.aliases, m.path, m.status, m.valid_from, m.valid_to, m.recorded_at, m.updated_at, m.pinned, m.flags';
 
 /**
  * Full-text candidates, in index order, bounded.
@@ -848,6 +851,9 @@ function hydrateOne(entry, detail) {
     recordedAt: Number(row.recorded_at),
     updatedAt: Number(row.updated_at),
     pinned: Number(row.pinned) === 1,
+    // 8.6.91: the stored flags of the hit (usually `[]`; `secret-redacted` or `imported` on some entries). Additive —
+    // every search surface can now explain a redacted snippet instead of showing it as if it were ordinary text.
+    flags: JSON.parse(row.flags ?? '[]'),
     score: Number(entry.score.toFixed(6)),
     channels: entry.channels,
   };
