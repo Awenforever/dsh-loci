@@ -72,6 +72,7 @@ const COMMANDS = new Set([
   'boundary-op',
   'archive',
   'restore',
+  'release-quarantine',
   'verify-preview',
   'verify-run',
   'verify-audit',
@@ -350,6 +351,49 @@ switch (command) {
       else {
         console.log(`${result.action} · ${result.entry.id} · ${result.entry.class ?? 'entry'} · ${result.entry.title}`);
         console.log(`  revision ${result.entry.revision} · archived_at ${result.entry.archivedAt ?? 'none'} · changed ${result.changed ? 'yes' : 'no'}`);
+      }
+    } catch (error) {
+      if (json) console.log(JSON.stringify({ error: String(error?.message ?? error), action }, null, 2));
+      else console.error(`${action} failed: ` + String(error?.message ?? error));
+      process.exitCode = 1;
+    }
+    break;
+  }
+  case 'release-quarantine': {
+    // A person's decision, from the terminal: lift the quarantine gate for one reviewed entry (the CLI counterpart of
+    // the panel's Archive → Release from quarantine and POST /api/loci/release-quarantine). Store.releaseQuarantine
+    // removes only the instruction-like / index-echo flags of the current revision, keeps every other flag, writes an
+    // audit line with actor 'cli' and never bumps a revision; a later edit re-runs the sanitiser. Repeated release or
+    // a clean entry changes nothing and records nothing. There is deliberately no model-facing tool for this: like
+    // archive/restore it is a human-typed door.
+    const action = 'release-quarantine';
+    const id = argv.slice(1).find((token, index, rest) => !token.startsWith('--') && !['--home', '--reason'].includes(rest[index - 1]));
+    const usage = () => console.error("usage: dsh-loci release-quarantine <id> [--reason '<text>'] [--json]");
+    if (id === undefined || id === '') {
+      usage();
+      process.exitCode = 2;
+      break;
+    }
+    const reasonFlag = flag('reason');
+    const reason = typeof reasonFlag === 'string' && reasonFlag.trim().length > 0 ? reasonFlag.trim().slice(0, 400) : undefined;
+    try {
+      const result = await withStore((store) => {
+        const before = store.get(id).entry;
+        const held = (before.flags ?? []).filter((f) => f === 'instruction-like' || f === 'index-echo');
+        const entry = store.releaseQuarantine(id, { actor: 'cli', ...(reason !== undefined ? { reason } : {}) });
+        const flags = Array.isArray(entry.flags) ? entry.flags : [];
+        return {
+          action,
+          id: entry.id,
+          changed: held.length > 0,
+          entry: { id: entry.id, class: entry.class ?? null, title: entry.title ?? '', revision: entry.revision ?? null, status: entry.status ?? null, flags },
+        };
+      });
+      if (json) console.log(JSON.stringify(result, null, 2));
+      else {
+        console.log(`${result.action} · ${result.entry.id} · ${result.entry.class ?? 'entry'} · ${result.entry.title}`);
+        console.log(`  revision ${result.entry.revision} · flags now: ${result.entry.flags.length > 0 ? result.entry.flags.join(', ') : 'none'} · changed ${result.changed ? 'yes' : 'no'}`);
+        if (!result.changed) console.log('  note: this entry was not withheld; nothing changed and no audit line was written');
       }
     } catch (error) {
       if (json) console.log(JSON.stringify({ error: String(error?.message ?? error), action }, null, 2));
@@ -1004,7 +1048,7 @@ switch (command) {
         if (withheld.total === 0 && archived.total === 0) console.log('nothing withheld or archived in this scope');
         if (withheld.total > withheld.entries.length || archived.total > archived.entries.length) console.log('(listing the first 50 of each; totals are complete)');
         if (elsewhere !== null) console.log(`other scopes: ${elsewhere.withheld} withheld · ${elsewhere.archived} archived (use --all to list them)`);
-        if (withheld.total > 0) console.log('withheld entries stay out of recall and injection; they are listed here and in the panel Archive tab, where a person can release one from quarantine (Release from quarantine)');
+        if (withheld.total > 0) console.log("withheld entries stay out of recall, search and injection; they are listed here and in the panel Archive tab, where a person can release one from quarantine (Release from quarantine), or from the command line: dsh-loci release-quarantine <id> [--reason '<text>']");
         if (archived.total > 0) console.log('archived entries are kept aside; restore one from the panel (Memory → Archive), POST /api/loci/archive, or dsh-loci restore <id>');
       }
     });
@@ -1345,6 +1389,9 @@ switch (command) {
                                  writes revisions/archives; use --json for the structured views
   archive <id> [--reason '<text>'] [--json]     set an entry aside (reversible; no revision; repeated archive keeps archived_at)
   restore <id> [--reason '<text>'] [--json]     bring an archived entry back (records the absence interval; refuses a live entry)
+  release-quarantine <id> [--reason '<text>'] [--json]   lift the safety gate for one reviewed entry: removes only its
+                                 instruction-like / index-echo flags (other flags stay), audits actor cli, refuses a
+                                 soft-deleted entry; a clean or already-released entry changes nothing
   verify-preview [--json]        read-only static classification of stored verify commands (nothing runs)
   verify-run --id <id> [--approve <token>] [--save-audit] [--stage-root <dir>]
                                  user-triggered isolated verify run: approved allowlist + exact per-command token +
