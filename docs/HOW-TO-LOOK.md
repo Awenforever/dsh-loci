@@ -1,6 +1,6 @@
 # 怎么看懂你的记忆库
 
-> **状态：仅部分内容仍然生效（使用者指南，2026-12-22 按 8.6.24 / schema v23 的行为重写）。**
+> **状态：仅部分内容仍然生效（使用者指南，2026-12-22 按 8.6.24 / schema v23 的行为重写；2026-12-25 按 8.6.81 更新：withheld procedure 与做法树、verify 系列命令，见 §3 ⑤ 与 §3 ⑥）。**
 > 唯一权威架构文档是 **`docs/ARCHITECTURE.md`**：设计、schema、工具面与每轮补丁的附录以它为准。本文件只回答使用者的四个问题：**记了什么 / 哪些被用了 / 哪些沉了 / 该我做什么**；与 ARCHITECTURE.md 冲突时，以 ARCHITECTURE.md 为准。
 > 这是给使用者的说明，不是开发者文档。
 
@@ -20,7 +20,7 @@
 
 ## 1. 五个入口，各自回答一个问题
 
-面板：对话里的 **Memory** 卡片 → 展开。命令行：安装后可直接用 `dsh-loci <命令>`；在源码目录里等价于 `node scripts/cli.mjs <命令>`。`journal` / `doctor` / `stats` / `review` / `procedure-tree` / `search` 都是只读的；`boundary-op`、`archive`、`restore` 是显式写操作（见 §3 ⑤），不在只读之列。
+面板：对话里的 **Memory** 卡片 → 展开。命令行：安装后可直接用 `dsh-loci <命令>`；在源码目录里等价于 `node scripts/cli.mjs <命令>`。`journal` / `doctor` / `stats` / `review` / `procedure-tree` / `search` / `show` / `verify-preview` / `verify-audit` 都是只读的（`verify-preview` 只做静态分类、不执行命令；`verify-audit` 只读已经真正执行过的运行审计）；`verify-run` 是你显式触发的受限观测执行（默认没有可运行条目，结果从不改记忆，见 §3 ⑥）；`boundary-op`、`archive`、`restore` 是显式写操作（见 §3 ⑤），不在只读之列。
 
 | 你想知道 | 用这个 | 一句话 |
 |---|---|---|
@@ -90,7 +90,7 @@ procedure 里的 `verifyCmd` 永远只显示为 `verify (not run yet): …`。�
 
 ### ⑤ 做法树与边界现在在工具里也看得见
 
-- 用 `loci_get` 打开一条**当前** procedure（宿主工具或 MCP 门面）时，会同时列出同一 goal 下的**在用**分支，并标记与你同 outcome 的可互换路线；已归档（set aside）的 procedure 不再作为活分支出现，取消归档后重新出现。历史读取（`revision` / `asOf`）只谈过去，不混入今天的树。
+- 用 `loci_get` 打开一条**当前** procedure（宿主工具或 MCP 门面）时，会同时列出同一 goal 下的**在用**分支，并标记与你同 outcome 的可互换路线；已归档（set aside）的 procedure 不再作为活分支出现，取消归档后重新出现。**被安全闸门扣留（withheld：`instruction-like` / `index-echo`）的 procedure 同样不再作为活分支出现（8.6.81 起）**：在面板 **Archive → Quarantined** 里 `Release from quarantine` 解除扣留后，下一次读取它重新出现在树与分支提示里；`dsh-loci procedure-tree` 与 `GET /api/loci/procedure-tree` 同样不列出被扣留的 procedure。若你已知道某条被扣留 procedure 的 id，显式 `loci_get <id>`（或 `dsh-loci show <id>`）仍可按 id 读到它（`store.get` 行为未变）；默认召回与注入不会包含它。历史读取（`revision` / `asOf`）只谈过去，不混入今天的树。
 - 模型先走 `loci_recall` 时：如果召回的 procedure 在同一 goal 下还有别的**在用**分支，它旁边会多一行 `branches: N live under this goal · M interchangeable with this · loci_get <id> lists them`（没有可互换路线时写 `no interchangeable alternative`）；完整分支列表仍用 `loci_get` 看。只有一条活分支、或 `asOf` 历史读取时不显示这一行提示计数按调用者全部可读作用域计算，与 `loci_get` 列出的列表一致。
 - MCP 门面的 `loci_search` 命中 procedure 时也会在命中标题下打印**同样一行**分支提示（与宿主 `loci_recall` 的措辞相同；独立 procedure 或只剩一条活分支时不打印），完整列表仍用 `loci_get` 看。
 - `dsh-loci procedure-tree` 打印整棵在用做法森林（goal → when → outcome；`verify: not run`）。
@@ -98,11 +98,31 @@ procedure 里的 `verifyCmd` 永远只显示为 `verify (not run yet): …`。�
 - 边界操作（`relax` / `tighten` / `merge` / `synthesize` / `split` / `resolve` / `retire`）由人或调用者显式驱动：CLI `dsh-loci boundary-op <op> --input '<json>'`（也支持 `--input-file <path>`、`--input -` 从标准输入读，`--reason '<text>'` 覆盖 payload 的 reason，`--json` 输出结构化结果）与 API `POST /api/loci/boundary-op`。内容（标题、约束、例外、补丁）总由调用者给出，每次操作必须带非空 `reason`；v0.2 起整个操作在一个 SQLite 事务内（失败回滚数据库改动）。对已归档（set aside / retired 等）的边界，边界代数操作会被拒绝（`<id> is archived; restore it before changing it with boundary algebra`）：先用面板 Restore、`store.archive(id, false)` 或 CLI `dsh-loci restore <id>` 恢复，再操作。`merge` 的来源条目是被**取代**（`superseded`，`archivedAt` 仍为空，`restore` 会以 `is not archived` 拒绝），CLI `--json` 与 API `POST /api/loci/boundary-op` 返回同一个外壳（`boundaryOperationEnvelope`）：对 `merge` 用 `superseded` 字段、`archived` 为空（CLI 人读首行写 `superseded <ids>`）；其它操作归档的条目仍列在 `archived`。`synthesize` 与 `split` 一样在 `created` 里给出新边界 id（CLI 人读首行也有 `created <id>`）。系统没有给模型的边界代数工具，也不自动判定自然语言约束的语义等价。面板里：打开处于 active 且未归档的 boundary 条目详情，在 **Boundary operations** 区可直接做单条操作——`relax` / `tighten`（选 strength、例外每行一个、必须填写原因）与 `retire`（需二次确认：确认时 `Cancel` 占据原按钮位置、`Retire it?` 在其后，焦点先落在 `Cancel`，避免双击或回车误确认；`Cancel` 把焦点还给 `Retire`）；服务端拒绝（方向不对、无变化、空原因）会以红字显示在表单内，成功则在详情摘要下方显示 `<op> ok · rev N`（表单立即显示服务端确认的 strength 与例外；`retire` 归档后卡片隐藏，但这行成功提示仍保留）；提交期间整张卡片带 `aria-busy`。8.6.41 起焦点在操作落定后有归处：`relax` / `tighten` / `retire` 成功时焦点移到详情里那行 `<op> ok · rev N` 状态提示（`tabIndex=-1`、仍是 `role=status`——成功后原因已清空、按钮被禁用，或 `retire` 归档后卡片已卸载，焦点不能留在原按钮上）；失败（红字拒绝）时焦点回到刚按下的那个按钮，表单仍可编辑、原因仍在。打开头部的 Pin/Unpin、Delete、Restore 等操作会清除旧的边界成功提示；POST 响应先填入表单的 strength/例外覆盖值在 `/item` 重新加载落地后立即丢弃，此后表单只读服务端条目——其它标签页或外部修改在下一次刷新即可见，不再被旧覆盖遮住。8.6.43 起（reviewer-r85 F2）覆盖复位的判定改为「重载条目的 revision ≥ 成功响应宣告的 revision」且 effect 同时依赖两个覆盖值——若重载已跳到更高 revision（POST 之后另有编辑落地），或 entry prop 在响应设置覆盖之前就已经是该 revision，旧 POST 值也会立刻丢弃、表单显示服务端条目的值（操作结果提示仍如实写着本次操作的 `<op> ok · rev N`）。例外是**单行**文本：面板里每行一个；单个例外含换行会被服务端拒绝（`exceptions must be single-line strings; pass one exception per array item`，CLI/API 的 JSON 负载同样适用）。对 8.6.36 之前或直接经 `Store.write` 写入的**遗留多行例外**（只读探测 live 当前没有此类行）：面板会在 Exceptions 域显示时按行展开，若原样提交会被拆成多条——8.6.37 起面板对未改动的遗留多行例外显示提醒并禁用 Relax / Tighten，等你把 Exceptions 改成每行一条单行例外后才可提交（`Retire` 不发送例外，不受影响）。8.6.39 起该锁定按「提交时会得到的行列表」比较：只在 Exceptions 里加尾随空格、回车/换行或空行（以及仅改变 CRLF/LF 写法）不会清除提醒也不会解锁 Relax / Tighten；只有实质改变行的内容或数量（例如把被拆开的那条例外合并回一行）才算操作者显式改写了列表。8.6.42 起单行规则在 Store 层兜底：`Store.write` / `Store.update` 以及任何写入 boundary 新 revision 的路径（含导入的 `writeMany` 通道）在落库前检查 exceptions，含 CR/LF 一律拒绝，文案同上（`exceptions must be single-line strings; pass one exception per array item`）。已存在的遗留多行行仍可读、可归档/恢复（retire 不写新 revision），但任何要写新 revision 的操作——只改 strength 的 `relax`/`tighten`、带其它补丁却没有 `exceptions` 的 `resolve`、不传 `exceptions` 补丁而会继承遗留列表的 `merge`、以及直接 `Store.update`——同样被拒，不会把旧换行带进新 revision；显式提供单行 `exceptions` 即可一步修复（`merge` / `relax` / `tighten` / `resolve` 都行，面板上编辑 Exceptions 域后提交也是修复途径）。`synthesize` / `split` 在写第一个子边界之前先校验全部子边界，被拒时既不写行也不产生审计行。8.6.43 起（reviewer-r85 复审修正）：① `Store` 存储层把 exceptions 规范为字符串数组——非数组按空数组（与 `write`/`writeMany` 一贯一致）、每项先 `String(item)` 再检查单行并入列（此前 `update`/`merge` 会把非数组原样写进列、读回却是 `[]`，带 `toJSON` 的对象也能绕过基于 `String()` 的检查）；`Store.write` 在去重短路之前也先检查传入列表，内容完全相同的去重写入同样不会默默吞掉非法例外。② `split`/`synthesize` 的预校验现在运行与 `Store.write` 相同的 `prepareForStorage`（`cleanText` 去掉不安全控制字符——只含控制字符的标题/正文会被清空而拒；`secretPolicy: "reject"` 时高置信秘密被拒），并用准备后的 title/body/evidence 写入；这些拒绝同样零写入零审计行（此前子边界 1 已写入并追加审计行后，才在子边界 2 的 `Store.write` 内被拒——数据库回滚但审计留一行）。多条目操作（`merge` / `synthesize` / `split` / `resolve`）仍需在 CLI/API 做。 8.6.45 起（reviewer-r87 F1）：`split`/`synthesize` 子边界的预校验只做检查、不吞掉脱敏记录——`Store.write` 仍是唯一权威准备层，含秘密的子边界在默认 `redact` 策略下仍带 `secret-redacted` 标志、审计行 `redactions` 计数正确（拒绝路径仍在任何写入前发生，零行零审计）。
 - 归档 / 恢复任何条目也可以从命令行做：`dsh-loci archive <id> [--reason '<text>'] [--json]` 把条目停用（可逆，不产生新 revision；重复归档保留原 `archived_at`）；`dsh-loci restore <id> [--reason '<text>'] [--json]` 把已归档条目拿回来（v23 起记下这段缺席区间，`asOf` 历史读取仍知道它当时不可用；对未归档条目会拒绝并以退出码 1 结束；已软删（forgotten）的条目会被 `archive` 拒绝：`<id> is deleted (forgotten); it cannot be archived`——8.6.35 起守卫在 `Store.archive`，CLI、HTTP `POST /api/loci/archive` 与直接 store 调用一律拒绝，恢复删除后也不会留下潜伏的 `archived_at`）。参数/未知 id 等错误退出码 2/1；两条命令都与面板 Archive / Restore 等价（`actor` 记为 `cli`），不改变任何条目的 revision。Archive 标签页的 Restore 与 Release from quarantine 也是二次确认，并采用同样的安全顺序（`Cancel` 在原按钮位置、焦点先落 `Cancel`，避免双击误确认；8.6.36 起）。8.6.40 起 Archive 标签页的 Restore / Release from quarantine 二次确认改为**两行**：动作行里只保留 `Cancel`（以实测原按钮宽度设置 `minWidth`，由于该行右锚定、宽度与点击前相同，`Cancel` 正好覆盖原按钮的整个旧矩形），确认按钮 `Restore it?` / `Release it into recall?` 渲染在归档行**下方**单独一行（`.loci-archive-confirm`），不在 `.loci-archive-row` 内——8.6.39 曾把两者放在同一行，结果行宽增加把 `Cancel` 推左、确认按钮仍落在原按钮旧热区内（含中心），valentines 真实面板物理双击原按钮中心确实触发了释放（8.6.40 真机复验：双击只命中 `Cancel`、无 POST；显式点击下方确认行才执行一次）。8.6.41 起确认动作的焦点也有归处：向忙碌禁用的按钮不再尝试聚焦；成功时列表刷新后焦点落在 Archive 标签页根容器（`tabIndex=-1`，行被移除也不丢焦点），失败时回到仍存在且重新启用的原按钮（`Cancel` 路径同样把焦点还给原按钮）。8.6.43 起（reviewer-r85 F1）：opener 的引用改为按行/动词键控的 ref 回调（`openerRefs` Map），确认期间 opener 卸载、取消或失败后新挂载的按钮会重新登记——此前只在 onClick 捕获节点，重挂后引用指向已分离的旧按钮，`Cancel` 与失败回焦在真实 DOM 中都是空操作；8.6.43 的取消回焦与失败回焦均在真实 Edge 面板验证。`BoundaryOps` 的 Retire 仍在同一行（卡片内左对齐，8.6.36 起真机验证通过）：打开确认聚焦 `Cancel`（位于原按钮位置），取消还给原按钮。
 
+### ⑥ 想自己跑一次验证命令（verifyCmd）？先看 `verify-preview`
+
+procedure 里存的 `verifyCmd` 平时只作为文本显示（`verify (not run yet): …`），系统不会自动执行它（见上面 ④）。如果你确实想让它在受限环境里试运行一次，有三个显式命令——**全部由你触发**，模型 / 召回 / 后台都不会触发：
+
+| 命令 | 做什么 | 会执行命令吗 |
+|---|---|---|
+| `dsh-loci verify-preview [--json]` | 只读查看当前库里在用 procedure 的 verifyCmd 静态分类（具体命令 / 模板或混合 / 非独立命令）、风险标签与编号 | 否，只做静态预览（`concrete_command` 只是分类，不是安全裁决） |
+| `dsh-loci verify-run --id <id> [--approve <token>] [--save-audit] [--stage-root <dir>]` | 对你批准过的白名单里那几条只读候选，在隔离的临时工作目录里运行一次 | 只有同时满足下表全部门槛时才会；否则返回 `blocked_by_policy`，不执行 |
+| `dsh-loci verify-audit [--last N] [--json]` | 只读查看曾经**真正执行过**的运行审计摘要（默认最近 10 条；从未执行过会直说没有记录） | 否 |
+
+`verify-run` 的门槛（默认拒绝，逐项都要满足）：
+
+- **白名单**：只有维护者审核、用户批准的首批只读候选（#11 / #14 / #18 / #41）可能被运行；其它 procedure 一律 `blocked_by_policy`，不执行。
+- **逐命令确认令牌**：`--approve <token>` 必须给出该条命令文本的 sha256 前 16 个十六进制字符；缺失或不对就不运行。
+- **仅限指定的测试主机**（`valentines`）：在别的主机上一律拒绝，不会降级成普通 shell。
+- **隔离执行**：固定空临时目录、最小环境变量、15 秒超时、1 MiB 输出上限、结束后删临时目录；`#41` 还需要用 `--stage-root <dir>` 指到预置只读 semver 7.7.3 包的目录（不联网、不装任何东西）。
+- **执行 ≠ 判定**：结果只是观测记录。只有真正执行过且你带上 `--save-audit`，才会把一份脱敏摘要追加到 `memory/loci/verify-audit.jsonl`；被阻止或未运行的不写审计。它不会改动任何记忆的正文、状态或可信度，也不会把 `verify (not run yet)` 变成「已验证」。
+
+所以：只是想看看库里有哪些验证命令、能不能安全地手动跑一次 → 先 `verify-preview`；不放心的条目继续保留为文本 `not run yet` 即可，这不是故障。
+
 ## 4. 什么时候该你动手
 
 | 看到什么 | 该做什么 |
 |---|---|
-| 面板 **Archive → Quarantined** 有条目，或 `review` / `journal` 显示 withheld > 0 | 读一下它：确实安全（只是文本像指令或复述了索引）→ `Release from quarantine`（两步确认）；拿不准就留着，它不会进入召回/注入 |
+| 面板 **Archive → Quarantined** 有条目，或 `review` / `journal` 显示 withheld > 0 | 读一下它：确实安全（只是文本像指令或复述了索引）→ `Release from quarantine`（两步确认）；拿不准就留着，它不会进入召回/注入（8.6.81 起也不会出现在做法树与分支提示里；释放后若它是一条 procedure，会重新出现在在用分支里） |
 | **Archive → Set aside** 里有误归档的条目 | `Restore` 放回召回；已归档条目不会被注入、search 默认不返回，但 `loci_get` 仍可按 id 读到 |
 | 某条记忆过时了 | 让模型用 `loci_revise` 修订（保留旧修订；之后可用 `loci_get id revision=N` 或 `asOf=<ISO 8601>` 回看）；不想再用就让模型或面板归档 |
 | `dsh-loci doctor` 有 `fail`（退出码 1）或数据目录/权限异常 | 按失败项处理（备份、权限、磁盘等）；`warn` 表示可用但有值得看的项 |
