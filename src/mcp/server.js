@@ -20,6 +20,7 @@ import { resolveChain, renderOrigin } from '../host/provenance.js';
 import { attachPathLabels } from '../host/store/search.js';
 import { readScopeKeys, resolveScopes } from '../host/scope.js';
 import { parseAsOfInstant } from '../host/asof.js';
+import { formatDate } from '../host/inject/index-section.js';
 import {
   branchContextFromForest,
   formatProcedureBranchHint,
@@ -282,13 +283,20 @@ async function callTool(name, args) {
       // "superseded", and name the instant, so the historical answer cannot be read as the present state.
       const statusText = asOf !== undefined && (shown.status === 'superseded' || shown.status === 'deleted') ? `${shown.status} later` : shown.status;
       const lines = [`${shown.id}@${shown.revision} · ${shown.class ?? 'episode'} · ${statusText}${asOf !== undefined ? ` · as of ${new Date(asOf).toISOString()}` : ''}`, shown.title];
-      if (origin !== '') lines.push(`from: ${origin}`);
+      // 8.6.94: parity with the host's loci_get — when the entry was saved and how long it is valid. An external agent
+      // judging whether a remembered fact still applies needs the same dates the host model sees; the facade printed
+      // none of them before. Same wording and local date format as the host tool (formatDate).
+      lines.push(`saved: ${formatDate(shown.recordedAt ?? shown.createdAt, true)}`);
+      lines.push(`valid: ${formatDate(shown.validFrom)} → ${shown.validTo === null || shown.validTo === undefined ? 'now' : formatDate(shown.validTo)}`);
       // 8.6.93: an archived (set aside) entry keeps status `active`; recall, search and injection skip it, so an
       // external agent reading it by id must be told — same line shape as the host's loci_get (CLI `show` prints the
-      // archived instant too). Live entries print nothing here.
+      // archived instant too). Live entries print nothing here. Host order: dates, archived, origin, pinned, flags.
       if (shown.archivedAt !== null && shown.archivedAt !== undefined) {
         lines.push(`archived: ${new Date(shown.archivedAt).toISOString()} — set aside: recall, search and injection skip it until a person restores it (panel Memory → Archive · POST /api/loci/archive · dsh-loci restore <id>)`);
       }
+      if (origin !== '') lines.push(`from: ${origin}`);
+      // 8.6.94: pinned state, same one-word line the host's loci_get prints before its flags block.
+      if (shown.pinned === true) lines.push('pinned');
       // 8.6.90: same as the host's loci_get and the CLI `show` — an entry's stored flags, the redaction note, and the
       // withheld warning for quarantine flags (the gate is a flag, not a status, so `active` alone would mislead an
       // external agent reading a withheld entry by id). Clean entries print no extra line.
@@ -298,6 +306,15 @@ async function callTool(name, args) {
       const shownWithheld = shownFlags.filter((flag) => flag === 'instruction-like' || flag === 'index-echo');
       if (shownWithheld.length > 0) {
         lines.push(`withheld (${shownWithheld.join(', ')}) — the safety gate keeps this out of recall, search and injection; a person can release it from quarantine (dsh-loci review · panel Archive → Quarantined)`);
+      }
+      // 8.6.94: tags and citation, same lines the host tool prints after its flags block. Whitespace is folded so a
+      // legacy multi-line tag or source cannot forge an extra line in the facade's plain-text answer; an entry with
+      // neither prints nothing here (clean entries keep the compact shape).
+      if (Array.isArray(shown.tags) && shown.tags.length > 0) {
+        lines.push(`tags: ${shown.tags.map((tag) => String(tag).replace(/\s+/g, ' ').trim()).join(', ')}`);
+      }
+      if (typeof shown.sourceRef === 'string' && shown.sourceRef.length > 0) {
+        lines.push(`source: ${shown.sourceRef.replace(/\s+/g, ' ').trim()}`);
       }
       lines.push('', shown.body);
       const fields = renderClassFields(shown);
