@@ -100,9 +100,9 @@ const COMMANDS = new Set([
 // command. Only the command token itself is dropped from argv, so a flag value equal to the command name
 // (`--reason archive`, `--home restore`) survives for the flag readers instead of being swallowed (8.6.32).
 const VALUE_FLAGS = new Set([
-  'approve', 'as-of', 'cache', 'confirm', 'dir', 'from', 'home', 'id', 'input', 'input-file', 'label', 'last', 'limit',
+  'approve', 'as-of', 'cache', 'class', 'confirm', 'dir', 'from', 'home', 'id', 'input', 'input-file', 'label', 'last', 'limit',
   'mode', 'model-root', 'query', 'reason', 'rev', 'runtime-dir', 'scope', 'scope-key', 'scope-label', 'session', 'stage-root',
-  'status', 'target', 'text', 'text-file', 'weights-dir',
+  'status', 'tag', 'target', 'text', 'text-file', 'weights-dir',
 ]);
 let commandIndex = -1;
 for (let index = 0; index < rawArgv.length; index += 1) {
@@ -649,18 +649,63 @@ switch (command) {
     break;
   }
   case 'search': {
-    // Query text = every positional token. Flag values (--home <dir>, --as-of <date>) must not leak into the query:
-    // before this, `search semver --as-of 2026-12-20` searched for "semver 2026-12-20".
+    // 8.6.96: optional structured filters for the operator search — --class <episode|boundary|procedure> and repeatable
+    // --tag <tag> (all named tags must be present, same AND rule as search()'s `tags` filter). Both `--name value` and
+    // `--name=value` are read here, and their values never leak into the query text.
+    const searchOption = (name) => {
+      const values = [];
+      for (let i = 1; i < argv.length; i += 1) {
+        const token = argv[i];
+        if (token === `--${name}`) {
+          const value = argv[i + 1];
+          // A missing value (or another flag right after) is recorded as '' so the caller refuses it instead of
+          // silently dropping the filter.
+          values.push(value === undefined || value.startsWith('--') ? '' : value);
+        } else if (token.startsWith(`--${name}=`)) {
+          values.push(token.slice(name.length + 3));
+        }
+      }
+      return values;
+    };
+    const SEARCH_USAGE = 'usage: dsh-loci search <query> [--all] [--as-of <iso>] [--class <episode|boundary|procedure>] [--tag <tag>]...';
+    const classValues = searchOption('class');
+    let searchClass;
+    if (classValues.length > 1) {
+      console.error('search: pass --class at most once');
+      console.error(SEARCH_USAGE);
+      process.exitCode = 2;
+      break;
+    }
+    if (classValues.length === 1) {
+      const wanted = classValues[0].trim().toLowerCase();
+      if (!['episode', 'boundary', 'procedure'].includes(wanted)) {
+        console.error(`search: unknown class "${classValues[0]}" (expected episode, boundary or procedure)`);
+        console.error(SEARCH_USAGE);
+        process.exitCode = 2;
+        break;
+      }
+      searchClass = wanted;
+    }
+    const rawSearchTags = searchOption('tag').map((tag) => tag.trim());
+    if (rawSearchTags.some((tag) => tag.length === 0)) {
+      console.error('search: --tag needs a non-empty tag name');
+      console.error(SEARCH_USAGE);
+      process.exitCode = 2;
+      break;
+    }
+    const searchTags = [...new Set(rawSearchTags)];
+    // Query text = every positional token. Flag values (--home <dir>, --as-of <date>, --class <c>, --tag <t>) must not
+    // leak into the query: before this, `search semver --as-of 2026-12-20` searched for "semver 2026-12-20".
     const queryTokens = [];
     for (let i = 1; i < argv.length; i += 1) {
       const token = argv[i];
-      if (token === '--home' || token === '--as-of') { i += 1; continue; }
+      if (token === '--home' || token === '--as-of' || token === '--class' || token === '--tag') { i += 1; continue; }
       if (token.startsWith('--')) continue;
       queryTokens.push(token);
     }
     const query = queryTokens.join(' ').trim();
     if (query.length === 0) {
-      console.error('usage: dsh-loci search <query> [--all] [--as-of <iso>]');
+      console.error(SEARCH_USAGE);
       process.exitCode = 2;
       break;
     }
@@ -693,6 +738,8 @@ switch (command) {
         query,
         scopeKeys,
         asOf,
+        ...(searchClass === undefined ? {} : { classes: [searchClass] }),
+        ...(searchTags.length === 0 ? {} : { tags: searchTags }),
         statuses: ['active'],
         limit: 20,
         detail: 'snippet',
@@ -706,7 +753,10 @@ switch (command) {
     if (json) console.log(JSON.stringify({ ...result, asOf: asOf ?? null, scope: searchAllScopes ? 'all' : 'cwd' }, null, 2));
     else {
       // An answer about the past must say so, and every hit line names its class like loci_recall / loci_search do.
-      console.log(`total=${result.total} matched=${result.matchedTotal} partial=${result.partial} took=${result.tookMs}ms${asOfNote === undefined ? '' : ` · ${asOfNote}`}${searchAllScopes ? ' · all scopes' : ''}`);
+      console.log(`total=${result.total} matched=${result.matchedTotal} partial=${result.partial} took=${result.tookMs}ms${asOfNote === undefined ? '' : ` · ${asOfNote}`}${searchAllScopes ? ' · all scopes' : ''}${searchClass === undefined ? '' : ` · class ${searchClass}`}${searchTags.length === 0 ? '' : ` · tags ${searchTags.join(' + ')}`}`);
+      // 8.6.96: under the tag filter `total` is the post-filter hit count while `matched`/`partial` are the lexical counts
+      // computed before the filter (search() semantics, unchanged) — say so instead of leaving a puzzling 0 matched=3.
+      if (searchTags.length > 0) console.log('note: total counts only hits carrying every named tag; matched/partial are the lexical match counts before the tag filter');
       for (const hit of result.hits) {
         console.log(`${hit.id} · ${hit.class ?? 'entry'} · ${formatDate(hit.validFrom)} · ${hit.title}`);
         if (hit.snippet) console.log(`   ${hit.snippet.replace(/\s+/g, ' ').slice(0, 200)}`);
@@ -1356,9 +1406,15 @@ switch (command) {
 
   journal [--days=N] [--json]  人类的视图：最近记了什么 / 什么在被召回（hit）或打开 / 什么沉了
   doctor | stats | journal | export | reindex | maintenance | snapshots
-  search <query> [--all] [--as-of <iso>]   ranked hits; default scope = this directory (the model's recall scope),
-                                          --all searches every scope in the store. When the safety gate withholds
-                                          entries in scope, a note reports how many (JSON carries the withheld count).
+  search <query> [--all] [--as-of <iso>] [--class <episode|boundary|procedure>] [--tag <tag>]...
+                                          ranked hits; default scope = this directory (the model's recall scope),
+                                          --all searches every scope in the store. --class keeps only that class;
+                                          --tag (repeatable) keeps only entries carrying every named tag; both accept
+                                          --name value or --name=value and an unknown/empty value is refused (exit 2).
+                                          When the safety gate withholds entries in scope, a note reports how many
+                                          (JSON carries the withheld count). Under --tag, total counts tagged hits
+                                          while matched/partial are the lexical counts before the tag filter; the
+                                          withheld count follows scope/class/as-of, not tags.
   show <id> [--rev <n>] [--as-of <iso>] [--json]   read-only full view of one entry: body, class fields, evidence,
                                           lineage and revision history; --rev picks a stored revision, --as-of asks
                                           what was current at an instant; --rev=N and --as-of=<iso> also accepted;
