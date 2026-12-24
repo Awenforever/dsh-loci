@@ -21,6 +21,7 @@
 | 0.2.2-rc.3 | 24.21.0 | Windows 11 | API surface verified (probe), not a boot test | `scripts/compat-probe.mjs` |
 | **0.2.2-rc.5** | 24.13.0 | Windows 11 | **API surface verified 9/9**（2026-12-14，本机 asar 实跑）；仍是 probe，不是启动测试 | `node scripts/compat-probe.mjs --asar <install>/resources/app.asar` |
 | **0.3.0-rc.1** | **24.24.0** | Windows 11 | **verified** — 隔离 profile（`valentines`）：激活、协议块、schema v22、面板 API 4/4、client 半边五页 + dock frame、真实回合的 section 注入与 `loci_recall` 调用 | `docs/COMPATIBILITY.md#030-rc1` |
+| **0.3.0-rc.5** | 24.22.3 | Windows 11 | **verified**（2026-12-24，`valentines` 隔离 `bench` 实例 `loci-904`，`dsh-loci 8.6.79` registry tarball）：激活；Memory 卡 `Memory v8.6.79`；五 tab（Feed/Index/Search/Archive/Stats）；面板 API GET 5 条 200 + `POST /api/loci/write` 200 → 条目 `m_01MAJWQ23R2N8C03PSTC`；Refresh/Feed 显示；reload 后卡片显示已保存条目；0 异常/错误/警告；`compat-probe.mjs` 9/9（npm rc.5 包 `--dir` 与 valentines rc.5 桌面 asar） | `docs/ARCHITECTURE.md` Z.118 |
 | other 0.2.x | — | — | not verified | — |
 
 ### What "API surface verified" does and does not mean
