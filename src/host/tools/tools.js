@@ -1394,6 +1394,12 @@ function renderGet(value) {
     `saved: ${formatDate(entry.recordedAt ?? entry.createdAt, true)}`,
     `valid: ${formatDate(entry.validFrom)} → ${entry.validTo === null ? 'now' : formatDate(entry.validTo)}`,
   ];
+  // 8.6.93: archived (set aside) is a lifecycle state of its own — `status` stays `active` and the entry is excluded
+  // from recall, search and injection. A model reading it by id must be told it is set aside (CLI `show` prints an
+  // `archived:` line since the operator view existed; the host and MCP loci_get did not).
+  if (entry.archivedAt !== null && entry.archivedAt !== undefined) {
+    lines.push(`archived: ${formatDate(entry.archivedAt, true)} — set aside: recall, search and injection skip it until a person restores it (panel Memory → Archive · POST /api/loci/archive · dsh-loci restore <id>)`);
+  }
   // Where it came from, in the same form recall prints it: readable labels with the session and workspace node ids
   // bracketed so a reader can judge applicability here and narrow with within / excluding there.
   const origin = renderOrigin(entry);

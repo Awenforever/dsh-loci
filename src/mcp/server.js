@@ -283,6 +283,12 @@ async function callTool(name, args) {
       const statusText = asOf !== undefined && (shown.status === 'superseded' || shown.status === 'deleted') ? `${shown.status} later` : shown.status;
       const lines = [`${shown.id}@${shown.revision} · ${shown.class ?? 'episode'} · ${statusText}${asOf !== undefined ? ` · as of ${new Date(asOf).toISOString()}` : ''}`, shown.title];
       if (origin !== '') lines.push(`from: ${origin}`);
+      // 8.6.93: an archived (set aside) entry keeps status `active`; recall, search and injection skip it, so an
+      // external agent reading it by id must be told — same line shape as the host's loci_get (CLI `show` prints the
+      // archived instant too). Live entries print nothing here.
+      if (shown.archivedAt !== null && shown.archivedAt !== undefined) {
+        lines.push(`archived: ${new Date(shown.archivedAt).toISOString()} — set aside: recall, search and injection skip it until a person restores it (panel Memory → Archive · POST /api/loci/archive · dsh-loci restore <id>)`);
+      }
       // 8.6.90: same as the host's loci_get and the CLI `show` — an entry's stored flags, the redaction note, and the
       // withheld warning for quarantine flags (the gate is a flag, not a status, so `active` alone would mislead an
       // external agent reading a withheld entry by id). Clean entries print no extra line.
