@@ -35,7 +35,7 @@ import { importPeer } from '../src/host/store/importers.js';
 import { migrate, newestBackup, restoreDatabaseFile } from '../src/host/store/migrate.js';
 import { search, attachPathLabels } from '../src/host/store/search.js';
 import { Store } from '../src/host/store/store.js';
-import { readProcedureForest, formatProcedureForest } from '../src/host/store/procedure-tree.js';
+import { readProcedureForest, formatProcedureForest, procedureBranchContext, formatProcedureBranchLines } from '../src/host/store/procedure-tree.js';
 import { applyBoundaryOperation, boundaryOperationEnvelope, BOUNDARY_OPERATIONS } from '../src/host/store/boundary-algebra.js';
 import { parseAsOfInstant } from '../src/host/asof.js';
 import { buildVerifyPreview } from '../src/host/verify-cmd-preview.js';
@@ -789,34 +789,43 @@ switch (command) {
         // muPositions() evaluation the panel card and panel detail use (axis region, p, age, usage counters, and the
         // byte budget against suggested/hard/floor). Historical reads (--rev / --as-of) describe a past revision and
         // carry no present-day position. A soft-deleted row (status deleted) is not in muPositions() and carries
-        // none; an archived row is still tracked by the axis and keeps its position/budget. Best effort: axis context
-        // is optional and the entry itself is still a complete answer.
+        // none; an archived row is still tracked by the axis and keeps its position/budget.
+        // 8.6.83: a CURRENT-head read of a procedure also carries the same goal -> when -> outcome branch context the
+        // model's loci_get attaches (readProcedureForest, store-wide like the procedure-tree command; withheld rows
+        // stay out per Z.122). Historical reads describe a past world and get neither. Best effort: both are optional
+        // context and the entry itself is still a complete answer.
+        const extra = {};
         if (showAsOf === undefined && showRevision === undefined && read.entry !== undefined && read.entry !== null) {
           try {
             const position = store.muPositions().entries.find((row) => row.id === showId);
             if (position !== undefined) {
-              return {
-                ...read,
-                axis: {
-                  region: position.region,
-                  tracked: position.tracked === true,
-                  p: position.p,
-                  age: position.age,
-                  sinceRecall: position.sinceRecall,
-                  sinceActive: position.sinceActive,
-                  reads: position.reads,
-                  hit: position.hit,
-                  injections: position.injections,
-                  bytes: position.bytes,
-                  budget: position.budget,
-                },
+              extra.axis = {
+                region: position.region,
+                tracked: position.tracked === true,
+                p: position.p,
+                age: position.age,
+                sinceRecall: position.sinceRecall,
+                sinceActive: position.sinceActive,
+                reads: position.reads,
+                hit: position.hit,
+                injections: position.injections,
+                bytes: position.bytes,
+                budget: position.budget,
               };
             }
           } catch {
             /* axis context is optional; the entry itself is still a complete answer */
           }
+          if (read.entry.class === 'procedure') {
+            try {
+              const branches = procedureBranchContext(store, read.entry, {});
+              if (branches !== null) extra.procedureBranches = branches;
+            } catch {
+              /* branch context is context only; the entry itself is still a complete answer */
+            }
+          }
         }
-        return read;
+        return Object.keys(extra).length > 0 ? { ...read, ...extra } : read;
       }, { readOnly: true });
     } catch (error) {
       if (json) console.log(JSON.stringify({ error: String(error?.message ?? error), id: showId }, null, 2));
@@ -827,7 +836,7 @@ switch (command) {
     if (shown === undefined) break;
     const entry = shown.entry ?? null;
     if (json) {
-      console.log(JSON.stringify({ entry, history: shown.history ?? [], ...(shown.axis !== undefined ? { axis: shown.axis } : {}), ...(showAsOf !== undefined ? { asOf: shown.asOf } : {}) }, null, 2));
+      console.log(JSON.stringify({ entry, history: shown.history ?? [], ...(shown.axis !== undefined ? { axis: shown.axis } : {}), ...(shown.procedureBranches !== undefined ? { procedureBranches: shown.procedureBranches } : {}), ...(showAsOf !== undefined ? { asOf: shown.asOf } : {}) }, null, 2));
       break;
     }
     const stamp = (ms) => (typeof ms === 'number' && Number.isFinite(ms) ? new Date(ms).toISOString() : '—');
@@ -885,6 +894,10 @@ switch (command) {
       // as JSON instead of JavaScript coercions such as "[object Object]" (reviewer-r81 N3; 8.6.39).
       if (Array.isArray(entry.steps) && entry.steps.length > 0) entry.steps.forEach((step, index) => lines.push(`step ${index + 1}: ${typeof step === 'string' ? step : JSON.stringify(step)}`));
       if (typeof entry.verifyCmd === 'string' && entry.verifyCmd.length > 0) lines.push(`verify (not run yet): ${entry.verifyCmd}`);
+      if (shown.procedureBranches !== undefined) {
+        // 8.6.83: the branch context `loci_get` attaches for a current procedure (Z.122 excludes withheld rows).
+        for (const line of formatProcedureBranchLines(shown.procedureBranches)) lines.push(line);
+      }
     }
     if (entry.class === 'boundary') {
       lines.push(`strength: ${entry.strength ?? 'hard'}`);
@@ -1280,9 +1293,12 @@ switch (command) {
                                           A current-head read also prints where the entry stands on the axis (region,
                                           p, age, since recall / since active), its byte budget (bytes / suggested /
                                           hard / floor / over) and usage counts (opened / recalled / injected); --json
-                                          adds an axis object for that read. Historical reads (--rev / --as-of) print
-                                          none; soft-deleted rows carry no live position (archived rows are still
-                                          tracked by the axis and keep their position and budget).
+                                          adds an axis object for that read. A current-head read of a procedure also
+                                          prints the live branches under the same goal (this branch, siblings, and
+                                          interchangeable markers — the same forest procedure-tree / loci_get use;
+                                          --json carries a procedureBranches object). Historical reads (--rev /
+                                          --as-of) print none; soft-deleted rows carry no live position (archived
+                                          rows are still tracked by the axis and keep their position and budget).
   version | --version | -v                print the package version and exit
   import --dir <path> [--from auto-memory|claude] [--scope-key <key>] [--dry-run]
   snapshot [--label <name>]
