@@ -85,6 +85,12 @@ export function toMarkdown(entry) {
     `scope_key: ${scalar(entry.scopeKey)}`,
     `title: ${scalar(entry.title)}`,
     `status: ${scalar(entry.status)}`,
+    // 8.6.92: the stored flags travel with the projection too (right after status). The quarantine gate is a flag, not
+    // a status: a withheld entry is `status: "active"`, so without this line the human-readable backup showed an
+    // instruction-like / index-echo entry — and a secret-redacted one — exactly like a clean memory. Emitted only when
+    // the entry carries flags; a JSON array scalar like `tags`. Import does NOT copy flags from a document (the writer
+    // re-runs the sanitiser on the content; a document cannot grant itself trust).
+    ...(Array.isArray(entry.flags) && entry.flags.length > 0 ? [`flags: ${scalar(entry.flags)}`] : []),
     // Without this a round trip turns every boundary and procedure back into an episode, because the importer has nothing to
     // restore and falls back to the default class.
     `class: ${scalar(entry.class)}`,
