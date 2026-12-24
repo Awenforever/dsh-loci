@@ -184,6 +184,16 @@ function renderClassFields(entry) {
   } else if (cls === 'boundary') {
     if (text(entry.whenCondition) !== undefined) lines.push(`constraint: ${entry.whenCondition}`);
     lines.push(`strength: ${entry.strength ?? 'hard'}`);
+    // 8.6.95: the host's loci_get prints a boundary's explicit exceptions and its lineage (written by boundary-algebra
+    // operations) too; an external agent applying a rule needs to know where it does NOT apply. Additive lines after
+    // strength, same wording as the host; whitespace in an exception is folded so a legacy multi-line value cannot
+    // forge a line in the plain-text answer. Absent fields print nothing.
+    if (Array.isArray(entry.exceptions) && entry.exceptions.length > 0) {
+      lines.push(`exceptions: ${entry.exceptions.map((item) => String(item).replace(/\s+/g, ' ').trim()).join('; ')}`);
+    }
+    if (entry.lineage && typeof entry.lineage === 'object' && Object.keys(entry.lineage).length > 0) {
+      lines.push(`lineage: ${JSON.stringify(entry.lineage).slice(0, 300)}`);
+    }
   } else {
     if (text(entry.whenCondition) !== undefined) lines.push(`situation: ${entry.whenCondition}`);
     if (text(entry.attempt) !== undefined) lines.push(`attempt: ${entry.attempt}`);
@@ -325,9 +335,17 @@ async function callTool(name, args) {
         const branchLines = formatProcedureBranchLines(procedureBranchContext(store, shown, { scopeKeys: readScopeKeys(scopes) }));
         if (branchLines.length > 0) lines.push('', ...branchLines);
       }
+      // 8.6.95: same as the host's loci_get — the evidence line names the recording session when one is stored, and a
+      // multi-revision entry lists each revision under its count (`- r1 superseded <from>→<to> → <successor>`), so an
+      // external agent can see how the memory evolved. Single-revision entries print neither the count nor bullets.
       const quote = shown.evidence?.quote;
-      if (typeof quote === 'string' && quote.length > 0) lines.push('', `evidence: “${quote}”`);
-      if (entry.history.length > 1) lines.push('', `history: ${entry.history.length} revisions`);
+      if (typeof quote === 'string' && quote.length > 0) lines.push('', `evidence: “${quote}”${shown.sourceSession ? ` (session ${shown.sourceSession})` : ''}`);
+      if (entry.history.length > 1) {
+        lines.push('', `history: ${entry.history.length} revisions`);
+        for (const revision of entry.history) {
+          lines.push(`- r${revision.revision} ${revision.status} ${formatDate(revision.validFrom)}→${revision.validTo === null ? 'now' : formatDate(revision.validTo)}${revision.supersededBy ? ` → ${revision.supersededBy}` : ''}`);
+        }
+      }
       return lines.join('\n');
     }
     case 'loci_stats': {
