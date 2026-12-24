@@ -4,6 +4,10 @@ All notable changes to this project are documented here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/); the project follows
 [Semantic Versioning](https://semver.org/spec/v2.0.0.html) from 1.0.0.
 
+## [Unreleased] — 2026-12-25
+
+Docs only (no product/test/version change, no npm publish): **`docs/HOW-TO-LOOK.md` readability pass — the wall-of-version-history lines in §3 ⑤ and §5 (and the §1 `show` row) are now structured sub-sections with the same facts.** No sentence was dropped: three giant single lines were split into headed sub-bullets, keeping every version marker and identifier (checked mechanically: alphanumeric tokens present in the old lines all appear in the new blocks; the only two that moved between blocks are `BoundaryOps` / `Retire`, now in the boundary-operations block). §3 ⑤ boundary operations: 1 line / 3,674 chars → 15 lines, longest 534 (入口, 已归档拒绝, 结果怎么读, 面板 Boundary operations, 确认防误触, 成功与拒绝, 焦点, 旧提示与旧覆盖清理, 例外单行, Store 层兜底, 遗留多行例外, 存储层规范化与失败原子性, 预校验不吞脱敏记录). §3 ⑤ archive / restore: 1 line / 1,450 chars → 8 lines, longest 476 (archive, restore, 已软删拒绝, 退出码/等价性, Archive 标签页两行二次确认 8.6.40, 焦点 8.6.41, opener 引用重挂 8.6.43). §5 export / import: 1 line / 1,734 chars → 7 lines, longest 402 (类别专属字段, 遗留多行例外, 读取与容错, 生命周期与证据引文, 精确引文与 format 2, 导出树清理). §1 `show` row: the 8.6.82/8.6.83 additions moved from inside the table cell to two sub-bullets right below the table ("`show` 的补充（8.6.82 / 8.6.83）"), leaving a short pointer in the row (row 1,771 → 911 chars; the 8.6.82 text is 419 and the 8.6.83 text is 512 chars). Status banner notes the same-day readability tidy-up. See ARCHITECTURE Z.127. `doc-authority` + `cli-help-verify` 7/7 pass (duration_ms 1746.3021); no `src/` / `test/` / `package.json` change; version stays 8.6.84 (release `2455212`).
+
 ## [8.6.84] — 2026-12-25
 
 Fix (consistency, single source): **byte-budget parameters now come from one place — `store.budgetParameters()`** — for the panel detail API and the host tools too, so they can no longer disagree with the panel card, CLI `show` and `store.muPositions()` when the store's live parameters differ from a stale config copy.
