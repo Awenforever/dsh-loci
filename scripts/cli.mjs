@@ -860,6 +860,17 @@ switch (command) {
     if (typeof entry.archivedAt === 'number') lines.push(`archived: ${stamp(entry.archivedAt)}`);
     if (typeof entry.deletedAt === 'number') lines.push(`deleted: ${stamp(entry.deletedAt)}`);
     if (entry.pinned) lines.push('pinned');
+    // 8.6.86: flags are part of reading an entry correctly. A withheld (quarantined) entry looks exactly like an
+    // ordinary active one otherwise — the gate is a flag, not a status — so the operator view says both which flags
+    // the entry carries and, for quarantine flags, that recall/search/injection leave it out until a person releases
+    // it (the same fact the model's loci_get render states). Other flags (secret-redacted, imported, curated, …) are
+    // listed as stored.
+    const entryFlags = Array.isArray(entry.flags) ? entry.flags.filter((flag) => typeof flag === 'string' && flag.length > 0) : [];
+    if (entryFlags.length > 0) lines.push(`flags: ${entryFlags.join(', ')}`);
+    const quarantinedFlags = entryFlags.filter((flag) => flag === 'instruction-like' || flag === 'index-echo');
+    if (quarantinedFlags.length > 0) {
+      lines.push(`withheld (${quarantinedFlags.join(', ')}) — the safety gate keeps this out of recall, search and injection; a person can release it from quarantine (dsh-loci review · panel Archive → Quarantined)`);
+    }
     if (shown.axis !== undefined) {
       const axis = shown.axis;
       const mu = (value) => (typeof value === 'number' && Number.isFinite(value) ? `${value.toFixed(1)} μ` : null);
@@ -1306,6 +1317,10 @@ switch (command) {
                                           --json carries a procedureBranches object). Historical reads (--rev /
                                           --as-of) print none; soft-deleted rows carry no live position (archived
                                           rows are still tracked by the axis and keep their position and budget).
+                                          Entry flags are printed when present (flags: …); an entry carrying
+                                          instruction-like / index-echo is marked withheld, with a note that it stays
+                                          out of recall, search and injection until a person releases it from
+                                          quarantine. --json carries the same flags on entry.flags.
   version | --version | -v                print the package version and exit
   import --dir <path> [--from auto-memory|claude] [--scope-key <key>] [--dry-run]
   snapshot [--label <name>]
