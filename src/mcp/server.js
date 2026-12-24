@@ -60,7 +60,7 @@ const TOOLS = [
   {
     name: 'loci_search',
     description:
-      'Search the user\'s long-term memory (episodes, boundaries, procedures). Hybrid lexical + entity retrieval; returns total and a cursor.',
+      'Search the user\'s long-term memory (episodes, boundaries, procedures). Hybrid lexical + entity retrieval; returns total and a cursor. Optional class and tags filters narrow the hits (tags: every named tag must be present).',
     inputSchema: {
       type: 'object',
       properties: {
@@ -69,6 +69,9 @@ const TOOLS = [
         cursor: { type: 'string' },
         detail: { type: 'string', enum: ['snippet', 'overview', 'full'] },
         class: { type: 'string', enum: ['episode', 'boundary', 'procedure'], description: 'Restrict results to one class.' },
+        // 8.6.97: the tag filter the CLI gained in 8.6.96, now on the facade too — search() already supports it
+        // (every named tag must be present, AND). Additive property; class/scope/cursor unchanged.
+        tags: { type: 'array', items: { type: 'string' }, description: 'Only entries carrying every named tag (all must be present).' },
         scope: { type: 'string', enum: ['session', 'workspace', 'project', 'global'] },
       },
       required: ['query'],
@@ -224,11 +227,17 @@ async function callTool(name, args) {
       const { search } = await import('../host/store/search.js');
       const scopeKeys = readScopeKeys(scopes, { scope: requestedScope(args) });
       const onlyClass = ['episode', 'boundary', 'procedure'].includes(args?.class) ? args.class : undefined;
+      // 8.6.97: optional tags filter — trimmed, de-duplicated non-empty strings only (non-strings / blanks ignored, the
+      // same lenient reading the class argument gets); an empty list means no tag filter. All named tags must be present.
+      const onlyTags = Array.isArray(args?.tags)
+        ? [...new Set(args.tags.filter((tag) => typeof tag === 'string').map((tag) => tag.trim()).filter((tag) => tag.length > 0))]
+        : [];
       const result = await search(store, {
         query,
         scopeKeys,
         statuses: ['active'],
         classes: onlyClass === undefined ? undefined : [onlyClass],
+        ...(onlyTags.length === 0 ? {} : { tags: onlyTags }),
         limit: Math.max(1, Math.min(50, Number(args?.limit ?? 10))),
         cursor: typeof args?.cursor === 'string' ? args.cursor : undefined,
         detail: ['snippet', 'overview', 'full'].includes(args?.detail) ? args.detail : 'snippet',

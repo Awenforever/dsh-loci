@@ -16,7 +16,8 @@ const HELP = [
   'loci <command>',
   '  stats            counts, budget use, channel health',
   '  doctor           health checks with a three-state verdict',
-  '  search <query>   search the store',
+  '  search <query> [--class <episode|boundary|procedure>] [--tag <tag>]...   search the store',
+  '                   --class keeps one class; --tag (repeatable) keeps entries carrying every named tag',
   '  review           what the library withheld, and what a person archived',
   '  export           write the Markdown projection',
   '  maintenance      run one maintenance pass now',
@@ -75,11 +76,53 @@ export function registerCommands(ctx, deps) {
           case 'doctor':
             return { kind: runDoctor({ store, paths, config }).status === 'fail' ? 'error' : 'success', text: formatDoctor(runDoctor({ store, paths, config })) };
           case 'search': {
-            const query = rest.join(' ').trim();
-            if (query.length === 0) return { kind: 'error', text: 'usage: /loci search <query>' };
+            // 8.6.97: the same two structured filters the CLI learned in 8.6.96, read from the slash arguments:
+            // --class <episode|boundary|procedure> (at most once, case-insensitive) and repeatable --tag <tag> (every
+            // named tag must be present — search()'s AND tag filter). Both `--name value` and `--name=value` work; the
+            // filter values never join the query text. A missing value (end of input or another flag follows) is
+            // refused rather than silently dropped, like the CLI.
+            const SEARCH_USAGE = 'usage: /loci search <query> [--class <episode|boundary|procedure>] [--tag <tag>]...';
+            const queryParts = [];
+            const classValues = [];
+            const rawTags = [];
+            for (let index = 0; index < rest.length; index += 1) {
+              const token = rest[index];
+              const isClass = token === '--class' || token.startsWith('--class=');
+              const isTag = token === '--tag' || token.startsWith('--tag=');
+              if (isClass || isTag) {
+                const name = isClass ? 'class' : 'tag';
+                let value;
+                if (token === `--${name}`) {
+                  value = rest[index + 1];
+                  if (value === undefined || value.startsWith('--')) value = '';
+                  else index += 1;
+                } else {
+                  value = token.slice(name.length + 3);
+                }
+                (isClass ? classValues : rawTags).push(value);
+              } else {
+                queryParts.push(token);
+              }
+            }
+            if (classValues.length > 1) return { kind: 'error', text: `search: pass --class at most once\n${SEARCH_USAGE}` };
+            let searchClass;
+            if (classValues.length === 1) {
+              const wanted = classValues[0].trim().toLowerCase();
+              if (!['episode', 'boundary', 'procedure'].includes(wanted)) {
+                return { kind: 'error', text: `search: unknown class "${classValues[0]}" (expected episode, boundary or procedure)\n${SEARCH_USAGE}` };
+              }
+              searchClass = wanted;
+            }
+            const trimmedTags = rawTags.map((tag) => tag.trim());
+            if (trimmedTags.some((tag) => tag.length === 0)) return { kind: 'error', text: `search: --tag needs a non-empty tag name\n${SEARCH_USAGE}` };
+            const searchTags = [...new Set(trimmedTags)];
+            const query = queryParts.join(' ').trim();
+            if (query.length === 0) return { kind: 'error', text: SEARCH_USAGE };
             const result = await search(store, {
               query,
               scopeKeys,
+              ...(searchClass === undefined ? {} : { classes: [searchClass] }),
+              ...(searchTags.length === 0 ? {} : { tags: searchTags }),
               statuses: ['active'],
               limit: 10,
               detail: 'snippet',
@@ -87,7 +130,10 @@ export function registerCommands(ctx, deps) {
               sessionId: session?.id,
               scopeKey: scopes.workspace,
             });
-            const lines = [`total=${result.total} returned=${result.returned} hasMore=${result.hasMore}`];
+            // Name the filters in effect, like the CLI human header (8.6.96). The numbers here are all post-filter
+            // (total/returned/hasMore), so no total-vs-matched note is needed on this surface.
+            const filterNote = `${searchClass === undefined ? '' : ` · class ${searchClass}`}${searchTags.length === 0 ? '' : ` · tags ${searchTags.join(' + ')}`}`;
+            const lines = [`total=${result.total} returned=${result.returned} hasMore=${result.hasMore}${filterNote}`];
             for (const hit of result.hits) {
               lines.push(`${hit.id} · ${hit.class ?? 'entry'} · ${formatDate(hit.validFrom)} · ${hit.title}`);
               // 8.6.91: hits carry flags now — say when a credential-like value was redacted instead of showing it as ordinary.
