@@ -231,6 +231,87 @@ function simpleCommandProblem(name) {
   return undefined;
 }
 
+// 8.6.108: the same hygiene for the operator / mutating commands (the human-door commands a person types by hand).
+//
+// These commands used to ignore flags they did not know, so a typo could do something other than what was asked:
+// `exempt --session s --alow` exempted the session from injection instead of lifting the exemption; `verify --id x
+// --unpn` pinned instead of unpinning; `rollback --frm file` restored the newest snapshot instead of the named one;
+// `archive m_… --dry-run` archived for real; `import --dir d --dryrun` imported instead of a dry run. Each command now
+// accepts only the options it reads and at most the positional arguments it takes; anything else is refused BEFORE
+// the store is opened or any work is done:
+//   <command>: unexpected argument <token>
+//   <command>: option --<name> needs a value
+// followed by that command's usage line, exit code 2, nothing on stdout. `archive` / `restore` /
+// `release-quarantine` take exactly one <id>: zero ids print the usage line alone (the historical output), a second
+// positional word is refused by name. `verify --status …` keeps its own explicit refusal (see the verify case).
+const OPERATOR_COMMAND_OPTIONS = {
+  archive: {
+    switches: ['json'], values: ['home', 'reason'], minPositionals: 1, maxPositionals: 1,
+    usage: "usage: dsh-loci archive <id> [--reason '<text>'] [--json]",
+  },
+  restore: {
+    switches: ['json'], values: ['home', 'reason'], minPositionals: 1, maxPositionals: 1,
+    usage: "usage: dsh-loci restore <id> [--reason '<text>'] [--json]",
+  },
+  'release-quarantine': {
+    switches: ['json'], values: ['home', 'reason'], minPositionals: 1, maxPositionals: 1,
+    usage: "usage: dsh-loci release-quarantine <id> [--reason '<text>'] [--json]",
+  },
+  exempt: {
+    switches: ['json', 'allow'], values: ['home', 'session', 'reason'], maxPositionals: 0,
+    usage: 'usage: dsh-loci exempt [--session <id>] [--allow] [--reason <text>] [--json] [--home <dir>]',
+  },
+  verify: {
+    switches: ['json', 'unpin'], values: ['home', 'id'], maxPositionals: 0,
+    usage: 'usage: dsh-loci verify --id <id> [--unpin] [--json] [--home <dir>]',
+  },
+  import: {
+    switches: ['json', 'dry-run'], values: ['home', 'dir', 'from', 'scope-key', 'scope-label'], maxPositionals: 0,
+    usage: 'usage: dsh-loci import --dir <path> [--from auto-memory|claude] [--scope-key <key>] [--scope-label <label>] [--dry-run] [--json] [--home <dir>]',
+  },
+  reindex: { switches: ['json'], values: ['home'], maxPositionals: 0, usage: 'usage: dsh-loci reindex [--json] [--home <dir>]' },
+  snapshots: { switches: ['json'], values: ['home'], maxPositionals: 0, usage: 'usage: dsh-loci snapshots [--json] [--home <dir>]' },
+  snapshot: { switches: ['json'], values: ['home', 'label'], maxPositionals: 0, usage: 'usage: dsh-loci snapshot [--label <name>] [--json] [--home <dir>]' },
+  migrate: { switches: ['json'], values: ['home', 'target'], maxPositionals: 0, usage: 'usage: dsh-loci migrate [--target <n>] [--json] [--home <dir>]' },
+  rollback: { switches: ['json'], values: ['home', 'from'], maxPositionals: 0, usage: 'usage: dsh-loci rollback [--from <snapshot>] [--json] [--home <dir>]' },
+  purge: {
+    switches: ['json', 'allow-hard-delete'], values: ['home', 'id', 'confirm'], maxPositionals: 0,
+    usage: 'usage: dsh-loci purge --id <id> --confirm <id> [--allow-hard-delete] [--json] [--home <dir>]',
+  },
+};
+function operatorCommandProblem(name) {
+  const spec = OPERATOR_COMMAND_OPTIONS[name];
+  if (spec === undefined) return undefined;
+  const tokens = argv.slice(1);
+  const problem = (message) => `${name}: ${message}\n${spec.usage}`;
+  const positionals = [];
+  // A value option given twice used to silently keep the first value (`verify --id a --id b` pinned a; `--reason` /
+  // `--label` / `--session` dropped the second value). Each value option is accepted once; `--json`, `--allow`,
+  // `--unpin`, `--dry-run`, `--allow-hard-delete` are switches and repeating them is harmless.
+  const seenValueOptions = new Set();
+  for (let index = 0; index < tokens.length; index += 1) {
+    const token = tokens[index];
+    if (token.startsWith('--')) {
+      const option = token.slice(2);
+      if (spec.switches.includes(option)) continue;
+      if (spec.values.includes(option)) {
+        const value = tokens[index + 1];
+        if (value === undefined || value.startsWith('--')) return problem(`option --${option} needs a value`);
+        if (seenValueOptions.has(option)) return problem(`option --${option} given more than once`);
+        seenValueOptions.add(option);
+        index += 1;
+        continue;
+      }
+      return problem(`unexpected argument ${token}`);
+    }
+    positionals.push(token);
+  }
+  if (spec.minPositionals !== undefined && positionals.length < spec.minPositionals) return spec.usage;
+  const maxPositionals = spec.maxPositionals ?? 0;
+  if (positionals.length > maxPositionals) return problem(`unexpected argument ${positionals[maxPositionals]}`);
+  return undefined;
+}
+
 switch (command) {
   case 'doctor': {
     const problem = simpleCommandProblem('doctor');
@@ -378,6 +459,12 @@ switch (command) {
     // Store.archive (schema v23), so as-of reads still know the entry was unavailable during that window. Neither
     // operation writes a revision; both are audited by the store with actor 'cli'.
     const action = command;
+    const operatorProblem = operatorCommandProblem(action);
+    if (operatorProblem !== undefined) {
+      console.error(operatorProblem);
+      process.exitCode = 2;
+      break;
+    }
     const id = argv.slice(1).find((token, index, rest) => !token.startsWith('--') && !['--home', '--reason'].includes(rest[index - 1]));
     const usage = () => console.error(`usage: dsh-loci ${action} <id> [--reason '<text>'] [--json]`);
     if (id === undefined || id === '') {
@@ -421,6 +508,12 @@ switch (command) {
     // a clean entry changes nothing and records nothing. There is deliberately no model-facing tool for this: like
     // archive/restore it is a human-typed door.
     const action = 'release-quarantine';
+    const operatorProblem = operatorCommandProblem(action);
+    if (operatorProblem !== undefined) {
+      console.error(operatorProblem);
+      process.exitCode = 2;
+      break;
+    }
     const id = argv.slice(1).find((token, index, rest) => !token.startsWith('--') && !['--home', '--reason'].includes(rest[index - 1]));
     const usage = () => console.error("usage: dsh-loci release-quarantine <id> [--reason '<text>'] [--json]");
     if (id === undefined || id === '') {
@@ -1183,6 +1276,20 @@ switch (command) {
     // The memory manager must never be shown memory. This command is how an operator declares
     // or lifts that, because the exemption has to be a stored fact: a manager that has already
     // been injected once has already been shaped.
+    // 8.6.108: validate before touching the store. `--allow` / `--reason` without `--session` used to fall through to
+    // the listing (so `exempt --allow` looked like it lifted something and did not); they are refused instead.
+    const operatorProblem = operatorCommandProblem('exempt');
+    if (operatorProblem !== undefined) {
+      console.error(operatorProblem);
+      process.exitCode = 2;
+      break;
+    }
+    if (!argv.includes('--session') && (argv.includes('--allow') || argv.includes('--reason'))) {
+      console.error(`exempt: option --${argv.includes('--allow') ? 'allow' : 'reason'} needs --session <id>`);
+      console.error(OPERATOR_COMMAND_OPTIONS.exempt.usage);
+      process.exitCode = 2;
+      break;
+    }
     await withStore((store) => {
       const sessionId = flag('session');
       if (sessionId === undefined) {
@@ -1256,16 +1363,23 @@ switch (command) {
   // A person pinning an entry (or lifting the pin). The tool surface deliberately has no equivalent — the model must
   // never be able to grant trust — the panel is the GUI door, this is the other one, and both are human-typed.
   case 'verify': {
-    const id = flag('id');
-    if (id === undefined || id === '') {
-      console.error('verify needs --id <memory id>');
+    // v19 made verification pin-only: the trust grades are gone, and "hold this entry steady" is the one verdict a person can pass.
+    // The old status argument keeps its own explicit refusal instead of being reported as merely unknown.
+    if (argv.slice(1).some((token) => token === '--status' || token.startsWith('--status='))) {
+      console.error('the trust grades were removed; verify pins an entry. Use --unpin to lift the pin.');
       process.exitCode = 2;
       break;
     }
-    // v19 made verification pin-only: the trust grades are gone, and "hold this entry steady" is the one verdict a person can pass.
-    // The old status argument is refused explicitly instead of silently doing something else.
-    if (flag('status') !== undefined) {
-      console.error('the trust grades were removed; verify pins an entry. Use --unpin to lift the pin.');
+    // 8.6.108: `verify --id x --unpn` used to pin instead of unpinning; any option verify does not read is refused now.
+    const operatorProblem = operatorCommandProblem('verify');
+    if (operatorProblem !== undefined) {
+      console.error(operatorProblem);
+      process.exitCode = 2;
+      break;
+    }
+    const id = flag('id');
+    if (id === undefined || id === '') {
+      console.error('verify needs --id <memory id>');
       process.exitCode = 2;
       break;
     }
@@ -1290,6 +1404,13 @@ switch (command) {
     break;
   }
   case 'import': {
+    // 8.6.108: `import --dir d --dryrun` used to import for real (the typo was ignored). Validate first.
+    const operatorProblem = operatorCommandProblem('import');
+    if (operatorProblem !== undefined) {
+      console.error(operatorProblem);
+      process.exitCode = 2;
+      break;
+    }
     await withStore((store) => {
       const dir = flag('dir');
       const from = flag('from');
@@ -1314,6 +1435,12 @@ switch (command) {
     break;
   }
   case 'reindex': {
+    const operatorProblem = operatorCommandProblem('reindex');
+    if (operatorProblem !== undefined) {
+      console.error(operatorProblem);
+      process.exitCode = 2;
+      break;
+    }
     await withStore((store) => {
       const result = store.reindex();
       emit(result, `reindexed ${result.rows} revisions · ${result.tokens} tokens`);
@@ -1336,6 +1463,12 @@ switch (command) {
   case 'snapshots': {
     // Previously unreachable: the block sat after the switch, so it printed help
     // and exited 2 before ever listing anything.
+    const operatorProblem = operatorCommandProblem('snapshots');
+    if (operatorProblem !== undefined) {
+      console.error(operatorProblem);
+      process.exitCode = 2;
+      break;
+    }
     const dir = paths.backups;
     const files = existsSync(dir) ? readdirSync(dir) : [];
     emit({ dir, files }, files.length === 0 ? 'no snapshots' : files.join('\\n'));
@@ -1344,6 +1477,13 @@ switch (command) {
   case 'snapshot': {
     // The backup path that actually works before an upgrade: one consistent file
     // produced by SQLite itself (VACUUM INTO), not a Markdown projection.
+    // 8.6.108: `snapshot --lable x` used to write a snapshot labelled "manual" regardless; validate first.
+    const operatorProblem = operatorCommandProblem('snapshot');
+    if (operatorProblem !== undefined) {
+      console.error(operatorProblem);
+      process.exitCode = 2;
+      break;
+    }
     const label = flag('label') ?? 'manual';
     ensureMemoryRoot(memoryRoot);
     const store = new Store({ memoryRoot, paths, config: effectiveConfig({ home }), pluginVersion: PLUGIN_VERSION });
@@ -1356,6 +1496,13 @@ switch (command) {
     break;
   }
   case 'migrate': {
+    // 8.6.108: `migrate --targt 23` used to migrate to the newest schema instead of 23; validate first.
+    const operatorProblem = operatorCommandProblem('migrate');
+    if (operatorProblem !== undefined) {
+      console.error(operatorProblem);
+      process.exitCode = 2;
+      break;
+    }
     const target = flag('target');
     ensureMemoryRoot(memoryRoot);
     const db = openDatabase({ file: paths.db });
@@ -1372,6 +1519,14 @@ switch (command) {
     break;
   }
   case 'rollback': {
+    // 8.6.108: `rollback --frm file` used to fall back to the newest snapshot; validate first so a typo cannot
+    // restore a snapshot the operator did not name.
+    const operatorProblem = operatorCommandProblem('rollback');
+    if (operatorProblem !== undefined) {
+      console.error(operatorProblem);
+      process.exitCode = 2;
+      break;
+    }
     const from = flag('from') ?? newestBackup(paths.backups);
     if (from === undefined) {
       console.error('no snapshot found');
@@ -1388,6 +1543,14 @@ switch (command) {
     break;
   }
   case 'purge': {
+    // 8.6.108: validate first — `purge --id x --confirm x --allow-hard-delet` used to reach the hard-delete gate with
+    // the config deciding instead of being refused as a typo.
+    const operatorProblem = operatorCommandProblem('purge');
+    if (operatorProblem !== undefined) {
+      console.error(operatorProblem);
+      process.exitCode = 2;
+      break;
+    }
     const id = flag('id');
     const confirm = flag('confirm');
     // The config decides whether hard delete is permitted; the CLI must not grant
