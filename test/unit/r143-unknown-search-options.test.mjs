@@ -14,13 +14,15 @@ import { openTestStore, workspaceFields } from '../helpers.mjs';
  *    exit 2, nothing on stdout. Recognised options stay: --home, --as-of, --all, --json, --class, --tag (plus the =
  *    forms of --class / --tag).
  *  - host `/loci search`: before, an unknown `--foo` became part of the query text and usually answered "no match";
- *    now kind 'error' with `search: unknown option <token>` + the usage line. Recognised: --class, --tag (and = forms).
+ *    now kind 'error' with `search: unknown option <token>` + the usage line. Recognised: --class, --tag (and = forms);
+ *    since 8.6.99 also --all and --as-of (see r146), so --all is no longer in the unknown list below.
  * Known options keep working; `show`'s own unknown-option refusal is untouched.
  */
 const repo = join(import.meta.dirname, '..', '..');
 const cli = join(repo, 'scripts', 'cli.mjs');
 const CLI_USAGE = 'usage: dsh-loci search <query> [--all] [--as-of <iso>] [--class <episode|boundary|procedure>] [--tag <tag>]...';
-const SLASH_USAGE = 'usage: /loci search <query> [--class <episode|boundary|procedure>] [--tag <tag>]...';
+// 8.6.99: /loci search gained --all and --as-of (r146), so the usage line lists them too; --all is no longer unknown.
+const SLASH_USAGE = 'usage: /loci search <query> [--all] [--as-of <iso>] [--class <episode|boundary|procedure>] [--tag <tag>]...';
 const runCli = (home, args) => spawnSync(process.execPath, ['--disable-warning=ExperimentalWarning', cli, ...args, '--home', home], { cwd: home, encoding: 'utf8', timeout: 60_000 });
 const hitIds = (text) => text.split('\n').filter((l) => /^m_[A-Z0-9]+ · /.test(l)).map((l) => l.split(' · ')[0]);
 
@@ -90,7 +92,6 @@ test('host /loci search refuses unknown --options (kind error: problem line + us
       ['search rollout --clas boundary', '--clas'],
       ['search rollout --classx=boundary', '--classx=boundary'],
       ['search --bogus rollout', '--bogus'],
-      ['search rollout --all', '--all'],
       ['search rollout --', '--'],
     ];
     for (const [input, token] of cases) {

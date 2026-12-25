@@ -16,7 +16,8 @@ import { openTestStore, workspaceFields } from '../helpers.mjs';
  *    same tagged search.
  * Filtering itself is search()'s existing classes/tags support — unchanged.
  */
-const USAGE = 'usage: /loci search <query> [--class <episode|boundary|procedure>] [--tag <tag>]...';
+// 8.6.99: the slash usage line gained [--all] [--as-of <iso>] before the class/tag options (r146 covers them).
+const USAGE = 'usage: /loci search <query> [--all] [--as-of <iso>] [--class <episode|boundary|procedure>] [--tag <tag>]...';
 const SERVER = fileURLToPath(new URL('../../src/mcp/server.js', import.meta.url));
 
 function setup(t) {
@@ -137,7 +138,7 @@ test('host /loci search refuses bad filters (kind error, problem line + usage) a
     // help lists the extended search usage and explains both flags
     const help = await h.slash('help');
     assert.equal(help.kind, 'success', help.text);
-    assert.ok(help.text.includes('search <query> [--class <episode|boundary|procedure>] [--tag <tag>]...'), 'help usage line:\n' + help.text);
+    assert.ok(help.text.includes('search <query> [--all] [--as-of <iso>] [--class <episode|boundary|procedure>] [--tag <tag>]...'), 'help usage line:\n' + help.text);
     assert.ok(help.text.includes('--class keeps one class; --tag (repeatable) keeps entries carrying every named tag'), 'help explanation');
   } finally { h.dispose(); }
 });

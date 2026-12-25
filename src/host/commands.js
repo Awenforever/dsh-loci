@@ -9,6 +9,7 @@ import { runDoctor, formatDoctor } from './doctor.js';
 import { exportMarkdown } from './store/export.js';
 import { search } from './store/search.js';
 import { resolveScopes, readScopeKeys } from './scope.js';
+import { parseAsOfInstant } from './asof.js';
 import { formatDate } from './inject/index-section.js';
 
 /** Help text shown by `/loci` and `/loci help`. */
@@ -16,8 +17,9 @@ const HELP = [
   'loci <command>',
   '  stats            counts, budget use, channel health',
   '  doctor           health checks with a three-state verdict',
-  '  search <query> [--class <episode|boundary|procedure>] [--tag <tag>]...   search the store',
+  '  search <query> [--all] [--as-of <iso>] [--class <episode|boundary|procedure>] [--tag <tag>]...   search the store',
   '                   --class keeps one class; --tag (repeatable) keeps entries carrying every named tag',
+  '                   --all searches every scope; --as-of reads the revision current at an ISO 8601 instant',
   '  review           what the library withheld, and what a person archived',
   '  export           write the Markdown projection',
   '  maintenance      run one maintenance pass now',
@@ -78,19 +80,24 @@ export function registerCommands(ctx, deps) {
           case 'search': {
             // 8.6.97: the same two structured filters the CLI learned in 8.6.96, read from the slash arguments:
             // --class <episode|boundary|procedure> (at most once, case-insensitive) and repeatable --tag <tag> (every
-            // named tag must be present — search()'s AND tag filter). Both `--name value` and `--name=value` work; the
-            // filter values never join the query text. A missing value (end of input or another flag follows) is
-            // refused rather than silently dropped, like the CLI.
-            const SEARCH_USAGE = 'usage: /loci search <query> [--class <episode|boundary|procedure>] [--tag <tag>]...';
+            // named tag must be present — search()'s AND tag filter). 8.6.99 adds the CLI's two other search options:
+            // --all (every scope in the store, not just this project's read set) and --as-of <iso> (the revision that
+            // was current at an ISO 8601 instant, strict parser shared with the CLI search / host tools / API).
+            // `--name value` and `--name=value` work; option values never join the query text. A missing value (end of
+            // input or another flag follows) is refused rather than silently dropped, like the CLI.
+            const SEARCH_USAGE = 'usage: /loci search <query> [--all] [--as-of <iso>] [--class <episode|boundary|procedure>] [--tag <tag>]...';
             const queryParts = [];
             const classValues = [];
             const rawTags = [];
+            const asOfValues = [];
+            let searchAll = false;
             for (let index = 0; index < rest.length; index += 1) {
               const token = rest[index];
               const isClass = token === '--class' || token.startsWith('--class=');
               const isTag = token === '--tag' || token.startsWith('--tag=');
-              if (isClass || isTag) {
-                const name = isClass ? 'class' : 'tag';
+              const isAsOf = token === '--as-of' || token.startsWith('--as-of=');
+              if (isClass || isTag || isAsOf) {
+                const name = isClass ? 'class' : isTag ? 'tag' : 'as-of';
                 let value;
                 if (token === `--${name}`) {
                   value = rest[index + 1];
@@ -99,7 +106,11 @@ export function registerCommands(ctx, deps) {
                 } else {
                   value = token.slice(name.length + 3);
                 }
-                (isClass ? classValues : rawTags).push(value);
+                if (isClass) classValues.push(value);
+                else if (isTag) rawTags.push(value);
+                else asOfValues.push(value);
+              } else if (token === '--all') {
+                searchAll = true;
               } else if (token.startsWith('--')) {
                 // 8.6.98: an option the slash search does not know is refused instead of being folded into the query text
                 // (`/loci search rollout --bogus` used to search for "--bogus rollout" and report no match).
@@ -120,11 +131,25 @@ export function registerCommands(ctx, deps) {
             const trimmedTags = rawTags.map((tag) => tag.trim());
             if (trimmedTags.some((tag) => tag.length === 0)) return { kind: 'error', text: `search: --tag needs a non-empty tag name\n${SEARCH_USAGE}` };
             const searchTags = [...new Set(trimmedTags)];
+            if (asOfValues.length > 1) return { kind: 'error', text: `search: pass --as-of at most once\n${SEARCH_USAGE}` };
+            let searchAsOf;
+            if (asOfValues.length === 1) {
+              try {
+                searchAsOf = parseAsOfInstant(String(asOfValues[0]));
+              } catch {
+                // strict ISO 8601, same parser and rules as `dsh-loci search --as-of` / host tools / API: a bare date or
+                // offset-less timestamp is UTC; impossible dates and non-ISO strings are refused, never rolled over.
+                return { kind: 'error', text: `search: --as-of must be an ISO 8601 date or timestamp\n${SEARCH_USAGE}` };
+              }
+            }
             const query = queryParts.join(' ').trim();
             if (query.length === 0) return { kind: 'error', text: SEARCH_USAGE };
             const result = await search(store, {
               query,
-              scopeKeys,
+              // --all reads every scope in the store (the same store-wide list the CLI --all uses); the default stays
+              // this project's readable scopes.
+              scopeKeys: searchAll ? store.allScopeKeys() : scopeKeys,
+              asOf: searchAsOf,
               ...(searchClass === undefined ? {} : { classes: [searchClass] }),
               ...(searchTags.length === 0 ? {} : { tags: searchTags }),
               statuses: ['active'],
@@ -134,10 +159,13 @@ export function registerCommands(ctx, deps) {
               sessionId: session?.id,
               scopeKey: scopes.workspace,
             });
-            // Name the filters in effect, like the CLI human header (8.6.96). The numbers here are all post-filter
-            // (total/returned/hasMore), so no total-vs-matched note is needed on this surface.
+            // Name the options in effect, like the CLI human header (8.6.96). The numbers here are all post-filter
+            // (total/returned/hasMore), so no total-vs-matched note is needed on this surface. A past read says so (the
+            // CLI's `as of <ISO>` wording); --all is named too so a wider result set cannot be read as this project's.
+            const asOfNote = searchAsOf === undefined ? '' : ` · as of ${new Date(searchAsOf).toISOString()}`;
+            const allNote = searchAll ? ' · all scopes' : '';
             const filterNote = `${searchClass === undefined ? '' : ` · class ${searchClass}`}${searchTags.length === 0 ? '' : ` · tags ${searchTags.join(' + ')}`}`;
-            const lines = [`total=${result.total} returned=${result.returned} hasMore=${result.hasMore}${filterNote}`];
+            const lines = [`total=${result.total} returned=${result.returned} hasMore=${result.hasMore}${asOfNote}${allNote}${filterNote}`];
             for (const hit of result.hits) {
               lines.push(`${hit.id} · ${hit.class ?? 'entry'} · ${formatDate(hit.validFrom)} · ${hit.title}`);
               // 8.6.91: hits carry flags now — say when a credential-like value was redacted instead of showing it as ordinary.
@@ -145,9 +173,10 @@ export function registerCommands(ctx, deps) {
             }
             // 8.6.89: option C on the slash command too — when the gate holds entries in the scopes this search read,
             // say how many (count only, never the withheld text). The number comes from search()'s `withheld`, which
-            // counts withheld entries under the structured filters (scope / status), not query matches.
+            // counts withheld entries under the structured filters (scope / class / as-of — not the query text or tags).
+            // 8.6.99: with --all the store may hold other projects' held entries, so the wording says "in this store".
             if (Number(result.withheld) > 0) {
-              lines.push(`withheld: ${result.withheld} entr${Number(result.withheld) === 1 ? 'y' : 'ies'} in this project withheld by the safety gate (instruction-like or index-echo) and not searchable · /loci review lists them`);
+              lines.push(`withheld: ${result.withheld} entr${Number(result.withheld) === 1 ? 'y' : 'ies'} ${searchAll ? 'in this store' : 'in this project'} withheld by the safety gate (instruction-like or index-echo) and not searchable · /loci review lists them`);
             }
             if (result.total === 0) lines.push('no match');
             return { kind: 'success', text: lines.join('\n') };
