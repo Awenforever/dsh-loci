@@ -36,9 +36,14 @@ import { stripInjected } from './inject/fence.js';
  * `plugin_version` row that disagreed with what was installed. A number that
  * must equal another number has one home.
  */
-export const VERSION = JSON.parse(
+const MANIFEST = JSON.parse(
   readFileSync(new URL('../../package.json', import.meta.url), 'utf8'),
-).version;
+);
+export const VERSION = MANIFEST.version;
+// 8.6.119: the host handle's doctor() reads the same shipped engines range as the CLI and the slash command, from the
+// manifest this module already loads; without it checkAgainstRange saw an undefined range and reported an outside-range
+// host as "range not parsed; assumed fine".
+const ENGINES = MANIFEST.engines;
 
 /** Optional collaborators; without them the plugin still serves tools. */
 export const inject = ['systemPrompt', 'tools'];
@@ -618,7 +623,7 @@ export function apply(ctx, rawConfig = {}) {
   return {
     store,
     paths,
-    doctor: () => runDoctor({ store, paths, config }),
+    doctor: () => runDoctor({ store, paths, config, engines: ENGINES }),
     dispose: () => {
       for (const dispose of disposers.reverse()) {
         try {
