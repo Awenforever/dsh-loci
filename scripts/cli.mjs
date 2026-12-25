@@ -278,6 +278,31 @@ const OPERATOR_COMMAND_OPTIONS = {
     switches: ['json', 'allow-hard-delete'], values: ['home', 'id', 'confirm'], maxPositionals: 0,
     usage: 'usage: dsh-loci purge --id <id> --confirm <id> [--allow-hard-delete] [--json] [--home <dir>]',
   },
+  // 8.6.114: the remaining read-only / lab commands (argument hygiene part 4; verify-run stays deliberately untouched
+  // because it is verifyCmd's policy-check entry and the only way its whitelist is ever reached). Each of these used
+  // to ignore unknown flags: `verify-audit --lst 5` silently showed 10 records, `semantic-detect --full-verfy` silently
+  // fell back to weights-only verification, `semantic-search --mode=semantic` silently ran hybrid, and
+  // `semantic-verify-assets --heavy=1` silently skipped the heavy hash pass. Now they accept only what they read.
+  'verify-audit': {
+    switches: ['json'], values: ['home', 'last'], maxPositionals: 0,
+    usage: 'usage: dsh-loci verify-audit [--last N] [--json] [--home <dir>]',
+  },
+  'verify-preview': {
+    switches: ['json'], values: ['home'], maxPositionals: 0,
+    usage: 'usage: dsh-loci verify-preview [--json] [--home <dir>]',
+  },
+  'semantic-verify-assets': {
+    switches: ['json', 'heavy'], values: ['home', 'runtime-dir', 'model-root', 'weights-dir'], maxPositionals: 0,
+    usage: 'usage: dsh-loci semantic-verify-assets --model-root <dir> --runtime-dir <dir> [--weights-dir <dir>] [--heavy] [--json] [--home <dir>]',
+  },
+  'semantic-detect': {
+    switches: ['json', 'full-verify', 'no-verify'], values: ['home', 'runtime-dir', 'model-root', 'weights-dir', 'text', 'text-file'], maxPositionals: 0,
+    usage: 'usage: dsh-loci semantic-detect --text "<text>" | --text-file <path> [--model-root <dir>] [--runtime-dir <dir>] [--weights-dir <dir>] [--full-verify | --no-verify] [--json] [--home <dir>]',
+  },
+  'semantic-search': {
+    switches: ['json', 'all', 'full-verify', 'no-verify'], values: ['home', 'query', 'mode', 'limit', 'runtime-dir', 'model-root', 'weights-dir', 'cache'], maxPositionals: Infinity,
+    usage: 'usage: dsh-loci semantic-search --query "<text>" [--mode hybrid|semantic] [--limit N] [--all] [--cache <file>] [--full-verify | --no-verify] [--json] [--home <dir>] [--runtime-dir <dir>] [--model-root <dir>] [--weights-dir <dir>]',
+  },
 };
 function operatorCommandProblem(name) {
   const spec = OPERATOR_COMMAND_OPTIONS[name];
@@ -309,6 +334,40 @@ function operatorCommandProblem(name) {
   if (spec.minPositionals !== undefined && positionals.length < spec.minPositionals) return spec.usage;
   const maxPositionals = spec.maxPositionals ?? 0;
   if (positionals.length > maxPositionals) return problem(`unexpected argument ${positionals[maxPositionals]}`);
+  return undefined;
+}
+
+// 8.6.114: the human view `journal` keeps its own tiny parser (`--days=<n>` is an equals-form option only). It reads
+// --days=<n> (malformed values keep their historical fallback to 7 days, e.g. --days=abc), --json and --home <dir>;
+// every other token used to be ignored (`journal --day=30` showed 7 days, `journal --extra` was accepted silently).
+// Refused before the store opens: journal: unexpected argument <token> / option --home needs a value / option --home
+// given more than once / option --days takes the form --days=<n> / option --days=<n> given more than once, + usage.
+const JOURNAL_USAGE = 'usage: dsh-loci journal [--days=N] [--json] [--home <dir>]';
+function journalCommandProblem() {
+  const tokens = argv.slice(1);
+  const problem = (message) => `journal: ${message}\n${JOURNAL_USAGE}`;
+  let homeSeen = false;
+  let daysSeen = false;
+  for (let index = 0; index < tokens.length; index += 1) {
+    const token = tokens[index];
+    if (token === '--json') continue;
+    if (token.startsWith('--days=')) {
+      if (daysSeen) return problem('option --days=<n> given more than once');
+      daysSeen = true;
+      continue;
+    }
+    if (token === '--days') return problem('option --days takes the form --days=<n>');
+    if (token.startsWith('--')) {
+      if (token !== '--home') return problem(`unexpected argument ${token}`);
+      const value = tokens[index + 1];
+      if (value === undefined || value.startsWith('--')) return problem('option --home needs a value');
+      if (homeSeen) return problem('option --home given more than once');
+      homeSeen = true;
+      index += 1;
+      continue;
+    }
+    return problem(`unexpected argument ${token}`);
+  }
   return undefined;
 }
 
@@ -688,8 +747,22 @@ switch (command) {
   }
   case 'verify-audit': {
     // Read-only view of the opt-in verifyCmd audit log. Default: last 10 records; --last N changes the window.
+    // 8.6.114: only --last N / --json / --home <dir> are read; anything else is refused before the audit log or store
+    // is touched. An explicit --last must now be a positive whole number (a typo used to fall back to 10 silently).
+    const vaUsage = OPERATOR_COMMAND_OPTIONS['verify-audit'].usage;
+    const vaProblem = operatorCommandProblem('verify-audit');
+    if (vaProblem !== undefined) {
+      console.error(vaProblem);
+      process.exitCode = 2;
+      break;
+    }
     const rawLast = flag('last');
-    const last = rawLast !== undefined && Number.isInteger(Number(rawLast)) && Number(rawLast) > 0 ? Number(rawLast) : 10;
+    if (rawLast !== undefined && !/^[1-9]\d*$/.test(rawLast)) {
+      console.error(`verify-audit: --last must be a whole number >= 1\n${vaUsage}`);
+      process.exitCode = 2;
+      break;
+    }
+    const last = rawLast === undefined ? 10 : Number(rawLast);
     const file = join(memoryRoot, AUDIT_LOG_FILENAME);
     const records = readVerifyAuditLog(file, { limit: last });
     emit(
@@ -701,6 +774,14 @@ switch (command) {
     break;
   }
   case 'verify-preview': {
+    // 8.6.114: read-only static preview — only --json / --home <dir>; unknown options and words are refused before the
+    // store is opened (a typo used to be ignored and the preview still claimed to be authoritative).
+    const vpProblem = operatorCommandProblem('verify-preview');
+    if (vpProblem !== undefined) {
+      console.error(vpProblem);
+      process.exitCode = 2;
+      break;
+    }
     const preview = await withStore(
       (store) =>
         buildVerifyPreview(
@@ -736,6 +817,14 @@ switch (command) {
     // counter, which is 0 on a default store because recallMode defaults to off. What the product records now is
     // `memory_usage.hit` (each time loci_recall returned the entry to the model) and `read_count` (each loci_get on
     // it), so "in use" ranks by those; `inject_count` is still carried and named for stores that ran index mode.
+    // 8.6.114: argument hygiene — only --days=<n> (equals form; malformed values keep their historical fallback to 7
+    // days), --json and --home <dir>; anything else is refused before the store is opened.
+    const journalProblem = journalCommandProblem();
+    if (journalProblem !== undefined) {
+      console.error(journalProblem);
+      process.exitCode = 2;
+      break;
+    }
     const daysFlag = argv.find((item) => item.startsWith('--days='));
     const daysAsked = daysFlag === undefined ? 7 : Math.max(1, Number(daysFlag.slice('--days='.length)));
     const days = Number.isFinite(daysAsked) ? daysAsked : 7;
@@ -1701,6 +1790,14 @@ switch (command) {
   }
   case 'semantic-verify-assets': {
     // Opt-in lab-derived candidate C2b: verify local assets against the frozen manifest. Offline; writes nothing.
+    // 8.6.114: argument hygiene — only --model-root / --runtime-dir / --weights-dir / --home (value options),
+    // --heavy / --json (switches); anything else is refused before any asset is examined.
+    const svaProblem = operatorCommandProblem('semantic-verify-assets');
+    if (svaProblem !== undefined) {
+      console.error(svaProblem);
+      process.exitCode = 2;
+      break;
+    }
     const runtimeDir = flag('runtime-dir') ?? process.env.DSH_LOCI_SEMANTIC_RUNTIME_DIR ?? '';
     const modelRoot = flag('model-root') ?? process.env.DSH_LOCI_SEMANTIC_MODEL_ROOT ?? '';
     const weightsDir = flag('weights-dir') || undefined;
@@ -1717,6 +1814,21 @@ switch (command) {
   }
   case 'semantic-detect': {
     // OPT-IN explicit scoring surface (candidate C2b). Never called by record/recall/injection/maintenance; store untouched.
+    // 8.6.114: argument hygiene — only --text / --text-file / --runtime-dir / --model-root / --weights-dir / --home
+    // (value options; at most once each) and --full-verify / --no-verify / --json (switches); anything else is refused
+    // before the detector or any runtime file is loaded, and the two verify switches contradict each other.
+    const sdUsage = OPERATOR_COMMAND_OPTIONS['semantic-detect'].usage;
+    const sdProblem = operatorCommandProblem('semantic-detect');
+    if (sdProblem !== undefined) {
+      console.error(sdProblem);
+      process.exitCode = 2;
+      break;
+    }
+    if (has('full-verify') && has('no-verify')) {
+      console.error(`semantic-detect: pass either --full-verify or --no-verify, not both\n${sdUsage}`);
+      process.exitCode = 2;
+      break;
+    }
     const runtimeDir = flag('runtime-dir') ?? process.env.DSH_LOCI_SEMANTIC_RUNTIME_DIR ?? '';
     const modelRoot = flag('model-root') ?? process.env.DSH_LOCI_SEMANTIC_MODEL_ROOT ?? '';
     const weightsDir = flag('weights-dir') || undefined;
@@ -1748,6 +1860,24 @@ switch (command) {
   case 'semantic-search': {
     // OPT-IN read-only semantic / hybrid retrieval (experimental, 2026-12-20). Never used by loci_recall/loci_search;
     // the default lexical path is untouched. Reuses the same verified local runtime/model as semantic-detect.
+    // 8.6.114: argument hygiene — positional query words stay allowed (they join the query when --query is absent);
+    // value options --query / --mode / --limit / --cache / --runtime-dir / --model-root / --weights-dir / --home are
+    // accepted at most once each and switches --all / --full-verify / --no-verify / --json may repeat. Anything else
+    // (including --mode=semantic, which used to be ignored and silently ran hybrid) is refused before the store is
+    // opened; --full-verify with --no-verify is refused; an explicit --limit must be a positive whole number (values
+    // above 50 keep their historical clamp to 50).
+    const ssUsage = OPERATOR_COMMAND_OPTIONS['semantic-search'].usage;
+    const ssProblem = operatorCommandProblem('semantic-search');
+    if (ssProblem !== undefined) {
+      console.error(ssProblem);
+      process.exitCode = 2;
+      break;
+    }
+    if (has('full-verify') && has('no-verify')) {
+      console.error(`semantic-search: pass either --full-verify or --no-verify, not both\n${ssUsage}`);
+      process.exitCode = 2;
+      break;
+    }
     const valueFlags = new Set(['--home', '--query', '--mode', '--limit', '--runtime-dir', '--model-root', '--weights-dir', '--cache']);
     const positional = [];
     for (let i = 1; i < argv.length; i += 1) {
@@ -1759,18 +1889,23 @@ switch (command) {
     const qFlag = flag('query');
     const query = (typeof qFlag === 'string' && qFlag.trim() !== '' ? qFlag : positional.join(' ')).trim();
     if (query === '') {
-      console.error('usage: dsh-loci semantic-search --query "<text>" [--mode hybrid|semantic] [--limit N] [--all] [--runtime-dir <dir>] [--model-root <dir>]');
+      console.error(ssUsage);
       process.exitCode = 2;
       break;
     }
     const mode = String(flag('mode') ?? 'hybrid').toLowerCase();
     if (mode !== 'hybrid' && mode !== 'semantic') {
-      console.error("semantic-search: --mode must be 'hybrid' or 'semantic'");
+      console.error(`semantic-search: --mode must be 'hybrid' or 'semantic'\n${ssUsage}`);
       process.exitCode = 2;
       break;
     }
-    const rawLimit = Number(flag('limit') ?? SEMANTIC_SEARCH_DEFAULTS.limit);
-    const limit = Number.isFinite(rawLimit) && rawLimit >= 1 ? Math.min(50, Math.floor(rawLimit)) : SEMANTIC_SEARCH_DEFAULTS.limit;
+    const rawLimitFlag = flag('limit');
+    if (rawLimitFlag !== undefined && !/^[1-9]\d*$/.test(rawLimitFlag)) {
+      console.error(`semantic-search: --limit must be a whole number >= 1\n${ssUsage}`);
+      process.exitCode = 2;
+      break;
+    }
+    const limit = rawLimitFlag === undefined ? SEMANTIC_SEARCH_DEFAULTS.limit : Math.min(50, Number(rawLimitFlag));
     const runtimeDir = flag('runtime-dir') ?? process.env.DSH_LOCI_SEMANTIC_RUNTIME_DIR ?? '';
     const modelRoot = flag('model-root') ?? process.env.DSH_LOCI_SEMANTIC_MODEL_ROOT ?? '';
     const verifyMode = has('full-verify') ? 'all' : has('no-verify') ? 'none' : 'model';
