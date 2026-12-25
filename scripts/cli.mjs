@@ -190,8 +190,55 @@ const diagnosticScope = () => {
   return { scopeKeys: undefined };
 };
 
+// 8.6.106: argument hygiene for the simple commands (the CLI counterpart of the 8.6.103 slash guard).
+//
+// `dsh-loci stats --bogus`, `doctor --fix`, `review --json=1`, `export --bogus`, `maintenance --dry-run` used to ignore
+// the word and do the work anyway — an export that the caller meant to change wrote its Markdown projection, a
+// maintenance run started, and a mistyped `--home` sent the command at the default home. Each of these five commands
+// now accepts only the options listed here (global `--json` and `--home <dir>`; `--all` for review; `--session` and
+// `--scope <kind>` for stats) and refuses anything else BEFORE opening the store or doing any work:
+//   <command>: unexpected argument <token>
+//   usage: dsh-loci <command> ...
+// A value option with no value (`--home` at the end or followed by another `--flag`) is refused too. `--version` and
+// `-v` are handled above for the whole CLI and are not reached here. The other CLI commands keep their own parsers.
+const SIMPLE_COMMAND_OPTIONS = {
+  stats: { switches: ['json', 'session'], values: ['home', 'scope'], usage: 'usage: dsh-loci stats [--json] [--session] [--scope <kind>] [--home <dir>]' },
+  doctor: { switches: ['json'], values: ['home'], usage: 'usage: dsh-loci doctor [--json] [--home <dir>]' },
+  review: { switches: ['json', 'all'], values: ['home'], usage: 'usage: dsh-loci review [--all] [--json] [--home <dir>]' },
+  export: { switches: ['json'], values: ['home'], usage: 'usage: dsh-loci export [--json] [--home <dir>]' },
+  maintenance: { switches: ['json'], values: ['home'], usage: 'usage: dsh-loci maintenance [--json] [--home <dir>]' },
+};
+function simpleCommandProblem(name) {
+  const spec = SIMPLE_COMMAND_OPTIONS[name];
+  if (spec === undefined) return undefined;
+  const tokens = argv.slice(1);
+  const problem = (message) => `${name}: ${message}\n${spec.usage}`;
+  for (let index = 0; index < tokens.length; index += 1) {
+    const token = tokens[index];
+    if (token.startsWith('--')) {
+      const option = token.slice(2);
+      if (spec.switches.includes(option)) continue;
+      if (spec.values.includes(option)) {
+        const value = tokens[index + 1];
+        if (value === undefined || value.startsWith('--')) return problem(`option --${option} needs a value`);
+        index += 1;
+        continue;
+      }
+      return problem(`unexpected argument ${token}`);
+    }
+    return problem(`unexpected argument ${token}`);
+  }
+  return undefined;
+}
+
 switch (command) {
   case 'doctor': {
+    const problem = simpleCommandProblem('doctor');
+    if (problem !== undefined) {
+      console.error(problem);
+      process.exitCode = 2;
+      break;
+    }
     const result = await withStore(
         (store) => runDoctor({ store, paths, config: effectiveConfig({ home }), engines: MANIFEST.engines }),
         { readOnly: true },
@@ -204,6 +251,12 @@ switch (command) {
     break;
   }
   case 'stats': {
+    const problem = simpleCommandProblem('stats');
+    if (problem !== undefined) {
+      console.error(problem);
+      process.exitCode = 2;
+      break;
+    }
     const result = await withStore((store) => {
       const { scopeKeys } = diagnosticScope();
       return { ...store.stats({ scopeKeys }), injections: store.recentInjections(10) };
@@ -1078,6 +1131,12 @@ switch (command) {
   }
 
   case 'review': {
+    const problem = simpleCommandProblem('review');
+    if (problem !== undefined) {
+      console.error(problem);
+      process.exitCode = 2;
+      break;
+    }
     await withStore((store) => {
       // A terminal command describes the directory it runs in, so say which one. Otherwise "0 withheld" cannot be told
       // apart from "wrong directory". The v1 candidate / disputed queue was retired (status is lifecycle only:
@@ -1143,6 +1202,12 @@ switch (command) {
     break;
   }
   case 'export': {
+    const problem = simpleCommandProblem('export');
+    if (problem !== undefined) {
+      console.error(problem);
+      process.exitCode = 2;
+      break;
+    }
     await withStore((store) => {
       const result = exportMarkdown(store, paths);
       emit(result, `wrote ${result.files} files (${result.bytes} bytes) · ${result.exportFile}`);
@@ -1181,6 +1246,12 @@ switch (command) {
     break;
   }
   case 'maintenance': {
+    const problem = simpleCommandProblem('maintenance');
+    if (problem !== undefined) {
+      console.error(problem);
+      process.exitCode = 2;
+      break;
+    }
     await withStore((store) => {
       const result = store.maintenance();
       emit(result, `maintenance ${JSON.stringify(result)}`);
