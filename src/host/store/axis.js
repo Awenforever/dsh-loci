@@ -238,21 +238,28 @@ export function anchorAfterRecall(anchor, muNow, parameters = {}) {
  * schema kept only the final stamp, so the shape of the journey is gone. The new dynamics rebuild it from
  * here — a needed entry climbs back toward the habitat the next time it is recalled.
  *
- * @param muTouched - the old column, or null.
- * @param muNow - the store's clock.
- * @param entranceDepth - `R`.
+ * @param muTouched - the old column, or null; anything other than a finite number or non-blank numeric string (or a
+ *   stamp <= 0) is treated as "no history" (distance 0), as the v7 sentinel 0 always was (8.6.127).
+ * @param muNow - the store's clock (a finite number or non-blank numeric string); an unreadable clock returns `null`
+ *   rather than an inferred anchor stamped with NaN (8.6.127).
+ * @param entranceDepth - `R`; a missing / non-numeric / non-positive value uses the default.
  * @param options - `injected`: whether the entry has ever been injected.
- * @returns `{pBase, muBase, inferred: true, distance, fromEntrance}`.
+ * @returns `{pBase, muBase, inferred: true, distance, fromEntrance}`, or `null` when `muNow` is unreadable.
  */
 export function anchorFromLegacy(muTouched, muNow, entranceDepth = AXIS_DEFAULTS.entranceDepth, options = {}) {
-  const entrance = Number(entranceDepth);
-  const touched = Number(muTouched);
+  // 8.6.127: `Number(...)` used to coerce true into a touched stamp of 1 μ and NaN / 'abc' clocks or entrance depths
+  // into NaN anchors (or negative R into a negative entrance). The same finiteParam / positiveParam guards as the
+  // other exported helpers now apply here and in axisRegion().
+  const clock = finiteParam(muNow, NaN);
+  if (!Number.isFinite(clock)) return null;
+  const entrance = positiveParam(entranceDepth, AXIS_DEFAULTS.entranceDepth);
+  const touched = finiteParam(muTouched, 0);
   // A stamp of 0 is the v7 migration's "no history" sentinel, not μ zero.
-  const distance = Number.isFinite(touched) && touched > 0 ? Math.max(0, Number(muNow) - touched) : 0;
+  const distance = touched > 0 ? Math.max(0, clock - touched) : 0;
   const fromEntrance = options.injected !== true;
   return {
     pBase: fromEntrance ? entrance - distance : -distance,
-    muBase: Number(muNow),
+    muBase: clock,
     inferred: true,
     distance,
     fromEntrance,
@@ -312,13 +319,15 @@ export function describeAxis(parameters = {}) {
  * The regions are the model's own, not the four distance bands that preceded them: a band called "fresh" no
  * longer means anything once the entrance is a place rather than a small distance.
  *
- * @param p - signed position.
- * @param entranceDepth - `R`.
- * @returns `'entrance' | 'digesting' | 'habitat' | 'compressing' | 'forgotten'`.
+ * @param p - signed position (a finite number or non-blank numeric string; anything else is `'unknown'`).
+ * @param entranceDepth - `R`; a missing / non-numeric / non-positive value uses the default.
+ * @returns `'entrance' | 'digesting' | 'habitat' | 'compressing' | 'forgotten' | 'unknown'`.
  */
 export function axisRegion(p, entranceDepth = AXIS_DEFAULTS.entranceDepth) {
-  const entrance = Number(entranceDepth);
-  const position = Number(p);
+  // 8.6.127: an invalid entranceDepth used to turn every comparison false and report 'forgotten' for any finite
+  // position (and a negative / zero R reported 'entrance' for 0); `true` was accepted as position 1.
+  const entrance = positiveParam(entranceDepth, AXIS_DEFAULTS.entranceDepth);
+  const position = finiteParam(p, NaN);
   if (!Number.isFinite(position)) return 'unknown';
   if (position >= entrance * 0.6) return 'entrance';
   if (position > entrance * 0.05) return 'digesting';
