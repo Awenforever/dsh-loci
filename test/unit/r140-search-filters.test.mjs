@@ -110,7 +110,7 @@ test('CLI search refuses bad filters with exit 2 + usage (unknown class, repeate
     assert.equal(run.status, 2, `${args.join(' ')} → exit 2; stderr: ${run.stderr}`);
     assert.equal(run.stdout.trim(), '', `${args.join(' ')} prints nothing on stdout`);
     assert.ok(run.stderr.includes(expect), `stderr names the problem for ${args.join(' ')}:\n${run.stderr}`);
-    assert.ok(run.stderr.includes('usage: dsh-loci search <query> [--all] [--as-of <iso>] [--scope <session|workspace|project|global>] [--limit <1-50>] [--class <episode|boundary|procedure>] [--tag <tag>]...'), `usage line for ${args.join(' ')}:\n${run.stderr}`);
+    assert.ok(run.stderr.includes('usage: dsh-loci search <query> [--all] [--as-of <iso>] [--scope <session|workspace|project|global>] [--limit <1-50>] [--cursor <token>] [--class <episode|boundary|procedure>] [--tag <tag>]...'), `usage line for ${args.join(' ')}:\n${run.stderr}`);
   }
   // missing query still gets the updated usage line
   const empty = runCli(h.home, ['search']);
@@ -119,7 +119,7 @@ test('CLI search refuses bad filters with exit 2 + usage (unknown class, repeate
   // help documents the filters
   const help = runCli(h.home, ['help']);
   assert.equal(help.status, 0, help.stderr);
-  assert.ok(help.stdout.includes('search <query> [--all] [--as-of <iso>] [--scope <session|workspace|project|global>] [--limit <1-50>] [--class <episode|boundary|procedure>] [--tag <tag>]...'), 'help usage line');
+  assert.ok(help.stdout.includes('search <query> [--all] [--as-of <iso>] [--scope <session|workspace|project|global>] [--limit <1-50>] [--cursor <token>] [--class <episode|boundary|procedure>] [--tag <tag>]...'), 'help usage line');
   assert.ok(help.stdout.includes('--class keeps only that class'), 'help explains --class');
   assert.ok(help.stdout.includes('--tag (repeatable) keeps only entries carrying every named tag'), 'help explains --tag');
 });

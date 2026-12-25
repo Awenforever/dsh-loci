@@ -813,9 +813,10 @@ switch (command) {
       }
       return values;
     };
-    // 8.6.107: the usage line names --scope and --limit, the two options this round adds (in the same order the host
-    // `/loci search` shows them).
-    const SEARCH_USAGE = 'usage: dsh-loci search <query> [--all] [--as-of <iso>] [--scope <session|workspace|project|global>] [--limit <1-50>] [--class <episode|boundary|procedure>] [--tag <tag>]...';
+    // 8.6.107: the usage line names --scope and --limit, the two options that round added (in the same order the host
+    // `/loci search` shows them). 8.6.109 adds `--cursor <token>` right after --limit: the opaque token a previous page
+    // printed as `next cursor: …`, which continues that result set.
+    const SEARCH_USAGE = 'usage: dsh-loci search <query> [--all] [--as-of <iso>] [--scope <session|workspace|project|global>] [--limit <1-50>] [--cursor <token>] [--class <episode|boundary|procedure>] [--tag <tag>]...';
     const classValues = searchOption('class');
     let searchClass;
     if (classValues.length > 1) {
@@ -888,6 +889,19 @@ switch (command) {
       searchLimit = limitNumber;
       limitExplicit = true;
     }
+    // 8.6.109: --cursor <token> continues a page returned by an earlier search. `search()` already owns the cursor: it
+    // is opaque, bound to the query / read set / filters (not to the page size), and returned as `cursor` while hasMore
+    // is true. `--cursor value` and `--cursor=value` are accepted; at most once. The token itself is validated by
+    // search(): an invalid token and a token that belongs to another query or filter set come back as result.error and
+    // are refused below (exit 2) instead of being shown as an empty page.
+    const cursorValues = searchOption('cursor');
+    if (cursorValues.length > 1) {
+      console.error('search: pass --cursor at most once');
+      console.error(SEARCH_USAGE);
+      process.exitCode = 2;
+      break;
+    }
+    const searchCursor = cursorValues.length === 1 ? cursorValues[0] : undefined;
     const searchAllScopes = argv.includes('--all');
     if (searchAllScopes && searchScope !== undefined) {
       console.error('search: pass either --all or --scope, not both');
@@ -898,11 +912,11 @@ switch (command) {
     // 8.6.98: refuse options this subcommand does not know instead of silently skipping them — before this a typo like
     // `search rollout --clas boundary` dropped `--clas` and searched the value as ordinary words. Only the options search
     // reads are accepted: --home, --as-of, --all, --json, --class, --tag (plus the = forms of --class and --tag), and
-    // since 8.6.107 --scope and --limit (plus their = forms).
-    const SEARCH_OPTIONS = new Set(['--home', '--as-of', '--all', '--json', '--class', '--tag', '--scope', '--limit']);
+    // since 8.6.107 --scope and --limit (plus their = forms), since 8.6.109 --cursor (plus its = form).
+    const SEARCH_OPTIONS = new Set(['--home', '--as-of', '--all', '--json', '--class', '--tag', '--scope', '--limit', '--cursor']);
     const unknownOption = argv.slice(1).find((token) => token.startsWith('--')
       && !SEARCH_OPTIONS.has(token) && !token.startsWith('--class=') && !token.startsWith('--tag=')
-      && !token.startsWith('--scope=') && !token.startsWith('--limit='));
+      && !token.startsWith('--scope=') && !token.startsWith('--limit=') && !token.startsWith('--cursor='));
     if (unknownOption !== undefined) {
       console.error(`search: unknown option ${unknownOption}`);
       console.error(SEARCH_USAGE);
@@ -915,7 +929,7 @@ switch (command) {
     const queryTokens = [];
     for (let i = 1; i < argv.length; i += 1) {
       const token = argv[i];
-      if (token === '--home' || token === '--as-of' || token === '--class' || token === '--tag' || token === '--scope' || token === '--limit') { i += 1; continue; }
+      if (token === '--home' || token === '--as-of' || token === '--class' || token === '--tag' || token === '--scope' || token === '--limit' || token === '--cursor') { i += 1; continue; }
       if (token.startsWith('--')) continue;
       queryTokens.push(token);
     }
@@ -964,6 +978,7 @@ switch (command) {
         ...(searchTags.length === 0 ? {} : { tags: searchTags }),
         statuses: ['active'],
         limit: searchLimit,
+        ...(searchCursor === undefined ? {} : { cursor: searchCursor }),
         detail: 'snippet',
         channel: store.embedding,
         sessionId: 'cli',
@@ -971,6 +986,20 @@ switch (command) {
       });
     });
     if (result === undefined) break;
+    // 8.6.109: a rejected cursor is an error, never an empty page — otherwise "the cursor is invalid / belongs to
+    // another search" would read exactly like "there are no more hits".
+    if (result.error === 'cursor-invalid') {
+      console.error('search: invalid cursor (pass the --cursor value printed by a previous search)');
+      console.error(SEARCH_USAGE);
+      process.exitCode = 2;
+      break;
+    }
+    if (result.error === 'cursor-mismatch') {
+      console.error('search: cursor does not match this query or its filters (run the search again to get a fresh cursor)');
+      console.error(SEARCH_USAGE);
+      process.exitCode = 2;
+      break;
+    }
     const asOfNote = Number.isFinite(asOf) ? `as of ${new Date(asOf).toISOString()}` : undefined;
     // JSON `scope` names what was read: 'all' with --all, the scope kind with --scope, 'cwd' otherwise (the value it
     // already had before 8.6.107).
@@ -979,7 +1008,7 @@ switch (command) {
       // An answer about the past must say so, and every hit line names its class like loci_recall / loci_search do.
       // 8.6.107: the header also names an explicit --scope and an explicit --limit (order: as of → all scopes → scope →
       // class → tags → limit, the same order the host /loci search uses).
-      console.log(`total=${result.total} matched=${result.matchedTotal} partial=${result.partial} took=${result.tookMs}ms${asOfNote === undefined ? '' : ` · ${asOfNote}`}${searchAllScopes ? ' · all scopes' : ''}${searchScope === undefined ? '' : ` · scope ${searchScope}`}${searchClass === undefined ? '' : ` · class ${searchClass}`}${searchTags.length === 0 ? '' : ` · tags ${searchTags.join(' + ')}`}${limitExplicit ? ` · limit ${searchLimit}` : ''}`);
+      console.log(`total=${result.total} matched=${result.matchedTotal} partial=${result.partial} took=${result.tookMs}ms${asOfNote === undefined ? '' : ` · ${asOfNote}`}${searchAllScopes ? ' · all scopes' : ''}${searchScope === undefined ? '' : ` · scope ${searchScope}`}${searchClass === undefined ? '' : ` · class ${searchClass}`}${searchTags.length === 0 ? '' : ` · tags ${searchTags.join(' + ')}`}${limitExplicit ? ` · limit ${searchLimit}` : ''}${searchCursor === undefined ? '' : ' · cursor'}`);
       // 8.6.96: under the tag filter `total` is the post-filter hit count while `matched`/`partial` are the lexical counts
       // computed before the filter (search() semantics, unchanged) — say so instead of leaving a puzzling 0 matched=3.
       if (searchTags.length > 0) console.log('note: total counts only hits carrying every named tag; matched/partial are the lexical match counts before the tag filter');
@@ -1003,6 +1032,9 @@ switch (command) {
         if (searchScope === undefined) console.log('note: searched only the scope of the current directory. Pass --all to search every scope in this store.');
         else console.log(`note: searched only the scopes --scope ${searchScope} reads. Pass --all to search every scope in this store.`);
       }
+      // 8.6.109: when more hits exist, hand over the opaque cursor printed as `next cursor: <token>` (the same wording
+      // MCP loci_search uses); JSON carries the same token in its existing `cursor` field.
+      if (result.hasMore && typeof result.cursor === 'string' && result.cursor.length > 0) console.log(`next cursor: ${result.cursor}`);
     }
     break;
   }
@@ -1727,7 +1759,7 @@ switch (command) {
 
   journal [--days=N] [--json]  人类的视图：最近记了什么 / 什么在被召回（hit）或打开 / 什么沉了
   doctor | stats | journal | export | reindex | maintenance | snapshots
-  search <query> [--all] [--as-of <iso>] [--scope <session|workspace|project|global>] [--limit <1-50>] [--class <episode|boundary|procedure>] [--tag <tag>]...
+  search <query> [--all] [--as-of <iso>] [--scope <session|workspace|project|global>] [--limit <1-50>] [--cursor <token>] [--class <episode|boundary|procedure>] [--tag <tag>]...
                                           ranked hits; default scope = this directory (the model's recall scope),
                                           --all searches every scope in the store. --scope narrows to one scope kind
                                           (session, workspace, project or global: that kind's key plus the global
@@ -1736,6 +1768,14 @@ switch (command) {
                                           number 1..50; default 20; JSON reports returned / hasMore / total). --scope
                                           and --limit accept --name value or --name=value too, and an unknown scope,
                                           out-of-range limit or repeated option is refused (exit 2).
+                                          --cursor <token> continues a previous page: when more hits exist the human
+                                          output ends with "next cursor: <token>" (JSON: cursor), and that token
+                                          (or --cursor=<token>) fetched again with the SAME query, scope and filters
+                                          returns the next page. The cursor is bound to the query / read set /
+                                          filters, not to the page size (--limit may change between pages); it is
+                                          opaque, so pass it back unchanged. An invalid or mismatched cursor is
+                                          refused (search: invalid cursor / cursor does not match this query or
+                                          its filters, exit 2), never shown as an empty page.
                                           --class keeps only that class;
                                           --tag (repeatable) keeps only entries carrying every named tag; both accept
                                           --name value or --name=value and an unknown/empty value is refused (exit 2).

@@ -24,7 +24,7 @@ import { openTestStore } from '../helpers.mjs';
  */
 const repo = join(import.meta.dirname, '..', '..');
 const cli = join(repo, 'scripts', 'cli.mjs');
-const USAGE = 'usage: dsh-loci search <query> [--all] [--as-of <iso>] [--scope <session|workspace|project|global>] [--limit <1-50>] [--class <episode|boundary|procedure>] [--tag <tag>]...';
+const USAGE = 'usage: dsh-loci search <query> [--all] [--as-of <iso>] [--scope <session|workspace|project|global>] [--limit <1-50>] [--cursor <token>] [--class <episode|boundary|procedure>] [--tag <tag>]...';
 const runCli = (home, args) => spawnSync(process.execPath, ['--disable-warning=ExperimentalWarning', cli, ...args, '--home', home], { cwd: home, encoding: 'utf8', timeout: 60_000 });
 const hitIds = (text) => text.split('\n').filter((l) => /^m_[A-Z0-9]+ · /.test(l)).map((l) => l.split(' · ')[0]);
 
@@ -252,7 +252,7 @@ test('CLI search refuses a bad --scope / --limit or a repeated one with exit 2 +
     // help names both new options and their rules
     const help = runCli(h.home, ['help']);
     assert.equal(help.status, 0, help.stderr);
-    assert.ok(help.stdout.includes('search <query> [--all] [--as-of <iso>] [--scope <session|workspace|project|global>] [--limit <1-50>] [--class <episode|boundary|procedure>] [--tag <tag>]...'), 'help usage line lists --scope and --limit');
+    assert.ok(help.stdout.includes('search <query> [--all] [--as-of <iso>] [--scope <session|workspace|project|global>] [--limit <1-50>] [--cursor <token>] [--class <episode|boundary|procedure>] [--tag <tag>]...'), 'help usage line lists --scope and --limit');
     assert.ok(help.stdout.includes('--scope narrows to one scope kind'), 'help explains --scope');
     assert.ok(help.stdout.includes('cannot be combined with --all'), 'help states the conflict');
     assert.ok(help.stdout.includes('--limit caps the hits returned (whole'), 'help explains --limit');
