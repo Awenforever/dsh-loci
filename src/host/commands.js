@@ -238,12 +238,20 @@ export function registerCommands(ctx, deps) {
             return { kind: 'success', text: lines.join('\n') };
           }
           case 'review': {
-            if (rest.length > 0) return unexpected('review', rest[0]);
+            // 8.6.104: --all lists what was withheld or archived across every scope in the store — the same switch the
+            // CLI `review --all` and `/loci search --all` use (store.allScopeKeys()). It is a bare switch (repeating it
+            // is idempotent, like search's --all), not a value option; anything else is still refused before reading.
+            let reviewAll = false;
+            for (const token of rest) {
+              if (token === '--all') reviewAll = true;
+              else return unexpected('review', token);
+            }
             // What the library withheld from the model, and what a person archived — the two lists this command's
             // help has always promised. The old body listed active entries twice, as "candidates" and "disputed", and
             // sent the reader to a Review tab that no longer exists; those statuses were retired with the candidate queue.
-            const withheld = store.quarantinedEntries({ scopeKeys, limit: 15 });
-            const archived = store.archivedEntries({ scopeKeys, limit: 15 });
+            const reviewScopeKeys = reviewAll ? store.allScopeKeys() : scopeKeys;
+            const withheld = store.quarantinedEntries({ scopeKeys: reviewScopeKeys, limit: 15 });
+            const archived = store.archivedEntries({ scopeKeys: reviewScopeKeys, limit: 15 });
             const lines = [`withheld (quarantined) · ${withheld.total}`, `archived · ${archived.total}`];
             // 8.6.89: name WHY each withheld entry is held (the two quarantine flags, as the CLI review does), and point
             // at both human release doors (panel two-click confirmation, or the CLI command added in 8.6.88).
@@ -252,7 +260,7 @@ export function registerCommands(ctx, deps) {
               lines.push(`  withheld  ${item.id} · ${item.class ?? 'entry'} · ${item.title}${reasons.length > 0 ? ` · quarantine: ${reasons.join(', ')}` : ''}`);
             }
             for (const item of archived.entries) lines.push(`  archived  ${item.id} · ${item.class ?? 'entry'} · ${item.title}`);
-            if (withheld.total === 0 && archived.total === 0) lines.push('nothing withheld or archived in this project');
+            if (withheld.total === 0 && archived.total === 0) lines.push(`nothing withheld or archived ${reviewAll ? 'in this store' : 'in this project'}`);
             lines.push('');
             lines.push("withheld entries stay out of recall, search and injection: they are listed here and in the panel Archive tab, where a person can release one from quarantine (Release from quarantine), or from the command line: dsh-loci release-quarantine <id> [--reason '<text>']");
             lines.push('archived entries are kept aside: restore them from the panel (Memory → Archive) or the API');

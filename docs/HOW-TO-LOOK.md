@@ -1,6 +1,6 @@
 # 怎么看懂你的记忆库
 
-> **状态：仅部分内容仍然生效（使用者指南；2026-12-22 按 8.6.24 / schema v23 的行为重写，2026-12-25 按 8.6.103 的行为核对，并把 §1「操作员视图补充」由按版本堆叠的条目改为按入口分组，事实不变；逐版本细节与测试数字见 CHANGELOG 与 ARCHITECTURE 各附录）。verify 系列命令见 §3 ⑥，做法树与边界操作见 §3 ⑤。**
+> **状态：仅部分内容仍然生效（使用者指南；2026-12-22 按 8.6.24 / schema v23 的行为重写，2026-12-25 按 8.6.104 的行为核对，并把 §1「操作员视图补充」由按版本堆叠的条目改为按入口分组，事实不变；逐版本细节与测试数字见 CHANGELOG 与 ARCHITECTURE 各附录）。verify 系列命令见 §3 ⑥，做法树与边界操作见 §3 ⑤。**
 > 唯一权威架构文档是 **`docs/ARCHITECTURE.md`**：设计、schema、工具面与每轮补丁的附录以它为准。本文件只回答使用者的四个问题：**记了什么 / 哪些被用了 / 哪些沉了 / 该我做什么**；与 ARCHITECTURE.md 冲突时，以 ARCHITECTURE.md 为准。
 > 这是给使用者的说明，不是开发者文档。
 
@@ -30,7 +30,7 @@
 | 哪些条目被隔离或归档、要不要放回 | 面板 **Archive**，或 `dsh-loci review [--all]` | 只读查看被扣留（withheld）与已设 aside 的条目；恢复用面板 Archive / Release、`POST /api/loci/archive` 或 CLI `dsh-loci restore <id>`；解除扣留用面板 Archive → Quarantined 的 `Release from quarantine`（两步确认）、`POST /api/loci/release-quarantine` 或 CLI `dsh-loci release-quarantine <id> [--reason '<text>']`（8.6.88 起；见下方 C 节）；默认只看当前目录作用域，其它作用域还有此类条目时会提示用 `--all` 列出（只报数量，不列内容） |
 | 库健康吗、计数与来源 | `dsh-loci doctor` / `dsh-loci stats`，或面板 **Stats** | `doctor` 逐项 ok / warn / fail（失败退出码 1）；`stats` 计数；Stats 页还含 **Memory Yggdrasil** 来源树（user → device → agent → workspace → session） |
 
-**操作员视图补充：CLI、宿主 `/loci` 与 MCP 门面（按当前行为核对到 8.6.103；同一件事只在一处说清，括号里是首次出现的版本；逐版本细节与测试数字见 CHANGELOG 与 ARCHITECTURE 对应附录）**
+**操作员视图补充：CLI、宿主 `/loci` 与 MCP 门面（按当前行为核对到 8.6.104；同一件事只在一处说清，括号里是首次出现的版本；逐版本细节与测试数字见 CHANGELOG 与 ARCHITECTURE 对应附录）**
 
 下面按入口组织：**A 读一条**（`show`）、**B 搜索**（CLI / `/loci search` / MCP `loci_search`）、**C 清单与人工放回**（`review` / `release-quarantine` / `/loci`）、**D 模型侧与导出看到的标注**（`loci_get` / `loci_recall` / MCP / export）。两个共同前提：被扣留（withheld）是 **flag** 不是 status——被扣留条目 `status` 仍是 `active`；归档（set aside）是独立生命周期状态，条目 status 也仍是 `active`，默认 recall / 搜索 / 注入都跳过它。
 
@@ -55,7 +55,7 @@
 
 - `dsh-loci review` 的 withheld 行在标题后标出扣留原因：`  withheld  <id> · episode · <标题> · quarantine: instruction-like`（或 `index-echo`；两个都命中则逗号并列）——先看原因，再用 `show <id>` 读正文；archived 行与 `--json` 形状不变。（8.6.87）
 - `dsh-loci release-quarantine <id> [--reason '<text>'] [--json]`（8.6.88）：与面板 Archive → Quarantined 的 `Release from quarantine` 走同一条 Store 路径（actor 记为 `cli`）——只移除当前修订的 `instruction-like` / `index-echo` 两个标志，其它 flags（如 `imported`、`secret-redacted`）保留，不产生新修订，写一条 `release-quarantine` 审计行（含 `--reason`）；对已释放或本来没被扣留的条目是 no-op（退出码 0、`changed no`、不写审计）；对软删（forgotten）条目拒绝（退出码 1，先恢复）；未知 id 退出码 1、缺 id 退出码 2。`--json` 输出 `{action,id,changed,entry:{id,class,title,revision,status,flags}}`。这是人敲的命令（模型工具面没有它）。
-- 宿主 `/loci` 斜杠命令（不打 token 的人工入口）与 CLI 对齐（8.6.89；搜索过滤见 B）：`/loci stats` 与 `dsh-loci stats` 的 withheld 行说全——`instruction-like or index-echo`，且「kept out of recall, search and injection」（旧文案只说 `instruction-shaped` / 只提 recall）；`/loci review` 的 withheld 行标出 ` · quarantine: instruction-like` / ` · quarantine: index-echo`，页脚说明 withheld 不进 recall / search / 注入，并同时指出两个人工释放入口：面板 Archive → Quarantined 的 `Release from quarantine`（两步确认）与命令行 `dsh-loci release-quarantine <id> [--reason '<text>']`。8.6.103 起：`/loci stats` / `doctor` / `review` / `export` / `maintenance` 不接受任何参数——多余词（如 `--bogus`、`x`）在做任何事之前被拒绝：`<verb>: unexpected argument <第一个多余词>` + `usage: /loci <verb>`（`export` 被拒时不写投影文件、`maintenance` 被拒时不运行）；未知子命令报 `loci: unknown command "<verb>"` + 帮助文本（不再静默显示帮助）；空输入、`help`、`HELP`、`--help`、`-h` 与 `help <任意词>` 仍返回成功帮助；`search` 保有自己的选项解析（见 B）。
+- 宿主 `/loci` 斜杠命令（不打 token 的人工入口）与 CLI 对齐（8.6.89；搜索过滤见 B）：`/loci stats` 与 `dsh-loci stats` 的 withheld 行说全——`instruction-like or index-echo`，且「kept out of recall, search and injection」（旧文案只说 `instruction-shaped` / 只提 recall）；`/loci review` 的 withheld 行标出 ` · quarantine: instruction-like` / ` · quarantine: index-echo`，页脚说明 withheld 不进 recall / search / 注入，并同时指出两个人工释放入口：面板 Archive → Quarantined 的 `Release from quarantine`（两步确认）与命令行 `dsh-loci release-quarantine <id> [--reason '<text>']`。8.6.103 起：`/loci stats` / `doctor` / `export` / `maintenance` 不接受任何参数（`/loci review` 自 8.6.104 起只接受裸开关 `--all`，重复幂等）——多余词（如 `--bogus`、`x`、`review --json`、`review --all=1`）在做任何事之前被拒绝：`<verb>: unexpected argument <第一个多余词>` + `usage: /loci <verb>`（`export` 被拒时不写投影文件、`maintenance` 被拒时不运行）；未知子命令报 `loci: unknown command "<verb>"` + 帮助文本（不再静默显示帮助）；空输入、`help`、`HELP`、`--help`、`-h` 与 `help <任意词>` 仍返回成功帮助；`search` 保有自己的选项解析（见 B）。8.6.104 起 `/loci review --all` 与 CLI `dsh-loci review --all`、`/loci search --all` 同一个开关：列出全库每个 scope 里被扣留（withheld）与已归档（archived）的条目（`store.allScopeKeys()`，仍每类最多列 15 条、按 `withheld (quarantined) · N` / `archived · N` 报总数并标 ` · quarantine: instruction-like` 等原因）；不带 `--all` 时仍只列本项目的读取集；空列表的说明行分别为 `nothing withheld or archived in this project` 与 `nothing withheld or archived in this store`；其余参数仍被拒。
 
 **D. 模型侧与导出看到的标注**
 

@@ -44,7 +44,9 @@ test('/loci stats / doctor / review / export / maintenance refuse unexpected arg
       ['stats --bogus --more', 'stats', '--bogus'],
       ['doctor --fix', 'doctor', '--fix'],
       ['doctor x', 'doctor', 'x'],
-      ['review --all', 'review', '--all'],
+      // 8.6.104: review accepts the bare --all switch (covered by r151); any other argument is still refused
+      ['review --json', 'review', '--json'],
+      ['review --limit 3', 'review', '--limit'],
       ['review x', 'review', 'x'],
       ['maintenance --bogus', 'maintenance', '--bogus'],
       ['maintenance x', 'maintenance', 'x'],
