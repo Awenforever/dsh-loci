@@ -44,7 +44,12 @@ function str(args, key, options = {}) {
 function int(args, key, options = {}) {
   const value = args?.[key];
   if (value === undefined || value === null) return options.fallback;
-  const parsed = typeof value === 'number' ? value : Number(value);
+  // 8.6.122: a number or a numeric string only. Number(true) === 1, Number([2]) === 2 and Number({}) === NaN went
+  // through the old `typeof value === 'number' ? value : Number(value)` — `loci_recall limit: true` returned 1 hit,
+  // `limit: [5]` returned 5, `loci_get revision: true` returned revision 1. Booleans / arrays / objects are refused as
+  // "must be an integer" here for every host tool. Numeric strings (including a blank one, which becomes 0 and fails a
+  // positive minimum exactly as before) stay accepted.
+  const parsed = typeof value === 'number' ? value : typeof value === 'string' ? Number(value) : NaN;
   if (!Number.isSafeInteger(parsed)) throw new Error(`${key} must be an integer`);
   if (options.min !== undefined && parsed < options.min) throw new Error(`${key} must be >= ${options.min}`);
   if (options.max !== undefined && parsed > options.max) throw new Error(`${key} must be <= ${options.max}`);
@@ -1025,10 +1030,7 @@ export function createTools(deps) {
       // coerced/clamped: 0 and -1 ran 1, 2.5 ran 2, '5' / 'abc' / '' / true ran the default 2, 9 ran all 5 fixture
       // questions; and `args?.dryRun === true` meant dryRun: 'true' or dryRun: 1 silently became false and ran the model
       // (four model calls for one question in the baseline probe). Numeric strings remain accepted for questions (the
-      // host tools' int() convention); booleans, arrays and objects are refused before int() could coerce them.
-      if (args?.questions !== undefined && args?.questions !== null && typeof args.questions !== 'number' && typeof args.questions !== 'string') {
-        throw new Error('questions must be an integer');
-      }
+      // host tools' int() convention); booleans, arrays and objects are refused by int() itself since 8.6.122.
       const questions = int(args, 'questions', { fallback: 2, min: 1, max: 5 });
       const dryRun = bool(args, 'dryRun', false);
       const context = execContext(exec, deps);
