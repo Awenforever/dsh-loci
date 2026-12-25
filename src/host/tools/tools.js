@@ -1005,9 +1005,9 @@ export function createTools(deps) {
         questions: {
           type: 'number',
           description:
-            'How many fixture questions, 1-5. Defaults to 2. Each question costs two model calls at roughly half a minute each, plus two control calls that always run first.',
+            'How many fixture questions, 1-5. Defaults to 2. Each question costs two model calls at roughly half a minute each, plus two control calls that always run first. Must be a whole number from 1 to 5 (a numeric string is still accepted); fractions, booleans, arrays, objects, non-numeric or blank strings and out-of-range values are tool errors.',
         },
-        dryRun: { type: 'boolean', description: 'Seed the fixture and stop before calling the model.' },
+        dryRun: { type: 'boolean', description: 'Seed the fixture and stop before calling the model. Must be a boolean (default false); any other type is a tool error.' },
       },
       additionalProperties: false,
     },
@@ -1020,6 +1020,17 @@ export function createTools(deps) {
     timeoutMs: 300_000,
     isConcurrencySafe: () => false,
     execute: async (args, exec) => {
+      // 8.6.121: validate the two arguments with the same helpers the other tools use, before touching the model route
+      // or seeding anything. Previously `questions` went through Number.isFinite(args?.questions) and was silently
+      // coerced/clamped: 0 and -1 ran 1, 2.5 ran 2, '5' / 'abc' / '' / true ran the default 2, 9 ran all 5 fixture
+      // questions; and `args?.dryRun === true` meant dryRun: 'true' or dryRun: 1 silently became false and ran the model
+      // (four model calls for one question in the baseline probe). Numeric strings remain accepted for questions (the
+      // host tools' int() convention); booleans, arrays and objects are refused before int() could coerce them.
+      if (args?.questions !== undefined && args?.questions !== null && typeof args.questions !== 'number' && typeof args.questions !== 'string') {
+        throw new Error('questions must be an integer');
+      }
+      const questions = int(args, 'questions', { fallback: 2, min: 1, max: 5 });
+      const dryRun = bool(args, 'dryRun', false);
       const context = execContext(exec, deps);
       const complete = deps.modelComplete?.();
       if (complete === undefined) return { error: 'no model route available' };
@@ -1027,8 +1038,8 @@ export function createTools(deps) {
         store,
         scopes: context.scopes,
         complete,
-        limit: Number.isFinite(args?.questions) ? Number(args.questions) : 2,
-        dryRun: args?.dryRun === true,
+        limit: questions,
+        dryRun,
         log,
       });
     },
