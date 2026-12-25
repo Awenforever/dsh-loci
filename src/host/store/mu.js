@@ -238,8 +238,13 @@ export function quantile(sorted, fraction) {
  */
 export function deriveBandEdges(distances) {
   const fixed = { fresh: 5, active: 50, cool: 500, derived: false };
-  if (!Array.isArray(distances) || distances.length < 20) return fixed;
-  const sorted = [...distances].sort((a, b) => a - b);
+  // 8.6.125: only finite numbers are distances. One NaN / null / string among 20+ samples used to poison the 95th
+  // percentile (cool = NaN), after which muBand() answered 'cold' for every position above active. Non-finite
+  // entries are dropped before the small-sample rule is applied, so a poisoned sample falls back to the fixed edges.
+  const sorted = Array.isArray(distances)
+    ? distances.filter((d) => typeof d === 'number' && Number.isFinite(d)).sort((a, b) => a - b)
+    : [];
+  if (sorted.length < 20) return fixed;
   const fresh = Math.max(0.5, quantile(sorted, 0.25));
   const active = Math.max(fresh * 1.5, quantile(sorted, 0.5));
   const cool = Math.max(active * 1.5, quantile(sorted, 0.95));

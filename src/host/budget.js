@@ -81,7 +81,10 @@ export function byteBudgetAt(p, params = {}) {
   // The floor is reached at the compressing line (−0.6R), which is where "getting shorter" stops being a choice.
   const floorP = -0.6 * anchorP;
 
-  const position = Number.isFinite(Number(p)) ? Number(p) : anchorP;
+  // 8.6.125: only a finite number is a position. The old `Number.isFinite(Number(p)) ? Number(p) : anchorP` coerced
+  // null / '' / [] / false to 0 and true to 1 — an untracked entry (p null, region 'unknown') was shown the habitat
+  // budget 861 instead of the entrance allowance. Non-numbers now take the same fallback as NaN: the entrance anchor.
+  const position = typeof p === 'number' && Number.isFinite(p) ? p : anchorP;
   let suggested;
   let clamped = null;
   if (position >= anchorP) {
@@ -113,7 +116,14 @@ function positive(value, fallback) {
  */
 export function budgetFor(entry, params = {}) {
   const raw = entry?.bytes;
-  const bytes = raw === null || raw === undefined || !Number.isFinite(Number(raw)) ? null : Number(raw);
+  // 8.6.125: bytes is a finite number or a non-blank numeric string; booleans, arrays, objects and blank strings are
+  // not byte counts. `Number(raw)` used to turn true into 1 byte and [] into 0, which could hide an over-budget row.
+  const bytes =
+    typeof raw === 'number' && Number.isFinite(raw)
+      ? raw
+      : typeof raw === 'string' && raw.trim() !== '' && Number.isFinite(Number(raw))
+        ? Number(raw)
+        : null;
   const cls = params.class ?? entry?.class;
   const { suggested, hard, floor } = byteBudgetAt(entry?.p, { ...params, class: cls });
   let over = 'none';

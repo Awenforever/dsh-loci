@@ -29,17 +29,18 @@
 /**
  * Defaults for the four parameters.
  *
- * **Uncalibrated, but not arbitrary.** They are derived from the one rate the store can measure about
- * itself: how fast its own clock advances. The live store went from 0 to ~1160 μ in about two days, so
- * roughly **580 μ per day**. Everything below is that rate multiplied by a lifespan a person would recognise.
+ * **Uncalibrated, but not arbitrary.** They pair the rate the store measures about itself under the v10
+ * driver (`muPerDay` 30 μ per working day) with lifespans a person would recognise. Everything below is
+ * that rate multiplied by a span. (8.6.125: the numbers in this comment were corrected to the shipped
+ * values; earlier drafts still named a 2000 μ entrance and a ~580 μ/day rate that the code no longer uses.)
  *
- * - `entranceDepth` 2000 → a written memory reaches the habitat in ~3.5 days and the forgotten end in ~7,
+ * - `entranceDepth` 400 → a written memory reaches the habitat in ~13.3 days and the forgotten end in ~26.7,
  *   which is the window in which a rule written last week is still expected to matter.
- * - `recallBase` 120 with `recallScale` 500 → one recall recovers an entry sitting ~100 μ into the
- *   compression region (about four hours left alone), which is what "slightly aged" means here.
- * - `recallFloor` 1 → at p = −5000 the curve alone gives 0.005; the floor keeps one recall worth one μ.
- *   Without it `docs/MEMORY-UNITS.md` §7.1's abyss returns: a rarely used but important rule could sink past
- *   the point where any number of recalls brings it back.
+ * - `recallBase` 30 with `recallScale` 100 → one recall at the habitat is worth up to 30 μ, decaying with
+ *   distance; `rescueDepth()` lands near 23 μ (about three quarters of a working day at ~30 μ/day).
+ * - `recallFloor` 0.1 → at p = −5000 the curve alone gives 30 · e^(−50) ≈ 6e-21; the floor keeps one recall
+ *   worth at least 0.1 μ. Without it `docs/MEMORY-UNITS.md` §7.1's abyss returns: a rarely used but important
+ *   rule could sink past the point where any number of recalls brings it back.
  *
  * **`docs/AXIS.md` §4 says `R` must be measured by "one bulk ingest must not disturb the working set", and
  * that measurement has not been made.** What is here is a rate-derived estimate, labelled as such wherever a
@@ -80,10 +81,15 @@ export function positionOf(anchor, muNow) {
   // anchor and reports the entry as sitting at whatever the arithmetic produces from zero. The presence
   // check has to come first, or "no position" silently becomes "position 0".
   if (pBase === null || pBase === undefined || muBase === null || muBase === undefined) return null;
+  // 8.6.125: an unreadable clock means "no position", not NaN. `positionOf(anchor, NaN)` used to return NaN, which
+  // then flowed into comparisons and reports as neither a number nor null; null is the documented "cannot evaluate".
+  // Only a finite number or a non-blank numeric string is a clock reading: `Number([]) === 0` and `Number(true) === 1`
+  // used to be accepted as μ=0 / μ=1. A missing / unreadable clock now returns null for every shape.
   const base = Number(pBase);
   const from = Number(muBase);
-  if (!Number.isFinite(base) || !Number.isFinite(from)) return null;
-  const position = base - (Number(muNow) - from);
+  const now = typeof muNow === 'number' ? muNow : typeof muNow === 'string' && muNow.trim() !== '' ? Number(muNow) : NaN;
+  if (!Number.isFinite(base) || !Number.isFinite(from) || !Number.isFinite(now)) return null;
+  const position = base - (now - from);
   // `-0` is a real JavaScript value and an absurd position: "exactly at the habitat" has no sign. Normalising
   // it here keeps every comparison downstream (`=== 0`, region boundaries) from depending on which branch
   // produced the zero.
