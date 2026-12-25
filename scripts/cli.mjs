@@ -362,6 +362,40 @@ switch (command) {
     break;
   }
   case 'procedure-tree': {
+    // 8.6.113: the read-only procedure forest takes no positional words and only --json / --home; before this every
+    // other token was ignored (a typo silently listed the whole forest). Refused before the store is opened.
+    const ptUsageText = 'usage: dsh-loci procedure-tree [--json] [--home <dir>]';
+    const ptProblem = (message) => {
+      console.error(`procedure-tree: ${message}`);
+      console.error(ptUsageText);
+      process.exitCode = 2;
+    };
+    let ptBad = false;
+    let ptHomeSeen = false;
+    for (let i = 1; i < argv.length; i += 1) {
+      const token = argv[i];
+      if (token === '--json') continue;
+      if (token === '--home') {
+        const value = argv[i + 1];
+        if (value === undefined || value.startsWith('--')) {
+          ptProblem('option --home needs a value');
+          ptBad = true;
+          break;
+        }
+        if (ptHomeSeen) {
+          ptProblem('option --home given more than once');
+          ptBad = true;
+          break;
+        }
+        ptHomeSeen = true;
+        i += 1;
+        continue;
+      }
+      ptProblem(`unexpected argument ${token}`);
+      ptBad = true;
+      break;
+    }
+    if (ptBad) break;
     const forest = await withStore((store) => readProcedureForest(store.db), { readOnly: true });
     emit(forest, formatProcedureForest(forest));
     break;
@@ -371,23 +405,70 @@ switch (command) {
     // payload is the same object POST /api/loci/boundary-op accepts: content (titles, constraints, exceptions, patches)
     // always comes from the caller; the module only records the structural move and provenance. Every operation needs a
     // non-empty reason; `--reason` is a convenience override for the payload's reason field.
-    const valueFlags = new Set(['--home', '--input', '--input-file', '--reason']);
-    let op = '';
+    // 8.6.113: argument hygiene for this MUTATING command (the operator commands learned it in 8.6.108; boundary-op did
+    // not). It used to skip any unknown `--flag` (`boundary-op relax --input … --dry-run` applied the move for real),
+    // drop a second `--input` / `--reason` silently, and consume the next flag as a value (`--input --json` became a JSON
+    // parse error). Now it accepts exactly: one operation word, --input <json|-> / --input-file <path> (at most once),
+    // --reason <text> (at most once), --home <dir> (at most once, global) and the repeatable --json switch. Anything
+    // else is refused BEFORE the store is opened or any payload is read:
+    //   boundary-op: unexpected argument <token>
+    //   boundary-op: option --<name> needs a value
+    //   boundary-op: option --<name> given more than once
+    // followed by the usage line, exit 2, nothing on stdout. Zero operation words still print the usage line alone; an
+    // unknown operation word keeps the historical `unknown boundary operation: <op>` line after the usage line.
+    const usageText = `usage: dsh-loci boundary-op <${BOUNDARY_OPERATIONS.join('|')}> --input '<json>' | --input-file <path> | --input - [--reason '<text>'] [--json]`;
+    const usage = () => console.error(usageText);
+    const boundaryProblem = (message) => {
+      console.error(`boundary-op: ${message}`);
+      console.error(usageText);
+      process.exitCode = 2;
+    };
+    const boundaryValueFlags = ['home', 'input', 'input-file', 'reason'];
+    const boundarySeenValues = new Set();
+    const boundaryPositionals = [];
+    let boundaryBad = false;
     for (let i = 1; i < argv.length; i += 1) {
       const token = argv[i];
-      if (valueFlags.has(token)) { i += 1; continue; }
-      if (token.startsWith('--')) continue;
-      op = token;
+      if (token === '--json') continue;
+      if (token.startsWith('--')) {
+        const name = token.slice(2);
+        if (!boundaryValueFlags.includes(name)) {
+          boundaryProblem(`unexpected argument ${token}`);
+          boundaryBad = true;
+          break;
+        }
+        const value = argv[i + 1];
+        if (value === undefined || value.startsWith('--')) {
+          boundaryProblem(`option --${name} needs a value`);
+          boundaryBad = true;
+          break;
+        }
+        if (boundarySeenValues.has(name)) {
+          boundaryProblem(`option --${name} given more than once`);
+          boundaryBad = true;
+          break;
+        }
+        boundarySeenValues.add(name);
+        i += 1;
+        continue;
+      }
+      boundaryPositionals.push(token);
+    }
+    if (boundaryBad) break;
+    if (boundaryPositionals.length === 0) {
+      usage();
+      process.exitCode = 2;
       break;
     }
-    const usage = () =>
-      console.error(
-        `usage: dsh-loci boundary-op <${BOUNDARY_OPERATIONS.join('|')}> --input '<json>' | --input-file <path> | --input - [--reason '<text>'] [--json]`,
-      );
+    const op = boundaryPositionals[0];
     if (!BOUNDARY_OPERATIONS.includes(op)) {
       usage();
-      if (op) console.error(`unknown boundary operation: ${op}`);
+      console.error(`unknown boundary operation: ${op}`);
       process.exitCode = 2;
+      break;
+    }
+    if (boundaryPositionals.length > 1) {
+      boundaryProblem(`unexpected argument ${boundaryPositionals[1]}`);
       break;
     }
     const inputFlag = argv.includes('--input') ? flag('input') : undefined;
