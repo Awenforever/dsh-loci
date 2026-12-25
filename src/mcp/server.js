@@ -60,7 +60,7 @@ const TOOLS = [
   {
     name: 'loci_search',
     description:
-      'Search the user\'s long-term memory (episodes, boundaries, procedures). Hybrid lexical + entity retrieval; returns total and a cursor. Optional class and tags filters narrow the hits (tags: every named tag must be present); optional asOf (ISO 8601 date or timestamp) reads the memories that were current at that instant instead of now. When more hits exist the text ends with a "next cursor: <token>" line; pass that token as cursor with the same query, scope, class, tags and asOf (limit may change) to fetch the next page. A cursor that is invalid (including a non-string cursor) or that belongs to another query or filter set is returned as a tool error (isError true), never as an empty page. limit must be a whole number from 1 to 50 (default 10); anything else is a tool error too.',
+      'Search the user\'s long-term memory (episodes, boundaries, procedures). Hybrid lexical + entity retrieval; returns total and a cursor. Optional class and tags filters narrow the hits (tags: every named tag must be present); optional asOf (ISO 8601 date or timestamp) reads the memories that were current at that instant instead of now. When more hits exist the text ends with a "next cursor: <token>" line; pass that token as cursor with the same query, scope, class, tags and asOf (limit may change) to fetch the next page. A cursor that is invalid (including a non-string cursor) or that belongs to another query or filter set is returned as a tool error (isError true), never as an empty page. limit must be a whole number from 1 to 50 (default 10); anything else is a tool error too. class, detail and scope must be one of their schema values and tags must be an array (non-string / blank tag entries are ignored and trimmed); any other value is a tool error.',
     inputSchema: {
       type: 'object',
       properties: {
@@ -229,6 +229,13 @@ function readScopeOf(store, id) {
 async function callTool(name, args) {
   switch (name) {
     case 'loci_search': {
+      // 8.6.116: the remaining filter / format inputs follow the inputSchema too. Before this an invalid class was
+      // dropped (the caller asking for class "boundaries" silently got every class), an invalid detail fell back to
+      // snippet, an invalid scope silently widened to the default read set, a non-array tags string silently meant "no
+      // tag filter", and a non-string query was coerced with String(...). Each is now a tool error (isError true),
+      // thrown before search() is called; absent / null still means "not given" and a tags array keeps its documented
+      // element leniency (non-strings and blanks ignored, trimmed, de-duplicated). asOf stays with its strict parser.
+      if (args?.query !== undefined && args?.query !== null && typeof args.query !== 'string') throw new Error('query must be a string');
       const query = String(args?.query ?? '').trim();
       if (query.length === 0) throw new Error('query is required');
       // 8.6.115: validate the two inputs a paginating caller sends repeatedly before anything touches search().
@@ -245,13 +252,30 @@ async function callTool(name, args) {
       if (rawCursor !== undefined && rawCursor !== null && typeof rawCursor !== 'string') {
         throw new Error('invalid cursor (pass the cursor value printed by a previous search)');
       }
+      const rawClass = args?.class;
+      if (rawClass !== undefined && rawClass !== null && !['episode', 'boundary', 'procedure'].includes(rawClass)) {
+        throw new Error('class must be one of episode, boundary, procedure');
+      }
+      const rawDetail = args?.detail;
+      if (rawDetail !== undefined && rawDetail !== null && !['snippet', 'overview', 'full'].includes(rawDetail)) {
+        throw new Error('detail must be one of snippet, overview, full');
+      }
+      const rawScope = args?.scope;
+      if (rawScope !== undefined && rawScope !== null && !['session', 'workspace', 'project', 'global'].includes(rawScope)) {
+        throw new Error('scope must be one of session, workspace, project, global');
+      }
+      const rawTags = args?.tags;
+      if (rawTags !== undefined && rawTags !== null && !Array.isArray(rawTags)) {
+        throw new Error('tags must be an array of strings');
+      }
       const { search } = await import('../host/store/search.js');
       const scopeKeys = readScopeKeys(scopes, { scope: requestedScope(args) });
-      const onlyClass = ['episode', 'boundary', 'procedure'].includes(args?.class) ? args.class : undefined;
-      // 8.6.97: optional tags filter — trimmed, de-duplicated non-empty strings only (non-strings / blanks ignored, the
-      // same lenient reading the class argument gets); an empty list means no tag filter. All named tags must be present.
-      const onlyTags = Array.isArray(args?.tags)
-        ? [...new Set(args.tags.filter((tag) => typeof tag === 'string').map((tag) => tag.trim()).filter((tag) => tag.length > 0))]
+      const onlyClass = rawClass ?? undefined;
+      // 8.6.97: optional tags filter — trimmed, de-duplicated non-empty strings only (non-string / blank array entries
+      // are still ignored; the value itself must be an array when given, 8.6.116); an empty list means no tag filter.
+      // All named tags must be present.
+      const onlyTags = Array.isArray(rawTags)
+        ? [...new Set(rawTags.filter((tag) => typeof tag === 'string').map((tag) => tag.trim()).filter((tag) => tag.length > 0))]
         : [];
       // 8.6.100: optional asOf — same strict parser and rules as loci_get / the CLI search / the host tools: a bare date
       // or offset-less timestamp is UTC; impossible dates and non-ISO strings are refused (asOf must be an ISO 8601
@@ -267,7 +291,7 @@ async function callTool(name, args) {
         ...(onlyTags.length === 0 ? {} : { tags: onlyTags }),
         limit: rawLimit ?? 10,
         cursor: typeof rawCursor === 'string' ? rawCursor : undefined,
-        detail: ['snippet', 'overview', 'full'].includes(args?.detail) ? args.detail : 'snippet',
+        detail: rawDetail ?? 'snippet',
       });
       // 8.6.111: a rejected cursor is a tool error (isError true), never a rendered empty page. search() reports
       // cursor-invalid for an undecodable token on ANY query (8.6.110) and cursor-mismatch for a decodable cursor that
