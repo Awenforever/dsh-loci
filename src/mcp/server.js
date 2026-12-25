@@ -105,7 +105,7 @@ if (allowWrite) {
   TOOLS.push({
     name: 'loci_write',
     description:
-      'Propose a memory for the user\'s store. Pick the class and supply the fields it requires: episode needs situation, attempt, outcome, next; procedure needs goal, steps, outcomeKey, verifyCmd (and optionally when); boundary needs constraint (and optionally strength). Every class needs evidence — the observation the claim rests on. The entry records which MCP client wrote it, because an external client has no DSH session to attest to. Never write secrets.',
+      'Propose a memory for the user\'s store. Pick the class and supply the fields it requires: episode needs situation, attempt, outcome, next; procedure needs goal, steps, outcomeKey, verifyCmd (and optionally when); boundary needs constraint (and optionally strength). Every class needs evidence — the observation the claim rests on. The entry records which MCP client wrote it, because an external client has no DSH session to attest to. Never write secrets. scope must be workspace, project or global (session is accepted as an alias for workspace); strength must be hard, soft or advisory; tags and entities must be arrays; an invalid value is a tool error and nothing is written.',
     inputSchema: {
       type: 'object',
       properties: {
@@ -428,6 +428,23 @@ async function callTool(name, args) {
     }
     case 'loci_write': {
       if (!allowWrite) throw new Error('this server is read-only; start it with --allow-write to propose memories');
+      // 8.6.117: validate the remaining schema-shaped write inputs before any field checks or store.write. An unknown
+      // scope used to fall back silently to workspace (a typo wrote the proposal into the wrong scope); an unknown
+      // strength silently became hard; a non-array tags / entities value was dropped to []. All are tool errors now
+      // (isError true) and nothing is written. The legacy `session` scope stays accepted and maps to workspace below;
+      // absent / null keep their old defaults (workspace, hard, []). Array element handling is unchanged.
+      const rawWriteScope = args?.scope;
+      if (rawWriteScope !== undefined && rawWriteScope !== null && !['workspace', 'project', 'global', 'session'].includes(rawWriteScope)) {
+        throw new Error('scope must be one of workspace, project, global');
+      }
+      const rawStrength = args?.strength;
+      if (rawStrength !== undefined && rawStrength !== null && !['hard', 'soft', 'advisory'].includes(rawStrength)) {
+        throw new Error('strength must be one of hard, soft, advisory');
+      }
+      for (const key of ['tags', 'entities']) {
+        const value = args?.[key];
+        if (value !== undefined && value !== null && !Array.isArray(value)) throw new Error(`${key} must be an array of strings`);
+      }
       // Never fall back to `scopeKeys[0]`. With no scope requested that is
       // `session:unknown` — a key every MCP server on the machine shares and no Host
       // session ever reads, so proposals pooled in a scope the user could not see in the
@@ -474,7 +491,7 @@ async function callTool(name, args) {
       } else {
         const constraint = text(args?.constraint);
         if (constraint.length === 0) throw new Error('a boundary needs constraint: the rule itself, stated as must or must-not');
-        fields = { strength: ['hard', 'soft', 'advisory'].includes(args?.strength) ? args.strength : 'hard', whenCondition: constraint };
+        fields = { strength: rawStrength ?? 'hard', whenCondition: constraint };
       }
       // The provenance chain is the one every other writer uses (user → device → agent → workspace → leaf), with the
       // external MCP client as the leaf. The old hand-written path had a doubled `workspace:` segment and passed no
