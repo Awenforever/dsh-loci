@@ -20,6 +20,7 @@ import {
   statSync,
 } from 'node:fs';
 import { scanSecrets } from '../inject/sanitize.js';
+import { wholeOption } from './options.js';
 
 /** Events that must survive a crash immediately; everything else is buffered. */
 const SYNC_EVENTS = new Set(['write', 'delete', 'verify', 'import', 'migrate', 'error', 'maintenance']);
@@ -152,6 +153,10 @@ export class AuditLog {
    * @returns parsed events, oldest first.
    */
   tail(limit = 100) {
+    // 8.6.124: direct callers get the same whole-number rule as the store reads — NaN / fractions / booleans use the
+    // default 100, 0 or a negative becomes 1, so `tail(0)` no longer returns the whole ring and `tail(-1)` no longer
+    // drops the oldest event.
+    limit = wholeOption(limit, 100, 1, Number.MAX_SAFE_INTEGER);
     if (this.ring.length >= limit) return this.ring.slice(-limit);
     return readAuditTail(this.file, limit);
   }

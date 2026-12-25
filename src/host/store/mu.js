@@ -32,6 +32,7 @@
  * @module dsh-loci/store/mu
  */
 import { readMeta, writeMeta, META_KEYS } from './schema.js';
+import { wholeOption } from './options.js';
 
 /** Rows kept in the trail. The counter is the state; the trail is only there to explain it. */
 const TRAIL_LIMIT = 5000;
@@ -166,7 +167,7 @@ export function muAdvance(db, options = {}) {
 export function muTrail(db, limit = 20) {
   const rows = db
     .prepare('SELECT at, mu, add_n, use_n, reason FROM mu_event ORDER BY id DESC LIMIT ?')
-    .all(Math.max(1, Math.min(500, Number(limit) || 20)))
+    .all(wholeOption(limit, 20, 1, 500))
     .reverse();
   let previous = undefined;
   return rows.map((row) => {

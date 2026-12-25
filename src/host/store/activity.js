@@ -16,6 +16,8 @@
  * @module dsh-loci/store/activity
  */
 
+import { wholeOption } from './options.js';
+
 /** Events that belong in the "what changed" surface. */
 const FEED_EVENTS = new Set(['write', 'verify', 'delete', 'import', 'maintenance']);
 
@@ -60,7 +62,7 @@ function writeKind(event) {
  * @returns `{items, pending, generatedAt}`.
  */
 export function buildKnowledge(store, options = {}) {
-  const limit = Math.max(1, Math.min(20, options.limit ?? 4));
+  const limit = wholeOption(options.limit, 4, 1, 20);
   const scopeKeys = Array.isArray(options.scopeKeys) ? options.scopeKeys : store.allScopeKeys();
   const empty = { items: [], pending: 0, generatedAt: Date.now() };
   if (scopeKeys.length === 0) return empty;
@@ -144,8 +146,8 @@ function gistOf(body, title) {
  */
 export function buildActivity(store, options = {}) {
   const maintenance = [];
-  const limit = Math.max(1, Math.min(200, options.limit ?? 40));
-  const window = Math.max(limit, Math.min(2000, options.auditWindow ?? 400));
+  const limit = wholeOption(options.limit, 40, 1, 200);
+  const window = Math.max(limit, wholeOption(options.auditWindow, 400, 1, 2000));
   const since = Number.isFinite(options.since) ? options.since : 0;
   const audit = store.auditTail(window);
 

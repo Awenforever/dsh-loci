@@ -15,6 +15,8 @@
  * @module dsh-loci/store/duplicates
  */
 
+import { wholeOption } from './options.js';
+
 /** How many entries one scan will look at. */
 const MAX_ENTRIES = 2000;
 
@@ -67,8 +69,10 @@ export function similarity(a, b) {
  * @returns `{scanned, groups: [{ids, titles, similarity}]}`.
  */
 export function findDuplicateGroups(store, options = {}) {
-  const limit = Math.max(1, Math.min(MAX_GROUPS, options.limit ?? 5));
-  const maxEntries = Math.max(1, Math.min(MAX_ENTRIES, options.maxEntries ?? MAX_ENTRIES));
+  // 8.6.124: non-integer options (NaN, fractions, booleans) used to reach SQLite as LIMIT ? and throw datatype
+  // mismatch here; wholeOption gives them the default and clamps valid integers.
+  const limit = wholeOption(options.limit, 5, 1, MAX_GROUPS);
+  const maxEntries = wholeOption(options.maxEntries, MAX_ENTRIES, 1, MAX_ENTRIES);
   const threshold = Number.isFinite(options.threshold) ? options.threshold : SIMILARITY_THRESHOLD;
 
   const rows = store.db

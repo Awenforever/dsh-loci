@@ -16,6 +16,7 @@ import { createHash } from 'node:crypto';
 import { existsSync, statSync } from 'node:fs';
 import { join } from 'node:path';
 import { AuditLog } from './audit.js';
+import { wholeOption } from './options.js';
 import { backupTo, closeDatabase, integrityCheck, openDatabase, quickCheck, tableCounts, withTransaction } from './db.js';
 import { newEntityId, newMemoryId } from './ids.js';
 import { migrate } from './migrate.js';
@@ -1144,8 +1145,8 @@ export class Store {
    * @returns `{entries, total}`.
    */
   archivedEntries(options = {}) {
-    const limit = Math.max(1, Math.min(500, options.limit ?? 100));
-    const offset = Math.max(0, options.offset ?? 0);
+    const limit = wholeOption(options.limit, 100, 1, 500);
+    const offset = wholeOption(options.offset, 0, 0, Number.MAX_SAFE_INTEGER);
     const scopeKeys = Array.isArray(options.scopeKeys)
       ? options.scopeKeys.filter((key) => typeof key === 'string' && key !== '')
       : [];
@@ -1175,8 +1176,8 @@ export class Store {
    * @returns `{entries, total}`.
    */
   quarantinedEntries(options = {}) {
-    const limit = Math.max(1, Math.min(500, options.limit ?? 100));
-    const offset = Math.max(0, options.offset ?? 0);
+    const limit = wholeOption(options.limit, 100, 1, 500);
+    const offset = wholeOption(options.offset, 0, 0, Number.MAX_SAFE_INTEGER);
     const scopeKeys = Array.isArray(options.scopeKeys)
       ? options.scopeKeys.filter((key) => typeof key === 'string' && key !== '')
       : [];
@@ -1818,7 +1819,7 @@ export class Store {
     const keys = options.scopeKeys ?? [];
     if (keys.length === 0) return [];
     const now = options.now ?? this.now();
-    const limit = Math.max(1, Math.min(5000, options.limit ?? 500));
+    const limit = wholeOption(options.limit, 500, 1, 5000);
     const placeholders = keys.map(() => '?').join(', ');
     const rows = this.db
       .prepare(
@@ -1953,7 +1954,7 @@ export class Store {
          ORDER BY m.pinned DESC, m.created_at ASC
          LIMIT ?`,
       )
-      .all(now, ...keys, options.limit ?? 40)
+      .all(now, ...keys, wholeOption(options.limit, 40, 1, 500))
       .map((row) => ({ id: row.id, title: row.title, updatedAt: Number(row.updated_at) }));
   }
 
@@ -2284,8 +2285,8 @@ export class Store {
         )
         .get(...params)?.n ?? 0,
     );
-    const limit = Math.max(1, Math.min(200, options.limit ?? 50));
-    const offset = Math.max(0, options.offset ?? 0);
+    const limit = wholeOption(options.limit, 50, 1, 200);
+    const offset = wholeOption(options.offset, 0, 0, Number.MAX_SAFE_INTEGER);
     const items = this.db
       .prepare(
       `SELECT m.id, m.revision, m.class, m.scope, m.scope_label, m.title, m.status, m.pinned, m.tags,
@@ -2999,7 +3000,7 @@ export class Store {
    */
   usageReport(options = {}) {
     const keys = options.scopeKeys ?? [];
-    const limit = Math.max(1, Math.min(200, options.limit ?? 20));
+    const limit = wholeOption(options.limit, 20, 1, 200);
     // Same rule as `stats`: an explicit empty list means no rows; an absent one means the
     // whole store, which is what the panel's admin report asks for.
     if (Array.isArray(options.scopeKeys) && options.scopeKeys.length === 0) return [];
@@ -3093,7 +3094,7 @@ export class Store {
           ORDER BY MIN(recorded_at) ASC
           LIMIT ?`,
       )
-      .all(Math.max(1, Math.min(500, limit)))
+      .all(wholeOption(limit, 50, 1, 500))
       .map((row) => row.id);
   }
 
@@ -3133,7 +3134,7 @@ export class Store {
       .prepare(
         'SELECT ts, session_id, scope_key, section_bytes, entries_listed, entries_hidden FROM request_stat ORDER BY id DESC LIMIT ?',
       )
-      .all(Math.max(1, Math.min(500, limit)))
+      .all(wholeOption(limit, 50, 1, 500))
       .map((row) => ({
         ts: Number(row.ts),
         sessionId: row.session_id,
