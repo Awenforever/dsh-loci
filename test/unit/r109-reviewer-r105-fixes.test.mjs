@@ -6,6 +6,10 @@ import { openTestStore, workspaceFields } from '../helpers.mjs';
 const A20 = 'A'.repeat(20);
 const B20 = 'B'.repeat(20);
 const prep = (input, policy = 'redact') => prepareForStorage({ title: 'R109 clean title', body: 'R109 clean body', ...input }, { secretPolicy: policy });
+// R145: same convention as r110/r112/r113/r114/r117 — V8 coverage instrumentation (`node --test --experimental-test-coverage`,
+// the coverage gate) sets NODE_V8_COVERAGE in the test children and slows JS roughly 3-6x, so these wall-clock bounds are
+// scaled only in that instrumented run. Plain `npm test` runs keep the original limits and still fail on a regression.
+const perfScale = process.env.NODE_V8_COVERAGE ? 6 : 1;
 
 /**
  * Round 109 (8.6.67) — independent reviewer-r105 findings on f4d8253..1e738c8 (8.6.65 + 8.6.66):
@@ -59,7 +63,7 @@ test('R109/FIX-2: worst-case control-separated secrets stay linear (8KB body, 16
   const longBody = prep({ title: 'R109 perf title', body: 'x\u0001 ' + '密码: ' + '密'.repeat(8185) });
   const longMs = Date.now() - t0;
   assert.equal(longBody.body, 'x  [REDACTED:credential-assignment-cjk]');
-  assert.ok(longMs < 6000, `8KB body took ${longMs} ms`);
+  assert.ok(longMs < 6000 * perfScale, `8KB body took ${longMs} ms (limit ${6000 * perfScale} ms, scale ${perfScale})`);
 
   const tags16 = Array.from({ length: 16 }, (_, k) => 'x' + String.fromCharCode(97 + k) + '\u0001 ' + '密码: ' + '密'.repeat(2030));
   const t1 = Date.now();
@@ -67,13 +71,13 @@ test('R109/FIX-2: worst-case control-separated secrets stay linear (8KB body, 16
   const tagsMs = Date.now() - t1;
   assert.equal(manyTags.tags.length, 16);
   assert.ok(manyTags.tags.every((tag) => tag.includes('[REDACTED:credential-assignment-cjk]')));
-  assert.ok(tagsMs < 6000, `16 long tags took ${tagsMs} ms`);
+  assert.ok(tagsMs < 6000 * perfScale, `16 long tags took ${tagsMs} ms (limit ${6000 * perfScale} ms, scale ${perfScale})`);
 
   const t2 = Date.now();
   const decoy = prep({ title: 'R109 perf title', body: 'password:' + ' '.repeat(4000) + 'x\u0001 password: ABCDEFGHIJKLMNOP' });
   const decoyMs = Date.now() - t2;
   assert.equal(decoy.body.endsWith(' [REDACTED:credential-assignment]'), true);
-  assert.ok(decoyMs < 3000, `decoy spaces took ${decoyMs} ms`);
+  assert.ok(decoyMs < 3000 * perfScale, `decoy spaces took ${decoyMs} ms (limit ${3000 * perfScale} ms, scale ${perfScale})`);
 });
 
 test('R109/FIX-3: benign words like pass and passage are untouched when a redacted credential ends the field', () => {

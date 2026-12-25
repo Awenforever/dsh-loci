@@ -3,6 +3,12 @@ import { test } from 'node:test';
 import { ANSWER_CONTROLS, ANSWER_FIXTURE, runAnswerEval } from '../../src/host/tools/answer-eval.js';
 import { openTestStore } from '../helpers.mjs';
 
+// R145: wall-clock assertions in this file follow the same convention as r110/r112/r113/r114/r117 — V8 coverage
+// instrumentation (`node --test --experimental-test-coverage`, the coverage gate) sets NODE_V8_COVERAGE in the test
+// children and slows JS roughly 3-6x, so the "finishes quickly" bound is scaled only in that instrumented run. Plain
+// `npm test` keeps 5000 ms. The stub model's timeout below is scaled with it so a hang still outlasts the bound.
+const perfScale = process.env.NODE_V8_COVERAGE ? 6 : 1;
+
 /**
  * The answer-quality measurement, exercised without a model.
  *
@@ -103,7 +109,9 @@ test('a slow model produces a partial report instead of hanging', async (t) => {
     complete: ({ signal }) =>
       new Promise((resolve, reject) => {
         calls += 1;
-        const timer = setTimeout(() => resolve('late'), 30_000);
+        // R145: long enough to outlast the (coverage-scaled) bound below — plain 10 s, instrumented 60 s — so a broken
+        // timeout path that waits for the model still trips the assertion instead of slipping under a scaled limit.
+        const timer = setTimeout(() => resolve('late'), 10_000 * perfScale);
         signal?.addEventListener('abort', () => {
           clearTimeout(timer);
           reject(new Error('aborted'));
@@ -115,7 +123,7 @@ test('a slow model produces a partial report instead of hanging', async (t) => {
     totalBudgetMs: 5_000,
   });
   const elapsed = Date.now() - started;
-  assert.ok(elapsed < 5_000, `should finish quickly, took ${elapsed}ms`);
+  assert.ok(elapsed < 5_000 * perfScale, `should finish quickly, took ${elapsed}ms (limit ${5_000 * perfScale} ms, scale ${perfScale})`);
   assert.ok(calls >= 1, 'the model was actually asked, so the timeout is what ended it');
   assert.equal(report.questions, 0, 'nothing could be scored');
   assert.ok(report.incomplete >= 1, 'the unfinished call is reported, not counted as wrong');
