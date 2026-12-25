@@ -60,12 +60,12 @@ const TOOLS = [
   {
     name: 'loci_search',
     description:
-      'Search the user\'s long-term memory (episodes, boundaries, procedures). Hybrid lexical + entity retrieval; returns total and a cursor. Optional class and tags filters narrow the hits (tags: every named tag must be present); optional asOf (ISO 8601 date or timestamp) reads the memories that were current at that instant instead of now. When more hits exist the text ends with a "next cursor: <token>" line; pass that token as cursor with the same query, scope, class, tags and asOf (limit may change) to fetch the next page. A cursor that is invalid or that belongs to another query or filter set is returned as a tool error (isError true), never as an empty page.',
+      'Search the user\'s long-term memory (episodes, boundaries, procedures). Hybrid lexical + entity retrieval; returns total and a cursor. Optional class and tags filters narrow the hits (tags: every named tag must be present); optional asOf (ISO 8601 date or timestamp) reads the memories that were current at that instant instead of now. When more hits exist the text ends with a "next cursor: <token>" line; pass that token as cursor with the same query, scope, class, tags and asOf (limit may change) to fetch the next page. A cursor that is invalid (including a non-string cursor) or that belongs to another query or filter set is returned as a tool error (isError true), never as an empty page. limit must be a whole number from 1 to 50 (default 10); anything else is a tool error too.',
     inputSchema: {
       type: 'object',
       properties: {
         query: { type: 'string' },
-        limit: { type: 'integer', minimum: 1, maximum: 50 },
+        limit: { type: 'integer', minimum: 1, maximum: 50, description: 'Page size: a whole number from 1 to 50 (default 10). Any other value (string, fraction, out of range) is a tool error.' },
         // 8.6.111: describe the opaque cursor the tool already accepted (and prints as "next cursor: …"); additive text only.
         cursor: { type: 'string', description: 'Opaque token from a previous page\'s "next cursor:" line; reuse it with the same query, scope, class, tags and asOf (limit may change). An invalid or mismatched cursor is a tool error.' },
         detail: { type: 'string', enum: ['snippet', 'overview', 'full'] },
@@ -231,6 +231,20 @@ async function callTool(name, args) {
     case 'loci_search': {
       const query = String(args?.query ?? '').trim();
       if (query.length === 0) throw new Error('query is required');
+      // 8.6.115: validate the two inputs a paginating caller sends repeatedly before anything touches search().
+      // limit used to flow through Number(...) unguarded: "abc" / {} became NaN and search() returned an empty 0-hit
+      // page with hasMore=true, 2.5 reached SQLite as a fractional LIMIT and out-of-range values were clamped. Per the
+      // inputSchema, limit is an integer 1..50; absent / null still means default 10. A non-string cursor used to be
+      // ignored silently, so a caller with a malformed token was handed page 1 again; it is now the same invalid-cursor
+      // tool error as an undecodable string token. Both errors become { content: [...], isError: true } in JSON-RPC.
+      const rawLimit = args?.limit;
+      if (rawLimit !== undefined && rawLimit !== null && !(typeof rawLimit === 'number' && Number.isInteger(rawLimit) && rawLimit >= 1 && rawLimit <= 50)) {
+        throw new Error('limit must be a whole number from 1 to 50');
+      }
+      const rawCursor = args?.cursor;
+      if (rawCursor !== undefined && rawCursor !== null && typeof rawCursor !== 'string') {
+        throw new Error('invalid cursor (pass the cursor value printed by a previous search)');
+      }
       const { search } = await import('../host/store/search.js');
       const scopeKeys = readScopeKeys(scopes, { scope: requestedScope(args) });
       const onlyClass = ['episode', 'boundary', 'procedure'].includes(args?.class) ? args.class : undefined;
@@ -251,8 +265,8 @@ async function callTool(name, args) {
         statuses: ['active'],
         classes: onlyClass === undefined ? undefined : [onlyClass],
         ...(onlyTags.length === 0 ? {} : { tags: onlyTags }),
-        limit: Math.max(1, Math.min(50, Number(args?.limit ?? 10))),
-        cursor: typeof args?.cursor === 'string' ? args.cursor : undefined,
+        limit: rawLimit ?? 10,
+        cursor: typeof rawCursor === 'string' ? rawCursor : undefined,
         detail: ['snippet', 'overview', 'full'].includes(args?.detail) ? args.detail : 'snippet',
       });
       // 8.6.111: a rejected cursor is a tool error (isError true), never a rendered empty page. search() reports

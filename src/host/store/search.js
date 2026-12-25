@@ -578,7 +578,13 @@ export async function search(store, request) {
     excluding: Array.isArray(request.excluding) ? request.excluding : [],
     includeArchived: request.includeArchived === true,
   };
-  const limit = Math.max(1, Math.min(scoped.limit ?? 10, 50));
+  // 8.6.115: a non-finite page size used to reach SQLite as NaN — LIMIT NaN matched no rows, so search() returned
+  // total=60 returned=0 limit=NaN hasMore=true, an empty page claiming more hits. A fractional size was passed through
+  // as-is. Normalise here so every caller (MCP, CLI, slash, host tools, library users) gets a finite whole number in
+  // 1..50: NaN / non-numeric -> 10 (the default); finite values are floored then clamped; Infinity still means 50 and
+  // negative values still clamp to 1.
+  const rawLimit = Number(scoped.limit ?? 10);
+  const limit = Number.isNaN(rawLimit) ? 10 : Math.max(1, Math.min(Math.floor(rawLimit), 50));
   const detail = DETAIL_CHARS[scoped.detail] === undefined ? 'snippet' : scoped.detail;
   const query = String(scoped.query ?? '').trim();
   if (query.length === 0) return listRecent(store, scoped, { limit, detail, started });
