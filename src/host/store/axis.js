@@ -68,6 +68,25 @@ export const AXIS_DEFAULTS = Object.freeze({
 });
 
 /**
+ * 8.6.126: a parameter value as a finite number — a finite number or a non-blank numeric string; everything else
+ * (null, undefined, NaN, ±Infinity, booleans, arrays, objects, non-numeric strings) uses the fallback. Before this,
+ * `Number(parameters.recallBase ?? 30)` turned NaN / 'abc' into NaN and `true` into 1, so recallBoost() and
+ * recallDisplacement() returned NaN, anchorAfterRecall() wrote NaN anchors, rescueDepth() walked to its -1e6 bound
+ * and describeAxis() printed "NaN d".
+ */
+function finiteParam(value, fallback) {
+  if (typeof value === 'number' && Number.isFinite(value)) return value;
+  if (typeof value === 'string' && value.trim() !== '' && Number.isFinite(Number(value))) return Number(value);
+  return fallback;
+}
+
+/** A positive finite parameter, or the fallback when it is missing, non-numeric or <= 0. */
+function positiveParam(value, fallback) {
+  const n = finiteParam(value, fallback);
+  return n > 0 ? n : fallback;
+}
+
+/**
  * Evaluate an entry's current position.
  *
  * @param anchor - `{pBase, muBase}` as stored.
@@ -99,12 +118,14 @@ export function positionOf(anchor, muNow) {
 /**
  * The anchor pair for a newly created entry: at the entrance, as of now.
  *
- * @param muNow - the store's clock.
- * @param entranceDepth - `R`.
- * @returns `{pBase, muBase}`.
+ * @param muNow - the store's clock (a finite number or non-blank numeric string).
+ * @param entranceDepth - `R`; a missing / non-numeric / non-positive value uses the default.
+ * @returns `{pBase, muBase}`, or `null` when `muNow` is not a readable clock.
  */
 export function anchorForCreation(muNow, entranceDepth = AXIS_DEFAULTS.entranceDepth) {
-  return { pBase: entranceDepth, muBase: Number(muNow) };
+  const clock = finiteParam(muNow, NaN);
+  if (!Number.isFinite(clock)) return null;
+  return { pBase: positiveParam(entranceDepth, AXIS_DEFAULTS.entranceDepth), muBase: clock };
 }
 
 /**
@@ -127,15 +148,16 @@ export function anchorForCreation(muNow, entranceDepth = AXIS_DEFAULTS.entranceD
  * by interpretability rather than by pretending there is a measurement. `scripts/diag/recall-curve-compare.mjs`
  * prints both.
  *
- * @param p - current position.
- * @param parameters - overrides for `recallBase`, `recallScale`, `recallFloor`.
+ * @param p - current position (a non-finite / non-numeric position counts as the habitat, 0).
+ * @param parameters - overrides for `recallBase`, `recallScale`, `recallFloor`; non-numeric values use the defaults,
+ *   negative values are clamped (base 0, scale 1e-6, floor 0). Numeric strings are accepted.
  * @returns the (positive) displacement the curve is worth.
  */
 export function recallBoost(p, parameters = {}) {
-  const base = Number(parameters.recallBase ?? AXIS_DEFAULTS.recallBase);
-  const scale = Math.max(1e-6, Number(parameters.recallScale ?? AXIS_DEFAULTS.recallScale));
-  const floor = Math.max(0, Number(parameters.recallFloor ?? AXIS_DEFAULTS.recallFloor));
-  const position = Number.isFinite(Number(p)) ? Number(p) : 0;
+  const base = Math.max(0, finiteParam(parameters.recallBase, AXIS_DEFAULTS.recallBase));
+  const scale = Math.max(1e-6, finiteParam(parameters.recallScale, AXIS_DEFAULTS.recallScale));
+  const floor = Math.max(0, finiteParam(parameters.recallFloor, AXIS_DEFAULTS.recallFloor));
+  const position = finiteParam(p, 0);
   const curve = base * Math.exp(-Math.abs(position) / scale);
   return Math.max(floor, curve);
 }
@@ -170,7 +192,7 @@ export function recallBoost(p, parameters = {}) {
  * @returns the displacement, always `>= 0` and never more than the distance to the habitat.
  */
 export function recallDisplacement(p, parameters = {}) {
-  const position = Number.isFinite(Number(p)) ? Number(p) : 0;
+  const position = finiteParam(p, 0);
   if (position >= 0) return 0;
   return Math.min(Math.abs(position), recallBoost(position, parameters));
 }
@@ -178,15 +200,19 @@ export function recallDisplacement(p, parameters = {}) {
 /**
  * The anchor pair after a recall.
  *
- * @param anchor - current `{pBase, muBase}`.
- * @param muNow - the store's clock.
- * @param parameters - recall parameters and `entranceDepth`.
- * @returns `{pBase, muBase, from, to, boost}` — the new anchor plus what happened, for the audit.
+ * @param anchor - current `{pBase, muBase}`; an anchor without a position is first placed at the habitat (0).
+ * @param muNow - the store's clock (a finite number or non-blank numeric string); an unreadable clock returns `null`
+ *   rather than writing an anchor stamped with NaN (8.6.126).
+ * @param parameters - recall parameters (`recallBase`, `recallScale`, `recallFloor`); invalid values use the defaults.
+ * @returns `{pBase, muBase, from, to, boost}` — the new anchor plus what happened, for the audit; `null` when `muNow`
+ *   is unreadable.
  */
 export function anchorAfterRecall(anchor, muNow, parameters = {}) {
+  const clock = finiteParam(muNow, NaN);
+  if (!Number.isFinite(clock)) return null;
   const current = positionOf(anchor, muNow) ?? 0;
   const boost = recallDisplacement(current, parameters);
-  return { pBase: current + boost, muBase: Number(muNow), from: current, to: current + boost, boost };
+  return { pBase: current + boost, muBase: clock, from: current, to: current + boost, boost };
 }
 
 /**
@@ -267,8 +293,10 @@ export function rescueDepth(parameters = {}) {
  * @returns a sentence naming the lifespan, the rescue depth and the calibration state.
  */
 export function describeAxis(parameters = {}) {
-  const entrance = Number(parameters.entranceDepth ?? AXIS_DEFAULTS.entranceDepth);
-  const perDay = Math.max(1, Number(parameters.muPerDay ?? AXIS_DEFAULTS.muPerDay));
+  // 8.6.126: invalid entranceDepth / muPerDay used to print "R NaN μ" or "NaN d" / "~NaN h"; muPerDay 0 was clamped to
+  // 1 and printed hundreds of days. A non-positive or non-numeric value now uses the shipped default.
+  const entrance = positiveParam(parameters.entranceDepth, AXIS_DEFAULTS.entranceDepth);
+  const perDay = Math.max(1, positiveParam(parameters.muPerDay, AXIS_DEFAULTS.muPerDay));
   const rescue = rescueDepth(parameters);
   const days = (mu) => (mu / perDay).toFixed(1);
   return (
