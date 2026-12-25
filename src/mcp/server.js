@@ -60,13 +60,14 @@ const TOOLS = [
   {
     name: 'loci_search',
     description:
-      'Search the user\'s long-term memory (episodes, boundaries, procedures). Hybrid lexical + entity retrieval; returns total and a cursor. Optional class and tags filters narrow the hits (tags: every named tag must be present); optional asOf (ISO 8601 date or timestamp) reads the memories that were current at that instant instead of now.',
+      'Search the user\'s long-term memory (episodes, boundaries, procedures). Hybrid lexical + entity retrieval; returns total and a cursor. Optional class and tags filters narrow the hits (tags: every named tag must be present); optional asOf (ISO 8601 date or timestamp) reads the memories that were current at that instant instead of now. When more hits exist the text ends with a "next cursor: <token>" line; pass that token as cursor with the same query, scope, class, tags and asOf (limit may change) to fetch the next page. A cursor that is invalid or that belongs to another query or filter set is returned as a tool error (isError true), never as an empty page.',
     inputSchema: {
       type: 'object',
       properties: {
         query: { type: 'string' },
         limit: { type: 'integer', minimum: 1, maximum: 50 },
-        cursor: { type: 'string' },
+        // 8.6.111: describe the opaque cursor the tool already accepted (and prints as "next cursor: …"); additive text only.
+        cursor: { type: 'string', description: 'Opaque token from a previous page\'s "next cursor:" line; reuse it with the same query, scope, class, tags and asOf (limit may change). An invalid or mismatched cursor is a tool error.' },
         detail: { type: 'string', enum: ['snippet', 'overview', 'full'] },
         class: { type: 'string', enum: ['episode', 'boundary', 'procedure'], description: 'Restrict results to one class.' },
         // 8.6.97: the tag filter the CLI gained in 8.6.96, now on the facade too — search() already supports it
@@ -254,6 +255,15 @@ async function callTool(name, args) {
         cursor: typeof args?.cursor === 'string' ? args.cursor : undefined,
         detail: ['snippet', 'overview', 'full'].includes(args?.detail) ? args.detail : 'snippet',
       });
+      // 8.6.111: a rejected cursor is a tool error (isError true), never a rendered empty page. search() reports
+      // cursor-invalid for an undecodable token on ANY query (8.6.110) and cursor-mismatch for a decodable cursor that
+      // belongs to another query / read set / filter set (or to a query with no searchable plan). Before this,
+      // renderSearch printed "total=0 returned=0 hasMore=false" for both, so an MCP caller could not tell a rejected
+      // cursor from "no more hits". The wording is the CLI's refusal without its "search: " prefix, and the thrown
+      // Error becomes { content: [{ type: 'text', text: message }], isError: true } in the JSON-RPC result.
+      if (result.error === 'cursor-invalid') throw new Error('invalid cursor (pass the cursor value printed by a previous search)');
+      if (result.error === 'cursor-mismatch') throw new Error('cursor does not match this query or its filters (run the search again to get a fresh cursor)');
+      if (result.error !== undefined) throw new Error(`search failed: ${String(result.error)}`);
       // Procedure branch hints on MCP search hits (8.6.27), matching the hint host loci_recall prints (8.6.26). The live
       // forest is read lazily once per search, in the caller's readable scopes; only procedure hits are looked up; best
       // effort so a hint can never fail a search. 8.6.100: only for present-time searches — the forest is the live one,
