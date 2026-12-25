@@ -15,7 +15,7 @@ import { openTestStore, workspaceFields } from '../helpers.mjs';
  * dump; empty input, `help`, `HELP`, `--help`, `-h` still return the help as a success, and `help <anything>` stays
  * tolerant. `search` keeps its own option parser and messages (not intercepted by the guard).
  */
-const SEARCH_USAGE = 'usage: /loci search <query> [--all] [--as-of <iso>] [--scope <session|workspace|project|global>] [--limit <1-50>] [--class <episode|boundary|procedure>] [--tag <tag>]...';
+const SEARCH_USAGE = 'usage: /loci search <query> [--all] [--as-of <iso>] [--scope <session|workspace|project|global>] [--limit <1-50>] [--cursor <token>] [--class <episode|boundary|procedure>] [--tag <tag>]...';
 
 function setup(t) {
   const opened = openTestStore(t);

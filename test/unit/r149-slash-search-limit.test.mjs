@@ -14,7 +14,7 @@ import { openTestStore } from '../helpers.mjs';
  * anything else → `search: --limit must be a whole number from 1 to 50` + usage. Validation order: class → tag →
  * as-of → scope → limit → --all/--scope conflict → missing query.
  */
-const USAGE = 'usage: /loci search <query> [--all] [--as-of <iso>] [--scope <session|workspace|project|global>] [--limit <1-50>] [--class <episode|boundary|procedure>] [--tag <tag>]...';
+const USAGE = 'usage: /loci search <query> [--all] [--as-of <iso>] [--scope <session|workspace|project|global>] [--limit <1-50>] [--cursor <token>] [--class <episode|boundary|procedure>] [--tag <tag>]...';
 const hitIds = (text) => text.split('\n').filter((l) => /^m_[A-Z0-9]+ · /.test(l)).map((l) => l.split(' · ')[0]);
 
 function setup(t) {
@@ -166,7 +166,7 @@ test('/loci search refuses bad or repeated --limit values (problem line + usage)
     // help lists the extended usage line and the limit explanation, older lines intact
     const help = await h.slash('help');
     assert.equal(help.kind, 'success', help.text);
-    assert.ok(help.text.includes('search <query> [--all] [--as-of <iso>] [--scope <session|workspace|project|global>] [--limit <1-50>] [--class <episode|boundary|procedure>] [--tag <tag>]...   search the store'), 'help usage line:\n' + help.text);
+    assert.ok(help.text.includes('search <query> [--all] [--as-of <iso>] [--scope <session|workspace|project|global>] [--limit <1-50>] [--cursor <token>] [--class <episode|boundary|procedure>] [--tag <tag>]...   search the store'), 'help usage line:\n' + help.text);
     assert.ok(help.text.includes('--limit 1..50 sets how many hits are returned (default 10; hasMore says more matched)'), 'help explains --limit');
     assert.ok(help.text.includes('--scope narrows to one scope kind (session, workspace, project or global); not with --all'), 'help keeps --scope explanation');
     assert.ok(help.text.includes('--all searches every scope; --as-of reads the revision current at an ISO 8601 instant'), 'help keeps --all/--as-of explanation');

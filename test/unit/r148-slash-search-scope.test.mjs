@@ -15,7 +15,7 @@ import { openTestStore } from '../helpers.mjs';
  * reads`. `--scope` and `--all` contradict each other and are refused together. Validation order: class → tag →
  * as-of → scope (repeated / unknown / value-less) → --all conflict → query.
  */
-const USAGE = 'usage: /loci search <query> [--all] [--as-of <iso>] [--scope <session|workspace|project|global>] [--limit <1-50>] [--class <episode|boundary|procedure>] [--tag <tag>]...';
+const USAGE = 'usage: /loci search <query> [--all] [--as-of <iso>] [--scope <session|workspace|project|global>] [--limit <1-50>] [--cursor <token>] [--class <episode|boundary|procedure>] [--tag <tag>]...';
 const hitIds = (text) => text.split('\n').filter((l) => /^m_[A-Z0-9]+ · /.test(l)).map((l) => l.split(' · ')[0]);
 
 function setup(t) {
@@ -172,7 +172,7 @@ test('/loci search --scope refusals: at most once, known kinds only, never with 
     // help: new usage line + scope explanation, old explanations intact
     const help = await h.slash('help');
     assert.equal(help.kind, 'success', help.text);
-    assert.ok(help.text.includes('search <query> [--all] [--as-of <iso>] [--scope <session|workspace|project|global>] [--limit <1-50>] [--class <episode|boundary|procedure>] [--tag <tag>]...   search the store'), 'help usage line:\n' + help.text);
+    assert.ok(help.text.includes('search <query> [--all] [--as-of <iso>] [--scope <session|workspace|project|global>] [--limit <1-50>] [--cursor <token>] [--class <episode|boundary|procedure>] [--tag <tag>]...   search the store'), 'help usage line:\n' + help.text);
     assert.ok(help.text.includes('--scope narrows to one scope kind (session, workspace, project or global); not with --all'), 'help explains --scope');
     assert.ok(help.text.includes('--all searches every scope; --as-of reads the revision current at an ISO 8601 instant'), 'help keeps --all/--as-of explanation');
     assert.ok(help.text.includes('--class keeps one class; --tag (repeatable) keeps entries carrying every named tag'), 'help keeps class/tag explanation');

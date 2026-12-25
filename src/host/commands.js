@@ -17,11 +17,14 @@ const HELP = [
   'loci <command>',
   '  stats            counts, budget use, channel health',
   '  doctor           health checks with a three-state verdict',
-  '  search <query> [--all] [--as-of <iso>] [--scope <session|workspace|project|global>] [--limit <1-50>] [--class <episode|boundary|procedure>] [--tag <tag>]...   search the store',
+  '  search <query> [--all] [--as-of <iso>] [--scope <session|workspace|project|global>] [--limit <1-50>] [--cursor <token>] [--class <episode|boundary|procedure>] [--tag <tag>]...   search the store',
   '                   --class keeps one class; --tag (repeatable) keeps entries carrying every named tag',
   '                   --all searches every scope; --as-of reads the revision current at an ISO 8601 instant',
   '                   --scope narrows to one scope kind (session, workspace, project or global); not with --all',
   '                   --limit 1..50 sets how many hits are returned (default 10; hasMore says more matched)',
+  '                   --cursor <token> continues a previous page: when more hits exist the answer ends with a',
+  '                   next cursor: <token> line (or --cursor=<token>); reuse it with the same query, scope and',
+  '                   filters (--limit may change); an invalid or mismatched cursor is refused',
   '  review           what the library withheld, and what a person archived',
   '  export           write the Markdown projection',
   '  maintenance      run one maintenance pass now',
@@ -102,13 +105,20 @@ export function registerCommands(ctx, deps) {
             // and no way to ask for more; the range matches the MCP loci_search `limit` argument.
             // `--name value` and `--name=value` work; option values never join the query text. A missing value (end of
             // input or another flag follows) is refused rather than silently dropped, like the CLI.
-            const SEARCH_USAGE = 'usage: /loci search <query> [--all] [--as-of <iso>] [--scope <session|workspace|project|global>] [--limit <1-50>] [--class <episode|boundary|procedure>] [--tag <tag>]...';
+            // 8.6.112: --cursor <token> continues a page returned by a previous /loci search. The slash search used to
+            // dead-end when hasMore stayed true above --limit's ceiling; it now prints `next cursor: <token>` as the
+            // last line while more hits exist and accepts that token back (same query, read set and filters; --limit
+            // may change) exactly like the CLI (8.6.109) and MCP loci_search. A rejected cursor is an error, never an
+            // empty page: search() reports cursor-invalid for an undecodable token on any query and cursor-mismatch
+            // for a token from another query / read set / filter set (both refused below with the CLI's wording).
+            const SEARCH_USAGE = 'usage: /loci search <query> [--all] [--as-of <iso>] [--scope <session|workspace|project|global>] [--limit <1-50>] [--cursor <token>] [--class <episode|boundary|procedure>] [--tag <tag>]...';
             const queryParts = [];
             const classValues = [];
             const rawTags = [];
             const asOfValues = [];
             const scopeValues = [];
             const limitValues = [];
+            const cursorValues = [];
             let searchAll = false;
             for (let index = 0; index < rest.length; index += 1) {
               const token = rest[index];
@@ -117,8 +127,9 @@ export function registerCommands(ctx, deps) {
               const isAsOf = token === '--as-of' || token.startsWith('--as-of=');
               const isScope = token === '--scope' || token.startsWith('--scope=');
               const isLimit = token === '--limit' || token.startsWith('--limit=');
-              if (isClass || isTag || isAsOf || isScope || isLimit) {
-                const name = isClass ? 'class' : isTag ? 'tag' : isAsOf ? 'as-of' : isScope ? 'scope' : 'limit';
+              const isCursor = token === '--cursor' || token.startsWith('--cursor=');
+              if (isClass || isTag || isAsOf || isScope || isLimit || isCursor) {
+                const name = isClass ? 'class' : isTag ? 'tag' : isAsOf ? 'as-of' : isScope ? 'scope' : isLimit ? 'limit' : 'cursor';
                 let value;
                 if (token === `--${name}`) {
                   value = rest[index + 1];
@@ -131,7 +142,8 @@ export function registerCommands(ctx, deps) {
                 else if (isTag) rawTags.push(value);
                 else if (isAsOf) asOfValues.push(value);
                 else if (isScope) scopeValues.push(value);
-                else limitValues.push(value);
+                else if (isLimit) limitValues.push(value);
+                else cursorValues.push(value);
               } else if (token === '--all') {
                 searchAll = true;
               } else if (token.startsWith('--')) {
@@ -190,6 +202,8 @@ export function registerCommands(ctx, deps) {
             if (searchAll && searchScope !== undefined) {
               return { kind: 'error', text: `search: pass either --all or --scope, not both\n${SEARCH_USAGE}` };
             }
+            if (cursorValues.length > 1) return { kind: 'error', text: `search: pass --cursor at most once\n${SEARCH_USAGE}` };
+            const searchCursor = cursorValues.length === 1 ? cursorValues[0] : undefined;
             const query = queryParts.join(' ').trim();
             if (query.length === 0) return { kind: 'error', text: SEARCH_USAGE };
             const result = await search(store, {
@@ -203,11 +217,16 @@ export function registerCommands(ctx, deps) {
               ...(searchTags.length === 0 ? {} : { tags: searchTags }),
               statuses: ['active'],
               limit: searchLimit,
+              ...(searchCursor === undefined ? {} : { cursor: searchCursor }),
               detail: 'snippet',
               channel: store.embedding,
               sessionId: session?.id,
               scopeKey: scopes.workspace,
             });
+            // 8.6.112: a rejected cursor is an error, never an empty page (the same sentences the CLI prints, without
+            // its `search: ` prefix -> with the same `search: ` problem line the slash surface uses everywhere).
+            if (result.error === 'cursor-invalid') return { kind: 'error', text: `search: invalid cursor (pass the --cursor value printed by a previous search)\n${SEARCH_USAGE}` };
+            if (result.error === 'cursor-mismatch') return { kind: 'error', text: `search: cursor does not match this query or its filters (run the search again to get a fresh cursor)\n${SEARCH_USAGE}` };
             // Name the options in effect, like the CLI human header (8.6.96). The numbers here are all post-filter
             // (total/returned/hasMore), so no total-vs-matched note is needed on this surface. A past read says so (the
             // CLI's `as of <ISO>` wording); --all is named too so a wider result set cannot be read as this project's.
@@ -217,7 +236,9 @@ export function registerCommands(ctx, deps) {
             const filterNote = `${searchClass === undefined ? '' : ` · class ${searchClass}`}${searchTags.length === 0 ? '' : ` · tags ${searchTags.join(' + ')}`}`;
             // 8.6.102: name an explicit --limit so a truncated list is never mistaken for the default page (hasMore says more matched).
             const limitNote = limitExplicit ? ` · limit ${searchLimit}` : '';
-            const lines = [`total=${result.total} returned=${result.returned} hasMore=${result.hasMore}${asOfNote}${allNote}${scopeNote}${filterNote}${limitNote}`];
+            // 8.6.112: a continued page is named in the header (` · cursor`, after ` · limit <n>` when --limit is explicit).
+            const cursorNote = searchCursor === undefined ? '' : ' · cursor';
+            const lines = [`total=${result.total} returned=${result.returned} hasMore=${result.hasMore}${asOfNote}${allNote}${scopeNote}${filterNote}${limitNote}${cursorNote}`];
             for (const hit of result.hits) {
               lines.push(`${hit.id} · ${hit.class ?? 'entry'} · ${formatDate(hit.validFrom)} · ${hit.title}`);
               // 8.6.91: hits carry flags now — say when a credential-like value was redacted instead of showing it as ordinary.
@@ -235,6 +256,9 @@ export function registerCommands(ctx, deps) {
               lines.push(`withheld: ${result.withheld} entr${Number(result.withheld) === 1 ? 'y' : 'ies'} ${withheldScope} withheld by the safety gate (instruction-like or index-echo) and not searchable · /loci review lists them`);
             }
             if (result.total === 0) lines.push('no match');
+            // 8.6.112: when more hits exist, hand over the opaque token for the next page (same wording as CLI search
+            // and MCP loci_search). Only a real page with hasMore prints it; the last page (hasMore false) does not.
+            if (result.hasMore && typeof result.cursor === 'string' && result.cursor.length > 0) lines.push(`next cursor: ${result.cursor}`);
             return { kind: 'success', text: lines.join('\n') };
           }
           case 'review': {
