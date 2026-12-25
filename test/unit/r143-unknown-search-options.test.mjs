@@ -20,7 +20,8 @@ import { openTestStore, workspaceFields } from '../helpers.mjs';
  */
 const repo = join(import.meta.dirname, '..', '..');
 const cli = join(repo, 'scripts', 'cli.mjs');
-const CLI_USAGE = 'usage: dsh-loci search <query> [--all] [--as-of <iso>] [--class <episode|boundary|procedure>] [--tag <tag>]...';
+// 8.6.107: CLI search gained --scope and --limit (r154), so its usage line lists them too.
+const CLI_USAGE = 'usage: dsh-loci search <query> [--all] [--as-of <iso>] [--scope <session|workspace|project|global>] [--limit <1-50>] [--class <episode|boundary|procedure>] [--tag <tag>]...';
 // 8.6.99: /loci search gained --all and --as-of (r146), so the usage line lists them too; --all is no longer unknown.
 const SLASH_USAGE = 'usage: /loci search <query> [--all] [--as-of <iso>] [--scope <session|workspace|project|global>] [--limit <1-50>] [--class <episode|boundary|procedure>] [--tag <tag>]...';
 const runCli = (home, args) => spawnSync(process.execPath, ['--disable-warning=ExperimentalWarning', cli, ...args, '--home', home], { cwd: home, encoding: 'utf8', timeout: 60_000 });

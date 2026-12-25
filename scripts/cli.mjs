@@ -720,7 +720,9 @@ switch (command) {
       }
       return values;
     };
-    const SEARCH_USAGE = 'usage: dsh-loci search <query> [--all] [--as-of <iso>] [--class <episode|boundary|procedure>] [--tag <tag>]...';
+    // 8.6.107: the usage line names --scope and --limit, the two options this round adds (in the same order the host
+    // `/loci search` shows them).
+    const SEARCH_USAGE = 'usage: dsh-loci search <query> [--all] [--as-of <iso>] [--scope <session|workspace|project|global>] [--limit <1-50>] [--class <episode|boundary|procedure>] [--tag <tag>]...';
     const classValues = searchOption('class');
     let searchClass;
     if (classValues.length > 1) {
@@ -747,24 +749,80 @@ switch (command) {
       break;
     }
     const searchTags = [...new Set(rawSearchTags)];
+    // 8.6.107: --scope <session|workspace|project|global> and --limit <1-50> — the CLI counterparts of the host
+    // `/loci search` options (8.6.101 / 8.6.102) and of MCP `loci_search`'s `scope` / `limit` arguments. --scope narrows
+    // the read set to one scope kind (that kind's key plus the global key — readScopeKeys's rule, same as MCP), and
+    // contradicts --all (every scope in the store), so the two are refused together instead of one silently winning.
+    // --limit caps the number of hits returned; the default stays 20 (the CLI's own page size). Both accept
+    // `--name value` and `--name=value`, and their values never leak into the query text.
+    const scopeValues = searchOption('scope');
+    let searchScope;
+    if (scopeValues.length > 1) {
+      console.error('search: pass --scope at most once');
+      console.error(SEARCH_USAGE);
+      process.exitCode = 2;
+      break;
+    }
+    if (scopeValues.length === 1) {
+      const wanted = scopeValues[0].trim().toLowerCase();
+      if (!['session', 'workspace', 'project', 'global'].includes(wanted)) {
+        console.error(`search: unknown scope "${scopeValues[0]}" (expected session, workspace, project or global)`);
+        console.error(SEARCH_USAGE);
+        process.exitCode = 2;
+        break;
+      }
+      searchScope = wanted;
+    }
+    const limitValues = searchOption('limit');
+    let searchLimit = 20;
+    let limitExplicit = false;
+    if (limitValues.length > 1) {
+      console.error('search: pass --limit at most once');
+      console.error(SEARCH_USAGE);
+      process.exitCode = 2;
+      break;
+    }
+    if (limitValues.length === 1) {
+      const rawLimit = String(limitValues[0]).trim();
+      // Whole numbers only (no sign, decimal point or exponent); 1..50 like the host / MCP limits.
+      const limitNumber = /^\d+$/.test(rawLimit) ? Number(rawLimit) : NaN;
+      if (!Number.isSafeInteger(limitNumber) || limitNumber < 1 || limitNumber > 50) {
+        console.error('search: --limit must be a whole number from 1 to 50');
+        console.error(SEARCH_USAGE);
+        process.exitCode = 2;
+        break;
+      }
+      searchLimit = limitNumber;
+      limitExplicit = true;
+    }
+    const searchAllScopes = argv.includes('--all');
+    if (searchAllScopes && searchScope !== undefined) {
+      console.error('search: pass either --all or --scope, not both');
+      console.error(SEARCH_USAGE);
+      process.exitCode = 2;
+      break;
+    }
     // 8.6.98: refuse options this subcommand does not know instead of silently skipping them — before this a typo like
     // `search rollout --clas boundary` dropped `--clas` and searched the value as ordinary words. Only the options search
-    // reads are accepted: --home, --as-of, --all, --json, --class, --tag (plus the = forms of --class and --tag).
-    const SEARCH_OPTIONS = new Set(['--home', '--as-of', '--all', '--json', '--class', '--tag']);
+    // reads are accepted: --home, --as-of, --all, --json, --class, --tag (plus the = forms of --class and --tag), and
+    // since 8.6.107 --scope and --limit (plus their = forms).
+    const SEARCH_OPTIONS = new Set(['--home', '--as-of', '--all', '--json', '--class', '--tag', '--scope', '--limit']);
     const unknownOption = argv.slice(1).find((token) => token.startsWith('--')
-      && !SEARCH_OPTIONS.has(token) && !token.startsWith('--class=') && !token.startsWith('--tag='));
+      && !SEARCH_OPTIONS.has(token) && !token.startsWith('--class=') && !token.startsWith('--tag=')
+      && !token.startsWith('--scope=') && !token.startsWith('--limit='));
     if (unknownOption !== undefined) {
       console.error(`search: unknown option ${unknownOption}`);
       console.error(SEARCH_USAGE);
       process.exitCode = 2;
       break;
     }
-    // Query text = every positional token. Flag values (--home <dir>, --as-of <date>, --class <c>, --tag <t>) must not
-    // leak into the query: before this, `search semver --as-of 2026-12-20` searched for "semver 2026-12-20".
+    // Query text = every positional token. Flag values (--home <dir>, --as-of <date>, --class <c>, --tag <t>, --scope <s>,
+    // --limit <n>) must not leak into the query: before this, `search semver --as-of 2026-12-20` searched for
+    // "semver 2026-12-20".
     const queryTokens = [];
     for (let i = 1; i < argv.length; i += 1) {
       const token = argv[i];
-      if (token === '--home' || token === '--as-of' || token === '--class' || token === '--tag') { i += 1; continue; }
+      if (token === '--home' || token === '--as-of' || token === '--class' || token === '--tag' || token === '--scope' || token === '--limit') { i += 1; continue; }
       if (token.startsWith('--')) continue;
       queryTokens.push(token);
     }
@@ -774,7 +832,6 @@ switch (command) {
       process.exitCode = 2;
       break;
     }
-    const searchAllScopes = argv.includes('--all');
     // `verified` and `candidate` were statuses before migration 17 collapsed them into `active`; a filter naming values
     // that no longer exist matches nothing, so `search` from the CLI returned an empty list for any non-empty store.
     const asOfRaw = flag('as-of');
@@ -795,10 +852,17 @@ switch (command) {
     const result = await withStore(async (store) => {
       // Default stays the current directory's scope (the same restriction the model's recall has). --all searches
       // every scope in the store, like `review --all`; without it a person running the CLI from an unrelated folder
-      // used to get "total=0" with no hint that their memories lived in another workspace scope.
-      const { scopeKeys, scopes } = searchAllScopes
-        ? { scopes: { workspace: undefined }, scopeKeys: store.allScopeKeys() }
-        : sessionsScope();
+      // used to get "total=0" with no hint that their memories lived in another workspace scope. 8.6.107: --scope narrows
+      // to one scope kind (that kind's key plus the global key) — the same readScopeKeys call the host / MCP surfaces use.
+      let scopeKeys;
+      let scopes;
+      if (searchAllScopes) {
+        scopes = { workspace: undefined };
+        scopeKeys = store.allScopeKeys();
+      } else {
+        ({ scopes } = sessionsScope());
+        scopeKeys = readScopeKeys(scopes, { scope: searchScope, includeGlobal: true });
+      }
       return search(store, {
         query,
         scopeKeys,
@@ -806,7 +870,7 @@ switch (command) {
         ...(searchClass === undefined ? {} : { classes: [searchClass] }),
         ...(searchTags.length === 0 ? {} : { tags: searchTags }),
         statuses: ['active'],
-        limit: 20,
+        limit: searchLimit,
         detail: 'snippet',
         channel: store.embedding,
         sessionId: 'cli',
@@ -815,10 +879,14 @@ switch (command) {
     });
     if (result === undefined) break;
     const asOfNote = Number.isFinite(asOf) ? `as of ${new Date(asOf).toISOString()}` : undefined;
-    if (json) console.log(JSON.stringify({ ...result, asOf: asOf ?? null, scope: searchAllScopes ? 'all' : 'cwd' }, null, 2));
+    // JSON `scope` names what was read: 'all' with --all, the scope kind with --scope, 'cwd' otherwise (the value it
+    // already had before 8.6.107).
+    if (json) console.log(JSON.stringify({ ...result, asOf: asOf ?? null, scope: searchAllScopes ? 'all' : searchScope === undefined ? 'cwd' : searchScope }, null, 2));
     else {
       // An answer about the past must say so, and every hit line names its class like loci_recall / loci_search do.
-      console.log(`total=${result.total} matched=${result.matchedTotal} partial=${result.partial} took=${result.tookMs}ms${asOfNote === undefined ? '' : ` · ${asOfNote}`}${searchAllScopes ? ' · all scopes' : ''}${searchClass === undefined ? '' : ` · class ${searchClass}`}${searchTags.length === 0 ? '' : ` · tags ${searchTags.join(' + ')}`}`);
+      // 8.6.107: the header also names an explicit --scope and an explicit --limit (order: as of → all scopes → scope →
+      // class → tags → limit, the same order the host /loci search uses).
+      console.log(`total=${result.total} matched=${result.matchedTotal} partial=${result.partial} took=${result.tookMs}ms${asOfNote === undefined ? '' : ` · ${asOfNote}`}${searchAllScopes ? ' · all scopes' : ''}${searchScope === undefined ? '' : ` · scope ${searchScope}`}${searchClass === undefined ? '' : ` · class ${searchClass}`}${searchTags.length === 0 ? '' : ` · tags ${searchTags.join(' + ')}`}${limitExplicit ? ` · limit ${searchLimit}` : ''}`);
       // 8.6.96: under the tag filter `total` is the post-filter hit count while `matched`/`partial` are the lexical counts
       // computed before the filter (search() semantics, unchanged) — say so instead of leaving a puzzling 0 matched=3.
       if (searchTags.length > 0) console.log('note: total counts only hits carrying every named tag; matched/partial are the lexical match counts before the tag filter');
@@ -832,9 +900,16 @@ switch (command) {
       // always returns `withheld`: the count of withheld entries under this search's structured filters (scope, class,
       // as-of — not the query text). The JSON path already carried it, the human path used to drop it.
       if (Number(result.withheld) > 0) {
-        console.log(`withheld: ${result.withheld} entr${Number(result.withheld) === 1 ? 'y' : 'ies'} ${searchAllScopes ? 'in this store' : 'in this scope'} withheld by the safety gate (instruction-shaped or index-echo) and not searchable · ${searchAllScopes ? 'dsh-loci review --all' : 'dsh-loci review'} lists withheld entries`);
+        // 8.6.107: with --scope the count is over the keys that scope reads (its kind plus global), and the review hint
+        // widens to `--all` because the held entries may live outside this project. Default and --all wording unchanged.
+        const withheldWhere = searchAllScopes ? 'in this store' : searchScope === undefined ? 'in this scope' : `in the scopes --scope ${searchScope} reads`;
+        const withheldReview = searchAllScopes || searchScope !== undefined ? 'dsh-loci review --all' : 'dsh-loci review';
+        console.log(`withheld: ${result.withheld} entr${Number(result.withheld) === 1 ? 'y' : 'ies'} ${withheldWhere} withheld by the safety gate (instruction-shaped or index-echo) and not searchable · ${withheldReview} lists withheld entries`);
       }
-      if (result.total === 0 && !searchAllScopes) console.log('note: searched only the scope of the current directory. Pass --all to search every scope in this store.');
+      if (result.total === 0 && !searchAllScopes) {
+        if (searchScope === undefined) console.log('note: searched only the scope of the current directory. Pass --all to search every scope in this store.');
+        else console.log(`note: searched only the scopes --scope ${searchScope} reads. Pass --all to search every scope in this store.`);
+      }
     }
     break;
   }
@@ -1489,9 +1564,16 @@ switch (command) {
 
   journal [--days=N] [--json]  人类的视图：最近记了什么 / 什么在被召回（hit）或打开 / 什么沉了
   doctor | stats | journal | export | reindex | maintenance | snapshots
-  search <query> [--all] [--as-of <iso>] [--class <episode|boundary|procedure>] [--tag <tag>]...
+  search <query> [--all] [--as-of <iso>] [--scope <session|workspace|project|global>] [--limit <1-50>] [--class <episode|boundary|procedure>] [--tag <tag>]...
                                           ranked hits; default scope = this directory (the model's recall scope),
-                                          --all searches every scope in the store. --class keeps only that class;
+                                          --all searches every scope in the store. --scope narrows to one scope kind
+                                          (session, workspace, project or global: that kind's key plus the global
+                                          key, the same read set MCP loci_search scope and /loci search use) and
+                                          cannot be combined with --all. --limit caps the hits returned (whole
+                                          number 1..50; default 20; JSON reports returned / hasMore / total). --scope
+                                          and --limit accept --name value or --name=value too, and an unknown scope,
+                                          out-of-range limit or repeated option is refused (exit 2).
+                                          --class keeps only that class;
                                           --tag (repeatable) keeps only entries carrying every named tag; both accept
                                           --name value or --name=value and an unknown/empty value is refused (exit 2).
                                           When the safety gate withholds entries in scope, a note reports how many
