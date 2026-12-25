@@ -6,11 +6,17 @@
  * @module dsh-loci/commands
  */
 import { runDoctor, formatDoctor } from './doctor.js';
+import { readFileSync } from 'node:fs';
 import { exportMarkdown } from './store/export.js';
 import { search } from './store/search.js';
 import { resolveScopes, readScopeKeys } from './scope.js';
 import { parseAsOfInstant } from './asof.js';
 import { formatDate } from './inject/index-section.js';
+
+// 8.6.118: the declared host range lives in package.json (one home; scripts/cli.mjs reads the same field). Reading it
+// here lets `/loci doctor` judge the recorded host version exactly as `dsh-loci doctor` does, instead of passing no
+// range at all (which degraded every outside-range store to "range not parsed; assumed fine" on the slash surface).
+const DOCTOR_ENGINES = JSON.parse(readFileSync(new URL('../../package.json', import.meta.url), 'utf8')).engines;
 
 /** Help text shown by `/loci` and `/loci help`. */
 const HELP = [
@@ -89,7 +95,12 @@ export function registerCommands(ctx, deps) {
           }
           case 'doctor': {
             if (rest.length > 0) return unexpected('doctor', rest[0]);
-            return { kind: runDoctor({ store, paths, config }).status === 'fail' ? 'error' : 'success', text: formatDoctor(runDoctor({ store, paths, config })) };
+            // 8.6.118: run the checks once and use that one report for both the verdict and the text. The old line
+            // called runDoctor twice — two full health/duplicate/filesystem passes per `/loci doctor`, and the kind
+            // could in principle disagree with the printed report. engines is the shipped manifest's range, so the
+            // host row warns when the recorded host is outside it (matching the CLI doctor).
+            const report = runDoctor({ store, paths, config, engines: DOCTOR_ENGINES });
+            return { kind: report.status === 'fail' ? 'error' : 'success', text: formatDoctor(report) };
           }
           case 'search': {
             // 8.6.97: the same two structured filters the CLI learned in 8.6.96, read from the slash arguments:

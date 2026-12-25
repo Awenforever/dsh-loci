@@ -37,8 +37,8 @@ _As of 2026-12-19 (Asia/Shanghai)._
 
 | | Now |
 |---|---|
-| Version | **8.6.117**, schema v23 |
-| Distribution | **Published on npm as `latest`** — tag `v8.6.117`, OIDC provenance; also installable from the repository |
+| Version | **8.6.118**, schema v23 |
+| Distribution | **Published on npm as `latest`** — tag `v8.6.118`, OIDC provenance; also installable from the repository |
 | DSH compatibility | **Verified against DSH 0.3.0-rc.4 and 0.3.0-rc.5** — rc.4: official desktop install and isolated host: docked Memory card, real `loci_record`/`loci_recall` turns, no-dock three-card fallback, five Memory tabs + Refresh, dock side toggle; **rc.5 (2026-12-24, 8.6.79, isolated host on `valentines`)**: compat-probe 9/9 on the npm package and the desktop `app.asar`, Memory card `v8.6.79`, five Memory tabs, panel API write/read round trip (`hostVersion "0.3.0-rc.5"`), reload picks up the saved entry, 0 errors (Z.118). `engines.dsh` `>=0.2.2-rc.1 <0.4.0-0` |
 | Real model, end to end | **Verified** — in an isolated profile whose prompt named no tools, a real model recorded a constraint on its own (2026-11-21); on rc.4 a real `loci_record` → `loci_recall` round trip returned the written entry (2026-12-18) |
 | Trigger surface | **Named system-prompt section** delivered through `dsh-prompt-registry` (`loci-rules`); the `AGENTS.md` protocol block is only the fallback when the registry entry is absent |
@@ -70,7 +70,7 @@ From a local tarball:
 ```powershell
 npm pack --quiet
 $env:DSH_HOME = "$env:TEMP\loci-test"
-dsh plugin --profile web add <path>\dsh-loci-8.6.117.tgz
+dsh plugin --profile web add <path>\dsh-loci-8.6.118.tgz
 dsh --profile web --dump-config      # should list - id: dsh-loci
 ```
 
