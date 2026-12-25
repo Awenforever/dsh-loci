@@ -17,9 +17,10 @@ const HELP = [
   'loci <command>',
   '  stats            counts, budget use, channel health',
   '  doctor           health checks with a three-state verdict',
-  '  search <query> [--all] [--as-of <iso>] [--class <episode|boundary|procedure>] [--tag <tag>]...   search the store',
+  '  search <query> [--all] [--as-of <iso>] [--scope <session|workspace|project|global>] [--class <episode|boundary|procedure>] [--tag <tag>]...   search the store',
   '                   --class keeps one class; --tag (repeatable) keeps entries carrying every named tag',
   '                   --all searches every scope; --as-of reads the revision current at an ISO 8601 instant',
+  '                   --scope narrows to one scope kind (session, workspace, project or global); not with --all',
   '  review           what the library withheld, and what a person archived',
   '  export           write the Markdown projection',
   '  maintenance      run one maintenance pass now',
@@ -83,21 +84,27 @@ export function registerCommands(ctx, deps) {
             // named tag must be present — search()'s AND tag filter). 8.6.99 adds the CLI's two other search options:
             // --all (every scope in the store, not just this project's read set) and --as-of <iso> (the revision that
             // was current at an ISO 8601 instant, strict parser shared with the CLI search / host tools / API).
+            // 8.6.101 adds the MCP `loci_search` scope argument to this surface: --scope <session|workspace|project|global>
+            // narrows the read set to one scope kind with readScopeKeys(scopes, { scope }) — the same keys the MCP
+            // `scope` argument reads (that kind plus the global key, except for `global` itself). It contradicts --all
+            // (every scope in the store) and the two are refused together rather than one silently winning.
             // `--name value` and `--name=value` work; option values never join the query text. A missing value (end of
             // input or another flag follows) is refused rather than silently dropped, like the CLI.
-            const SEARCH_USAGE = 'usage: /loci search <query> [--all] [--as-of <iso>] [--class <episode|boundary|procedure>] [--tag <tag>]...';
+            const SEARCH_USAGE = 'usage: /loci search <query> [--all] [--as-of <iso>] [--scope <session|workspace|project|global>] [--class <episode|boundary|procedure>] [--tag <tag>]...';
             const queryParts = [];
             const classValues = [];
             const rawTags = [];
             const asOfValues = [];
+            const scopeValues = [];
             let searchAll = false;
             for (let index = 0; index < rest.length; index += 1) {
               const token = rest[index];
               const isClass = token === '--class' || token.startsWith('--class=');
               const isTag = token === '--tag' || token.startsWith('--tag=');
               const isAsOf = token === '--as-of' || token.startsWith('--as-of=');
-              if (isClass || isTag || isAsOf) {
-                const name = isClass ? 'class' : isTag ? 'tag' : 'as-of';
+              const isScope = token === '--scope' || token.startsWith('--scope=');
+              if (isClass || isTag || isAsOf || isScope) {
+                const name = isClass ? 'class' : isTag ? 'tag' : isAsOf ? 'as-of' : 'scope';
                 let value;
                 if (token === `--${name}`) {
                   value = rest[index + 1];
@@ -108,7 +115,8 @@ export function registerCommands(ctx, deps) {
                 }
                 if (isClass) classValues.push(value);
                 else if (isTag) rawTags.push(value);
-                else asOfValues.push(value);
+                else if (isAsOf) asOfValues.push(value);
+                else scopeValues.push(value);
               } else if (token === '--all') {
                 searchAll = true;
               } else if (token.startsWith('--')) {
@@ -142,13 +150,26 @@ export function registerCommands(ctx, deps) {
                 return { kind: 'error', text: `search: --as-of must be an ISO 8601 date or timestamp\n${SEARCH_USAGE}` };
               }
             }
+            if (scopeValues.length > 1) return { kind: 'error', text: `search: pass --scope at most once\n${SEARCH_USAGE}` };
+            let searchScope;
+            if (scopeValues.length === 1) {
+              const wanted = scopeValues[0].trim().toLowerCase();
+              if (!['session', 'workspace', 'project', 'global'].includes(wanted)) {
+                return { kind: 'error', text: `search: unknown scope "${scopeValues[0]}" (expected session, workspace, project or global)\n${SEARCH_USAGE}` };
+              }
+              searchScope = wanted;
+            }
+            if (searchAll && searchScope !== undefined) {
+              return { kind: 'error', text: `search: pass either --all or --scope, not both\n${SEARCH_USAGE}` };
+            }
             const query = queryParts.join(' ').trim();
             if (query.length === 0) return { kind: 'error', text: SEARCH_USAGE };
             const result = await search(store, {
               query,
-              // --all reads every scope in the store (the same store-wide list the CLI --all uses); the default stays
-              // this project's readable scopes.
-              scopeKeys: searchAll ? store.allScopeKeys() : scopeKeys,
+              // --all reads every scope in the store (the same store-wide list the CLI --all uses); --scope narrows to
+              // one scope kind exactly as the MCP loci_search `scope` argument does; the default stays this project's
+              // readable scopes.
+              scopeKeys: searchAll ? store.allScopeKeys() : searchScope === undefined ? scopeKeys : readScopeKeys(scopes, { scope: searchScope, includeGlobal: true }),
               asOf: searchAsOf,
               ...(searchClass === undefined ? {} : { classes: [searchClass] }),
               ...(searchTags.length === 0 ? {} : { tags: searchTags }),
@@ -164,8 +185,9 @@ export function registerCommands(ctx, deps) {
             // CLI's `as of <ISO>` wording); --all is named too so a wider result set cannot be read as this project's.
             const asOfNote = searchAsOf === undefined ? '' : ` · as of ${new Date(searchAsOf).toISOString()}`;
             const allNote = searchAll ? ' · all scopes' : '';
+            const scopeNote = searchScope === undefined ? '' : ` · scope ${searchScope}`;
             const filterNote = `${searchClass === undefined ? '' : ` · class ${searchClass}`}${searchTags.length === 0 ? '' : ` · tags ${searchTags.join(' + ')}`}`;
-            const lines = [`total=${result.total} returned=${result.returned} hasMore=${result.hasMore}${asOfNote}${allNote}${filterNote}`];
+            const lines = [`total=${result.total} returned=${result.returned} hasMore=${result.hasMore}${asOfNote}${allNote}${scopeNote}${filterNote}`];
             for (const hit of result.hits) {
               lines.push(`${hit.id} · ${hit.class ?? 'entry'} · ${formatDate(hit.validFrom)} · ${hit.title}`);
               // 8.6.91: hits carry flags now — say when a credential-like value was redacted instead of showing it as ordinary.
@@ -175,8 +197,12 @@ export function registerCommands(ctx, deps) {
             // say how many (count only, never the withheld text). The number comes from search()'s `withheld`, which
             // counts withheld entries under the structured filters (scope / class / as-of — not the query text or tags).
             // 8.6.99: with --all the store may hold other projects' held entries, so the wording says "in this store".
+            // 8.6.101: with --scope the count is over the keys that scope reads (the kind itself plus the global key for
+            // a non-global kind — readScopeKeys's existing rule, same as MCP loci_search scope), so the wording says
+            // exactly that instead of claiming "in this project".
             if (Number(result.withheld) > 0) {
-              lines.push(`withheld: ${result.withheld} entr${Number(result.withheld) === 1 ? 'y' : 'ies'} ${searchAll ? 'in this store' : 'in this project'} withheld by the safety gate (instruction-like or index-echo) and not searchable · /loci review lists them`);
+              const withheldScope = searchAll ? 'in this store' : searchScope === undefined ? 'in this project' : `in the scopes --scope ${searchScope} reads`;
+              lines.push(`withheld: ${result.withheld} entr${Number(result.withheld) === 1 ? 'y' : 'ies'} ${withheldScope} withheld by the safety gate (instruction-like or index-echo) and not searchable · /loci review lists them`);
             }
             if (result.total === 0) lines.push('no match');
             return { kind: 'success', text: lines.join('\n') };

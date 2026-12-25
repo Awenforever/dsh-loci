@@ -18,7 +18,7 @@ import { formatDate } from '../../src/host/inject/index-section.js';
  * Refusals: bad/empty `--as-of` → `search: --as-of must be an ISO 8601 date or timestamp` + usage; repeated
  * `--as-of` → `search: pass --as-of at most once` + usage.
  */
-const USAGE = 'usage: /loci search <query> [--all] [--as-of <iso>] [--class <episode|boundary|procedure>] [--tag <tag>]...';
+const USAGE = 'usage: /loci search <query> [--all] [--as-of <iso>] [--scope <session|workspace|project|global>] [--class <episode|boundary|procedure>] [--tag <tag>]...';
 const hitIds = (text) => text.split('\n').filter((l) => /^m_[A-Z0-9]+ · /.test(l)).map((l) => l.split(' · ')[0]);
 
 function setup(t) {
@@ -168,7 +168,7 @@ test('/loci search refuses bad --as-of values (problem line + usage) and help li
     // help lists the extended usage line and the two new meanings
     const help = await h.slash('help');
     assert.equal(help.kind, 'success', help.text);
-    assert.ok(help.text.includes('search <query> [--all] [--as-of <iso>] [--class <episode|boundary|procedure>] [--tag <tag>]...'), 'help usage line:\n' + help.text);
+    assert.ok(help.text.includes('search <query> [--all] [--as-of <iso>] [--scope <session|workspace|project|global>] [--class <episode|boundary|procedure>] [--tag <tag>]...'), 'help usage line:\n' + help.text);
     assert.ok(help.text.includes('--all searches every scope; --as-of reads the revision current at an ISO 8601 instant'), 'help explains --all / --as-of');
     assert.ok(help.text.includes('--class keeps one class; --tag (repeatable) keeps entries carrying every named tag'), 'help keeps the class/tag explanation');
 
