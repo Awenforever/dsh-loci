@@ -5,6 +5,10 @@ import { prepareForStorage } from '../../src/host/inject/sanitize.js';
 const A20 = 'A'.repeat(20);
 const B20 = 'B'.repeat(20);
 const prep = (input, policy = 'redact') => prepareForStorage({ title: 'R110 clean title', body: 'R110 clean body', ...input }, { secretPolicy: policy });
+// R144: same convention as r113/r114/r117 — V8 coverage instrumentation (`node --test --experimental-test-coverage`, the
+// coverage gate) sets NODE_V8_COVERAGE in the test children and slows JS roughly 3-6x, so these wall-clock bounds are
+// scaled only in that instrumented run. Plain `npm test` runs keep the original limits and still fail on a regression.
+const perfScale = process.env.NODE_V8_COVERAGE ? 6 : 1;
 
 /**
  * Round 110 (8.6.68) — independent reviewer-r106 findings on 8.6.67 (0 BLOCKER / 2 FIX / 4 NOTE):
@@ -55,7 +59,7 @@ test('R110/FIX-2: many identical or near-identical raw tag variants sharing one 
   assert.equal(r.tags.length, 1);
   assert.equal(r.tags[0], '[REDACTED:credential-assignment-cjk] '.repeat(4).trimEnd());
   assert.equal((r.tags[0].match(/\[REDACTED:credential-assignment-cjk\]/g) || []).length, 4);
-  assert.ok(msIdentical < 3000, `4000 identical raw tag variants took ${msIdentical} ms`);
+  assert.ok(msIdentical < 3000 * perfScale, `4000 identical raw tag variants took ${msIdentical} ms (limit ${3000 * perfScale} ms, scale ${perfScale})`);
 
   // Truly distinct raw strings (leading space counts 0..999 differ, so dedupe by raw cannot skip them) that all
   // clean to the same tag. NOTE: an earlier version used i % 37 (only 37 unique); reviewer-r107 NOTE-2 caught that.
@@ -67,7 +71,7 @@ test('R110/FIX-2: many identical or near-identical raw tag variants sharing one 
   const msDistinct = Date.now() - t1;
   assert.equal(r2.tags.length, 1);
   assert.equal(r2.tags[0], r.tags[0]);
-  assert.ok(msDistinct < 4000, `1000 actually distinct raw tag variants took ${msDistinct} ms`);
+  assert.ok(msDistinct < 4000 * perfScale, `1000 actually distinct raw tag variants took ${msDistinct} ms (limit ${4000 * perfScale} ms, scale ${perfScale})`);
 });
 
 test('R110/NOTE-2: glued/folded extra reads are always redact-mode, so their hits match redact; primary reject may still list extra chained pattern names', () => {

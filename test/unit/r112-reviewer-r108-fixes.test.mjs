@@ -7,6 +7,10 @@ const A20 = 'A'.repeat(20);
 const B20 = 'B'.repeat(20);
 const Q20 = 'Q'.repeat(20);
 const prep = (input, policy = 'redact') => prepareForStorage({ title: 'R112 clean title', body: 'R112 clean body', ...input }, { secretPolicy: policy });
+// R144: same convention as r113/r114/r117 — V8 coverage instrumentation (`node --test --experimental-test-coverage`, the
+// coverage gate) sets NODE_V8_COVERAGE in the test children and slows JS roughly 3-6x, so these wall-clock bounds are
+// scaled only in that instrumented run. Plain `npm test` runs keep the original limits and still fail on a regression.
+const perfScale = process.env.NODE_V8_COVERAGE ? 6 : 1;
 
 /**
  * Round 112 (8.6.70) — independent reviewer-r108 findings on 8.6.69 (0 BLOCKER / 4 FIX / 3 NOTE):
@@ -95,13 +99,13 @@ test('R112/FIX-4: bracket-heavy inputs stay fast (O(n) stack folding; no per-[ 2
   const body8k = prep({ title: 'R112 perf title', body: '['.repeat(8192) });
   const ms8k = Date.now() - t0;
   assert.equal(body8k.body.length, 8192);
-  assert.ok(ms8k < 1000, `8KB all-[ body took ${ms8k} ms`);
+  assert.ok(ms8k < 1000 * perfScale, `8KB all-[ body took ${ms8k} ms (limit ${1000 * perfScale} ms, scale ${perfScale})`);
 
   const t1 = Date.now();
   const bodyBig = prep({ title: 'R112 perf title', body: '['.repeat(245760) });
   const msBig = Date.now() - t1;
   assert.equal(bodyBig.body.length, 8192);
-  assert.ok(msBig < 1200, `245KB all-[ body took ${msBig} ms`);
+  assert.ok(msBig < 1200 * perfScale, `245KB all-[ body took ${msBig} ms (limit ${1200 * perfScale} ms, scale ${perfScale})`);
 
   // 16 distinct raw tags (distinct leading prefix chars so seenRaw cannot dedupe) each with 16000 '['; JSON ~256 KB.
   const rawTags = Array.from({ length: 16 }, (_, i) => 't' + String.fromCharCode(97 + i) + '['.repeat(16000));
@@ -110,13 +114,13 @@ test('R112/FIX-4: bracket-heavy inputs stay fast (O(n) stack folding; no per-[ 2
   const tagHeavy = prep({ title: 'R112 perf title', body: 'R112 clean body', tags: rawTags });
   const msTags = Date.now() - t2;
   assert.equal(tagHeavy.tags.length, 16);
-  assert.ok(msTags < 1500, `16 bracket-heavy tags took ${msTags} ms`);
+  assert.ok(msTags < 1500 * perfScale, `16 bracket-heavy tags took ${msTags} ms (limit ${1500 * perfScale} ms, scale ${perfScale})`);
 
   const t3 = Date.now();
   const repeated = prep({ title: 'R112 perf title', body: '[REDACTED:'.repeat(819) });
   const msRepeated = Date.now() - t3;
   assert.equal(repeated.body.length, 8190);
-  assert.ok(msRepeated < 1500, `8KB repeated [REDACTED: took ${msRepeated} ms`);
+  assert.ok(msRepeated < 1500 * perfScale, `8KB repeated [REDACTED: took ${msRepeated} ms (limit ${1500 * perfScale} ms, scale ${perfScale})`);
 });
 
 test('R112/NOTE-2: JSON/JSON5 quoted credential keys are detected, redacted or rejected; benign JSON stays untouched', () => {
