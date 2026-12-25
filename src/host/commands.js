@@ -56,9 +56,16 @@ export function registerCommands(ctx, deps) {
         sessionIds: typeof sessionDescendants === 'function' ? sessionDescendants(session?.id) : undefined,
       });
       const scopeKeys = readScopeKeys(scopes, { includeGlobal: true });
+      const verbName = (verb ?? '').toLowerCase() || 'help';
       try {
-        switch ((verb ?? 'help').toLowerCase()) {
+        // 8.6.103: the no-argument subcommands used to ignore whatever followed the verb — `/loci export --bogus` wrote the
+        // Markdown projection and `/loci maintenance --bogus` ran a maintenance pass. Each one now refuses unexpected
+        // arguments before doing any work. An unknown verb is an error with the help text instead of a silent help dump;
+        // empty input, `help`, `--help` and `-h` still return the help as a success.
+        const unexpected = (name, token) => ({ kind: 'error', text: `${name}: unexpected argument ${token}\nusage: /loci ${name}` });
+        switch (verbName) {
           case 'stats': {
+            if (rest.length > 0) return unexpected('stats', rest[0]);
             const stats = store.stats({ scopeKeys });
             const statuses = Object.entries(stats.byStatus).map(([key, count]) => `${key}=${count}`).join(' ');
             const kinds = Object.entries(stats.byKind).map(([key, count]) => `${key}=${count}`).join(' ');
@@ -77,8 +84,10 @@ export function registerCommands(ctx, deps) {
               ].join('\n'),
             };
           }
-          case 'doctor':
+          case 'doctor': {
+            if (rest.length > 0) return unexpected('doctor', rest[0]);
             return { kind: runDoctor({ store, paths, config }).status === 'fail' ? 'error' : 'success', text: formatDoctor(runDoctor({ store, paths, config })) };
+          }
           case 'search': {
             // 8.6.97: the same two structured filters the CLI learned in 8.6.96, read from the slash arguments:
             // --class <episode|boundary|procedure> (at most once, case-insensitive) and repeatable --tag <tag> (every
@@ -229,6 +238,7 @@ export function registerCommands(ctx, deps) {
             return { kind: 'success', text: lines.join('\n') };
           }
           case 'review': {
+            if (rest.length > 0) return unexpected('review', rest[0]);
             // What the library withheld from the model, and what a person archived — the two lists this command's
             // help has always promised. The old body listed active entries twice, as "candidates" and "disputed", and
             // sent the reader to a Review tab that no longer exists; those statuses were retired with the candidate queue.
@@ -249,16 +259,21 @@ export function registerCommands(ctx, deps) {
             return { kind: 'success', text: lines.join('\n') };
           }
           case 'export': {
+            if (rest.length > 0) return unexpected('export', rest[0]);
             const result = exportMarkdown(store, paths);
             return { kind: 'success', text: `wrote ${result.files} files (${result.bytes} bytes) · ${result.exportFile}` };
           }
           case 'maintenance': {
+            if (rest.length > 0) return unexpected('maintenance', rest[0]);
             const result = store.maintenance();
             return { kind: 'success', text: `maintenance: ${JSON.stringify(result)}` };
           }
           case 'help':
-          default:
+          case '--help':
+          case '-h':
             return { kind: 'success', text: HELP };
+          default:
+            return { kind: 'error', text: `loci: unknown command "${verb}"\n${HELP}` };
         }
       } catch (error) {
         return { kind: 'error', text: `loci: ${String(error?.message ?? error)}` };
