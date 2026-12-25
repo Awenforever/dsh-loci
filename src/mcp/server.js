@@ -60,7 +60,7 @@ const TOOLS = [
   {
     name: 'loci_search',
     description:
-      'Search the user\'s long-term memory (episodes, boundaries, procedures). Hybrid lexical + entity retrieval; returns total and a cursor. Optional class and tags filters narrow the hits (tags: every named tag must be present).',
+      'Search the user\'s long-term memory (episodes, boundaries, procedures). Hybrid lexical + entity retrieval; returns total and a cursor. Optional class and tags filters narrow the hits (tags: every named tag must be present); optional asOf (ISO 8601 date or timestamp) reads the memories that were current at that instant instead of now.',
     inputSchema: {
       type: 'object',
       properties: {
@@ -72,6 +72,9 @@ const TOOLS = [
         // 8.6.97: the tag filter the CLI gained in 8.6.96, now on the facade too — search() already supports it
         // (every named tag must be present, AND). Additive property; class/scope/cursor unchanged.
         tags: { type: 'array', items: { type: 'string' }, description: 'Only entries carrying every named tag (all must be present).' },
+        // 8.6.100: optional as-of read — search()'s existing as-of view (the revision that was current at the instant)
+        // behind the same strict parser loci_get uses. Additive property; omitted = present-time search as before.
+        asOf: { type: 'string', description: 'ISO 8601 date or timestamp; returns the memories that were current at that instant instead of now.' },
         scope: { type: 'string', enum: ['session', 'workspace', 'project', 'global'] },
       },
       required: ['query'],
@@ -130,8 +133,11 @@ if (allowWrite) {
 }
 
 /** Render a search result as text content. */
-function renderSearch(result) {
-  const lines = [`total=${result.total} returned=${result.returned} hasMore=${result.hasMore}${result.partial ? ' partial=true' : ''}`];
+function renderSearch(result, asOf) {
+  // 8.6.100: an as-of search says so on its first line (` · as of <ISO>`), like the host/CLI search surfaces — a past
+  // answer must not read as the present. Present-time calls print the header exactly as before.
+  const asOfNote = asOf === undefined ? '' : ` · as of ${new Date(asOf).toISOString()}`;
+  const lines = [`total=${result.total} returned=${result.returned} hasMore=${result.hasMore}${result.partial ? ' partial=true' : ''}${asOfNote}`];
   for (const hit of result.hits) {
     lines.push(`${hit.id} · ${hit.class ?? 'entry'} · ${hit.title}`);
     // One-line procedure branch hint (8.6.27), identical wording to the host recall hint: a procedure with live siblings
@@ -232,9 +238,15 @@ async function callTool(name, args) {
       const onlyTags = Array.isArray(args?.tags)
         ? [...new Set(args.tags.filter((tag) => typeof tag === 'string').map((tag) => tag.trim()).filter((tag) => tag.length > 0))]
         : [];
+      // 8.6.100: optional asOf — same strict parser and rules as loci_get / the CLI search / the host tools: a bare date
+      // or offset-less timestamp is UTC; impossible dates and non-ISO strings are refused (asOf must be an ISO 8601
+      // date or timestamp, got "..."), a non-string as asOf must be a string. undefined / null = present-time search.
+      const hasAsOf = args?.asOf !== undefined && args?.asOf !== null;
+      const asOf = hasAsOf ? parseAsOfInstant(args.asOf) : undefined;
       const result = await search(store, {
         query,
         scopeKeys,
+        ...(asOf === undefined ? {} : { asOf }),
         statuses: ['active'],
         classes: onlyClass === undefined ? undefined : [onlyClass],
         ...(onlyTags.length === 0 ? {} : { tags: onlyTags }),
@@ -244,9 +256,10 @@ async function callTool(name, args) {
       });
       // Procedure branch hints on MCP search hits (8.6.27), matching the hint host loci_recall prints (8.6.26). The live
       // forest is read lazily once per search, in the caller's readable scopes; only procedure hits are looked up; best
-      // effort so a hint can never fail a search. Hits are present-time only (MCP search has no asOf), and archived
-      // entries are already outside its result set.
-      if (result.hits.some((hit) => hit.class === 'procedure')) {
+      // effort so a hint can never fail a search. 8.6.100: only for present-time searches — the forest is the live one,
+      // and saying "N live under this goal" about a past as-of answer would mix two moments (a past hit keeps its
+      // historical row; no hint is attached).
+      if (asOf === undefined && result.hits.some((hit) => hit.class === 'procedure')) {
         try {
           // Count over the same readable scopes MCP `loci_get` uses below (`readScopeKeys(scopes)` — the caller's
           // full readable set, not the narrowed `scope` argument), so the hint's count and the list loci_get prints
@@ -263,7 +276,7 @@ async function callTool(name, args) {
           /* branch hints are optional context; the search result itself is complete without them */
         }
       }
-      return renderSearch(result);
+      return renderSearch(result, asOf);
     }
     case 'loci_get': {
       const id = String(args?.id ?? '');
