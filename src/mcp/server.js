@@ -83,7 +83,7 @@ const TOOLS = [
   },
   {
     name: 'loci_get',
-    description: 'Read one memory in full by id: class, body, the fields its class uses, revision history and evidence quote. Pass asOf to read the revision that was current at an ISO 8601 instant instead of the present head.',
+    description: 'Read one memory in full by id: class, body, the fields its class uses, revision history and evidence quote. Pass asOf to read the revision that was current at an ISO 8601 instant instead of the present head. id must be a non-empty string (missing / null / blank gives "id is required"; any other type gives "id must be a string"); revision must be an integer (a numeric string is still accepted; booleans, arrays, objects and blank strings give "revision must be an integer").',
     inputSchema: {
       type: 'object',
       properties: {
@@ -327,7 +327,17 @@ async function callTool(name, args) {
       return renderSearch(result, asOf);
     }
     case 'loci_get': {
-      const id = String(args?.id ?? '');
+      // 8.6.120: validate id and the revision type before any lookup. The inputSchema requires id (string) and declares
+      // revision an integer; before this a missing id became `memory not found: `, id: {} became `memory not found:
+      // [object Object]`, id: 123 was coerced to "123", and Number(revision) turned revision: true into 1 (a successful
+      // read of revision 1). Missing / null / empty / whitespace-only id -> "id is required"; any other non-string id
+      // -> "id must be a string". revision accepts a finite number (integer rules below) or a numeric string (documented
+      // lenience kept for older clients); booleans, arrays, objects, empty or whitespace strings -> "revision must be an
+      // integer". null / absent still mean "not given", asOf stays with its strict parser.
+      const rawId = args?.id;
+      if (rawId === undefined || rawId === null || (typeof rawId === 'string' && rawId.trim().length === 0)) throw new Error('id is required');
+      if (typeof rawId !== 'string') throw new Error('id must be a string');
+      const id = rawId;
       // Same clock reading and the same revision checks as the host tool (one strict parser in asof.js): a bare date is
       // midnight UTC, an offset-less timestamp is UTC, an impossible or non-ISO value is refused, revision and asOf
       // cannot both be named, and a revision that is not a safe integer is refused rather than silently ignored.
@@ -335,8 +345,14 @@ async function callTool(name, args) {
       const hasRevision = args?.revision !== undefined && args?.revision !== null;
       const asOf = hasAsOf ? parseAsOfInstant(args.asOf) : undefined;
       // Coerce like the host tool's integer argument (a numeric string is accepted); anything else is refused rather
-      // than silently ignored, so `revision: '1'` + `asOf` reaches the both-named error below.
-      const revision = hasRevision ? (typeof args.revision === 'number' ? args.revision : Number(args.revision)) : undefined;
+      // than silently ignored, so `revision: '1'` + `asOf` reaches the both-named error below. Booleans / arrays /
+      // objects (and blank strings) are refused here instead of flowing through Number(...).
+      let revision;
+      if (hasRevision) {
+        if (typeof args.revision === 'number') revision = args.revision;
+        else if (typeof args.revision === 'string' && args.revision.trim().length > 0) revision = Number(args.revision);
+        else throw new Error('revision must be an integer');
+      }
       if (hasRevision && !Number.isSafeInteger(revision)) throw new Error('revision must be an integer');
       if (hasRevision && revision < 1) throw new Error('revision must be >= 1');
       if (asOf !== undefined && hasRevision) throw new Error('pass either revision or asOf, not both');
