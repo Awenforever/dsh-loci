@@ -261,6 +261,16 @@ export function registerCommands(ctx, deps) {
             }
             for (const item of archived.entries) lines.push(`  archived  ${item.id} · ${item.class ?? 'entry'} · ${item.title}`);
             if (withheld.total === 0 && archived.total === 0) lines.push(`nothing withheld or archived ${reviewAll ? 'in this store' : 'in this project'}`);
+            // 8.6.105: a scoped review describes this project's read set — if the store holds withheld or archived entries
+            // elsewhere, say how many exist in the other scopes and point at --all (8.6.104), exactly like the CLI
+            // `review` prints its "other scopes:" line. Count only, never the other scopes' ids or titles.
+            if (!reviewAll) {
+              const allWithheld = store.quarantinedEntries({ scopeKeys: store.allScopeKeys(), limit: 1 }).total;
+              const allArchived = store.archivedEntries({ limit: 1 }).total;
+              const otherWithheld = Math.max(0, allWithheld - withheld.total);
+              const otherArchived = Math.max(0, allArchived - archived.total);
+              if (otherWithheld > 0 || otherArchived > 0) lines.push(`other scopes: ${otherWithheld} withheld · ${otherArchived} archived (use --all to list them)`);
+            }
             lines.push('');
             lines.push("withheld entries stay out of recall, search and injection: they are listed here and in the panel Archive tab, where a person can release one from quarantine (Release from quarantine), or from the command line: dsh-loci release-quarantine <id> [--reason '<text>']");
             lines.push('archived entries are kept aside: restore them from the panel (Memory → Archive) or the API');
