@@ -33,7 +33,7 @@ import { positionOf } from '../src/host/store/axis.js';
 import { exportMarkdown, importMarkdown } from '../src/host/store/export.js';
 import { importPeer } from '../src/host/store/importers.js';
 import { migrate, newestBackup, restoreDatabaseFile } from '../src/host/store/migrate.js';
-import { search, attachPathLabels } from '../src/host/store/search.js';
+import { search, attachPathLabels, decodeCursor } from '../src/host/store/search.js';
 import { Store } from '../src/host/store/store.js';
 import { readProcedureForest, formatProcedureForest, procedureBranchContext, formatProcedureBranchLines } from '../src/host/store/procedure-tree.js';
 import { applyBoundaryOperation, boundaryOperationEnvelope, BOUNDARY_OPERATIONS } from '../src/host/store/boundary-algebra.js';
@@ -902,6 +902,16 @@ switch (command) {
       break;
     }
     const searchCursor = cursorValues.length === 1 ? cursorValues[0] : undefined;
+    // 8.6.110: an undecodable token is refused here, before the store is opened (a refusal must not create a store on a
+    // fresh home, and it must not depend on the query text: 8.6.109 only caught it when the query had searchable tokens).
+    // The token format belongs to the store's decodeCursor — the same primitive search() uses. Tokens that decode but
+    // do not belong to this query/filter set are still reported as result.error === 'cursor-mismatch' below.
+    if (searchCursor !== undefined && decodeCursor(searchCursor) === undefined) {
+      console.error('search: invalid cursor (pass the --cursor value printed by a previous search)');
+      console.error(SEARCH_USAGE);
+      process.exitCode = 2;
+      break;
+    }
     const searchAllScopes = argv.includes('--all');
     if (searchAllScopes && searchScope !== undefined) {
       console.error('search: pass either --all or --scope, not both');

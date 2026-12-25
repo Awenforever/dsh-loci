@@ -583,9 +583,20 @@ export async function search(store, request) {
   const query = String(scoped.query ?? '').trim();
   if (query.length === 0) return listRecent(store, scoped, { limit, detail, started });
 
+  // 8.6.110: the cursor is validated BEFORE the "nothing searchable in this query" shortcut. That shortcut (queries with
+  // no searchable token, e.g. a single letter or punctuation) used to return an empty page even when the caller had
+  // passed an undecodable token or a cursor that belonged to another result set — so a rejected cursor looked exactly
+  // like "no hits". The CLI refuses rejected cursors (exit 2, never an empty page); validating here keeps that true for
+  // every caller whatever the query text. A syntactically valid cursor next to a query whose plan is empty can never be
+  // continued (no result set exists for that query), so it is reported as a mismatch. The no-cursor empty-plan answer is
+  // unchanged: the same zero page, no error.
+  const emptyPage = { total: 0, matchedTotal: 0, partial: false, returned: 0, limit, hasMore: false, cursor: null, channels: [], tookMs: 0, hits: [] };
+  const cursor = decodeCursor(scoped.cursor);
+  if (scoped.cursor !== undefined && cursor === undefined) return { ...emptyPage, error: 'cursor-invalid' };
   const plan = buildQueryPlan(query, { hub: store.hubPredicate?.() });
   if (plan.match.length === 0 && plan.fallbackChars.length === 0) {
-    return { total: 0, matchedTotal: 0, partial: false, returned: 0, limit, hasMore: false, cursor: null, channels: [], tookMs: 0, hits: [] };
+    if (cursor !== undefined) return { ...emptyPage, error: 'cursor-mismatch' };
+    return { ...emptyPage };
   }
   const base = {
     query,
@@ -610,9 +621,7 @@ export async function search(store, request) {
     channel: scoped.channel ?? store.embedding,
   };
   const hash = queryHash({ ...base, tags: scoped.tags });
-  const cursor = decodeCursor(scoped.cursor);
-  const emptyPage = { total: 0, matchedTotal: 0, partial: false, returned: 0, limit, hasMore: false, cursor: null, channels: [], tookMs: 0, hits: [] };
-  if (scoped.cursor !== undefined && cursor === undefined) return { ...emptyPage, error: 'cursor-invalid' };
+  // (cursor validity was decided above, before the empty-plan shortcut; only the binding to this query's hash is left)
   if (cursor !== undefined && cursor.hash !== hash) return { ...emptyPage, error: 'cursor-mismatch' };
   const offset = cursor?.offset ?? 0;
 
