@@ -17,10 +17,11 @@ const HELP = [
   'loci <command>',
   '  stats            counts, budget use, channel health',
   '  doctor           health checks with a three-state verdict',
-  '  search <query> [--all] [--as-of <iso>] [--scope <session|workspace|project|global>] [--class <episode|boundary|procedure>] [--tag <tag>]...   search the store',
+  '  search <query> [--all] [--as-of <iso>] [--scope <session|workspace|project|global>] [--limit <1-50>] [--class <episode|boundary|procedure>] [--tag <tag>]...   search the store',
   '                   --class keeps one class; --tag (repeatable) keeps entries carrying every named tag',
   '                   --all searches every scope; --as-of reads the revision current at an ISO 8601 instant',
   '                   --scope narrows to one scope kind (session, workspace, project or global); not with --all',
+  '                   --limit 1..50 sets how many hits are returned (default 10; hasMore says more matched)',
   '  review           what the library withheld, and what a person archived',
   '  export           write the Markdown projection',
   '  maintenance      run one maintenance pass now',
@@ -88,14 +89,17 @@ export function registerCommands(ctx, deps) {
             // narrows the read set to one scope kind with readScopeKeys(scopes, { scope }) — the same keys the MCP
             // `scope` argument reads (that kind plus the global key, except for `global` itself). It contradicts --all
             // (every scope in the store) and the two are refused together rather than one silently winning.
+            // 8.6.102 adds --limit <1-50> (default 10): the slash search used to dead-end at ten hits with hasMore=true
+            // and no way to ask for more; the range matches the MCP loci_search `limit` argument.
             // `--name value` and `--name=value` work; option values never join the query text. A missing value (end of
             // input or another flag follows) is refused rather than silently dropped, like the CLI.
-            const SEARCH_USAGE = 'usage: /loci search <query> [--all] [--as-of <iso>] [--scope <session|workspace|project|global>] [--class <episode|boundary|procedure>] [--tag <tag>]...';
+            const SEARCH_USAGE = 'usage: /loci search <query> [--all] [--as-of <iso>] [--scope <session|workspace|project|global>] [--limit <1-50>] [--class <episode|boundary|procedure>] [--tag <tag>]...';
             const queryParts = [];
             const classValues = [];
             const rawTags = [];
             const asOfValues = [];
             const scopeValues = [];
+            const limitValues = [];
             let searchAll = false;
             for (let index = 0; index < rest.length; index += 1) {
               const token = rest[index];
@@ -103,8 +107,9 @@ export function registerCommands(ctx, deps) {
               const isTag = token === '--tag' || token.startsWith('--tag=');
               const isAsOf = token === '--as-of' || token.startsWith('--as-of=');
               const isScope = token === '--scope' || token.startsWith('--scope=');
-              if (isClass || isTag || isAsOf || isScope) {
-                const name = isClass ? 'class' : isTag ? 'tag' : isAsOf ? 'as-of' : 'scope';
+              const isLimit = token === '--limit' || token.startsWith('--limit=');
+              if (isClass || isTag || isAsOf || isScope || isLimit) {
+                const name = isClass ? 'class' : isTag ? 'tag' : isAsOf ? 'as-of' : isScope ? 'scope' : 'limit';
                 let value;
                 if (token === `--${name}`) {
                   value = rest[index + 1];
@@ -116,7 +121,8 @@ export function registerCommands(ctx, deps) {
                 if (isClass) classValues.push(value);
                 else if (isTag) rawTags.push(value);
                 else if (isAsOf) asOfValues.push(value);
-                else scopeValues.push(value);
+                else if (isScope) scopeValues.push(value);
+                else limitValues.push(value);
               } else if (token === '--all') {
                 searchAll = true;
               } else if (token.startsWith('--')) {
@@ -159,6 +165,19 @@ export function registerCommands(ctx, deps) {
               }
               searchScope = wanted;
             }
+            if (limitValues.length > 1) return { kind: 'error', text: `search: pass --limit at most once\n${SEARCH_USAGE}` };
+            let searchLimit = 10;
+            let limitExplicit = false;
+            if (limitValues.length === 1) {
+              const rawLimit = String(limitValues[0]).trim();
+              // Whole numbers only (no sign, decimal point or exponent); 1..50 like the MCP loci_search limit range.
+              const limitNumber = /^\d+$/.test(rawLimit) ? Number(rawLimit) : NaN;
+              if (!Number.isSafeInteger(limitNumber) || limitNumber < 1 || limitNumber > 50) {
+                return { kind: 'error', text: `search: --limit must be a whole number from 1 to 50\n${SEARCH_USAGE}` };
+              }
+              searchLimit = limitNumber;
+              limitExplicit = true;
+            }
             if (searchAll && searchScope !== undefined) {
               return { kind: 'error', text: `search: pass either --all or --scope, not both\n${SEARCH_USAGE}` };
             }
@@ -174,7 +193,7 @@ export function registerCommands(ctx, deps) {
               ...(searchClass === undefined ? {} : { classes: [searchClass] }),
               ...(searchTags.length === 0 ? {} : { tags: searchTags }),
               statuses: ['active'],
-              limit: 10,
+              limit: searchLimit,
               detail: 'snippet',
               channel: store.embedding,
               sessionId: session?.id,
@@ -187,7 +206,9 @@ export function registerCommands(ctx, deps) {
             const allNote = searchAll ? ' · all scopes' : '';
             const scopeNote = searchScope === undefined ? '' : ` · scope ${searchScope}`;
             const filterNote = `${searchClass === undefined ? '' : ` · class ${searchClass}`}${searchTags.length === 0 ? '' : ` · tags ${searchTags.join(' + ')}`}`;
-            const lines = [`total=${result.total} returned=${result.returned} hasMore=${result.hasMore}${asOfNote}${allNote}${scopeNote}${filterNote}`];
+            // 8.6.102: name an explicit --limit so a truncated list is never mistaken for the default page (hasMore says more matched).
+            const limitNote = limitExplicit ? ` · limit ${searchLimit}` : '';
+            const lines = [`total=${result.total} returned=${result.returned} hasMore=${result.hasMore}${asOfNote}${allNote}${scopeNote}${filterNote}${limitNote}`];
             for (const hit of result.hits) {
               lines.push(`${hit.id} · ${hit.class ?? 'entry'} · ${formatDate(hit.validFrom)} · ${hit.title}`);
               // 8.6.91: hits carry flags now — say when a credential-like value was redacted instead of showing it as ordinary.

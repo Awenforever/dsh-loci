@@ -22,7 +22,7 @@ const repo = join(import.meta.dirname, '..', '..');
 const cli = join(repo, 'scripts', 'cli.mjs');
 const CLI_USAGE = 'usage: dsh-loci search <query> [--all] [--as-of <iso>] [--class <episode|boundary|procedure>] [--tag <tag>]...';
 // 8.6.99: /loci search gained --all and --as-of (r146), so the usage line lists them too; --all is no longer unknown.
-const SLASH_USAGE = 'usage: /loci search <query> [--all] [--as-of <iso>] [--scope <session|workspace|project|global>] [--class <episode|boundary|procedure>] [--tag <tag>]...';
+const SLASH_USAGE = 'usage: /loci search <query> [--all] [--as-of <iso>] [--scope <session|workspace|project|global>] [--limit <1-50>] [--class <episode|boundary|procedure>] [--tag <tag>]...';
 const runCli = (home, args) => spawnSync(process.execPath, ['--disable-warning=ExperimentalWarning', cli, ...args, '--home', home], { cwd: home, encoding: 'utf8', timeout: 60_000 });
 const hitIds = (text) => text.split('\n').filter((l) => /^m_[A-Z0-9]+ · /.test(l)).map((l) => l.split(' · ')[0]);
 
