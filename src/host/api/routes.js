@@ -64,6 +64,24 @@ function adminScopeKeys(store, scope) {
   return store.allScopeKeys();
 }
 
+/**
+ * A whole-number query parameter for the panel's read routes: digits only, clamped to [min, max]; anything else
+ * (missing, blank, fractional, negative, non-numeric, unsafe) gives the route's default. 8.6.123: the routes used
+ * Math.max(min, Math.min(max, Number(param ?? fallback))) — `limit=abc` or `limit=2.5` became NaN and reached SQLite
+ * as LIMIT NaN (a 400 "datatype mismatch" on /knowledge and /list, a silent empty list on /audit and /activity), and
+ * `offset=1.5` / `offset=abc` on /list and /archived were passed to OFFSET unchanged. The contract here is the same as
+ * the old clamps for valid integers and a real default for everything malformed.
+ */
+function queryWhole(url, name, fallback, min, max) {
+  const raw = url.searchParams.get(name);
+  let value = fallback;
+  if (raw !== null && /^\d+$/.test(raw.trim())) {
+    const parsed = Number(raw.trim());
+    if (Number.isSafeInteger(parsed)) value = parsed;
+  }
+  return Math.max(min, Math.min(max, value));
+}
+
 /** The synthetic scope context the panel writes to when it creates an entry. */
 function panelScopes(body) {
   return resolveScopes({ sessionId: body.sessionId ?? 'panel', cwd: body.cwd });
@@ -316,7 +334,7 @@ export function registerApiRoutes(ctx, deps) {
 
   route('/api/loci/activity', ['GET'], async (request) => {
     const url = new URL(request.url);
-    const limit = Math.max(1, Math.min(200, Number(url.searchParams.get('limit') ?? 40)));
+    const limit = queryWhole(url, 'limit', 40, 1, 200);
     const since = Number(url.searchParams.get('since') ?? '');
     return json(buildActivity(store, { limit, since: Number.isFinite(since) ? since : undefined }));
   });
@@ -328,7 +346,7 @@ export function registerApiRoutes(ctx, deps) {
     const url = new URL(request.url);
     const cwd = url.searchParams.get('cwd') ?? undefined;
     const sessionId = url.searchParams.get('session') ?? undefined;
-    const limit = Math.max(1, Math.min(20, Number(url.searchParams.get('limit') ?? 4)));
+    const limit = queryWhole(url, 'limit', 4, 1, 20);
     // No explicit scope: describe the conversation the agent is currently in, which the
     // store derives from the last prompt assembly. `?all=1` keeps the admin view.
     const scopeKeys =
@@ -387,14 +405,14 @@ export function registerApiRoutes(ctx, deps) {
         statuses,
         kinds,
         asOf,
-        limit: Number(url.searchParams.get('limit') ?? 20),
+        limit: queryWhole(url, 'limit', 20, 1, 50),
         cursor: url.searchParams.get('cursor') ?? undefined,
         detail: 'snippet',
         channel: store.embedding,
       });
       return json(result);
     }
-    const offset = Number(url.searchParams.get('offset') ?? 0);
+    const offset = queryWhole(url, 'offset', 0, 0, Number.MAX_SAFE_INTEGER);
     // An index without a query is still a question about which world is being listed: with `asOf` it must list the rows
     // that were current then (store.list uses the same temporal predicate and deleted-gap exclusion as search), not the
     // present head with a past timestamp attached (review finding F9: the empty-query branch used to ignore asOf).
@@ -483,7 +501,7 @@ export function registerApiRoutes(ctx, deps) {
   // recently archived, and a person reviewing what they shelved has no way to know a cut happened.
   route('/api/loci/archived', ['GET'], async (request) => {
     const url = new URL(request.url ?? '/', 'http://localhost');
-    const offset = Math.max(0, Number(url.searchParams.get('offset') ?? 0) || 0);
+    const offset = queryWhole(url, 'offset', 0, 0, Number.MAX_SAFE_INTEGER);
     const result = store.archivedEntries({ limit: PANEL_PAGE, offset });
     // The panel has always described its Archive tab as "things you set aside, and entries the store quarantined", but
     // this response only carried the archived half, so quarantined entries were never listed anywhere for a person.
@@ -611,7 +629,7 @@ export function registerApiRoutes(ctx, deps) {
 
   route('/api/loci/audit', ['GET'], async (request) => {
     const url = new URL(request.url);
-    const limit = Math.max(1, Math.min(500, Number(url.searchParams.get('limit') ?? 200)));
+    const limit = queryWhole(url, 'limit', 200, 1, 500);
     return json({ events: store.auditTail(limit) });
   });
 
