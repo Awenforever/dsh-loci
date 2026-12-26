@@ -11,7 +11,7 @@
  */
 import { copyFileSync, existsSync, readdirSync, rmSync, statSync } from 'node:fs';
 import { join } from 'node:path';
-import { backupTo, tableCounts, withTransaction } from './db.js';
+import { backupTo, closeDatabase, openDatabase, tableCounts, withTransaction } from './db.js';
 import { MEMORY_ABSENCE_DDL, MEMORY_LESSON_DDL, MEMORY_USAGE_DDL, NODE_DDL } from './schema.js';
 import {
   META_KEYS,
@@ -872,7 +872,10 @@ export function pruneBackups(dir, keep = 5) {
  * @returns the restored path.
  */
 export function restoreDatabaseFile(dbFile, backupFile) {
-  if (!existsSync(backupFile)) throw new Error(`backup not found: ${backupFile}`);
+  // 8.6.148: validate BEFORE touching the live database. Previously anything that existed was copied over memory.db
+  // and the command reported success — a text file, a foreign SQLite database or a snapshot from a newer build left
+  // the store unreadable on the very next command (`file is not a database`).
+  validateRestorableBackup(backupFile);
   const target = `${dbFile}.restore-${Date.now()}`;
   copyFileSync(backupFile, target);
   rmSync(dbFile, { force: true });
@@ -881,6 +884,51 @@ export function restoreDatabaseFile(dbFile, backupFile) {
   copyFileSync(target, dbFile);
   rmSync(target, { force: true });
   return dbFile;
+}
+
+/**
+ * Decide whether a file is a usable Loci snapshot before `restoreDatabaseFile` replaces the live database with it.
+ *
+ * Read-only and side-effect free: the candidate must exist as a regular file, open as a SQLite database whose
+ * `quick_check` answers `ok`, carry the Loci core `memory` table, and hold a schema version this build can open.
+ * Older versions are fine (the next open migrates them like any store); a version newer than SCHEMA_VERSION is
+ * refused with the same reasoning `migrate()` uses against downgrades.
+ * @param backupFile - candidate snapshot path.
+ * @returns the schema version stored in the snapshot.
+ */
+export function validateRestorableBackup(backupFile) {
+  if (!existsSync(backupFile)) throw new Error(`backup not found: ${backupFile}`);
+  if (!statSync(backupFile).isFile()) throw new Error(`not a file: ${backupFile}`);
+  let db;
+  try {
+    db = openDatabase({ file: backupFile, readOnly: true });
+  } catch (error) {
+    throw new Error(`not a SQLite database: ${backupFile} (${String(error?.message ?? error)})`);
+  }
+  try {
+    let check;
+    try {
+      check = db.prepare('PRAGMA quick_check').get();
+    } catch {
+      throw new Error(`not a SQLite database: ${backupFile}`);
+    }
+    const verdict = check === undefined ? undefined : Object.values(check)[0];
+    if (verdict !== 'ok') throw new Error(`backup failed SQLite quick_check: ${backupFile}`);
+    let core;
+    try {
+      core = hasCoreTable(db);
+    } catch {
+      throw new Error(`not a SQLite database: ${backupFile}`);
+    }
+    if (!core) throw new Error(`not a Loci database: ${backupFile}`);
+    const version = databaseVersion(db);
+    if (version > SCHEMA_VERSION) {
+      throw new Error(`backup schema v${version} is newer than this build (v${SCHEMA_VERSION}); upgrade dsh-loci instead of restoring it`);
+    }
+    return version;
+  } finally {
+    closeDatabase(db);
+  }
 }
 
 /**

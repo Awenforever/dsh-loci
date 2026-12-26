@@ -22,7 +22,7 @@
  *
  * Common options: --home <path> (default $DSH_HOME), --json
  */
-import { existsSync, readFileSync, readdirSync } from 'node:fs';
+import { existsSync, readFileSync, readdirSync, statSync } from 'node:fs';
 import { join } from 'node:path';
 import { effectiveConfig } from '../src/host/config.js';
 import { formatDoctor, runDoctor } from '../src/host/doctor.js';
@@ -1807,7 +1807,19 @@ try {
       else console.error('rollback failed: ' + message);
       process.exitCode = 1;
     };
-    const from = flag('from') ?? newestBackup(paths.backups);
+    let from;
+    const fromArg = flag('from');
+    if (fromArg === undefined) {
+      from = newestBackup(paths.backups);
+    } else {
+      // 8.6.148: `--from` used to be handed to the restore as a raw path, so a snapshot NAME (the entries
+      // `snapshots --json` lists under files[]) was looked up in the current directory and answered `backup not
+      // found` unless the operator joined the backups dir by hand. A name found in the backups directory now wins;
+      // anything else stays an explicit path (the `file` that `snapshot --json` prints, or a snapshot stored
+      // elsewhere), exactly as before.
+      const byName = join(paths.backups, fromArg);
+      from = existsSync(byName) && statSync(byName).isFile() ? byName : fromArg;
+    }
     if (from === undefined) {
       fail('no snapshot found');
       break;
