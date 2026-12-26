@@ -148,7 +148,17 @@ export function buildActivity(store, options = {}) {
   const maintenance = [];
   const limit = wholeOption(options.limit, 40, 1, 200);
   const window = Math.max(limit, wholeOption(options.auditWindow, 400, 1, 2000));
-  const since = Number.isFinite(options.since) ? options.since : 0;
+  // 8.6.135: `since` is epoch ms — a finite number or a non-blank numeric string; anything else means "no lower bound"
+  // (0). `Number.isFinite(options.since)` used to ignore numeric strings ('1700000000000' → 0 → the whole feed came
+  // back unfiltered), booleans and arrays alike.
+  const sinceInput = options.since;
+  const sinceNumber =
+    typeof sinceInput === 'number'
+      ? sinceInput
+      : typeof sinceInput === 'string' && sinceInput.trim() !== ''
+        ? Number(sinceInput)
+        : NaN;
+  const since = Number.isFinite(sinceNumber) ? sinceNumber : 0;
   const audit = store.auditTail(window);
 
   // Only the ids we are about to render are fetched, in one query.
@@ -188,7 +198,11 @@ export function buildActivity(store, options = {}) {
   for (let index = audit.length - 1; index >= 0; index -= 1) {
     const event = audit[index];
     if (!FEED_EVENTS.has(event.event)) continue;
-    if (Number(event.ts) < since) continue;
+    // 8.6.135: a line with no usable timestamp is skipped here exactly as summarize() skips it — it used to pass
+    // `NaN < since` (false) and appear in the feed with ts 0 even under a since bound, while the digest ignored it.
+    const eventTs = Number(event.ts);
+    if (!Number.isFinite(eventTs)) continue;
+    if (eventTs < since) continue;
     // Maintenance is a footnote, not a headline. It is included only when the
     // caller asks for it, or when there is nothing else to show — a pass that
     // reindexed or expired rows should still be visible somewhere.
