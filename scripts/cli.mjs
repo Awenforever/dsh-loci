@@ -1610,8 +1610,17 @@ switch (command) {
     }
     const unpin = has('unpin');
     await withStore((store) => {
-      const result = store.setPinned(id, !unpin, 'cli');
-      emit(result, `${id} → ${unpin ? 'unpinned' : 'pinned'}`);
+      try {
+        const result = store.setPinned(id, !unpin, 'cli');
+        emit(result, `${id} → ${unpin ? 'unpinned' : 'pinned'}`);
+      } catch (error) {
+        // 8.6.141: a missing id used to escape as an uncaught store error — Node printed a source line and stack
+        // trace on stderr even with --json, and stdout stayed empty. Report it like archive / restore / purge:
+        // exit 1, JSON {error, action:'verify'} on stdout when --json was asked for, otherwise one clean stderr line.
+        if (json) console.log(JSON.stringify({ error: String(error?.message ?? error), action: 'verify' }, null, 2));
+        else console.error('verify failed: ' + String(error?.message ?? error));
+        process.exitCode = 1;
+      }
     });
     break;
   }
@@ -1637,25 +1646,33 @@ switch (command) {
       break;
     }
     await withStore((store) => {
-      const dir = flag('dir');
-      const from = flag('from');
-      // `--from` selects a foreign format; without it the directory is read as
-      // Loci's own Markdown projection.
-      if (from !== undefined && from !== '') {
-        const result = importPeer(store, {
-          from,
-          dir,
-          scopeKey: flag('scope-key'),
-          scopeLabel: flag('scope-label'),
-          dryRun: has('dry-run'),
-        });
-        emit(result, `imported ${result.imported} from ${result.from} · read ${result.read}`);
+      try {
+        const dir = flag('dir');
+        const from = flag('from');
+        // `--from` selects a foreign format; without it the directory is read as
+        // Loci's own Markdown projection.
+        if (from !== undefined && from !== '') {
+          const result = importPeer(store, {
+            from,
+            dir,
+            scopeKey: flag('scope-key'),
+            scopeLabel: flag('scope-label'),
+            dryRun: has('dry-run'),
+          });
+          emit(result, `imported ${result.imported} from ${result.from} · read ${result.read}`);
+          return result;
+        }
+        const result = importMarkdown(store, paths, dir === undefined ? {} : { dir });
+        emit(result, `imported ${result.imported} · skipped ${result.skipped} · errors ${result.errors.length}`);
+        for (const error of result.errors.slice(0, 10)) console.error(`  ${error.file}: ${error.error}`);
         return result;
+      } catch (error) {
+        // 8.6.141: an import that throws (a missing or refused directory, an unknown --from) used to escape as an
+        // uncaught error with a source line and stack trace — even with --json. Report it cleanly instead.
+        if (json) console.log(JSON.stringify({ error: String(error?.message ?? error), action: 'import' }, null, 2));
+        else console.error('import failed: ' + String(error?.message ?? error));
+        process.exitCode = 1;
       }
-      const result = importMarkdown(store, paths, dir === undefined ? {} : { dir });
-      emit(result, `imported ${result.imported} · skipped ${result.skipped} · errors ${result.errors.length}`);
-      for (const error of result.errors.slice(0, 10)) console.error(`  ${error.file}: ${error.error}`);
-      return result;
     });
     break;
   }
@@ -1740,12 +1757,20 @@ switch (command) {
     ensureMemoryRoot(memoryRoot);
     const db = openDatabase({ file: paths.db });
     try {
-      const result = migrate(db, {
-        target: target === undefined ? undefined : Number(target),
-        backupDir: paths.backups,
-        pluginVersion: PLUGIN_VERSION,
-      });
-      emit(result, `migrated ${result.from} -> ${result.to} (${result.steps.join(', ') || 'no steps'}), snapshot ${result.backup ?? 'none'}`);
+      try {
+        const result = migrate(db, {
+          target: target === undefined ? undefined : Number(target),
+          backupDir: paths.backups,
+          pluginVersion: PLUGIN_VERSION,
+        });
+        emit(result, `migrated ${result.from} -> ${result.to} (${result.steps.join(', ') || 'no steps'}), snapshot ${result.backup ?? 'none'}`);
+      } catch (error) {
+        // 8.6.141: an impossible target (e.g. 999) used to escape as an uncaught migrate error with a source line
+        // and stack trace — even with --json. Report it cleanly; the database is still closed in finally below.
+        if (json) console.log(JSON.stringify({ error: String(error?.message ?? error), action: 'migrate' }, null, 2));
+        else console.error('migrate failed: ' + String(error?.message ?? error));
+        process.exitCode = 1;
+      }
     } finally {
       closeDatabase(db);
     }
@@ -1760,19 +1785,29 @@ switch (command) {
       process.exitCode = 2;
       break;
     }
+    const fail = (message) => {
+      // 8.6.141: every rollback refusal now honors --json and never lets a migration / file error escape as an
+      // uncaught stack: exit 1, JSON {error, action:'rollback'} on stdout when --json was asked for, otherwise one
+      // clean stderr line `rollback failed: …`.
+      if (json) console.log(JSON.stringify({ error: message, action: 'rollback' }, null, 2));
+      else console.error('rollback failed: ' + message);
+      process.exitCode = 1;
+    };
     const from = flag('from') ?? newestBackup(paths.backups);
     if (from === undefined) {
-      console.error('no snapshot found');
-      process.exitCode = 1;
+      fail('no snapshot found');
       break;
     }
     if (existsSync(`${paths.db}-wal`)) {
-      console.error('refusing to restore while a WAL exists; stop every Harness instance first');
-      process.exitCode = 1;
+      fail('refusing to restore while a WAL exists; stop every Harness instance first');
       break;
     }
-    const restored = restoreDatabaseFile(paths.db, from);
-    emit({ restored, from }, `restored ${restored} from ${from}`);
+    try {
+      const restored = restoreDatabaseFile(paths.db, from);
+      emit({ restored, from }, `restored ${restored} from ${from}`);
+    } catch (error) {
+      fail(String(error?.message ?? error));
+    }
     break;
   }
   case 'purge': {
