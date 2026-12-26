@@ -54,10 +54,12 @@ export const BUDGET_DEFAULTS = Object.freeze({
 /** The floor that applies to one class. */
 export function floorFor(cls, params = {}) {
   const map = params.floorByClass ?? BUDGET_DEFAULTS.floorByClass;
-  const named = Number(map?.[cls]);
-  if (Number.isFinite(named) && named > 0) return named;
-  const fallback = Number(params.floorBytes ?? BUDGET_DEFAULTS.floorBytes);
-  return Number.isFinite(fallback) && fallback > 0 ? fallback : BUDGET_DEFAULTS.floorBytes;
+  // 8.6.132: a floor entry is a finite number or a non-blank numeric string, like every other budget parameter.
+  // `Number(map?.[cls])` used to turn `true` into a 1-byte floor and `[500]` into 500.
+  const named = numeric(map?.[cls]);
+  if (named !== null && named > 0) return named;
+  const fallback = numeric(params.floorBytes ?? BUDGET_DEFAULTS.floorBytes);
+  return fallback !== null && fallback > 0 ? fallback : BUDGET_DEFAULTS.floorBytes;
 }
 
 /**
@@ -101,10 +103,24 @@ export function byteBudgetAt(p, params = {}) {
   return { suggested: rounded, hard: Math.round(rounded * hardRatio), floor: floorBytes, clamped };
 }
 
-/** A positive number from config, or the fallback when the value is missing or nonsense. */
+/** A finite number or a non-blank numeric string, or null for anything else (8.6.132). */
+function numeric(value) {
+  if (typeof value === 'number') return Number.isFinite(value) ? value : null;
+  if (typeof value === 'string' && value.trim() !== '') {
+    const number = Number(value);
+    return Number.isFinite(number) ? number : null;
+  }
+  return null;
+}
+
+/**
+ * A positive number from config, or the fallback when the value is missing or nonsense.
+ * 8.6.132: only a finite number or a non-blank numeric string counts. `Number(value)` used to turn `true` into 1
+ * (anchorBytes 1 → a 1-byte allowance; hardRatio 1; decay 1; entranceDepth 1) and `[5000]` into 5000.
+ */
 function positive(value, fallback) {
-  const number = Number(value);
-  return Number.isFinite(number) && number > 0 ? number : fallback;
+  const number = numeric(value);
+  return number !== null && number > 0 ? number : fallback;
 }
 
 /**
