@@ -66,6 +66,33 @@ export const MU_TURN_WEIGHT = 0.01;
 export const MU_RESCALE = 49;
 
 /**
+ * A finite number or a non-blank numeric string, or null for anything else (8.6.133). Every numeric option of the
+ * clock goes through this: `Number(raw)` used to turn `true` into 1, `[2]` into 2, `''` / `[]` / `false` / `null`
+ * into 0 and a negative weight into a negative logarithm (NaN delta — `muAddWeight: -5` made every write throw
+ * `NOT NULL constraint failed: mu_event.mu`).
+ */
+function numeric(value) {
+  if (typeof value === 'number') return Number.isFinite(value) ? value : null;
+  if (typeof value === 'string' && value.trim() !== '') {
+    const number = Number(value);
+    return Number.isFinite(number) ? number : null;
+  }
+  return null;
+}
+
+/** A non-negative weight (wAdd / wUse): missing, negative or malformed falls back to the given default. */
+function weightOf(value, fallback) {
+  const weight = numeric(value);
+  return weight !== null && weight >= 0 ? weight : fallback;
+}
+
+/** A non-negative count (add / use / superseded / turn): missing, negative or malformed is zero. */
+function countOf(value) {
+  const count = numeric(value);
+  return count !== null && count > 0 ? count : 0;
+}
+
+/**
  * The distance formula.
  *
  * ```
@@ -90,17 +117,22 @@ export const MU_RESCALE = 49;
  * @returns the μ increment, `>= 0`.
  */
 export function muDelta(add, use, wAdd = 1, wUse = MU_USE_WEIGHT, options = {}) {
-  const weight = Number(wAdd) || 0;
-  const growth = Math.max(0, Number(add) || 0) * weight;
-  const activity = Math.max(0, Number(use) || 0) * (Number(wUse) || 0);
+  // 8.6.133: only a finite number or a non-blank numeric string is a count or a weight. A negative weight used to
+  // make the growth negative and Math.log(negative) NaN (a poisoned clock); it now falls back to the default.
+  // A zero weight is still a real value: it turns that component off.
+  const weight = weightOf(wAdd, 1);
+  const useWeight = weightOf(wUse, MU_USE_WEIGHT);
+  const growth = countOf(add) * weight;
+  const activity = countOf(use) * useWeight;
   // `accretion` is the novelty-weighted version of `add`. A write that repeats something already stored adds
   // nothing — remembering the same fact twice must not age every other memory. The configured growth weight
   // still applies, so `muAddWeight` keeps meaning what it always meant.
-  const accretion = Number.isFinite(Number(options.accretion))
-    ? Math.max(0, Number(options.accretion)) * weight
-    : growth;
-  const superseded = Math.max(0, Number(options.superseded) || 0);
-  const turn = Math.max(0, Math.min(1, Number(options.turn) || 0));
+  // 8.6.133: only an actual number (or numeric string) replaces `add`; null / '' / [] / false / true used to count
+  // as 0 or 1 novelty and silently replaced the growth term. A missing or malformed accretion falls back to growth.
+  const accretionValue = numeric(options.accretion);
+  const accretion = accretionValue !== null ? Math.max(0, accretionValue) * weight : growth;
+  const superseded = countOf(options.superseded);
+  const turn = Math.min(1, countOf(options.turn));
   return (
     Math.log(accretion + 1) +
     Math.LN2 * superseded +
@@ -140,11 +172,14 @@ export function muAdvance(db, options = {}) {
   if (delta === 0) return { from, to: from, delta: 0 };
   const to = from + delta;
   writeMeta(db, META_KEYS.muNow, String(to));
+  // 8.6.133: the trail records the same sanitized counts and a real wall clock even when the caller passed junk
+  // (`now: 'abc'` used to write NaN, which SQLite stores as NULL).
+  const nowValue = numeric(options.now);
   db.prepare('INSERT INTO mu_event (at, mu, add_n, use_n, reason) VALUES (?, ?, ?, ?, ?)').run(
-    Number(options.now ?? Date.now()),
+    nowValue !== null ? nowValue : Date.now(),
     to,
-    Math.max(0, Number(options.add) || 0),
-    Math.max(0, Number(options.use) || 0),
+    countOf(options.add),
+    countOf(options.use),
     String(options.reason ?? 'unknown'),
   );
   // The trail is a diagnostic, not state: trimming it cannot change any answer, which is why it is
