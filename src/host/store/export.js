@@ -8,7 +8,7 @@
  * candidate, so a file someone hands you can never silently become prompt text.
  * @module dsh-loci/store/export
  */
-import { lstatSync, mkdirSync, readdirSync, readFileSync, realpathSync, statSync, unlinkSync, writeFileSync } from 'node:fs';
+import { existsSync, lstatSync, mkdirSync, readdirSync, readFileSync, realpathSync, statSync, unlinkSync, writeFileSync } from 'node:fs';
 import { join, resolve, sep } from 'node:path';
 import { assertInside } from '../paths.js';
 import { resolveChain } from '../provenance.js';
@@ -336,6 +336,14 @@ function importOriginKey() {
 
 export function importMarkdown(store, paths, options = {}) {
   const dir = assertInside(paths.root, options.dir ?? paths.markdown);
+  // 8.6.144: an explicitly given directory that does not exist (or is a file) used to be walked to zero files and
+  // reported as a successful import (`imported 0 · skipped 0 · errors 0`, exit 0) — a typo'd --dir looked like
+  // "nothing to import". The peer-format bridge already refuses this (`not a directory: <dir>`); the projection
+  // import now refuses it the same way. The default projection directory stays lenient: before the first export it
+  // simply does not exist yet, and importing from it then means there is nothing to import.
+  if (options.dir !== undefined && (!existsSync(dir) || !statSync(dir).isDirectory())) {
+    throw new Error(`not a directory: ${dir}`);
+  }
   const fallbackScopeKey = options.scopeKey ?? 'workspace:imported';
   const fallbackScopeLabel = options.scopeLabel ?? 'imported';
   let imported = 0;

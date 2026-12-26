@@ -617,12 +617,18 @@ export function registerApiRoutes(ctx, deps) {
   route('/api/loci/export', ['POST'], async (request) => {    const parsed = await readJson(request);
     if (parsed.error !== undefined) return parsed.error;
     if (parsed.value.action === 'import') {
-      const result = importMarkdown(store, paths, {
-        dir: typeof parsed.value.dir === 'string' ? parsed.value.dir : undefined,
-        scopeKey: `workspace:${(parsed.value.scopeLabel ?? 'imported').replace(/[^A-Za-z0-9._-]+/g, '_')}`,
-        scopeLabel: String(parsed.value.scopeLabel ?? 'imported'),
-      });
-      return json(result);
+      // 8.6.144: a refused or missing directory used to escape this route as a thrown error (or, for a missing
+      // directory inside the data root, as a false success); report it like /api/loci/import-peer does.
+      try {
+        const result = importMarkdown(store, paths, {
+          dir: typeof parsed.value.dir === 'string' ? parsed.value.dir : undefined,
+          scopeKey: `workspace:${(parsed.value.scopeLabel ?? 'imported').replace(/[^A-Za-z0-9._-]+/g, '_')}`,
+          scopeLabel: String(parsed.value.scopeLabel ?? 'imported'),
+        });
+        return json(result);
+      } catch (error) {
+        return json({ error: String(error?.message ?? error) }, 400);
+      }
     }
     return json(exportMarkdown(store, paths));
   });
