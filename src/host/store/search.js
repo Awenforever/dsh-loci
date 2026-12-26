@@ -22,6 +22,7 @@ import { createHash } from 'node:crypto';
 import { blobToVector, cosine } from './embedding.js';
 import { positionOf } from './axis.js';
 import { buildQueryPlan, makeSnippet, normalizeText } from './tokenize.js';
+import { numericInput } from '../numeric.js';
 
 /** How many full-text candidates to pull. */
 const FTS_WINDOW = 400;
@@ -588,13 +589,8 @@ export async function search(store, request) {
   // valueOf into its value, so a caller who never asked for a one-hit page got limit 1 with hasMore=true. Booleans,
   // arrays, objects, blank strings, NaN and non-numeric strings now fall back to the default 10; the documented
   // numeric cases are unchanged (0 / negatives clamp to 1, fractions floor, Infinity / >50 → 50, '3' → 3).
-  const rawLimitInput = scoped.limit;
-  const rawLimit =
-    typeof rawLimitInput === 'number'
-      ? rawLimitInput
-      : typeof rawLimitInput === 'string' && rawLimitInput.trim() !== ''
-        ? Number(rawLimitInput)
-        : NaN;
+  // 8.6.136: shared numericInput() — a number as is, a non-blank numeric string read with Number(), anything else NaN.
+  const rawLimit = numericInput(scoped.limit);
   const limit = Number.isNaN(rawLimit) ? 10 : Math.max(1, Math.min(Math.floor(rawLimit), 50));
   const detail = DETAIL_CHARS[scoped.detail] === undefined ? 'snippet' : scoped.detail;
   const query = String(scoped.query ?? '').trim();

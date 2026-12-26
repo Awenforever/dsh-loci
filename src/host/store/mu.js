@@ -33,6 +33,7 @@
  */
 import { readMeta, writeMeta, META_KEYS } from './schema.js';
 import { wholeOption } from './options.js';
+import { numericInput } from '../numeric.js';
 
 /** Rows kept in the trail. The counter is the state; the trail is only there to explain it. */
 const TRAIL_LIMIT = 5000;
@@ -72,12 +73,10 @@ export const MU_RESCALE = 49;
  * `NOT NULL constraint failed: mu_event.mu`).
  */
 function numeric(value) {
-  if (typeof value === 'number') return Number.isFinite(value) ? value : null;
-  if (typeof value === 'string' && value.trim() !== '') {
-    const number = Number(value);
-    return Number.isFinite(number) ? number : null;
-  }
-  return null;
+  // 8.6.136: the "number or non-blank numeric string, else NaN" part is shared (src/host/numeric.js); the clock's
+  // finite-or-null gate stays here.
+  const number = numericInput(value);
+  return Number.isFinite(number) ? number : null;
 }
 
 /** A non-negative weight (wAdd / wUse): missing, negative or malformed falls back to the given default. */

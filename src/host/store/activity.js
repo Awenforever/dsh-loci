@@ -17,6 +17,7 @@
  */
 
 import { wholeOption } from './options.js';
+import { numericInput } from '../numeric.js';
 
 /** Events that belong in the "what changed" surface. */
 const FEED_EVENTS = new Set(['write', 'verify', 'delete', 'import', 'maintenance']);
@@ -151,13 +152,8 @@ export function buildActivity(store, options = {}) {
   // 8.6.135: `since` is epoch ms — a finite number or a non-blank numeric string; anything else means "no lower bound"
   // (0). `Number.isFinite(options.since)` used to ignore numeric strings ('1700000000000' → 0 → the whole feed came
   // back unfiltered), booleans and arrays alike.
-  const sinceInput = options.since;
-  const sinceNumber =
-    typeof sinceInput === 'number'
-      ? sinceInput
-      : typeof sinceInput === 'string' && sinceInput.trim() !== ''
-        ? Number(sinceInput)
-        : NaN;
+  // 8.6.136: shared numericInput(); a non-finite result still means "no lower bound" (0) for this surface.
+  const sinceNumber = numericInput(options.since);
   const since = Number.isFinite(sinceNumber) ? sinceNumber : 0;
   const audit = store.auditTail(window);
 

@@ -16,6 +16,7 @@
  * no Config schema (the Loader then passes the raw row config through).
  */
 import { MU_USE_WEIGHT } from './store/mu.js';
+import { numericInput } from './numeric.js';
 
 let z = null;
 try {
@@ -392,7 +393,9 @@ export function cfg(config, key) {
   const raw = cfgValue(config, key);
   if (raw === undefined || raw === null) return fallback;
   if (typeof fallback === 'number') {
-    const n = typeof raw === 'number' ? raw : typeof raw === 'string' && raw.trim() !== '' ? Number(raw) : NaN;
+    // 8.6.136: the "number or non-blank numeric string, else NaN" part is shared (src/host/numeric.js); the default
+    // for anything non-finite stays this file's policy.
+    const n = numericInput(raw);
     return Number.isFinite(n) ? n : fallback;
   }
   if (typeof fallback === 'boolean') return raw === true || raw === 'true';

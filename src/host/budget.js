@@ -31,6 +31,8 @@
  * remains how it is re-fitted. Revisit once budget-triggered compressions exist.
  */
 
+import { numericInput } from './numeric.js';
+
 /** Defaults, in one place so the tools, the panel and the docs cannot disagree. */
 export const BUDGET_DEFAULTS = Object.freeze({
   /** Room at the entrance. 1850 B is the rounded-up largest body in the 228-entry 2026-12-19 live store. */
@@ -103,14 +105,13 @@ export function byteBudgetAt(p, params = {}) {
   return { suggested: rounded, hard: Math.round(rounded * hardRatio), floor: floorBytes, clamped };
 }
 
-/** A finite number or a non-blank numeric string, or null for anything else (8.6.132). */
+/**
+ * A finite number or a non-blank numeric string, or null for anything else (8.6.132). 8.6.136: the "number or
+ * non-blank numeric string" part comes from src/host/numeric.js; this wrapper adds the budget's finite-or-null gate.
+ */
 function numeric(value) {
-  if (typeof value === 'number') return Number.isFinite(value) ? value : null;
-  if (typeof value === 'string' && value.trim() !== '') {
-    const number = Number(value);
-    return Number.isFinite(number) ? number : null;
-  }
-  return null;
+  const number = numericInput(value);
+  return Number.isFinite(number) ? number : null;
 }
 
 /**
@@ -134,12 +135,8 @@ export function budgetFor(entry, params = {}) {
   const raw = entry?.bytes;
   // 8.6.125: bytes is a finite number or a non-blank numeric string; booleans, arrays, objects and blank strings are
   // not byte counts. `Number(raw)` used to turn true into 1 byte and [] into 0, which could hide an over-budget row.
-  const bytes =
-    typeof raw === 'number' && Number.isFinite(raw)
-      ? raw
-      : typeof raw === 'string' && raw.trim() !== '' && Number.isFinite(Number(raw))
-        ? Number(raw)
-        : null;
+  // 8.6.136: shared numericInput() + the same finite-or-null gate (was a third inline copy of the rule).
+  const bytes = numeric(raw);
   const cls = params.class ?? entry?.class;
   const { suggested, hard, floor } = byteBudgetAt(entry?.p, { ...params, class: cls });
   let over = 'none';
