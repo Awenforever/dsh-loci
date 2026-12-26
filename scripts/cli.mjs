@@ -1716,6 +1716,14 @@ switch (command) {
       break;
     }
     const target = flag('target');
+    // 8.6.130: `--target abc` used to exit 0 (a fresh home reported `to: NaN`; an existing home wrote a stray
+    // `pre-vNaN-…` snapshot and claimed a no-op migration), and `23.5` / `0x10` / `-1` / `Infinity` were accepted.
+    // A schema target is a positive whole number written in decimal; refuse before creating or opening anything.
+    if (target !== undefined && (!/^[1-9]\d*$/.test(target) || !Number.isSafeInteger(Number(target)))) {
+      console.error(`migrate: --target must be a whole number >= 1\n${OPERATOR_COMMAND_OPTIONS.migrate.usage}`);
+      process.exitCode = 2;
+      break;
+    }
     ensureMemoryRoot(memoryRoot);
     const db = openDatabase({ file: paths.db });
     try {

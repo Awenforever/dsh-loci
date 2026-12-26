@@ -785,18 +785,26 @@ function hasCoreTable(db) {
  * @param db - open handle.
  * @param options - `migrations`, `target`, `backupDir`, `pluginVersion`, `now`,
  *   `log`, `backup:false` to skip the snapshot (tests that own their own copy).
- * @returns `{from, to, steps, backup}`.
+ * @returns `{from, to, steps, backup}`; `to` is the version actually present afterwards (a fresh database is
+ *   created at the shipped schema, so `to` reports that real version, not a requested lower target). Throws when
+ *   `target` is not a positive whole number — before touching the database or writing a snapshot (8.6.130).
  */
 export function migrate(db, options = {}) {
   const now = options.now ?? Date.now();
   const log = options.log;
   const target = options.target ?? SCHEMA_VERSION;
+  // 8.6.130: a target that is not a positive whole number used to slip through — NaN made every comparison false
+  // (a fresh database reported `to: NaN`; an existing one took a stray `pre-vNaN-…` snapshot and reported success),
+  // and fractions / negatives were echoed back as if they were schema versions. Validate before any write.
+  if (typeof target !== 'number' || !Number.isSafeInteger(target) || target < 1) {
+    throw new Error(`schema target must be a positive whole number (got ${String(target)})`);
+  }
   const migrations = options.migrations ?? SHIPPED_MIGRATIONS;
   const from = databaseVersion(db);
 
   if (from === 0 && !hasCoreTable(db)) {
     applySchema(db, { pluginVersion: options.pluginVersion, now });
-    return { from: 0, to: target, steps: ['create'], backup: undefined };
+    return { from: 0, to: databaseVersion(db), steps: ['create'], backup: undefined };
   }
 
   if (from > target) {
