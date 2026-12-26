@@ -22,6 +22,10 @@ import { search } from '../../src/host/store/search.js';
  *
  * Defensively, `search()` itself now normalises the limit: NaN / non-numeric -> default 10; finite values floored
  * then clamped to 1..50; Infinity -> 50; negative -> 1. Valid pages are unchanged.
+ * 8.6.134 update: this round's test records that `true`, `[]` and `[5]` used to coerce (to 1, 1 and 5) "as before";
+ * they are no longer page sizes — a boolean, array, object, blank string or non-numeric string now gives the default
+ * 10 (same rule as cfg() 8.6.131, budget 8.6.132 and the mu clock 8.6.133). The numeric expectations below are
+ * untouched (0 / negative -> 1, fractions floored, Infinity / 100 -> 50, '3' -> 3).
  */
 const SERVER = fileURLToPath(new URL('../../src/mcp/server.js', import.meta.url));
 const INVALID = 'invalid cursor (pass the cursor value printed by a previous search)';
@@ -159,15 +163,20 @@ test('search() normalises the page size defensively: NaN / non-numeric limit -> 
     assert.equal(r.hits.length, 10);
     assert.equal(r.hasMore, true);
   }
+  // 8.6.134: booleans and arrays are not page sizes. Before this they coerced (true -> 1, [] -> 0 -> 1, [5] -> 5)
+  // "as before"; now they take the same default as any malformed limit, 10.
   const plainTrue = await run(true);
-  assert.equal(plainTrue.limit, 1, 'a boolean true still coerces to 1 (finite) as before');
-  assert.equal(plainTrue.returned, 1);
+  assert.equal(plainTrue.limit, 10, 'a boolean is not a page size (8.6.134: default 10, used to coerce to 1)');
+  assert.equal(plainTrue.returned, 10);
+  const plainFalse = await run(false);
+  assert.equal(plainFalse.limit, 10, 'false is not a page size either (used to coerce to 0 -> 1)');
+  assert.equal(plainFalse.returned, 10);
   const emptyArray = await run([]);
-  assert.equal(emptyArray.limit, 1, 'an empty array coerces to 0 and clamps to 1 (finite, as before)');
-  assert.equal(emptyArray.returned, 1);
+  assert.equal(emptyArray.limit, 10, 'an array is not a page size (8.6.134: default 10, used to coerce to 0 -> 1)');
+  assert.equal(emptyArray.returned, 10);
   const oneArray = await run([5]);
-  assert.equal(oneArray.limit, 5, 'a one-element array coerces to 5 (finite, as before)');
-  assert.equal(oneArray.returned, 5);
+  assert.equal(oneArray.limit, 10, 'a one-element array is not a page size (8.6.134: default 10, used to coerce to 5)');
+  assert.equal(oneArray.returned, 10);
   const undef = await run(undefined);
   assert.equal(undef.limit, 10);
   assert.equal(undef.returned, 10);
