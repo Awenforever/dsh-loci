@@ -400,7 +400,17 @@ export function importMarkdown(store, paths, options = {}) {
       }
     }
   };
-  for (const file of walkMarkdown(dir)) {
+  const walked = walkMarkdown(dir);
+  if (walked.truncated) {
+    // 8.6.146: report what the bounded walk left unexamined instead of returning a silent zero. The entry names the
+    // directory that was imported; like the other per-file errors it is non-fatal (exit stays 0, the reached files
+    // are still imported) and the plain CLI prints it to stderr under the `errors N` summary.
+    errors.push({
+      file: dir,
+      error: 'not every markdown file under this directory was examined: the import walker stops at 4 directory levels or once more than 1000 files have been listed',
+    });
+  }
+  for (const file of walked.files) {
     try {
       const parsed = fromMarkdown(readFileSync(file, 'utf8'));
       if (parsed === undefined || typeof parsed.front.title !== 'string' || typeof parsed.body !== 'string') {
@@ -570,13 +580,21 @@ function generatedDocumentFiles(paths) {
  * Recursively list `.md` files for importMarkdown, bounded so a huge directory cannot stall a
  * tool call (depth 4, 1000 files). Export pruning does NOT use this walker: it uses generatedDocumentFiles, which
  * has no count cap and only visits the generated scope/class directories.
+ *
+ * 8.6.146: the bound used to be silent — a directory the guard turned away was simply never examined and the import
+ * still reported `errors 0`. The walker now also reports whether that happened (`truncated`) so importMarkdown can
+ * say so; the bound itself is unchanged.
  * @param dir - root directory.
- * @returns file paths.
+ * @returns `{files, truncated}` — the paths found and whether any directory or file was left unexamined by the bound.
  */
 function walkMarkdown(dir) {
   const out = [];
+  let truncated = false;
   const visit = (current, depth) => {
-    if (depth > 4 || out.length > 1000) return;
+    if (depth > 4 || out.length > 1000) {
+      truncated = true;
+      return;
+    }
     let entries;
     try {
       entries = readdirSync(current);
@@ -596,7 +614,7 @@ function walkMarkdown(dir) {
     }
   };
   visit(dir, 0);
-  return out;
+  return { files: out, truncated };
 }
 
 /**
