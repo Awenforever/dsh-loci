@@ -199,3 +199,34 @@ procedure 里存的 `verifyCmd` 平时只作为文本显示（`verify (not run y
   - **生命周期与证据引文**（8.6.46 起，round 88）：归档条目导出带 `archived: true`、导入后经 Store 归档路径恢复归档状态（写入 `archived_at` 与 `archive` 审计行）；置顶条目带 `pinned: true`、导入后保持置顶；导出末尾的 `> Evidence: “…”` 引文成为导入条目的 `evidence.quote`（与 `imported from …` note 并存，仍受 Store 脱敏/策略约束）。**软删除（forgotten）条目不再导出**；旧版导出里 `status: "deleted"` 的墓碑文档导入时计入 `skipped` 而不写入（此前 export→import 会把已删除记忆复活为 active）；8.6.46 之前导出的归档条目没有 `archived` 标记，导入仍为 active。
   - **精确引文与 format 2**（8.6.47 起，round 89）：新导出为 **format 2**——精确证据引文（含换行）写入前置字段 `evidence_quote`（JSON 标量），人类可读的 `> Evidence: “…”` 块只是展示（换行折成空格、始终单行）；format 2 文档没有 `evidence_quote` 时不再剥离正文末尾的 `> Evidence:` 段落（旧 format 1 文档沿用 last-marker 启发式，可恢复多行引文并容忍尾随空行）。
   - **导出树的清理**：每次 `exportMarkdown` 写出当前 live 条目后会**清理导出树中本轮未写出的生成文档**（已删除/已合并为 superseded/改了类目或 scope 的旧文件；没有我们 front matter 的外来 markdown 不动），返回值多一个 `staleRemoved`；`superseded` 修订不再作为 live 文档导出，旧文档 `status:"superseded"` 导入时计入 `skipped`。
+
+## 6. 写脚本时：CLI 的输出与退出码（8.6.139–8.6.143 汇总核对）
+
+这一节只讲一件事：脚本怎么判断 `dsh-loci` 成没成、失败时读哪里。核对基准 8.6.143（`probe-search-audit-r194b`、`probe-blank-path-r194`、`probe-failure-shapes-r194`，全部一次性 `--home`）。
+
+- **exit 0**：成功。普通模式打印人类文本；带 `--json` 时 stdout 是一个 JSON 文档（pretty-printed）。
+- **exit 2 = 用法 / 参数错误**：stdout 为空；stderr 是人类可读的 `<命令>: <问题>`（或直接 usage 行）后跟 `usage: dsh-loci …`。**即使带 `--json` 也不会给 JSON 错误对象**。例：`search` 的空白查询或坏 `--limit` / `--cursor` / `--scope` / `--class` / `--as-of`、`verify` 缺 `--id` 或未知开关、`migrate --target abc`、`verify-audit --last x`、`boundary-op` 坏 JSON / 未知操作、`exempt --session ''` 或只含空白、`exempt --session X --reason`（给了 `--reason` 却没值）。
+- **exit 1 = 操作失败（干净报告）**：普通模式 stdout 空、stderr **一行** `<命令> failed: <消息>`（不带 `file:///…` 源码行、`throw` 或 `    at …` 堆栈）；带 `--json` 时 stdout 是 `{ "error": "<消息>", … }`、stderr 空（退出码仍是 1）。各命令的第二个键：
+
+| 命令 | 普通模式 stderr | `--json` stdout 的形状 |
+| --- | --- | --- |
+| `purge` | `purge failed: <消息>` | `{ "error": …, "action": "purge" }` |
+| `verify` | `verify failed: <消息>` | `{ "error": …, "action": "verify" }` |
+| `rollback` | `rollback failed: <消息>` | `{ "error": …, "action": "rollback" }` |
+| `import` | `import failed: <消息>` | `{ "error": …, "action": "import" }` |
+| `migrate` | `migrate failed: <消息>` | `{ "error": …, "action": "migrate" }` |
+| `archive` | `archive failed: <消息>` | `{ "error": …, "action": "archive" }` |
+| `restore` | `restore failed: <消息>` | `{ "error": …, "action": "restore" }` |
+| `release-quarantine` | `release-quarantine failed: <消息>` | `{ "error": …, "action": "release-quarantine" }` |
+| `boundary-op` | `boundary-op failed: <消息>` | `{ "error": …, "op": "<子操作，如 merge>" }` |
+| `show` | `show failed: <消息>` | `{ "error": …, "id": "<查的 id>" }` |
+
+- 几个实测例子（8.6.143）：
+  - `dsh-loci verify --id m_does_not_exist` → exit 1，stdout 空，stderr 恰为 `verify failed: memory not found: m_does_not_exist`；加 `--json` → exit 1，stderr 空，stdout `{ "error": "memory not found: m_does_not_exist", "action": "verify" }`。
+  - `dsh-loci rollback --from no-such-snapshot --json` → exit 1，`{ "error": "backup not found: no-such-snapshot", "action": "rollback" }`；没有任何快照时 → `{ "error": "no snapshot found", "action": "rollback" }`；`memory.db-wal` 还在时 → `{ "error": "refusing to restore while a WAL exists; stop every Harness instance first", "action": "rollback" }`。
+  - `dsh-loci import --dir <不存在的目录> --json` → exit 1，`{ "error": "refusing path outside <memoryRoot>: <目录>", "action": "import" }`——缺失目录报的是路径守卫自己的那句话；合法的 `--dir` 必须位于 memory root 之内。
+  - `dsh-loci migrate --target 999 --json` → exit 1，`{ "error": "no migration from schema v23 to v24", "action": "migrate" }`；而 `migrate --target abc` 是参数错：exit 2 + usage。
+  - `dsh-loci boundary-op merge --input '{}' --json` → exit 1，`{ "error": "boundary operation requires a non-empty reason", "op": "merge" }`。
+  - `dsh-loci exempt --session '   ' --json` → exit 2（参数错，不是 JSON）：stderr 两行 `exempt: option --session needs a value` 与 usage。
+- **不在这套约定里的命令**：`verify-run`、`semantic-detect`、`semantic-verify-assets`、`semantic-search` 有各自的输出形状（例如 `semantic-detect` 的 `{ "error": …, "candidate": "c1", "executed": false }`、`semantic-search` 的 `{ "error": …, "mode": …, "results": [], "executed": false }`）；`doctor`、`stats`、`journal`、`review`、`export`、`procedure-tree`、`snapshots`、`snapshot`、`reindex`、`maintenance`、`verify-audit`、`verify-preview`、`search`、`help` 没有这套 `failed:` 报告器（它们基本只读，`snapshot` / `reindex` / `maintenance` 只写自己的备份或索引；参数错走 exit 2）。
+- **不要依赖措辞**：`{error, action}` 对象没有 `id` 或错误码字段；`error` 是给人读的句子，措辞可能随后续版本改善（例如 8.6.141 起 `rollback` 的两条旧裸行 `no snapshot found`、`refusing to restore while a WAL exists; …` 也带上了 `rollback failed: ` 前缀）。要稳定判断成败请看退出码，不要匹配句子。
