@@ -376,6 +376,13 @@ export function cfgValue(config, key) {
  * Read one field and coerce it to its declared type, falling back to the
  * default on absence or a bad value. This is the only config reader used by
  * the rest of the plugin.
+ *
+ * 8.6.131: a numeric field accepts only a finite number or a non-blank numeric string. `Number(raw)` used to turn
+ * `true` into 1, `false` / `''` / `'   '` / `[]` into 0 and `[5000]` into 5000, so a malformed config row silently
+ * became a different setting instead of falling back to its default (e.g. `sectionMaxBytes: true` → 1 →
+ * clamped to 1024 bytes, `indexMaxEntries: true` → 1 line). Booleans, arrays, objects, blank strings, NaN and
+ * ±Infinity now return the default. Finite numbers (including 0 and negatives — range clamping stays with the
+ * caller) and numeric strings (`'200'`, `' 200 '`, `'1e3'`, `'0x10'`) are unchanged.
  * @param config - plugin config from `apply`.
  * @param key - field name.
  * @returns a value of the default's type.
@@ -385,7 +392,7 @@ export function cfg(config, key) {
   const raw = cfgValue(config, key);
   if (raw === undefined || raw === null) return fallback;
   if (typeof fallback === 'number') {
-    const n = typeof raw === 'number' ? raw : Number(raw);
+    const n = typeof raw === 'number' ? raw : typeof raw === 'string' && raw.trim() !== '' ? Number(raw) : NaN;
     return Number.isFinite(n) ? n : fallback;
   }
   if (typeof fallback === 'boolean') return raw === true || raw === 'true';
