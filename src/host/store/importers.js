@@ -93,19 +93,47 @@ function splitFrontmatter(raw) {
   return { front, body: after.trim() };
 }
 
-/** Every `.md` file under a directory, bounded. */
-function walkMarkdown(dir, out = []) {
-  if (out.length >= MAX_FILES) return out;
+/** Text of an fs error for the `errors` report. */
+function errorText(error) {
+  return String(error?.message ?? error);
+}
+
+/** Optional non-negative integer `maxFiles` for tests / API callers; defaults to MAX_FILES. */
+function fileLimit(options) {
+  const value = options?.maxFiles;
+  return Number.isInteger(value) && value >= 0 ? value : MAX_FILES;
+}
+
+/**
+ * Every `.md` file under a directory, bounded.
+ *
+ * 8.6.152: the peer-import walker used to return only the paths found, so an unreadable directory and everything past
+ * MAX_FILES vanished without a word (the Loci export/import walker was fixed in 8.6.146; the peer walkers were not).
+ * `options.report(file, message)` now receives one entry for an unreadable directory and one for truncation per walk
+ * (`state.truncated` keeps nested calls from repeating it); `out` may be shared across sibling folders so one budget
+ * covers all of them. The bound itself is unchanged and reachable files are still imported.
+ */
+function walkMarkdown(dir, out = [], options = {}) {
+  const limit = Number.isInteger(options.limit) && options.limit >= 0 ? options.limit : MAX_FILES;
+  const report = typeof options.report === 'function' ? options.report : null;
+  const state = options.state ?? { truncated: false };
   let entries;
   try {
     entries = readdirSync(dir, { withFileTypes: true });
-  } catch {
+  } catch (error) {
+    if (report !== null) report(dir, `cannot read directory: ${errorText(error)}`);
     return out;
   }
   for (const entry of entries) {
-    if (out.length >= MAX_FILES) break;
+    if (out.length >= limit) {
+      if (report !== null && !state.truncated) {
+        state.truncated = true;
+        report(dir, `file limit reached (${limit}); remaining Markdown files were not scanned`);
+      }
+      break;
+    }
     const path = join(dir, entry.name);
-    if (entry.isDirectory()) walkMarkdown(path, out);
+    if (entry.isDirectory()) walkMarkdown(path, out, { limit, report, state });
     else if (entry.isFile() && entry.name.toLowerCase().endsWith('.md')) out.push(path);
   }
   return out;
@@ -129,19 +157,50 @@ function classFromAutoMemory(type) {
  * project's scope key so a merge does not collapse two projects into one.
  *
  * @param dir - the foreign `memory` directory.
- * @param options - `scopeKey`, `scopeLabel` (used for the `_user` folder).
+ * @param options - `scopeKey`, `scopeLabel` (used for the `_user` folder); optional `errors` array receiving
+ *   `{file, error}` for unreadable files/directories and truncation, and `maxFiles` (default MAX_FILES) bounding the
+ *   Markdown files walked across all folders.
  * @returns entries ready for `store.writeMany`.
  */
 export function readAutoMemory(dir, options = {}) {
   const entries = [];
-  const wanted = existsSync(dir) ? readdirSync(dir, { withFileTypes: true }).filter((entry) => entry.isDirectory()) : [];
+  const problems = Array.isArray(options.errors) ? options.errors : null;
+  const report = (file, error) => {
+    if (problems !== null) problems.push({ file, error });
+  };
+  let wanted;
+  try {
+    wanted = existsSync(dir) ? readdirSync(dir, { withFileTypes: true }).filter((entry) => entry.isDirectory()) : [];
+  } catch (error) {
+    report(dir, `cannot read directory: ${errorText(error)}`);
+    return entries;
+  }
+  // 8.6.152: one global budget across folders (previously each folder was walked independently and the entries check
+  // let the total creep past MAX_FILES), and every problem is reported instead of silently skipped or thrown raw.
+  const limit = fileLimit(options);
+  const state = { truncated: false };
+  const walked = [];
+  const groups = [];
   for (const folder of wanted) {
-    const folderPath = join(dir, folder.name);
+    const start = walked.length;
+    walkMarkdown(join(dir, folder.name), walked, { limit, report, state });
+    groups.push({ folder, files: walked.slice(start) });
+  }
+  for (const { folder, files } of groups) {
     const isUser = folder.name === '_user';
     const scopeKey = isUser ? (options.scopeKey ?? 'global:') : `workspace:${folder.name}`;
     const scopeLabel = isUser ? (options.scopeLabel ?? 'imported (auto-memory user)') : folder.name;
-    for (const file of walkMarkdown(folderPath)) {
-      const { front, body } = splitFrontmatter(readFileSync(file, 'utf8'));
+    for (const file of files) {
+      let raw;
+      try {
+        raw = readFileSync(file, 'utf8');
+      } catch (error) {
+        // 8.6.152: one unreadable topic file used to abort the whole auto-memory import; report that file and keep
+        // importing the others (same contract the Claude bridge got in 8.6.147).
+        report(relative(dir, file), errorText(error));
+        continue;
+      }
+      const { front, body } = splitFrontmatter(raw);
       // A disabled or superseded foreign entry is history, not knowledge.
       if (front.disabled === true || front.supersededBy !== undefined) continue;
       const title = String(front.title ?? front.name ?? basename(file, '.md')).trim();
@@ -180,7 +239,6 @@ export function readAutoMemory(dir, options = {}) {
         sourceRef: `auto-memory:${folder.name}/${basename(file)}`,
         evidence: { note: `imported from auto-memory at ${file}` },
       });
-      if (entries.length >= MAX_FILES) break;
     }
   }
   return entries;
@@ -195,7 +253,7 @@ export function readAutoMemory(dir, options = {}) {
  * not silently lost.
  *
  * @param dir - directory containing `MEMORY.md`.
- * @param options - `scopeKey`, `scopeLabel`.
+ * @param options - `scopeKey`, `scopeLabel`; optional `errors` array (as in readAutoMemory) and `maxFiles`.
  * @returns entries ready for `store.writeMany`.
  */
 export function readClaudeMemory(dir, options = {}) {
@@ -268,13 +326,22 @@ export function readClaudeMemory(dir, options = {}) {
     });
   };
 
+  const limit = fileLimit(options);
   if (existsSync(index)) {
-    for (const line of readFileSync(index, 'utf8').split('\n')) {
+    let indexRaw = '';
+    try {
+      indexRaw = readFileSync(index, 'utf8');
+    } catch (error) {
+      // 8.6.152: an unreadable MEMORY.md is reported; the topic files on disk are still read below.
+      report('MEMORY.md', errorText(error));
+    }
+    for (const line of indexRaw.split('\n')) {
       const link = /\[([^\]]+)\]\(([^)]+\.md)\)/.exec(line);
       if (link !== null) push(link[2], link[1]);
     }
   }
-  for (const file of walkMarkdown(dir)) {
+  const state = { truncated: false };
+  for (const file of walkMarkdown(dir, [], { limit, report, state })) {
     if (basename(file).toLowerCase() === 'memory.md') continue;
     push(relative(dir, file), basename(file, '.md'));
   }
@@ -303,11 +370,14 @@ export function importPeer(store, request) {
   if (typeof dir !== 'string' || dir.length === 0) throw new Error('import requires --dir');
   if (!existsSync(dir) || !statSync(dir).isDirectory()) throw new Error(`not a directory: ${dir}`);
 
-  // 8.6.147: per-link problems from the Claude bridge (a link that leaves dir, a dangling link, an unreadable topic
-  // file) come back in the existing `errors` field instead of being dropped or aborting the batch. Read the errors
-  // on every return path so a dry run or a zero-entry import reports them too. The auto-memory reader reports none.
+  // 8.6.147 / 8.6.152: per-file problems from both peer readers (Claude links that leave dir, dangling links and
+  // unreadable topic files or MEMORY.md; unreadable auto-memory topic files) and from the bounded walker (unreadable
+  // directories, files beyond MAX_FILES) come back in the existing `errors` field instead of being dropped or aborting
+  // the batch. Read the errors on every return path so a dry run or a zero-entry import reports them too.
   const errors = [];
-  const entries = from === 'auto-memory' ? readAutoMemory(dir, request) : readClaudeMemory(dir, { ...(request ?? {}), errors });
+  const entries = from === 'auto-memory'
+    ? readAutoMemory(dir, { ...(request ?? {}), errors })
+    : readClaudeMemory(dir, { ...(request ?? {}), errors });
   if (request?.dryRun === true) return { from, read: entries.length, imported: 0, skipped: entries.length, errors };
   if (entries.length === 0) return { from, read: 0, imported: 0, skipped: 0, errors };
   // The person running the command is the author of what lands, and provenance should say so rather than "unknown". An
