@@ -1505,7 +1505,12 @@ switch (command) {
     // 8.6.139: an empty --session value (`exempt --session ''`) used to pass every check, hit the store's empty-id
     // guard (which returns false without writing) and still print "will never receive a memory section" with exit 0 —
     // a false success for a session that was not exempted. Refuse it like a missing value, before the store opens.
-    if (flag('session') === '') {
+    // 8.6.142: a whitespace-only id (`exempt --session '   '`) was accepted and stored: the row printed a success
+    // message and appeared in the listing, but injectionExemptReason compares the stored id against a real session id
+    // with exact string equality, so such a row can never match any conversation. Blank ids are refused the same way;
+    // non-blank ids are still stored verbatim (never trimmed).
+    const sessionValue = flag('session');
+    if (typeof sessionValue === 'string' && sessionValue.trim() === '') {
       console.error('exempt: option --session needs a value');
       console.error(OPERATOR_COMMAND_OPTIONS.exempt.usage);
       process.exitCode = 2;
