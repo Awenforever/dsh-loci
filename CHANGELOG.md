@@ -4,6 +4,33 @@ All notable changes to this project are documented here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/); the project follows
 [Semantic Versioning](https://semver.org/spec/v2.0.0.html) from 1.0.0.
 
+## [8.6.138] — 2026-12-26
+
+Fix (`scripts/cli.mjs`: the CLI's own help text lists `exempt` and `help` — the two dispatched commands it did not name):
+
+### Fixed
+- **Observed on the 8.6.137 source**: running `dsh-loci help`, `--help` or `-h` printed 28 command lines but not `exempt`. The command exists (`scripts/cli.mjs` `case 'exempt'`, its own usage line `usage: dsh-loci exempt [--session <id>] [--allow] [--reason <text>] [--json] [--home <dir>]`, tests r155) and is the operator's way to list sessions exempt from memory injection, exempt one session (default reason `memory manager`) or lift the exemption with `--allow` — but someone reading `dsh-loci help` could not discover it. The `help` verb itself (`help | --help | -h`, `case 'help'`) was not named as a command line either.
+- **`scripts/cli.mjs`** (help text inside `case 'help': default:` only):
+  - added after the `verify` line: `  exempt [--session <id>] [--allow] [--reason <text>]   list sessions exempt from memory injection (no arguments), exempt one (default reason: memory manager), or lift it with --allow`;
+  - added after the `version` line: `  help | --help | -h              print this help`.
+  - Nothing else changed: dispatch, `COMMANDS` allow-list, `OPERATOR_COMMAND_OPTIONS`, every case's parsing/validation, exit codes and outputs are untouched. `exempt`'s own usage line and options were already correct.
+- Guide `docs/HOW-TO-LOOK.md` §1 B operator bullet appends the 8.6.138 paragraph; banner/heading check versions move to 8.6.138. CHANGELOG `[8.6.138]`; README×2 → 8.6.138; ARCHITECTURE title/status row/footer + appendix **Z.181**. ARCHITECTURE §12.1 (numeric-input contract, 8.6.124–8.6.137) is not affected by this round.
+- Scope: `scripts/cli.mjs` (two help-text lines) plus new test r188 and the guide sentence. `src/host/*`, `numeric.js`, `duplicates.js`, `store.js`, `tools`, `commands`, `mcp`, `routes`, `sanitize`, `detector`, `client` untouched; schema v23, host tool schema 6975 unchanged; the published package stays at **99 files** (no new source file; `scripts/cli.mjs` was already shipped; tests are not shipped).
+
+### Tests (1053 → 1055)
+- New `test/unit/r188-cli-help-lists-all-commands.test.mjs` (2 tests; spawns the CLI with an explicit throwaway `--home <mkdtemp>` and `DSH_HOME=<temp>`, never the default home; home removed in `finally`).
+  - **First run 0/2 pass** — both failures were the test's own expectations, not the product: (a) the check required `stats` to start a line, but the help lists `doctor | stats | journal | export | reindex | maintenance | snapshots` as one summary line (mid-line `| stats` is the intended format); (b) the second test expected an unknown word to exit 2, but the CLI's `COMMANDS` allow-list resolves any non-command word to plain help with exit 0 (`command = commandIndex >= 0 ? rawArgv[commandIndex] : 'help'`; the `if (command !== 'help') process.exitCode = 2` branch is not reached by an unknown word). The test was corrected to the observed behaviour and a `help | --help | -h` line was added to the help text before the rerun.
+  - **Second run 2/2 pass exit 0, duration_ms 1333.9467.**
+    1. For `help`, `--help`, `-h`: exit 0; first line `dsh-loci <command> [options]`; every dispatched command appears as a token (`doctor`, `stats`, `procedure-tree`, `boundary-op`, `archive`, `restore`, `release-quarantine`, `verify-run`, `verify-audit`, `verify-preview`, `journal`, `search`, `show`, `exempt`, `review`, `verify`, `export`, `import`, `reindex`, `maintenance`, `snapshots`, `snapshot`, `migrate`, `rollback`, `purge`, `semantic-verify-assets`, `semantic-detect`, `semantic-search`, `version`, `help`); a dedicated `exempt [--session <id>] …` line exists once and names `--session <id>`, `--allow`, `--reason <text>` and "exempt from memory injection".
+    2. `not-a-command` → exit 0 and the same help text, now including the `exempt` and `help | --help | -h` lines (observed fallback recorded as-is).
+- Existing CLI-related tests re-run and passing: **18 files** — r188, r187, r186, r185, plus every test that spawns `scripts/cli.mjs` (found by `git grep -l "scripts/cli.mjs" -- test`) and `cli-journal` / `cli-gate` integration → **59 tests / 59 pass / 0 fail exit 0, duration_ms 49325.8964**.
+- Full Windows `npm test` with r188: **1055 tests / 1053 pass / 0 fail / 2 conditional skipped / todo 0, exit 0, duration_ms 134129.6439** (1053 → 1055).
+
+### Remaining / limits
+- Help text only: behaviour of every command, its usage line on refusal and its exit code is unchanged. A word that is not a known command still resolves to plain help with exit 0 (allow-list behaviour, recorded in r188 — not changed here); `doctor | stats | journal | export | reindex | maintenance | snapshots` remains one summary line without per-command options (each command's own usage line is still shown on a refusal).
+- The `exempt` help line documents the three modes only in one line of text: no arguments = list; `--session <id>` = exempt that session (default reason `memory manager`, or `--reason <text>`); add `--allow` to lift. `--reason` without `--session` is refused with exit 2 (8.6.108, r155).
+- Not re-run on valentines; registry probe runs the extracted package as described in Z.181 D/E.
+
 ## [8.6.137] — 2026-12-26
 
 Fix (`src/host/store/duplicates.js`: `findDuplicateGroups`'s `threshold` is read with the shared `numericInput()` — a finite number or a non-blank numeric string clamped to [0, 1]; malformed / non-finite values use `SIMILARITY_THRESHOLD` 0.62): `probe-duplicates-r187.mjs` on the 8.6.136 source (throwaway `Store` in a `mkdtemp` home with a near-duplicate pair scoring 0.75 and unrelated entries) found the last exported numeric option with a raw `Number.isFinite` read:

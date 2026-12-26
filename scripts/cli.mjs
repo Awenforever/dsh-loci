@@ -2037,12 +2037,14 @@ switch (command) {
                                           quarantine; a secret-redacted entry adds the redaction note. --json
                                           carries the same flags on entry.flags.
   version | --version | -v                print the package version and exit
+  help | --help | -h              print this help
   import --dir <path> [--from auto-memory|claude] [--scope-key <key>] [--dry-run]
   snapshot [--label <name>]
   migrate [--target <n>]
   rollback [--from <snapshot>]
   review [--all] [--json]         withheld (quarantined) and archived entries in this scope (or every scope)
   verify --id <id> [--unpin]      pin an entry (or lift the pin); the old trust grades were removed
+  exempt [--session <id>] [--allow] [--reason <text>]   list sessions exempt from memory injection (no arguments), exempt one (default reason: memory manager), or lift it with --allow
   purge --id <id> --confirm <id> [--allow-hard-delete]
   procedure-tree [--json]        read-only derived goal → when → outcome forest of procedures
   boundary-op <op> --input '<json>' | --input-file <path> | --input - [--reason '<text>'] [--json]
