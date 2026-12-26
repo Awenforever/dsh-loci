@@ -255,6 +255,10 @@ function isGeneratedDocumentAt(paths, file, front) {
  */
 export function exportMarkdown(store, paths) {
   const ids = store.allHeadIds();
+  // 8.6.145: the same "not a directory: <dir>" guard importMarkdown gained in 8.6.144, for the two directories export
+  // writes into. Direct library callers (and the API route) used to get a raw EEXIST from mkdirSync here when a file
+  // occupied the path.
+  if (existsSync(paths.markdown) && !statSync(paths.markdown).isDirectory()) throw new Error(`not a directory: ${paths.markdown}`);
   mkdirSync(paths.markdown, { recursive: true });
   let files = 0;
   let bytes = 0;
@@ -305,6 +309,7 @@ export function exportMarkdown(store, paths) {
     }
   }
   const exportFile = join(paths.exports, `memory-${Date.now()}.md`);
+  if (existsSync(paths.exports) && !statSync(paths.exports).isDirectory()) throw new Error(`not a directory: ${paths.exports}`);
   mkdirSync(paths.exports, { recursive: true });
   writeFileSync(exportFile, `# Loci memory export\n\nExported ${new Date().toISOString()} · ${files} files · ${bytes} bytes\n`, 'utf8');
   return { files, bytes, exportFile, staleRemoved };

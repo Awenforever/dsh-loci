@@ -630,7 +630,12 @@ export function registerApiRoutes(ctx, deps) {
         return json({ error: String(error?.message ?? error) }, 400);
       }
     }
-    return json(exportMarkdown(store, paths));
+    // 8.6.145: report a refused/blocked export directory as 400 {error} like the import branch above.
+    try {
+      return json(exportMarkdown(store, paths));
+    } catch (error) {
+      return json({ error: String(error?.message ?? error) }, 400);
+    }
   });
 
   route('/api/loci/audit', ['GET'], async (request) => {

@@ -8,7 +8,7 @@
  * documented `memory` root, namespaced so another memory plugin can share it.
  * @module dsh-loci/paths
  */
-import { existsSync, mkdirSync, realpathSync } from 'node:fs';
+import { existsSync, mkdirSync, realpathSync, statSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { dirname, join, resolve, sep } from 'node:path';
 
@@ -109,6 +109,10 @@ function deepestExisting(target) {
 export function ensureMemoryRoot(memoryRoot) {
   const root = resolve(memoryRoot);
   for (const dir of [root, join(root, 'backups'), join(root, 'exports'), join(root, 'markdown')]) {
+    // 8.6.145: a regular file sitting where one of these directories belongs used to make mkdirSync throw a raw EEXIST
+    // from every command before it even ran (even --json lost its JSON). Say what is wrong in the same words the
+    // import/export guards use; the CLI reports whatever escapes cleanly.
+    if (existsSync(dir) && !statSync(dir).isDirectory()) throw new Error(`not a directory: ${dir}`);
     mkdirSync(dir, { recursive: true });
   }
   return root;

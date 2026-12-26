@@ -371,7 +371,8 @@ function journalCommandProblem() {
   return undefined;
 }
 
-switch (command) {
+try {
+  switch (command) {
   case 'doctor': {
     const problem = simpleCommandProblem('doctor');
     if (problem !== undefined) {
@@ -2152,4 +2153,14 @@ options: --home <path>  --json   (either may come before or after the command)
 store: ${memoryRoot}`);
     if (command !== 'help') process.exitCode = 2;
   }
+}
+} catch (error) {
+  // 8.6.145: anything that escapes a command handler (a memory directory blocked by a file, a store that cannot be
+  // opened, ...) used to end as an uncaught exception with a source line and stack trace — even with --json. Report
+  // it in the same clean shape the per-command handlers use; command handlers that report errors themselves keep
+  // their own shape (boundary-op {error, op}, show {error, id}, ...).
+  const message = String(error?.message ?? error);
+  if (json) console.log(JSON.stringify({ error: message, action: command }, null, 2));
+  else console.error(`${command} failed: ${message}`);
+  process.exitCode = 1;
 }
