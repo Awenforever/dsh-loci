@@ -1671,6 +1671,9 @@ try {
             dryRun: has('dry-run'),
           });
           emit(result, `imported ${result.imported} from ${result.from} · read ${result.read}`);
+          // 8.6.147: peer imports can carry per-file problems now (a link leaving --dir, a dangling link, an unreadable
+          // topic file). Print them the way the Loci-format import already prints its per-file errors.
+          for (const error of result.errors.slice(0, 10)) console.error(`  ${error.file}: ${error.error}`);
           return result;
         }
         const result = importMarkdown(store, paths, dir === undefined ? {} : { dir });

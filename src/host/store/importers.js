@@ -26,6 +26,7 @@
 import { existsSync, readFileSync, readdirSync, statSync } from 'node:fs';
 import { basename, join } from 'node:path';
 import { resolveChain } from '../provenance.js';
+import { assertInside } from '../paths.js';
 
 /** How many files a single import will read; a runaway directory must not hang. */
 const MAX_FILES = 5000;
@@ -203,12 +204,38 @@ export function readClaudeMemory(dir, options = {}) {
   const scopeKey = options.scopeKey ?? 'workspace:claude-import';
   const scopeLabel = options.scopeLabel ?? 'imported (claude)';
   const seen = new Set();
+  const problems = Array.isArray(options.errors) ? options.errors : null;
+  const report = (file, error) => {
+    if (problems !== null) problems.push({ file, error });
+  };
 
   const push = (file, fallbackTitle) => {
-    const path = join(dir, file);
-    if (seen.has(path) || !existsSync(path)) return;
+    // 8.6.147: a link in MEMORY.md is untrusted input. It used to be joined onto dir and read as-is, so `../x.md` or a
+    // symlink inside dir could import a Markdown file from OUTSIDE the directory the user pointed at. Confine every
+    // target to dir with the same guard the Loci import uses (lexical + realpath); a refused link is reported, not
+    // followed. A dangling link used to vanish without a word — it is reported too, and the rest still imports.
+    let path;
+    try {
+      path = assertInside(dir, join(dir, file));
+    } catch (error) {
+      report(file, String(error?.message ?? error));
+      return;
+    }
+    if (seen.has(path)) return;
+    if (!existsSync(path)) {
+      report(file, `linked file not found: ${path}`);
+      return;
+    }
     seen.add(path);
-    const { front, body } = splitFrontmatter(readFileSync(path, 'utf8'));
+    let raw;
+    try {
+      raw = readFileSync(path, 'utf8');
+    } catch (error) {
+      // An unreadable topic file used to abort the whole peer import; report that one file and keep the others.
+      report(file, String(error?.message ?? error));
+      return;
+    }
+    const { front, body } = splitFrontmatter(raw);
     const heading = /^#\s+(.+)$/m.exec(body)?.[1]?.trim();
     const title = String(front.title ?? front.name ?? heading ?? fallbackTitle ?? basename(file, '.md')).trim();
     const text = body.replace(/^#\s+.+$/m, '').trim();
@@ -276,9 +303,13 @@ export function importPeer(store, request) {
   if (typeof dir !== 'string' || dir.length === 0) throw new Error('import requires --dir');
   if (!existsSync(dir) || !statSync(dir).isDirectory()) throw new Error(`not a directory: ${dir}`);
 
-  const entries = from === 'auto-memory' ? readAutoMemory(dir, request) : readClaudeMemory(dir, request);
-  if (request?.dryRun === true) return { from, read: entries.length, imported: 0, skipped: entries.length, errors: [] };
-  if (entries.length === 0) return { from, read: 0, imported: 0, skipped: 0, errors: [] };
+  // 8.6.147: per-link problems from the Claude bridge (a link that leaves dir, a dangling link, an unreadable topic
+  // file) come back in the existing `errors` field instead of being dropped or aborting the batch. Read the errors
+  // on every return path so a dry run or a zero-entry import reports them too. The auto-memory reader reports none.
+  const errors = [];
+  const entries = from === 'auto-memory' ? readAutoMemory(dir, request) : readClaudeMemory(dir, { ...(request ?? {}), errors });
+  if (request?.dryRun === true) return { from, read: entries.length, imported: 0, skipped: entries.length, errors };
+  if (entries.length === 0) return { from, read: 0, imported: 0, skipped: 0, errors };
   // The person running the command is the author of what lands, and provenance should say so rather than "unknown". An
   // import is not anonymous just because no model wrote it: "who put this in my store" has an answer, and it is the
   // account that typed `loci import`.
@@ -305,9 +336,8 @@ export function importPeer(store, request) {
     };
   });
   const ids = store.writeMany(withOrigin, { source: `import:${from}` });
-  return { from, read: entries.length, imported: ids.length, skipped: 0, errors: [] };
+  return { from, read: entries.length, imported: ids.length, skipped: 0, errors };
 }
 
 /** Re-exported for tests: the fence splitter is the one piece with edge cases. */
 export { splitFrontmatter };
-
