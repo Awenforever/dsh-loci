@@ -932,16 +932,36 @@ export function validateRestorableBackup(backupFile) {
 }
 
 /**
- * The newest snapshot in a directory, for `doctor` and the CLI.
+ * The newest snapshot in a directory, for `doctor` and the CLI (the default of `rollback` without `--from`).
+ *
+ * 8.6.149: this used to match only `/^pre-v\d+-\d+\.db$/`, the automatic pre-migration snapshots, so a manual
+ * `snapshot --label …` was invisible to a plain `rollback` — fresh home + `snapshot --label manualA` + `snapshots`
+ * listing `manualA-….db`, yet `rollback --json` answered `no snapshot found`. And with only migration snapshots it
+ * sorted by mtime alone; copies made by `copyFileSync` keep the source mtime, so an old `pre-v22-1000.db` copied last
+ * tied with (or beat) `pre-v22-9999999999999.db` and readdir order decided. Every snapshot this plugin writes —
+ * auto `pre-v<N>-<epochMs>.db` and manual `<label>-<epochMs>.db` — ends with `-<epochMs>.db`; rank those regular
+ * files by that embedded timestamp (then mtime, then name) so the newest snapshot wins regardless of copy order.
+ * Anything else in the directory (non-`.db` files, names without the trailing timestamp, directories) is ignored.
  * @param dir - backup directory.
- * @returns the path, or undefined.
+ * @returns the path, or undefined when the directory has no snapshot.
  */
+const SNAPSHOT_FILE = /^[A-Za-z0-9._-]+-(\d+)\.db$/;
 export function newestBackup(dir) {
   if (!existsSync(dir)) return undefined;
-  const files = readdirSync(dir)
-    .filter((name) => /^pre-v\d+-\d+\.db$/.test(name))
-    .map((name) => ({ name, at: statSync(join(dir, name)).mtimeMs }))
-    .sort((a, b) => b.at - a.at);
+  const files = [];
+  for (const name of readdirSync(dir)) {
+    const match = SNAPSHOT_FILE.exec(name);
+    if (!match) continue;
+    let stat;
+    try {
+      stat = statSync(join(dir, name));
+    } catch {
+      continue;
+    }
+    if (!stat.isFile()) continue;
+    files.push({ name, at: Number(match[1]), mtimeMs: stat.mtimeMs });
+  }
+  files.sort((a, b) => b.at - a.at || b.mtimeMs - a.mtimeMs || b.name.localeCompare(a.name));
   return files.length === 0 ? undefined : join(dir, files[0].name);
 }
 
