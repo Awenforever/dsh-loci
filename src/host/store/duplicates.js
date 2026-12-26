@@ -16,6 +16,7 @@
  */
 
 import { wholeOption } from './options.js';
+import { numericInput } from '../numeric.js';
 
 /** How many entries one scan will look at. */
 const MAX_ENTRIES = 2000;
@@ -73,7 +74,12 @@ export function findDuplicateGroups(store, options = {}) {
   // mismatch here; wholeOption gives them the default and clamps valid integers.
   const limit = wholeOption(options.limit, 5, 1, MAX_GROUPS);
   const maxEntries = wholeOption(options.maxEntries, MAX_ENTRIES, 1, MAX_ENTRIES);
-  const threshold = Number.isFinite(options.threshold) ? options.threshold : SIMILARITY_THRESHOLD;
+  // 8.6.137: `threshold` is a similarity in [0, 1] — a finite number or a non-blank numeric string; anything else
+  // uses SIMILARITY_THRESHOLD. `Number.isFinite(options.threshold)` used to ignore numeric strings, so
+  // `threshold: '0.99'` silently reported near-duplicates at the default 0.62, and out-of-range numbers were used
+  // as given (-1 accepted every bucketed pair, 2 reported none). Values are clamped to [0, 1] now.
+  const rawThreshold = numericInput(options.threshold);
+  const threshold = Number.isFinite(rawThreshold) ? Math.max(0, Math.min(1, rawThreshold)) : SIMILARITY_THRESHOLD;
 
   const rows = store.db
     .prepare(
