@@ -946,8 +946,19 @@ export function validateRestorableBackup(backupFile) {
  * @returns the path, or undefined when the directory has no snapshot.
  */
 const SNAPSHOT_FILE = /^[A-Za-z0-9._-]+-(\d+)\.db$/;
-export function newestBackup(dir) {
-  if (!existsSync(dir)) return undefined;
+/**
+ * Every snapshot file directly in a backup directory, newest first.
+ *
+ * 8.6.150: `snapshots` used to print the raw `readdirSync` result — directories, temp files and unrelated `.db`
+ * files included, in filesystem order — and its plain output joined names with a literal `\n` (backslash + n)
+ * instead of line breaks. This is the single candidate list behind both `snapshots` and `newestBackup`: regular
+ * files whose name is `<label>-<epochMs>.db` (manual `Store.snapshot(label)` and automatic `pre-v<N>-<ts>.db`
+ * migration backups), ranked by embedded epoch ms descending, then mtime descending, then name descending.
+ * @param dir - backup directory.
+ * @returns snapshot file names, newest first (empty when the directory is missing or has none).
+ */
+export function listSnapshots(dir) {
+  if (!existsSync(dir)) return [];
   const files = [];
   for (const name of readdirSync(dir)) {
     const match = SNAPSHOT_FILE.exec(name);
@@ -962,7 +973,18 @@ export function newestBackup(dir) {
     files.push({ name, at: Number(match[1]), mtimeMs: stat.mtimeMs });
   }
   files.sort((a, b) => b.at - a.at || b.mtimeMs - a.mtimeMs || b.name.localeCompare(a.name));
-  return files.length === 0 ? undefined : join(dir, files[0].name);
+  return files.map((file) => file.name);
+}
+
+/**
+ * The newest snapshot in a directory, for `doctor` and the CLI (the default of `rollback` without `--from`).
+ * Empty when `listSnapshots(dir)` is empty; the candidate rules live in `listSnapshots`.
+ * @param dir - backup directory.
+ * @returns the path, or undefined when the directory has no snapshot.
+ */
+export function newestBackup(dir) {
+  const names = listSnapshots(dir);
+  return names.length === 0 ? undefined : join(dir, names[0]);
 }
 
 export { databaseVersion, readMeta };

@@ -32,7 +32,7 @@ import { closeDatabase, openDatabase } from '../src/host/store/db.js';
 import { positionOf } from '../src/host/store/axis.js';
 import { exportMarkdown, importMarkdown } from '../src/host/store/export.js';
 import { importPeer } from '../src/host/store/importers.js';
-import { migrate, newestBackup, restoreDatabaseFile } from '../src/host/store/migrate.js';
+import { listSnapshots, migrate, newestBackup, restoreDatabaseFile } from '../src/host/store/migrate.js';
 import { search, attachPathLabels, decodeCursor } from '../src/host/store/search.js';
 import { Store } from '../src/host/store/store.js';
 import { readProcedureForest, formatProcedureForest, procedureBranchContext, formatProcedureBranchLines } from '../src/host/store/procedure-tree.js';
@@ -1726,8 +1726,12 @@ try {
       break;
     }
     const dir = paths.backups;
-    const files = existsSync(dir) ? readdirSync(dir) : [];
-    emit({ dir, files }, files.length === 0 ? 'no snapshots' : files.join('\\n'));
+    // 8.6.150: list snapshots only (same candidate list as newestBackup: snapshot-shaped regular files, newest
+    // first, so files[0] is what a plain `rollback` would restore) and print one name per line. Before this the
+    // raw readdir names were printed — directories, temp files and unrelated .db files included — joined by a
+    // literal backslash-n instead of a newline.
+    const files = listSnapshots(dir);
+    emit({ dir, files }, files.length === 0 ? 'no snapshots' : files.join('\n'));
     break;
   }
   case 'snapshot': {
