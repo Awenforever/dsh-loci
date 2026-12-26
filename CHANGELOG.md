@@ -4,6 +4,38 @@ All notable changes to this project are documented here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/); the project follows
 [Semantic Versioning](https://semver.org/spec/v2.0.0.html) from 1.0.0.
 
+## [8.6.140] — 2026-12-26
+
+Fix (`scripts/cli.mjs` `case 'purge'` only): a refused `purge` now reports cleanly (exit 1, one stderr line or `{error, action}` JSON with `--json`) instead of escaping as an uncaught store error with a source line and stack trace.
+
+### Fixed
+- **Observed on the 8.6.139 source** (`probe-purge-errors-r190.mjs`: seeded throwaway home + `DSH_HOME`, 6 homes, `cleanup removed ok true`, 11 output lines): every refused `purge` exited 1 with empty stdout and stderr beginning with `file:///…/src/host/store/store.js:1760` (or `:1755` / `:1762`), the offending `throw` source line printed by Node, and a stack trace — even with `--json`:
+  - `purge --id <id> --confirm m_wrong` and `purge --id <id> --confirm <id>` (no `--allow-hard-delete`, default config) → uncaught `MemoryRejectedError: hard delete is disabled; set allowHardDelete:true to permit it` (`store.js:1760`). The store checks the hard-delete gate before the confirm value, so a wrong `--confirm` without `--allow-hard-delete` reports the gate message.
+  - `purge --id m_does_not_exist --confirm m_does_not_exist` → uncaught `MemoryNotFoundError: memory not found: m_does_not_exist` (`store.js:1755`).
+  - `purge --id <id> --confirm m_wrong --allow-hard-delete` → uncaught `MemoryRejectedError: purge requires confirm: "<id>"` (`store.js:1762`).
+  - `--json` on any of these produced **no JSON at all** on stdout (the stack went to stderr).
+  - Success paths were already fine: plain `purge --id <id> --confirm <id> --allow-hard-delete` printed `purged <id>\n`; with `--json` it printed `{"id": …, "mode": "purge", "deleted": true}`.
+- **`scripts/cli.mjs` `case 'purge'`**: the `store.forget(...)` call is wrapped in `try / catch / finally` the way `archive` / `restore` / `release-quarantine` already do:
+  - with `--json`: stdout gets `{ "error": <message>, "action": "purge" }` (2-space JSON), stderr empty, exit 1;
+  - without `--json`: stderr gets one line `purge failed: <message>`, stdout empty, exit 1;
+  - `store.close()` still runs in `finally`; the success paths (`emit(result, 'purged <id>')` / JSON `{id, mode, deleted}`) are untouched.
+- Only the catch block, its comment and the exit-1 convention were added. The store's hard-delete gate, confirmation check, error types/messages, `--allow-hard-delete` handling, configuration, audit and the argument-validation contract (r155: typos refused with exit 2 and usage, stdout empty) are untouched. No refusal deletes or alters an entry.
+- Guide `docs/HOW-TO-LOOK.md` §1 B operator bullet appends the 8.6.140 paragraph; banner/heading check versions move to 8.6.140. CHANGELOG `[8.6.140]`; README×2 → 8.6.140; ARCHITECTURE title/status row/footer + appendix **Z.183**.
+- Scope: `scripts/cli.mjs` `case 'purge'` (catch block + comment) plus new test r190 and the guide sentence. `src/host/*` (including `store.js`), `commands`, `tools`, `mcp`, `routes`, `numeric.js`, `duplicates.js`, `sanitize`, `detector`, `client` untouched; schema v23, host tool schema 6975 unchanged; the published package stays at **99 files** (no new source file; tests are not shipped).
+
+### Tests (1057 → 1059)
+- New `test/unit/r190-purge-error-reporting.test.mjs` (2 tests; `openTestStore(t)` seeded in-process store + CLI spawned with that throwaway `--home` and `DSH_HOME=<temp>`; `t.after` removes the home; never the default home). **First run 2/2 pass exit 0, duration_ms 2974.3028** (no failures, no corrections).
+  - Test 1 (refusals): default config + wrong confirm → plain exit 1, stdout `''`, stderr exactly `purge failed: hard delete is disabled; set allowHardDelete:true to permit it\n`; `--json` exit 1, stderr `''`, stdout parses to `{error:'hard delete is disabled; set allowHardDelete:true to permit it', action:'purge'}` with no `at ` stack text / `file:///` line; missing id → plain `purge failed: memory not found: m_does_not_exist\n`, JSON `{error:'memory not found: m_does_not_exist', action:'purge'}`; `--allow-hard-delete` + wrong confirm → plain `purge failed: purge requires confirm: "<id>"\n`, JSON same error + `action:'purge'`; after all refusals `store.get(id).entry` still has the original title and `status:'active'`; a typo (`--allow-hard-delet`) still exits 2 with stdout empty and stderr starting `purge: unexpected argument --allow-hard-delet\n` (r155 contract) and the entry remains active.
+  - Test 2 (success unchanged): plain purge of one entry → exit 0, stderr `''`, stdout exactly `purged <id>\n`, entry gone (`store.get` throws); `--json` purge of a second entry → exit 0, stderr `''`, stdout parses to `{id, mode:'purge', deleted:true}`, entry gone.
+- Related tests re-run and passing: **27 files** — r190, r189, r188, r187, r186, r185, r155, r102, `manager-isolation`, `content-ownership`, `cli-journal` / `cli-gate` integration, every test that spawns `scripts/cli.mjs`, every test mentioning `purge` → **106 tests / 106 pass / 0 fail exit 0, duration_ms 52978.3952**.
+- Full Windows `npm test` with r190: **1059 tests / 1057 pass / 0 fail / 2 conditional skipped / todo 0, exit 0, duration_ms 125974.5273** (1057 → 1059).
+- Pre-fix / post-fix evidence (`probe-purge-errors-r190.mjs`, 6 seeded homes removed, 11 lines, same 11 invocations): before — every refusal `status=1 json=false stdout=""` with stderr starting `file:///…/store.js:1760` / `:1755` / `:1762` and the thrown source line; success plain `status=0 stdout="purged <id>\n"`, success JSON `status=0 json=true parsed={"id":…,"mode":"purge","deleted":true}`; after — `wrong-confirm-plain` / `confirmed-without-allow-plain` `status=1 stdout="" stderr="purge failed: hard delete is disabled; set allowHardDelete:true to permit it\n"`, `wrong-confirm-json` / `confirmed-without-allow-json` `status=1 json=true parsed={"error":"hard delete is disabled; set allowHardDelete:true to permit it","action":"purge"}` with `stderr=""`, `missing-id-plain` `stderr="purge failed: memory not found: m_does_not_exist\n"`, `missing-id-json` parsed `{"error":"memory not found: m_does_not_exist","action":"purge"}`, `wrong-confirm-with-allow-plain` `stderr="purge failed: purge requires confirm: \"<id>\"\n"`, `wrong-confirm-with-allow-json` parsed `{"error":"purge requires confirm: \"<id>\"","action":"purge"}`, and both success paths byte/structurally identical to before.
+
+### Remaining / limits
+- Only `purge` is wrapped this round. Other CLI commands that call throwing store operations without a local catch (e.g. `verify-run` sub-paths and the `semantic-*` commands have their own error handling; `show` / `search` were not part of this audit) may still surface uncaught errors — the round-190 `--json` audit flagged only `purge refused --json` among the 21 invocations it exercised (20 OK, 1 FLAG).
+- Error objects intentionally carry only `error` and `action:'purge'` (the same shape archive / restore / release-quarantine use), not `id` or an error code. Refusals remain exit 1 (operation error); argument/usage errors remain exit 2.
+- Not re-run on valentines; registry probe runs the extracted package as described in Z.183 D/E.
+
 ## [8.6.139] — 2026-12-26
 
 Fix (`scripts/cli.mjs` `case 'exempt'` only): the advertised `--json` flag was ignored on both mutation paths, and an empty `--session` value printed a false success.

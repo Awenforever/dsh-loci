@@ -1804,6 +1804,14 @@ switch (command) {
     try {
       const result = store.forget(id, { mode: 'purge', confirm, actor: 'cli' });
       emit(result, `purged ${result.id}`);
+    } catch (error) {
+      // 8.6.141: a refused purge (hard delete disabled, unknown id, or a --confirm that does not repeat the id) used
+      // to escape as an uncaught store error — Node printed a source line and stack trace on stderr even with
+      // --json, and stdout stayed empty. Report it the way archive / restore / release-quarantine already do:
+      // exit 1, JSON {error, action} on stdout when --json was asked for, otherwise one clean line on stderr.
+      if (json) console.log(JSON.stringify({ error: String(error?.message ?? error), action: 'purge' }, null, 2));
+      else console.error('purge failed: ' + String(error?.message ?? error));
+      process.exitCode = 1;
     } finally {
       store.close();
     }
