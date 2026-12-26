@@ -1669,6 +1669,28 @@ $DSH_HOME/prompts/
 | `autoVerifyCaptured` / `autoVerifyConversationMemory` | `true` | 历史键，保留兼容 |
 | `updateCheck` / `updateRegistry` | `false` / npmjs | |
 
+### 12.1 数值输入的约定（8.6.124–8.6.136，2026-12-26 汇总）
+
+同一类错误在 8.6.124–8.6.135 反复出现：`Number(raw)` 把 `true` 变成 1、`false` / `''` / `'   '` / `[]` 变成 0、`[5]` 变成 5，于是畸形输入悄悄成了另一个合法设置。现在只有一条规则、一份实现：**`src/host/numeric.js` 的 `numericInput(value)`**（8.6.136）——number 原样返回（NaN / ±Infinity 留给调用方）；非空字符串取 `Number(value)`（`' 200 '`、`'1e3'`、`'0x10'`、`'Infinity'` 都按 JS 数字字面量读）；其余（布尔、数组、对象、null / undefined、空串 / 纯空白）返回 `NaN`。`numericInput` 不决定有限性、符号、范围与回退——那是各入口自己的门槛：
+
+| 入口 | 门槛（在 numericInput 之后） | 畸形 / 非有限时 | 细节附录 |
+|---|---|---|---|
+| `cfg()` 数字字段（`config.js`） | 非有限 → 字段默认；不夹范围（0 与负数是合法数字） | 默认值 | Z.172（8.6.131）、Z.179 |
+| `byteBudgetAt` / `floorFor` / `budgetFor({bytes})`（`budget.js`） | 非有限 → null；预算参数须 > 0 否则回退默认 | null / 默认 | Z.173（8.6.132）、Z.176、Z.179 |
+| `muDelta` / `muAdvance` / `muAddWeight` 等 μ 选项（`store/mu.js`） | 非有限 → null；权重为负回退默认、0 关分量；计数为负 → 0 | 默认 / 0 | Z.174（8.6.133）、Z.179 |
+| `search()` 每页条数（`store/search.js`） | `Number.isNaN` → 10；有限值 floor 后夹 1..50；`Infinity` → 50；负数 → 1 | 默认 10 | Z.177（8.6.134）、Z.179 |
+| `buildActivity` 的 `since` 与事件 `ts`（`store/activity.js`） | 非有限 `since` → 0（无下界）；事件 `ts` 非有限 → 不进 items（digest 同规则） | 0 / 跳过 | Z.178（8.6.135）、Z.179 |
+
+**不在此规则内（刻意保留）**：
+
+- `options.js` 的 `wholeOption`：limit / offset / window 只认 number 且必须整数，字符串一律回退（8.6.124；Z.167）——不接受 `'5'` 这种数字字符串。
+- 宿主工具 `tools.js` 的 `int()`：number 或数字字符串，但必须 `Number.isSafeInteger`；空串变成 0 并以 `must be >= 1` 报错（8.6.122，r171）——没有改用 `numericInput`，因为空串在那里是 0 而不是 NaN。
+- `store.js` 的 `validFrom` / `validTo` / `amount` / `strengthen` 只接受真实有限 number（`Number.isFinite(input.x)`）；MCP `loci_search` 的 limit 由 inputSchema 先校验为 1..50 整数，否则工具错误（8.6.115）。
+- `src/mcp/server.js` 的 revision / query 等参数各有独立校验；`parseAsOfInstant` 是严格的 ISO 8601 解析器（`src/host/asof.js`），与数值规则无关。
+- `journal --days=<坏值>` 仍回退 7 天；`muBand` 对非有限 p 仍返回 `'cold'`；`quantile` 仍不过滤输入——均为既有记录行为（Z.161、Z.176）。
+
+数值字符串用 `Number()` 读取意味着 `'0x10'` → 16、`'1e3'` → 1000 在门槛之前被接受；如果将来要收紧到十进制字面量，只改 `numericInput` 一处即可（这是 8.6.136 把它抽出来的原因）。
+
 ---
 
 ## 13. 激活与卸载
