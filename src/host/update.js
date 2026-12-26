@@ -117,6 +117,11 @@ export class UpdateChecker {
 
   /** One registry GET, with a timeout and no thrown errors. */
   async #fetchLatest() {
+    // 8.6.129: `unpublished` is a fact about THIS answer only. It used to be latched: after one 404,
+    // a later HTTP 500, timeout or unparseable body kept the old flag and the status stayed
+    // "unpublished" although the registry now answered (an error). Start every attempt as "not known
+    // to be unpublished"; only a 404 in this attempt sets it again.
+    this.unpublished = false;
     if (typeof this.fetchImpl !== 'function') {
       this.lastError = 'no fetch implementation';
       return null;
