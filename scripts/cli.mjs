@@ -1532,7 +1532,12 @@ switch (command) {
         emit({ session_id: sessionId, exempt: false, removed }, removed ? `${sessionId} may be injected again` : `${sessionId} was not exempt`);
         return;
       }
-      const reason = flag('reason') ?? 'memory manager';
+      // 8.6.143: a blank --reason (`exempt --session X --reason ''` or only spaces/tabs/newlines) was stored and
+      // printed verbatim, so the listing showed `X · ` with nothing after the dot even though the documented default
+      // is a reason. A value whose trim() is empty carries no reason: use the same default as when --reason is
+      // omitted; non-blank reasons are still stored verbatim (never trimmed).
+      const rawReason = flag('reason');
+      const reason = rawReason === undefined || rawReason.trim() === '' ? 'memory manager' : rawReason;
       store.exemptFromInjection(sessionId, reason);
       emit(
         { session_id: sessionId, exempt: true, reason },

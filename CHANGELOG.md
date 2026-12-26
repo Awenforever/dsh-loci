@@ -4,6 +4,33 @@ All notable changes to this project are documented here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/); the project follows
 [Semantic Versioning](https://semver.org/spec/v2.0.0.html) from 1.0.0.
 
+## [8.6.143] — 2026-12-26
+
+Fix (`scripts/cli.mjs` `case 'exempt'` only): a blank `--reason` value (empty string or only spaces / tabs / newlines) now falls back to the documented default reason `memory manager` instead of being stored and listed verbatim.
+
+### Fixed
+- **Observed on the 8.6.142 source** (`probe-exempt-reason-r193.mjs`, throwaway `--home` + `DSH_HOME`, `lines 10`, `cleanup removed`, same 10 invocations before/after):
+  - `exempt --session r193-empty --reason '' --json` exited 0 with `{"session_id":"r193-empty","exempt":true,"reason":""}`; `--reason '   '` returned `reason:"   "`; `--reason '\t'` stored a tab; `--reason ' \t \n '` stored the mixed blank verbatim — while omitting `--reason` gave `reason:"memory manager"` (the usage line says `(default reason: memory manager)`).
+  - The plain listing showed `  r193-empty · ` and `  r193-spaces ·    ` (nothing readable after the dot); after the fix every one of those rows reads `  <id> · memory manager`.
+  - Pre-existing behaviour found during the audit and kept: `exempt --session r193-padded --reason ' why not '` stored the padded text verbatim (`" why not "`).
+- **`scripts/cli.mjs` `case 'exempt'`**: `const reason = flag('reason') ?? 'memory manager';` became `const rawReason = flag('reason'); const reason = rawReason === undefined || rawReason.trim() === '' ? 'memory manager' : rawReason;` — a value whose `trim()` is empty uses the same default as an omitted `--reason`; non-blank reasons are still stored verbatim (never trimmed). The stored JSON (`{session_id, exempt:true, reason}`) and the plain listing both show the default.
+- Guide `docs/HOW-TO-LOOK.md` §1 B operator bullet appends the 8.6.143 paragraph; banner/heading check versions move to 8.6.143. CHANGELOG `[8.6.143]`; README×2 → 8.6.143; ARCHITECTURE title/status row/footer + appendix **Z.186**.
+- Scope: `scripts/cli.mjs` `case 'exempt'` (the `reason` expression + comment) plus new test r193 and the guide sentence. The session guard (r189 / r192), `--allow`, the listing, `--reason` without a value (r155 usage error), the store exemption methods and `src/host/*` untouched; `commands`, `tools`, `mcp`, `routes`, `numeric.js`, `duplicates.js`, `sanitize`, `detector`, `client` untouched; schema v23, host tool schema 6975 unchanged; the published package stays at **99 files** (no new source file; tests are not shipped).
+
+### Tests (1065 → 1067)
+- New `test/unit/r193-exempt-blank-reason.test.mjs` (2 tests; spawns the CLI with an explicit throwaway `--home <mkdtemp>` and `DSH_HOME=<temp>`, removed in `finally`; never the default home). **First run 2/2 pass exit 0, duration_ms 7906.7813** (no failures, no corrections).
+  - Test 1 (blank reasons default): for `('r193-empty','')`, `('r193-spaces','   ')`, `('r193-tab','\t')`, `('r193-mixed',' \t \n ')`: `exempt --session <id> --reason <blank> --json` → exit 0, stderr `''`, parsed exactly `{session_id:<id>, exempt:true, reason:'memory manager'}`; the same call in plain mode exits 0 with the unchanged three-line text; plain `exempt` listing equals the four rows each `  <id> · memory manager\n`; `exempt --json` listing has every reason `'memory manager'`; `exempt --session r193-empty --allow --json` → `{session_id:'r193-empty', exempt:false, removed:true}` and a second plain `--allow` prints `r193-empty was not exempt\n`.
+  - Test 2 (non-blank verbatim; later blank resets): `--reason 'why not'` → `'why not'`; `--reason ' why not '` → `' why not '` (not trimmed); `--reason '审计用'` → `'审计用'`; omitted `--reason` → `'memory manager'`; listing shows those reasons in order. Re-exempting `r193-a` with `--reason '  '` → `{session_id:'r193-a', exempt:true, reason:'memory manager'}` and the listing's first row reason is now the default (store upsert's last write wins). r192 contract still holds: `exempt --session '   ' --reason '' --json` → exit 2, stdout `''`, stderr `exempt: option --session needs a value\n<USAGE>\n`. r155 contract: `exempt --session r193-a --reason` (no value) → exit 2, stdout `''`, stderr `exempt: option --reason needs a value\n<USAGE>\n`.
+- Related tests re-run and passing: **27 files** — r193, r192, r191, r190, r189, r188, `cli-journal` / `cli-gate` integration, every test that spawns `scripts/cli.mjs`, every test mentioning `exempt` → **106 tests / 106 pass / 0 fail exit 0, duration_ms 116382.7506**.
+- Full Windows `npm test` with r193: **1067 tests / 1065 pass / 0 fail / 2 conditional skipped / todo 0, exit 0, duration_ms 206940.9983** (1065 → 1067).
+- Pre-fix / post-fix evidence (`probe-exempt-reason-r193.mjs`, 10 lines each, same 10 invocations, throwaway home removed): before — `empty-json … status=0 parsed={"session_id":"r193-empty","exempt":true,"reason":""}`, `spaces-json … "reason":"   "`, `mixed-json … "reason":" \t \n "`, `padded-json … "reason":" why not "`, `listing-plain … stdout="  r193-empty · \n  r193-spaces ·    \n  r193-tab · \t\n  r193-mixed ·  \t \n \n  r193-default · m…"`; after — `empty-json`, `spaces-json`, `mixed-json` all `"reason":"memory manager"`, `tab-plain` exit 0 unchanged plain text, `default-json` still `"memory manager"`, `padded-json` still `" why not "`, `listing-plain` shows `  r193-empty · memory manager` / `  r193-spaces · memory manager` / … , `allow-empty` status 0 removed true. CLI spawn measurement, not a benchmark.
+
+### Remaining / limits
+- Only the CLI's `exempt` reason expression changed. The store method `exemptFromInjection(sessionId, reason)` still stores any string passed by programmatic callers (including blanks); a blank-reason row written by an older CLI version stays as it is until that session is exempted again (blank → default) or lifted via `--allow`; the raw reason is never hidden by the listing.
+- Non-blank reasons are not trimmed (`' why not '` is stored as-is); only strings whose `trim()` is empty become the default. `--reason` without a value and a repeated `--reason` remain r155 usage errors (exit 2).
+- Re-exempting an existing session with a blank `--reason` overwrites its previous custom reason with the default (the store's existing last-write-wins upsert; not changed this round).
+- Not re-run on valentines; registry probe runs the extracted package as described in Z.186 D/E.
+
 ## [8.6.142] — 2026-12-26
 
 Fix (`scripts/cli.mjs` `case 'exempt'` only): a whitespace-only `--session` value is refused exactly like an empty one — the CLI no longer reports a success (and stores a row) for an exemption that can never apply.
