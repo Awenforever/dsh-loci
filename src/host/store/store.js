@@ -3334,7 +3334,13 @@ export class Store {
     // `assertInside` guarded every generated path; this one was not guarded. Sanitise the
     // label to a filename, then assert the resolved path anyway — belt and braces, because
     // the assertion is the part that would survive a future change to the sanitiser.
-    const safeLabel = String(label).replace(/[^A-Za-z0-9._-]/g, '_').slice(0, 64) || 'manual';
+    let safeLabel = String(label).replace(/[^A-Za-z0-9._-]/g, '_').slice(0, 64) || 'manual';
+    // 8.6.151: `pre-v<N>-<epochMs>.db` is the automatic migration-backup namespace that pruneBackups trims to the
+    // newest few. A manual snapshot labelled exactly `pre-v<N>` used to be written into that namespace
+    // (`pre-v22-<epochMs>.db`), so a later migration could silently delete the user's manual snapshot as if it were
+    // an old migration backup. Prefix such labels so the file is `manual-pre-v<N>-<epochMs>.db` and never pruned
+    // (the requested label is still what `snapshot --json` reports; only the file name is disambiguated).
+    if (/^pre-v\d+$/.test(safeLabel)) safeLabel = `manual-${safeLabel}`;
     const target = join(this.paths.backups, `${safeLabel}-${this.now()}.db`);
     return backupTo(this.db, assertInside(this.paths.backups, target));
   }
