@@ -13,6 +13,8 @@
  * @module dsh-loci/update
  */
 
+import { compareSemver } from './semver.js';
+
 /** How long one registry answer is trusted. */
 const CACHE_MS = 6 * 60 * 60 * 1000;
 
@@ -30,31 +32,20 @@ const TIMEOUT_MS = 8000;
 export const DEFAULT_REGISTRY = 'https://registry.npmjs.org';
 
 /**
- * Compare two semver strings well enough for an update hint.
+ * Compare two semver strings for the update hint and the doctor's host-range check.
  *
- * This is deliberately small: it answers "is B newer than A", which is all the
- * badge needs. Pre-release ordering follows semver §11 closely enough that a
- * `-rc.1` never looks newer than its final release.
+ * 8.6.128: ordering now uses the shared `compareSemver` (SemVer 2.0.0 §11): prerelease numeric
+ * identifiers compare numerically (rc.10 > rc.2, beta.11 > beta.2), numeric identifiers rank below
+ * alphanumeric ones, build metadata is ignored, a leading `v` is accepted, and an unparseable version
+ * compares equal (no update, neither newer) instead of being coerced to 0.0.0. The sign convention is
+ * unchanged: positive means `b` is newer than `a`.
  * @param a - installed version.
  * @param b - candidate version.
- * @returns positive when `b` is newer.
+ * @returns positive when `b` is newer, negative when `a` is newer, 0 when equal or either is unparseable.
  */
 export function compareVersions(a, b) {
-  const parse = (value) => {
-    const [core, pre] = String(value).split('-', 2);
-    const numbers = core.split('.').map((part) => Number.parseInt(part, 10) || 0);
-    return { numbers, pre: pre ?? '' };
-  };
-  const left = parse(a);
-  const right = parse(b);
-  for (let i = 0; i < 3; i += 1) {
-    const diff = (right.numbers[i] ?? 0) - (left.numbers[i] ?? 0);
-    if (diff !== 0) return diff;
-  }
-  if (left.pre === right.pre) return 0;
-  if (left.pre === '') return -1; // a release is newer than its prereleases
-  if (right.pre === '') return 1;
-  return right.pre > left.pre ? 1 : -1;
+  const order = compareSemver(a, b);
+  return order === null || order === 0 ? 0 : -order;
 }
 
 /**

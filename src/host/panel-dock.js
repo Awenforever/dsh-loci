@@ -9,6 +9,7 @@
 import { readFileSync } from 'node:fs';
 import { basename, dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { compareSemver } from './semver.js';
 
 export const PANEL_DOCK_ID = 'dsh-panel-dock';
 /** Pinned to an exact release the companion contract was verified against. */
@@ -17,28 +18,16 @@ export const PANEL_DOCK_VERSION = '1.0.62';
 export const PANEL_DOCK_SPEC = `${PANEL_DOCK_ID}@${PANEL_DOCK_VERSION}`;
 
 /**
- * @param value - version text, optionally v-prefixed.
- * @returns `[major, minor, patch]` or null when unparseable.
- */
-function parseVersion(value) {
-  const match = /^v?(\d+)\.(\d+)\.(\d+)/.exec(String(value ?? '').trim());
-  if (match === null) return null;
-  return [Number(match[1]), Number(match[2]), Number(match[3])];
-}
-
-/**
+ * 8.6.128: uses the shared semver ordering instead of only reading x.y.z, so a prerelease is no
+ * longer equal to its final release (`1.0.62-rc.1` < `1.0.62`), multi-digit prerelease numbers
+ * order numerically, and build metadata is ignored. Contract unchanged: -1 / 0 / 1, or null when
+ * either side is unparseable.
  * @param a - first version.
  * @param b - second version.
  * @returns -1 / 0 / 1 for a < b / equal / a > b, or null when unparseable.
  */
 export function compareVersions(a, b) {
-  const left = parseVersion(a);
-  const right = parseVersion(b);
-  if (left === null || right === null) return null;
-  for (let index = 0; index < 3; index += 1) {
-    if (left[index] !== right[index]) return left[index] < right[index] ? -1 : 1;
-  }
-  return 0;
+  return compareSemver(a, b);
 }
 
 /**
