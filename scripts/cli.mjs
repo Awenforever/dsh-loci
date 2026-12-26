@@ -1502,6 +1502,15 @@ switch (command) {
       process.exitCode = 2;
       break;
     }
+    // 8.6.139: an empty --session value (`exempt --session ''`) used to pass every check, hit the store's empty-id
+    // guard (which returns false without writing) and still print "will never receive a memory section" with exit 0 —
+    // a false success for a session that was not exempted. Refuse it like a missing value, before the store opens.
+    if (flag('session') === '') {
+      console.error('exempt: option --session needs a value');
+      console.error(OPERATOR_COMMAND_OPTIONS.exempt.usage);
+      process.exitCode = 2;
+      break;
+    }
     await withStore((store) => {
       const sessionId = flag('session');
       if (sessionId === undefined) {
@@ -1512,14 +1521,18 @@ switch (command) {
         return;
       }
       if (argv.includes('--allow')) {
+        // 8.6.139: `--json` was advertised in the usage line but the mutation paths printed human text only
+        // (`exempt --session X --json` / `--allow --json`). They now emit the outcome with the listing's field names.
         const removed = store.allowInjection(sessionId);
-        console.log(removed ? `${sessionId} may be injected again` : `${sessionId} was not exempt`);
+        emit({ session_id: sessionId, exempt: false, removed }, removed ? `${sessionId} may be injected again` : `${sessionId} was not exempt`);
         return;
       }
-      store.exemptFromInjection(sessionId, flag('reason') ?? 'memory manager');
-      console.log(`${sessionId} will never receive a memory section`);
-      console.log('use --allow to lift it; the section is empty for this session either way,');
-      console.log('but the tools (loci_search, loci_get) still work — reading is not being shaped.');
+      const reason = flag('reason') ?? 'memory manager';
+      store.exemptFromInjection(sessionId, reason);
+      emit(
+        { session_id: sessionId, exempt: true, reason },
+        `${sessionId} will never receive a memory section\nuse --allow to lift it; the section is empty for this session either way,\nbut the tools (loci_search, loci_get) still work — reading is not being shaped.`,
+      );
     });
     break;
   }
