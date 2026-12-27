@@ -25,6 +25,7 @@ import {
   branchContextFromForest,
   formatProcedureBranchHint,
   formatProcedureBranchLines,
+  outlineFragment,
   procedureBranchContext,
   readProcedureForest,
 } from '../host/store/procedure-tree.js';
@@ -133,6 +134,12 @@ if (allowWrite) {
   });
 }
 
+// 8.6.169 (round 218): the facade's plain-text answers are read by external agents; keep every single-line label on one
+// line. Titles, lesson fields and procedure/boundary fields can hold newlines and tabs (cleanText keeps them; procedure
+// fields are stored as supplied). line() folds a value to one printable line: ANSI CSI removed, cleanText controls ->
+// spaces, whitespace collapsed to single spaces, trimmed. Multi-line body/evidence blocks are not folded here.
+const line = (value) => outlineFragment(value);
+
 /** Render a search result as text content. */
 function renderSearch(result, asOf) {
   // 8.6.100: an as-of search says so on its first line (` · as of <ISO>`), like the host/CLI search surfaces — a past
@@ -140,7 +147,7 @@ function renderSearch(result, asOf) {
   const asOfNote = asOf === undefined ? '' : ` · as of ${new Date(asOf).toISOString()}`;
   const lines = [`total=${result.total} returned=${result.returned} hasMore=${result.hasMore}${result.partial ? ' partial=true' : ''}${asOfNote}`];
   for (const hit of result.hits) {
-    lines.push(`${hit.id} · ${hit.class ?? 'entry'} · ${hit.title}`);
+    lines.push(`${hit.id} · ${hit.class ?? 'entry'} · ${line(hit.title)}`);
     // One-line procedure branch hint (8.6.27), identical wording to the host recall hint: a procedure with live siblings
     // under the same normalized goal says how many there are and how many are interchangeable alternatives.
     if (typeof hit.procedureBranchHint === 'string' && hit.procedureBranchHint.length > 0) lines.push(`  ${hit.procedureBranchHint}`);
@@ -186,29 +193,29 @@ function renderClassFields(entry) {
   const lines = [];
   const cls = entry.class ?? 'episode';
   if (cls === 'procedure') {
-    if (text(entry.goal) !== undefined) lines.push(`goal: ${entry.goal}`);
-    if (text(entry.whenCondition) !== undefined) lines.push(`when: ${entry.whenCondition}`);
-    if (Array.isArray(entry.steps) && entry.steps.length > 0) lines.push('steps:', ...entry.steps.map((step, index) => `  ${index + 1}. ${step}`));
-    if (text(entry.outcomeKey) !== undefined) lines.push(`outcomeKey: ${entry.outcomeKey}`);
-    if (text(entry.verifyCmd) !== undefined) lines.push(`verifyCmd: ${entry.verifyCmd}`);
+    if (text(entry.goal) !== undefined) lines.push(`goal: ${line(entry.goal)}`);
+    if (text(entry.whenCondition) !== undefined) lines.push(`when: ${line(entry.whenCondition)}`);
+    if (Array.isArray(entry.steps) && entry.steps.length > 0) lines.push('steps:', ...entry.steps.map((step, index) => `  ${index + 1}. ${line(step)}`));
+    if (text(entry.outcomeKey) !== undefined) lines.push(`outcomeKey: ${line(entry.outcomeKey)}`);
+    if (text(entry.verifyCmd) !== undefined) lines.push(`verifyCmd: ${line(entry.verifyCmd)}`);
   } else if (cls === 'boundary') {
-    if (text(entry.whenCondition) !== undefined) lines.push(`constraint: ${entry.whenCondition}`);
+    if (text(entry.whenCondition) !== undefined) lines.push(`constraint: ${line(entry.whenCondition)}`);
     lines.push(`strength: ${entry.strength ?? 'hard'}`);
     // 8.6.95: the host's loci_get prints a boundary's explicit exceptions and its lineage (written by boundary-algebra
     // operations) too; an external agent applying a rule needs to know where it does NOT apply. Additive lines after
     // strength, same wording as the host; whitespace in an exception is folded so a legacy multi-line value cannot
     // forge a line in the plain-text answer. Absent fields print nothing.
     if (Array.isArray(entry.exceptions) && entry.exceptions.length > 0) {
-      lines.push(`exceptions: ${entry.exceptions.map((item) => String(item).replace(/\s+/g, ' ').trim()).join('; ')}`);
+      lines.push(`exceptions: ${entry.exceptions.map((item) => line(String(item))).join('; ')}`);
     }
     if (entry.lineage && typeof entry.lineage === 'object' && Object.keys(entry.lineage).length > 0) {
       lines.push(`lineage: ${JSON.stringify(entry.lineage).slice(0, 300)}`);
     }
   } else {
-    if (text(entry.whenCondition) !== undefined) lines.push(`situation: ${entry.whenCondition}`);
-    if (text(entry.attempt) !== undefined) lines.push(`attempt: ${entry.attempt}`);
-    if (text(entry.outcome) !== undefined) lines.push(`outcome: ${entry.outcome}`);
-    if (text(entry.next) !== undefined) lines.push(`next: ${entry.next}`);
+    if (text(entry.whenCondition) !== undefined) lines.push(`situation: ${line(entry.whenCondition)}`);
+    if (text(entry.attempt) !== undefined) lines.push(`attempt: ${line(entry.attempt)}`);
+    if (text(entry.outcome) !== undefined) lines.push(`outcome: ${line(entry.outcome)}`);
+    if (text(entry.next) !== undefined) lines.push(`next: ${line(entry.next)}`);
   }
   return lines;
 }
@@ -378,7 +385,7 @@ async function callTool(name, args) {
       // In an as-of view a revision closed by a later edit was current then: say "superseded later", not plain
       // "superseded", and name the instant, so the historical answer cannot be read as the present state.
       const statusText = asOf !== undefined && (shown.status === 'superseded' || shown.status === 'deleted') ? `${shown.status} later` : shown.status;
-      const lines = [`${shown.id}@${shown.revision} · ${shown.class ?? 'episode'} · ${statusText}${asOf !== undefined ? ` · as of ${new Date(asOf).toISOString()}` : ''}`, shown.title];
+      const lines = [`${shown.id}@${shown.revision} · ${shown.class ?? 'episode'} · ${statusText}${asOf !== undefined ? ` · as of ${new Date(asOf).toISOString()}` : ''}`, line(shown.title)];
       // 8.6.94: parity with the host's loci_get — when the entry was saved and how long it is valid. An external agent
       // judging whether a remembered fact still applies needs the same dates the host model sees; the facade printed
       // none of them before. Same wording and local date format as the host tool (formatDate).
@@ -407,10 +414,10 @@ async function callTool(name, args) {
       // legacy multi-line tag or source cannot forge an extra line in the facade's plain-text answer; an entry with
       // neither prints nothing here (clean entries keep the compact shape).
       if (Array.isArray(shown.tags) && shown.tags.length > 0) {
-        lines.push(`tags: ${shown.tags.map((tag) => String(tag).replace(/\s+/g, ' ').trim()).join(', ')}`);
+        lines.push(`tags: ${shown.tags.map((tag) => line(tag)).join(', ')}`);
       }
       if (typeof shown.sourceRef === 'string' && shown.sourceRef.length > 0) {
-        lines.push(`source: ${shown.sourceRef.replace(/\s+/g, ' ').trim()}`);
+        lines.push(`source: ${line(shown.sourceRef)}`);
       }
       lines.push('', shown.body);
       const fields = renderClassFields(shown);

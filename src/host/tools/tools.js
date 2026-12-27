@@ -17,7 +17,7 @@ import { runAnswerEval } from './answer-eval.js';
 import { writeFeedback } from './write-feedback.js';
 import { budgetFor, utf8Bytes } from '../budget.js';
 import { parseAsOfInstant } from '../asof.js';
-import { procedureBranchContext, formatProcedureBranchLines, readProcedureForest, branchContextFromForest, formatProcedureBranchHint } from '../store/procedure-tree.js';
+import { procedureBranchContext, formatProcedureBranchLines, readProcedureForest, branchContextFromForest, formatProcedureBranchHint, outlineFragment } from '../store/procedure-tree.js';
 
 const KINDS = ['working', 'episodic', 'semantic', 'procedural', 'rule'];
 const SCOPES = ['session', 'workspace', 'project', 'global'];
@@ -181,6 +181,17 @@ function writeProvenance(context, sessionTitle, deps) {
 /** Compact one entry for a tool result. */
 function renderEntryLine(hit) {
   return `${hit.id} · ${formatDate(hit.validFrom)} · ${renderSafe(indexTitle(hit.title, 100))}`;
+}
+/**
+ * 8.6.169 (round 218): a single-line label in the model-visible tool text stays on one line. renderSafe() strips
+ * control characters and escapes markup but keeps newlines; a stored title, sourceRef, lesson field or procedure /
+ * boundary field holding a newline used to split its label and could forge a following line in the result the model
+ * reads. outlineFragment folds the value first (ANSI CSI removed, cleanText, whitespace to single spaces, trimmed) and
+ * renderSafe runs last, so its escaping — including the zero-width guard inside `{{` — is never undone. Multi-line
+ * body / evidence blocks are not folded here.
+ */
+function renderLine(value) {
+  return renderSafe(outlineFragment(value));
 }
 
 /**
@@ -1190,7 +1201,7 @@ function renderRecall(value) {
           ? `${entry.status} later`
           : entry.status;
       lines.push(`  ${entry.id} · ${statusText} ${clock} · saved ${observed}${size}`);
-      lines.push(`    ${entry.title}`);
+      lines.push(`    ${renderLine(entry.title)}`);
       // 8.6.90: a recalled hit can carry flags too. Withheld rows only appear when the caller asked for them
       // (includeQuarantined) — they must not then look like ordinary hits — and a redacted hit's body alone does not
       // say that a credential was removed. Clean hits (the overwhelming majority) are unchanged.
@@ -1200,40 +1211,40 @@ function renderRecall(value) {
       if (hitWithheld.length > 0) {
         lines.push(`    withheld (${hitWithheld.join(', ')}) — the safety gate keeps this out of recall, search and injection; a person can release it from quarantine (dsh-loci review · panel Archive → Quarantined)`);
       }
-      if (key === 'procedure' && entry.goal) lines.push(`    goal: ${entry.goal}`);
+      if (key === 'procedure' && entry.goal) lines.push(`    goal: ${renderLine(entry.goal)}`);
       // Always show a boundary's strength in recall (hard too): the default hard rule and a relaxed soft/advisory
       // rule read differently, and a reader should never have to remember that "no line" meant "hard".
       if (key === 'boundary') lines.push(`    strength: ${entry.strength ?? 'hard'}`);
       // Boundary-algebra v0 fields must be visible wherever a boundary is read, not only in loci_get: explicit
       // exceptions and lineage (e.g. derivedFromBoundary from relax/tighten) change how the rule applies.
       if (key === 'boundary' && Array.isArray(entry.exceptions) && entry.exceptions.length > 0) {
-        lines.push(`    exceptions: ${entry.exceptions.map((item) => renderSafe(String(item))).join('; ')}`);
+        lines.push(`    exceptions: ${entry.exceptions.map((item) => renderLine(item)).join('; ')}`);
       }
       if (key === 'boundary' && entry.lineage && typeof entry.lineage === 'object' && Object.keys(entry.lineage).length > 0) {
         lines.push(`    lineage: ${renderSafe(JSON.stringify(entry.lineage).slice(0, 200))}`);
       }
-      if (key === 'procedure' && entry.outcomeKey) lines.push(`    outcome: ${entry.outcomeKey}`);
+      if (key === 'procedure' && entry.outcomeKey) lines.push(`    outcome: ${renderLine(entry.outcomeKey)}`);
       // A procedure that has live siblings under the same goal says so in one line (8.6.26; wording shared with the MCP
       // search renderer through formatProcedureBranchHint). The full branch list (when/outcome/title of each sibling)
       // stays behind loci_get <id>, exactly the block 8.6.24 added there.
       const branchHint = key === 'procedure' ? formatProcedureBranchHint(entry.procedureBranches, entry.id) : null;
       if (branchHint !== null) lines.push(`    ${renderSafe(branchHint)}`);
-      if (entry.whenCondition) lines.push(`    when: ${entry.whenCondition}`);
+      if (entry.whenCondition) lines.push(`    when: ${renderLine(entry.whenCondition)}`);
       // The stale-fields hint and the loci_revise description both promise recall shows an episode's structured
       // shape beside its body, but only `when` was printed. Show attempt / next / outcome as loci_get does.
       if (key === 'episode') {
-        if (entry.attempt) lines.push(`    attempt: ${renderSafe(entry.attempt)}`);
-        if (entry.next) lines.push(`    next: ${renderSafe(entry.next)}`);
-        if (entry.outcome) lines.push(`    outcome: ${renderSafe(entry.outcome)}`);
+        if (entry.attempt) lines.push(`    attempt: ${renderLine(entry.attempt)}`);
+        if (entry.next) lines.push(`    next: ${renderLine(entry.next)}`);
+        if (entry.outcome) lines.push(`    outcome: ${renderLine(entry.outcome)}`);
       }
       const body = String(entry.body ?? '').replace(/\n{2,}/g, '\n').trim();
       for (const line of body.split('\n')) lines.push(`    ${line}`);
       if (Array.isArray(entry.steps) && entry.steps.length > 0) {
-        entry.steps.forEach((step, index) => lines.push(`    ${index + 1}. ${step}`));
+        entry.steps.forEach((step, index) => lines.push(`    ${index + 1}. ${renderLine(step)}`));
       }
       // verifyCmd is stored and rendered, never executed (RFC §8.2). Say so explicitly so a reader cannot mistake
       // "a command exists" for "it was re-run and passed".
-      if (entry.verifyCmd) lines.push(`    verify (not run yet): ${entry.verifyCmd}`);
+      if (entry.verifyCmd) lines.push(`    verify (not run yet): ${renderLine(entry.verifyCmd)}`);
       // Where it came from. Rendered because it is the part a reader uses to judge applicability: an entry from
       // another project, another device or another session is not noise to be filtered out, it is information that
       // may or may not apply — and only this line lets the reader tell which.
@@ -1401,7 +1412,7 @@ function renderGet(value) {
   const statusText = historical && (entry.status === 'superseded' || entry.status === 'deleted') ? `${entry.status} later` : entry.status;
   const lines = [
     `${entry.id}@${entry.revision} · ${entry.class} · ${statusText} · ${entry.scope}:${entry.scopeLabel}${historical ? ` · as of ${new Date(value.asOf).toISOString()}` : ''}`,
-    `title: ${renderSafe(entry.title)}`,
+    `title: ${renderLine(entry.title)}`,
     // The external frame, offered as context. A person's "yesterday" and a model's μ distance are different units, and
     // this line is the only bridge between them. It is an observation: no decision in the store reads it.
     `saved: ${formatDate(entry.recordedAt ?? entry.createdAt, true)}`,
@@ -1437,7 +1448,7 @@ function renderGet(value) {
   if (entry.tags.length > 0) lines.push(`tags: ${entry.tags.map((tag) => renderSafe(String(tag).replace(/\s+/g, ' ').trim())).join(', ')}`);
   // A citation is only useful if the reader can see it next to the claim.
   if (typeof entry.sourceRef === 'string' && entry.sourceRef.length > 0) {
-    lines.push(`source: ${renderSafe(entry.sourceRef)}`);
+    lines.push(`source: ${renderLine(entry.sourceRef)}`);
   }
   lines.push('', renderSafe(entry.body));
   // A lesson reads as four labelled lines rather than one paragraph: the problem, the
@@ -1448,25 +1459,25 @@ function renderGet(value) {
     ['outcome', entry.outcome],
     ['when', entry.whenCondition],
   ]) {
-    if (typeof value === 'string' && value.length > 0) lines.push(`${label}: ${renderSafe(value)}`);
+    if (typeof value === 'string' && value.length > 0) lines.push(`${label}: ${renderLine(value)}`);
   }
   // Class-specific shape that used to be visible only in recall/detail panels, not in loci_get: procedures carry
   // their goal / observable outcome / ordered steps / verify command (never executed — labelled "not run yet"), and
   // boundaries carry strength, explicit exceptions and lineage written by boundary-algebra operations (v0.2).
   if (entry.class === 'procedure') {
-    if (typeof entry.goal === 'string' && entry.goal.length > 0) lines.push(`goal: ${renderSafe(entry.goal)}`);
-    if (typeof entry.outcomeKey === 'string' && entry.outcomeKey.length > 0) lines.push(`outcome: ${renderSafe(entry.outcomeKey)}`);
+    if (typeof entry.goal === 'string' && entry.goal.length > 0) lines.push(`goal: ${renderLine(entry.goal)}`);
+    if (typeof entry.outcomeKey === 'string' && entry.outcomeKey.length > 0) lines.push(`outcome: ${renderLine(entry.outcomeKey)}`);
     if (Array.isArray(entry.steps) && entry.steps.length > 0) {
-      entry.steps.forEach((step, index) => lines.push(`step ${index + 1}: ${renderSafe(String(step))}`));
+      entry.steps.forEach((step, index) => lines.push(`step ${index + 1}: ${renderLine(step)}`));
     }
-    if (typeof entry.verifyCmd === 'string' && entry.verifyCmd.length > 0) lines.push(`verify (not run yet): ${renderSafe(entry.verifyCmd)}`);
+    if (typeof entry.verifyCmd === 'string' && entry.verifyCmd.length > 0) lines.push(`verify (not run yet): ${renderLine(entry.verifyCmd)}`);
     const branchLines = formatProcedureBranchLines(value?.procedureBranches, renderSafe);
     if (branchLines.length > 0) lines.push(...branchLines);
   }
   if (entry.class === 'boundary') {
     lines.push(`strength: ${entry.strength ?? 'hard'}`);
     if (Array.isArray(entry.exceptions) && entry.exceptions.length > 0) {
-      lines.push(`exceptions: ${entry.exceptions.map((item) => renderSafe(String(item))).join('; ')}`);
+      lines.push(`exceptions: ${entry.exceptions.map((item) => renderLine(item)).join('; ')}`);
     }
     if (entry.lineage && typeof entry.lineage === 'object' && Object.keys(entry.lineage).length > 0) {
       lines.push(`lineage: ${renderSafe(JSON.stringify(entry.lineage).slice(0, 300))}`);

@@ -25,6 +25,7 @@ import { execFileSync } from 'node:child_process';
 import { existsSync, readFileSync } from 'node:fs';
 import { hostname, release } from 'node:os';
 import { renderSafe } from './inject/sanitize.js';
+import { outlineFragment } from './store/procedure-tree.js';
 
 /** Node kinds, root first. The order is the shape of the tree, not a preference. */
 export const NODE_KINDS = Object.freeze(['user', 'device', 'agent', 'workspace', 'session']);
@@ -338,7 +339,9 @@ export function renderOrigin(entry) {
   // Skip the user level from the tail-first list: the session and workspace carry the meaning.
   for (const node of [...labels].reverse()) {
     if (node.kind === 'user') continue;
-    const text = node.label === '' ? node.id : node.label;
+    // 8.6.169 (round 218): a readable node label (e.g. a sessionTitle) can hold newlines/tabs; the origin line is a
+    // single-line `from:` label in the CLI show, the host tools and the MCP facade, so fold the label like any other.
+    const text = node.label === '' ? node.id : outlineFragment(node.label);
     // The ids are what within / excluding accept. Print them for the two levels a reader actually narrows by
     // (conversation and workspace) so the filter is usable with what a recall result shows; skip the repetition
     // when the label already is the id.

@@ -1442,9 +1442,11 @@ try {
       lines.push(`usage: opened ${axis.reads} · recalled ${axis.hit} · injected ${axis.injections}`);
     }
     if (Array.isArray(entry.tags) && entry.tags.length > 0) lines.push(`tags: ${entry.tags.join(', ')}`);
-    if (typeof entry.sourceRef === 'string' && entry.sourceRef.length > 0) lines.push(`source: ${entry.sourceRef}`);
+    // 8.6.169 (round 218): source is a single-line label too (cleanText keeps newlines/tabs in sourceRef); same folding as the title line.
+    if (typeof entry.sourceRef === 'string' && entry.sourceRef.length > 0) lines.push(`source: ${titleLine(entry.sourceRef)}`);
     if (Array.isArray(entry.pathLabels) && entry.pathLabels.length > 0) {
-      lines.push(`from: ${entry.pathLabels.map((node) => `${node.label || node.id} [${node.kind}]`).join(' › ')}`);
+      // 8.6.169: provenance labels (e.g. a sessionTitle) can carry newlines; fold each label like the title line.
+      lines.push(`from: ${entry.pathLabels.map((node) => `${titleLine(node.label || node.id)} [${node.kind}]`).join(' › ')}`);
     }
     // Human view: CRLF/CR become line feeds so a stored carriage return cannot overwrite a terminal line; --json keeps
     // the body exactly as stored (reviewer-r81 N3; 8.6.39).
