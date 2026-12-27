@@ -20,6 +20,8 @@
  * @module dsh-loci/store/procedure-tree
  */
 
+import { cleanText } from '../inject/sanitize.js';
+
 /** Lexical normalization for tree grouping. Deliberately conservative: no stemming or synonyms. */
 export function normalizeTreeKey(value) {
   return String(value ?? '')
@@ -168,6 +170,32 @@ export function readProcedureForest(db, options = {}) {
   return buildProcedureForest(rows);
 }
 
+/**
+ * Render arbitrary stored metadata as one printable outline fragment. 8.6.165: `goal`, `when`, `outcomeKey` and
+ * `steps` are stored as supplied (only title/body/evidence pass through prepareForStorage), and the outline used to
+ * print them raw. A step, goal or condition containing a newline or an ANSI escape therefore broke the outline into
+ * attacker-chosen lines or drove the operator's terminal. Observed on the 8.6.164 source with
+ * probe-proctree-outline-r214.mjs (pure functions, no store/files): one procedure with control characters/newlines in
+ * title, goal, when, outcome and steps, and an emoji after 59 ASCII characters in a step. The outline contained ESC
+ * (`contains_esc: true`), 10 lines instead of the 5 structural lines (`line_count: 10`, `fake_lines_present: true`:
+ * FAKE title / goal2 / fake line / fake outcome / line2 all appeared as text), and one lone high surrogate from the
+ * raw UTF-16 `slice(0, 60)` (`lone_surrogates: 1`, `emoji_kept: false`). `cleanText` already turns C0/C1 controls into
+ * spaces and drops bidi/format characters; ANSI CSI sequences are removed first so no harmless `[31m` leftovers
+ * remain, and all whitespace is folded to single spaces so one fragment stays on one line.
+ */
+function outlineFragment(value) {
+  return cleanText(String(value ?? '').replace(/\u001b\[[0-?]*[ -/]*[@-~]/g, ''), Number.MAX_SAFE_INTEGER)
+    .replace(/\s+/g, ' ')
+    .trim();
+}
+
+/** Keep up to maxCodePoints whole code points (never split a surrogate pair); a clipped fragment gains an ellipsis. */
+function clipOutline(fragment, maxCodePoints) {
+  const points = Array.from(fragment);
+  if (points.length <= maxCodePoints) return fragment;
+  return `${points.slice(0, maxCodePoints).join('')}…`;
+}
+
 /** Human-readable outline for CLI/tests; never mutates. */
 export function formatProcedureForest(forest) {
   const lines = [];
@@ -175,15 +203,19 @@ export function formatProcedureForest(forest) {
     `procedures ${forest.procedureCount} · goals ${forest.goalCount} · multi-branch goals ${forest.multiBranchGoalCount} · interchangeable groups ${forest.interchangeableGroupCount}`,
   );
   for (const root of forest.roots) {
-    lines.push(`goal: ${root.goal}${root.multiBranch ? `  (${root.branches.length} branches)` : ''}`);
+    lines.push(`goal: ${outlineFragment(root.goal)}${root.multiBranch ? `  (${root.branches.length} branches)` : ''}`);
     for (const branch of root.branches) {
-      const when = branch.when ? branch.when : '(unconditional)';
-      lines.push(`  ├─ ${branch.id} rev ${branch.revision ?? '?'} · when: ${when} · outcome: ${branch.outcomeKey ?? '(none)'} · verify: not run`);
-      lines.push(`  │   ${branch.title}`);
-      if (branch.steps.length > 0) lines.push(`  │   steps: ${branch.steps.length} · ${branch.steps.map((s) => s.slice(0, 60)).join(' → ').slice(0, 240)}`);
+      const when = outlineFragment(branch.when) || '(unconditional)';
+      const outcome = outlineFragment(branch.outcomeKey) || '(none)';
+      lines.push(`  ├─ ${branch.id} rev ${branch.revision ?? '?'} · when: ${when} · outcome: ${outcome} · verify: not run`);
+      lines.push(`  │   ${outlineFragment(branch.title)}`);
+      if (branch.steps.length > 0) {
+        const preview = branch.steps.map((step) => clipOutline(outlineFragment(step), 60)).join(' → ');
+        lines.push(`  │   steps: ${branch.steps.length} · ${clipOutline(preview, 240)}`);
+      }
     }
     for (const group of root.outcomes) {
-      if (group.interchangeable) lines.push(`  ⇄ interchangeable outcome "${group.outcomeKey}": ${group.procedureIds.join(', ')}`);
+      if (group.interchangeable) lines.push(`  ⇄ interchangeable outcome "${outlineFragment(group.outcomeKey)}": ${group.procedureIds.join(', ')}`);
     }
   }
   return lines.join('\n');
