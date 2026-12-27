@@ -27,7 +27,7 @@
  * @module dsh-loci/semantic-search
  */
 import { createHash } from 'node:crypto';
-import { readFileSync, renameSync, writeFileSync } from 'node:fs';
+import { readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs';
 import { importEmbedRuntimeFrom, verifySemanticAssets, SEMANTIC_MANIFEST } from './semantic-detector.js';
 
 export const SEMANTIC_SEARCH_DEFAULTS = Object.freeze({ limit: 10, rrfK: 20, textChars: 1600, lexicalWindow: 50, batchSize: 8 });
@@ -113,8 +113,24 @@ export function createSemanticSearcher({ runtimeDir, modelRoot, verify = 'model'
     const entries = Object.fromEntries([...cache.entries()].map(([key, value]) => [key, value.vec]));
     const payload = JSON.stringify({ version: EMBEDDING_CACHE_VERSION, model: SEMANTIC_MANIFEST.model.localName, dtype: SEMANTIC_MANIFEST.model.dtype, textChars: SEMANTIC_SEARCH_DEFAULTS.textChars, entries });
     const tmp = `${cacheFile}.tmp-${process.pid}`;
-    writeFileSync(tmp, payload, 'utf8');
-    renameSync(tmp, cacheFile);
+    // 8.6.163: the cache is a speed-up, never a source of truth (see the read side above, which already ignores a
+    // missing/unreadable/foreign file). The write side used to let writeFileSync/renameSync errors escape rank() AFTER
+    // the query and documents had been embedded: observed on 8.6.162 with probe-semantic-cache-r212.mjs (fake embedder,
+    // no model loaded, throwaway mkdtemp dir, exit 0, stderr 0 bytes, cleanup removed, no leftovers). A — cacheFile is an
+    // existing directory holding a user file: rank() threw `EPERM: operation not permitted, rename '<dir>\cache-is-a-dir.tmp-<pid>'
+    // -> '<dir>\cache-is-a-dir'` (rankReturned false, no results, although cacheSize was already 3 and both embed calls
+    // had run) and left `cache-is-a-dir.tmp-<pid>` behind in the parent directory. B — cacheFile's parent directory is
+    // missing: rank() threw `ENOENT: no such file or directory, open '<dir>\missing-parent\embeddings.json.tmp-<pid>'`
+    // (rankReturned false; nothing created). C — control normal cache file: rank returned m_fish, three entries saved.
+    // Now a failed cache write (missing parent, occupied cache path, read-only/full disk, rename refusal) is swallowed
+    // after a best-effort removal of the temp file: the in-memory cache is kept and rank() still returns the ranked
+    // results. Successful writes behave exactly as before (temp + atomic rename over the cache file).
+    try {
+      writeFileSync(tmp, payload, 'utf8');
+      renameSync(tmp, cacheFile);
+    } catch {
+      try { rmSync(tmp, { force: true }); } catch { /* best effort: never let cache cleanup fail the search either */ }
+    }
   }
 
   async function load() {
