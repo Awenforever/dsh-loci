@@ -47,6 +47,15 @@ import { formatDate } from '../src/host/inject/index-section.js';
 import { createSemanticDetector, verifySemanticAssets } from '../src/host/semantic-detector.js';
 import { createSemanticSearcher, reciprocalRankFusion, SEMANTIC_SEARCH_DEFAULTS } from '../src/host/semantic-search.js';
 
+// 8.6.168 (round 217): every human-readable CLI line that prints a stored title (or the boundary view's constraint and
+// exceptions) is a single-line label. A stored title goes through cleanText at write time, which turns C0/C1 controls
+// into spaces but keeps newlines and tabs; printed raw into show, search hits, review lists, journal tables,
+// archive/restore/release-quarantine confirmations and boundary-op's boundary view, a newline in a title split the line
+// and could forge a following label line. titleLine folds it with the same outlineFragment used by the procedure-tree
+// outline/branch lines (8.6.165-8.6.166) and by show's metadata labels (8.6.167): strip ANSI CSI, cleanText, collapse
+// whitespace to one line, trim. --json and every machine-readable output still carry the raw stored title.
+const titleLine = (value) => outlineFragment(value);
+
 // One source of truth for the version: the manifest that actually ships.
 const PLUGIN_VERSION = JSON.parse(
   readFileSync(new URL('../package.json', import.meta.url), 'utf8'),
@@ -580,9 +589,9 @@ try {
         console.log(parts.join(' · '));
         for (const view of views) {
           console.log(`  ${view.id}@${view.revision} · strength ${view.strength}${view.archived ? ' · archived' : ''}`);
-          console.log(`    title: ${view.title}`);
-          console.log(`    constraint: ${view.constraint ?? '(none)'}`);
-          if (view.exceptions.length > 0) console.log(`    exceptions: ${view.exceptions.join('; ')}`);
+          console.log(`    title: ${titleLine(view.title)}`);
+          console.log(`    constraint: ${titleLine(view.constraint ?? '(none)')}`);
+          if (view.exceptions.length > 0) console.log(`    exceptions: ${titleLine(view.exceptions.join('; '))}`);
           if (Object.keys(view.lineage).length > 0) console.log(`    lineage: ${JSON.stringify(view.lineage).slice(0, 300)}`);
         }
       }
@@ -631,7 +640,7 @@ try {
       });
       if (json) console.log(JSON.stringify(result, null, 2));
       else {
-        console.log(`${result.action} · ${result.entry.id} · ${result.entry.class ?? 'entry'} · ${result.entry.title}`);
+        console.log(`${result.action} · ${result.entry.id} · ${result.entry.class ?? 'entry'} · ${titleLine(result.entry.title)}`);
         console.log(`  revision ${result.entry.revision} · archived_at ${result.entry.archivedAt ?? 'none'} · changed ${result.changed ? 'yes' : 'no'}`);
       }
     } catch (error) {
@@ -679,7 +688,7 @@ try {
       });
       if (json) console.log(JSON.stringify(result, null, 2));
       else {
-        console.log(`${result.action} · ${result.entry.id} · ${result.entry.class ?? 'entry'} · ${result.entry.title}`);
+        console.log(`${result.action} · ${result.entry.id} · ${result.entry.class ?? 'entry'} · ${titleLine(result.entry.title)}`);
         console.log(`  revision ${result.entry.revision} · flags now: ${result.entry.flags.length > 0 ? result.entry.flags.join(', ') : 'none'} · changed ${result.changed ? 'yes' : 'no'}`);
         if (!result.changed) console.log('  note: this entry was not withheld; nothing changed and no audit line was written');
       }
@@ -867,7 +876,7 @@ try {
 
     const since = Date.now() - days * 86_400_000;
     const cut = (text, n) => {
-      const value = String(text ?? '');
+      const value = titleLine(text);
       return value.length > n ? `${value.slice(0, n)}…` : value;
     };
     const clock = (ms) => new Date(Number(ms)).toLocaleTimeString('zh-CN', { hour: '2-digit', minute: '2-digit', hour12: false });
@@ -1194,7 +1203,7 @@ try {
       // computed before the filter (search() semantics, unchanged) — say so instead of leaving a puzzling 0 matched=3.
       if (searchTags.length > 0) console.log('note: total counts only hits carrying every named tag; matched/partial are the lexical match counts before the tag filter');
       for (const hit of result.hits) {
-        console.log(`${hit.id} · ${hit.class ?? 'entry'} · ${formatDate(hit.validFrom)} · ${hit.title}`);
+        console.log(`${hit.id} · ${hit.class ?? 'entry'} · ${formatDate(hit.validFrom)} · ${titleLine(hit.title)}`);
         if (hit.snippet) console.log(`   ${hit.snippet.replace(/\s+/g, ' ').slice(0, 200)}`);
         // 8.6.91: hits carry flags now; a secret-redacted hit explains its cut value (same sentence as loci_get / recall).
         if (Array.isArray(hit.flags) && hit.flags.includes('secret-redacted')) console.log('   note: a credential-like string was redacted before storage');
@@ -1397,7 +1406,7 @@ try {
     const statusText = historical && (entry.status === 'superseded' || entry.status === 'deleted') ? `${entry.status} later` : entry.status;
     const lines = [];
     lines.push(`${entry.id}@${entry.revision} · ${entry.class ?? 'episode'} · ${statusText} · ${entry.scope}:${entry.scopeLabel}${historical ? ` · as of ${new Date(shown.asOf ?? showAsOf).toISOString()}` : ''}`);
-    lines.push(`title: ${entry.title}`);
+    lines.push(`title: ${titleLine(entry.title)}`);
     lines.push(`saved: ${stamp(entry.recordedAt ?? entry.createdAt)}`);
     lines.push(`valid: ${stamp(entry.validFrom)} → ${entry.validTo === null || entry.validTo === undefined ? 'now' : stamp(entry.validTo)}`);
     if (typeof entry.archivedAt === 'number') lines.push(`archived: ${stamp(entry.archivedAt)}`);
@@ -1604,9 +1613,9 @@ try {
         // sanitiser wrote (instruction-like / index-echo) — before opening it with `show <id>` to read the text.
         for (const item of withheld.entries) {
           const reasons = (Array.isArray(item.flags) ? item.flags : []).filter((flag) => flag === 'instruction-like' || flag === 'index-echo');
-          console.log(`  withheld  ${item.id} · ${item.class ?? 'entry'} · ${item.title}${reasons.length > 0 ? ` · quarantine: ${reasons.join(', ')}` : ''}`);
+          console.log(`  withheld  ${item.id} · ${item.class ?? 'entry'} · ${titleLine(item.title)}${reasons.length > 0 ? ` · quarantine: ${reasons.join(', ')}` : ''}`);
         }
-        for (const item of archived.entries) console.log(`  archived  ${item.id} · ${item.class ?? 'entry'} · ${item.title}`);
+        for (const item of archived.entries) console.log(`  archived  ${item.id} · ${item.class ?? 'entry'} · ${titleLine(item.title)}`);
         if (withheld.total === 0 && archived.total === 0) console.log('nothing withheld or archived in this scope');
         if (withheld.total > withheld.entries.length || archived.total > archived.entries.length) console.log('(listing the first 50 of each; totals are complete)');
         if (elsewhere !== null) console.log(`other scopes: ${elsewhere.withheld} withheld · ${elsewhere.archived} archived (use --all to list them)`);
@@ -2081,7 +2090,7 @@ try {
         console.log(`semantic-search mode=${mode} · scope=${payload.scope} · candidates=${payload.candidates} · took=${payload.tookMs}ms · opt-in experimental, read-only`);
         for (const [index, r] of results.entries()) {
           const detail = mode === 'hybrid' ? `cos=${(r.cosine ?? 0).toFixed(3)} sem#${r.semanticRank ?? '-'} lex#${r.lexicalRank ?? '-'}` : `cos=${(r.cosine ?? 0).toFixed(3)}`;
-          console.log(`${String(index + 1).padStart(2)}. ${r.id} · ${r.class} · ${r.title}  [${detail}]`);
+          console.log(`${String(index + 1).padStart(2)}. ${r.id} · ${r.class} · ${titleLine(r.title)}  [${detail}]`);
         }
         if (results.length === 0) console.log('no results');
       }
