@@ -486,7 +486,7 @@ export function createTools(deps) {
       'doubt with its evidence and leaves the decision to a person. For rewrites, change says whether the claim ' +
       'survived: wording keeps the old title searchable, claim does not. For action modify, content is the new body, ' +
       'and the structured fields recall also shows are kept unless passed explicitly: procedure goal / steps / ' +
-      'outcomeKey / verifyCmd / when, boundary constraint, episode when / attempt / outcome / next. When a claim ' +
+      'outcomeKey / verifyCmd / when, boundary constraint / exceptions, episode when / attempt / outcome / next. When a claim ' +
       'changed, pass the structured fields that changed too, otherwise recall will show the old goal or steps next ' +
       'to the new body. Pass title as well on action modify when the old title no longer describes the entry ' +
       '(a wording change keeps the old title searchable as an alias; a claim/reversal does not). When a ' +
@@ -535,6 +535,13 @@ export function createTools(deps) {
         verifyCmd: { type: 'string', description: 'procedure (modify): updated verification command (stored and rendered, never run).' },
         when: { type: 'string', description: 'procedure or episode (modify): updated applicability condition / situation.' },
         constraint: { type: 'string', description: 'boundary (modify): the updated rule itself, as must or must-not.' },
+        exceptions: {
+          type: 'array',
+          items: { type: 'string' },
+          description:
+            'boundary (modify): replace the explicit exceptions with these single-line items (one per array item). ' +
+            'Pass [] to clear them; omit to keep the existing list.',
+        },
         attempt: { type: 'string', description: 'episode (modify): updated attempt.' },
         outcome: { type: 'string', description: 'episode (modify): updated outcome.' },
         next: { type: 'string', description: 'episode (modify): updated next step.' },
@@ -650,6 +657,7 @@ export function createTools(deps) {
         ['outcomeKey', ['procedure']],
         ['verifyCmd', ['procedure']],
         ['constraint', ['boundary']],
+        ['exceptions', ['boundary']],
         ['attempt', ['episode']],
         ['outcome', ['episode']],
         ['next', ['episode']],
@@ -668,6 +676,12 @@ export function createTools(deps) {
         }
       } else if (cls === 'boundary') {
         takeString('constraint', 'whenCondition', 500, 'constraint');
+        if (args.exceptions !== undefined) {
+          const parsed = strList(args, 'exceptions', { maxItems: 20, maxChars: 300 });
+          if (parsed === undefined) throw new Error('exceptions must be an array of strings');
+          structured.exceptions = [...new Set(parsed)];
+          fieldsUpdated.push('exceptions');
+        }
       } else if (cls === 'episode') {
         takeString('when', 'whenCondition', 1000, 'when');
         takeString('attempt', 'attempt', 1200, 'attempt');
@@ -675,7 +689,7 @@ export function createTools(deps) {
         takeString('next', 'next', 1200, 'next');
       }
       if (fieldsUpdated.length > 0 && action !== 'modify') {
-        throw new Error('fields (title, goal, steps, outcomeKey, verifyCmd, when, constraint, attempt, outcome, next) can only be updated with action modify');
+        throw new Error('fields (title, goal, steps, outcomeKey, verifyCmd, when, constraint, exceptions, attempt, outcome, next) can only be updated with action modify');
       }
       const updated = store.update(id, {
         body: content,
@@ -689,13 +703,13 @@ export function createTools(deps) {
       let fieldsHint;
       if (action === 'modify' && fieldsUpdated.length === 0) {
         if (cls === 'procedure') fieldsHint = 'structured fields unchanged: goal / steps / outcomeKey / when / verifyCmd keep their previous values and recall shows them beside this new body — call loci_revise modify again with the changed ones (goal, steps, outcomeKey, when, verifyCmd) if the claim moved, and pass title too when the old title no longer fits.';
-        else if (cls === 'boundary') fieldsHint = 'structured fields unchanged: the boundary constraint keeps its previous value and recall shows it as when; pass constraint if the rule itself changed, and title too when the old title no longer fits.';
+        else if (cls === 'boundary') fieldsHint = 'structured fields unchanged: the boundary constraint keeps its previous value and recall shows it as when; exceptions keep their previous list; pass constraint or exceptions if they changed, and title too when the old title no longer fits.';
         else fieldsHint = 'structured fields unchanged: when / attempt / outcome / next keep their previous values; pass them if they changed, and title too when the old title no longer fits.';
       } else if (action === 'modify' && (change === 'claim' || change === 'reversal')) {
         // A claim/reversal modify that passes only some fields leaves the rest showing the old claim beside the new
         // body. Do not block the write, but say exactly which fields still hold previous values so the caller can
         // review them (observed in the round-41 valentines run: goal was updated while steps kept blue-lantern-42).
-        const labels = { procedure: ['goal', 'steps', 'outcomeKey', 'when', 'verifyCmd'], boundary: ['constraint'], episode: ['when', 'attempt', 'outcome', 'next'] };
+        const labels = { procedure: ['goal', 'steps', 'outcomeKey', 'when', 'verifyCmd'], boundary: ['constraint', 'exceptions'], episode: ['when', 'attempt', 'outcome', 'next'] };
         const kept = (labels[cls] ?? []).filter((label) => !fieldsUpdated.includes(label));
         const notes = [];
         if (kept.length > 0) notes.push(`structured fields not updated: ${kept.join(' / ')} keep their previous values and recall shows them beside this new body; pass any that changed.`);
@@ -729,7 +743,8 @@ export function createTools(deps) {
     description:
       'Save something learned, in one of three shapes. episode = what was tried and what happened (situation, ' +
       'attempt, outcome, next). procedure = how to do it (goal, steps, outcomeKey, verifyCmd). boundary = what must ' +
-      'not happen, plus the observation that showed why. Every shape needs evidence a reader can point at. Best ' +
+      'not happen, plus the observation that showed why; a boundary may list explicit exceptions (single-line items). ' +
+      'Every shape needs evidence a reader can point at. Best ' +
       'recorded after a failure that was then solved.',
     parameters: {
       type: 'object',
@@ -772,6 +787,13 @@ export function createTools(deps) {
           enum: ['hard', 'soft', 'advisory'],
           description: 'boundary: hard refuses, soft warns, advisory only records. Default hard.',
         },
+        exceptions: {
+          type: 'array',
+          items: { type: 'string' },
+          description:
+            'boundary: explicit cases where the rule does not apply, one single-line exception per array item ' +
+            '(newlines are refused; empty items are refused). Omitted = no exceptions.',
+        },
       },
       required: ['class', 'title', 'body'],
       additionalProperties: false,
@@ -801,6 +823,15 @@ export function createTools(deps) {
       // time — thirteen captured candidates that were never reviewed, and one entry ever reaching a prompt.
       const status = 'active';
 
+      // 8.6.174 (round 223): a boundary's explicit exceptions can be given at record time, one single-line item per
+      // array item (the same rule every storage path enforces); other classes refuse the field rather than ignoring it.
+      if (args.exceptions !== undefined && cls !== 'boundary') throw new Error('exceptions can only be set on a boundary');
+      let boundaryExceptions;
+      if (args.exceptions !== undefined) {
+        const parsed = strList(args, 'exceptions', { maxItems: 20, maxChars: 300 });
+        if (parsed === undefined) throw new Error('exceptions must be an array of strings');
+        boundaryExceptions = [...new Set(parsed)];
+      }
       // Each class states what it must supply, and refuses rather than filling in a default.
       let fields = {};
       if (cls === 'episode') {
@@ -854,6 +885,7 @@ export function createTools(deps) {
         fields = {
           strength: oneOf(args, 'strength', ['hard', 'soft', 'advisory'], 'hard'),
           whenCondition: constraint,
+          ...(boundaryExceptions === undefined ? {} : { exceptions: boundaryExceptions }),
         };
       }
 

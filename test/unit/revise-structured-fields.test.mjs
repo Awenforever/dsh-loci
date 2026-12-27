@@ -157,13 +157,14 @@ test('claim/reversal modify that updates only some structured fields reports the
   const rendered = h.text('loci_revise', {}, partial);
   assert.match(rendered, /updated fields: goal/);
   assert.match(rendered, /structured fields not updated: steps \/ outcomeKey \/ when \/ verifyCmd/);
-  // Boundary: renaming alone on a reversal still leaves the constraint; the hint names only the constraint.
+  // Boundary: renaming alone on a reversal still leaves the constraint and (since 8.6.174, when the model can write
+  // exceptions through loci_revise) the exceptions list; the hint names both kept fields.
   const boundary = await h.call('loci_revise', {
     id: h.boundary.id, action: 'modify', change: 'reversal', reason: 'the rule changed', title: 'never overwrite node_modules in a working profile',
     content: 'Install through the plugin manager; scratch profiles are the only exception.',
   });
   assert.deepEqual(boundary.fieldsUpdated, ['title']);
-  assert.match(boundary.fieldsHint, /^structured fields not updated: constraint keep their previous values/);
+  assert.match(boundary.fieldsHint, /^structured fields not updated: constraint \/ exceptions keep their previous values/);
   assert.doesNotMatch(boundary.fieldsHint, /title was not changed/);
   // Wording edits are not treated as a changed claim: a partial wording update gets no stale hint.
   const wording = await h.call('loci_revise', {
