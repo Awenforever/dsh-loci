@@ -959,8 +959,25 @@ const SNAPSHOT_FILE = /^[A-Za-z0-9._-]+-(\d+)\.db$/;
  */
 export function listSnapshots(dir) {
   if (!existsSync(dir)) return [];
+  // 8.6.154: a backups path that is not a directory (a stray file named `backups`) used to surface as Node's raw
+  // `ENOTDIR: not a directory, scandir '<dir>'` from `snapshots` / plain `rollback`, while `doctor`, `snapshot`,
+  // `restore` and both export/import paths already answered `not a directory: <dir>`. An unreadable directory was a
+  // raw EACCES as well. State both in the same words here, where every caller of the snapshot list benefits.
+  let info;
+  try {
+    info = statSync(dir);
+  } catch (error) {
+    throw new Error(`cannot read backups directory: ${dir} (${String(error?.message ?? error)})`);
+  }
+  if (!info.isDirectory()) throw new Error(`not a directory: ${dir}`);
+  let names;
+  try {
+    names = readdirSync(dir);
+  } catch (error) {
+    throw new Error(`cannot read backups directory: ${dir} (${String(error?.message ?? error)})`);
+  }
   const files = [];
-  for (const name of readdirSync(dir)) {
+  for (const name of names) {
     const match = SNAPSHOT_FILE.exec(name);
     if (!match) continue;
     let stat;
