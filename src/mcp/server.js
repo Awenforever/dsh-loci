@@ -432,7 +432,9 @@ async function callTool(name, args) {
       // multi-revision entry lists each revision under its count (`- r1 superseded <from>→<to> → <successor>`), so an
       // external agent can see how the memory evolved. Single-revision entries print neither the count nor bullets.
       const quote = shown.evidence?.quote;
-      if (typeof quote === 'string' && quote.length > 0) lines.push('', `evidence: “${quote}”${shown.sourceSession ? ` (session ${shown.sourceSession})` : ''}`);
+      // 8.6.170 (round 219): fold the quote to one line like every other single-line label here; a stored newline
+      // used to split the evidence line (the body block above stays multi-line).
+      if (typeof quote === 'string' && quote.length > 0) lines.push('', `evidence: “${line(quote)}”${shown.sourceSession ? ` (session ${shown.sourceSession})` : ''}`);
       if (entry.history.length > 1) {
         lines.push('', `history: ${entry.history.length} revisions`);
         for (const revision of entry.history) {
