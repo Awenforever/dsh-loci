@@ -22,6 +22,7 @@
 | **0.2.2-rc.5** | 24.13.0 | Windows 11 | **API surface verified 9/9**（2026-12-14，本机 asar 实跑）；仍是 probe，不是启动测试 | `node scripts/compat-probe.mjs --asar <install>/resources/app.asar` |
 | **0.3.0-rc.1** | **24.24.0** | Windows 11 | **verified** — 隔离 profile（`valentines`）：激活、协议块、schema v22、面板 API 4/4、client 半边五页 + dock frame、真实回合的 section 注入与 `loci_recall` 调用 | `docs/COMPATIBILITY.md#030-rc1` |
 | **0.3.0-rc.5** | 24.22.3 | Windows 11 | **verified**（2026-12-24，`valentines` 隔离 `bench` 实例 `loci-904`，`dsh-loci 8.6.79` registry tarball）：激活；Memory 卡 `Memory v8.6.79`；五 tab（Feed/Index/Search/Archive/Stats）；面板 API GET 5 条 200 + `POST /api/loci/write` 200 → 条目 `m_01MAJWQ23R2N8C03PSTC`；Refresh/Feed 显示；reload 后卡片显示已保存条目；0 异常/错误/警告；`compat-probe.mjs` 9/9（npm rc.5 包 `--dir` 与 valentines rc.5 桌面 asar） | `docs/ARCHITECTURE.md` Z.118 |
+| **0.4.0-rc.1** | 24.22.3 | **verified**（2026-12-27，`valentines` 隔离 `bench` 实例 `loci-905`，候选 tarball `dsh-loci-8.6.156.tgz` 2,552,110 B sha256 `5bb644e9…`，valentines 已是 0.4.0-rc.1）：激活；Memory 卡 `Memory v8.6.156 updated 2026-12-27 12:17`；五 tab（Feed/Index/Search/Archive/Stats）可见；GET version 200 `{"version":"8.6.156"}`、stats 200 `schemaVersion 23, hostVersion "0.4.0-rc.1"`、space/list/procedure-tree 200；POST `/api/loci/write` 200 → `m_01MATVGXQ45SJNHPRYX8` rev 1（episode，body 97 B，workspace unresolved），audit 1 行 create，Refresh 后 Feed 1 行，stats indexRev 2 / revisions 1 / heads 1；Page.reload 后卡片 `LATEST episode entrance 80 B rc.1 compat smoke 1 live · 1 kinds · used 0×`；页面 exceptions 0 / console errors 0 / log errors 0 / warnings 0；host stderr 11 行无 loci 行（model listing + 2 次 `[deepseek-account]` notifications `no-response`），stdout 1 行；`compat-probe.mjs` 9/9（npm `@deepseek-ai/dsh@0.4.0-rc.1` `--dir`） | `docs/ARCHITECTURE.md` Z.200 |
 | other 0.2.x | — | — | not verified | — |
 
 ### What "API surface verified" does and does not mean
@@ -75,7 +76,7 @@ Both Node 22 and Node 24 pass on Linux, which is the point: the floor in
 `package.json` declares the range the loader honours:
 
 ```json
-"engines": { "node": ">=24.9.0", "dsh": ">=0.2.2-rc.1 <0.3.0-0" }
+"engines": { "node": ">=24.9.0", "dsh": ">=0.2.2-rc.1 <0.5.0-0" }
 ```
 
 `dsh-app-boot` treats an own `engines.dsh` range as authoritative and ignores
@@ -86,7 +87,11 @@ the only claim.
 ## API surface relied on
 
 Every entry below was read out of the installed 0.2.2-rc.1 build and re-checked against 0.3.0-rc.1; the
-0.3 differences are additive unless the last column says otherwise.
+0.3 differences are additive unless the last column says otherwise. Re-checked against **0.4.0-rc.1**
+(2026-12-27): compat-probe 9/9; Cordis 0.4 keeps the listener as the second positional argument of
+`ctx.on(name, listener, options?: EventOptions)` (options is the third argument; dsh-loci's two
+`ctx.on('session/event', …)` calls pass none), and the service-key separator `.`→`:` keeps legacy keys
+supported. The 0.4 differences are compatible unless the last column says otherwise.
 
 | API | File:line | If it changes |
 |---|---|---|
@@ -165,6 +170,50 @@ measured rather than inferred.
 
 0.3 requires `^24.22.3 || >=26.13.1`; the acceptance run used Node 24.24.0. The plugin's own `engines.node`
 stays `>=24.9.0` because `node:sqlite` is the only runtime feature it needs and 0.2.2 hosts ship that floor.
+
+## 0.4.0-rc.1
+
+### What was verified (2026-12-27, `valentines`, Windows 11, bundled Node 24.22.3)
+
+| Surface | Evidence |
+|---|---|
+| API surface | `node scripts/compat-probe.mjs --dir <scratch npm install>` on `@deepseek-ai/dsh@0.4.0-rc.1` (668 packages, 391 `@deepseek-ai` packages) → host `0.4.0-rc.1`, **9/9 checks passed** |
+| Install gate | candidate tarball `dsh-loci-8.6.156.tgz` (2,552,110 B, sha256 `5bb644e9…`, 99 files, `engines.dsh >=0.2.2-rc.1 <0.5.0-0`) installed by `bench.ps1 new loci-905 -Plugins file:…` → `installing plugins` / `add file:…` / `instance created` (accepted; the 8.6.155 manifest with `<0.4.0-0` was the BLOCK) |
+| Activation | `bench.ps1 start loci-905 -Edge` → host pid 40176, port 43500, CDP 9350, Edge pid 15080; Memory card `Memory v8.6.156 updated 2026-12-27 12:17`; store `stats.hostVersion = "0.4.0-rc.1"` |
+| Panel / API | Memory panel opened with five tabs **Feed, Index, Search, Archive, Stats** and Refresh; GET `/api/loci/version` 200 `{"version":"8.6.156"}`, `stats` 200 `schemaVersion 23`, `space` / `list` / `procedure-tree` 200 JSON |
+| Write / read / reload | `POST /api/loci/write` 200 → `m_01MATVGXQ45SJNHPRYX8` rev 1 (episode, body 97 B, workspace unresolved); `memory\loci\audit.jsonl` one `write`/`create` row; Refresh → `feedRows 1`; stats `indexRev 2, revisions 1, heads 1, byStatus.active 1, byKind.episode 1, byScope.workspace 1`; after `Page.reload` the card showed `LATEST episode entrance 80 B rc.1 compat smoke 1 live · 1 kinds · used 0×` and the Feed still listed it (screenshot `ui905-reloaded.png`, 54,265 B) |
+| Page events | exceptions 0 / console errors 0 / log errors 0 / warnings 0 (drivers 1–3); driver2 and driver3 `ok:true` |
+| Host logs | `loci-905.host.err.log` 11 lines, none mentioning loci (`[llm-deepseek-account] model listing … loaded 2 model(s)`, two `[deepseek-account] /api/v0/users/notifications/list … errorCode: 'no-response'`); `loci-905.host.out.log` 1 line (web URL, token redacted) |
+
+**0.4 plugin-facing changes checked against this plugin's surface**: Cordis `ctx.on()/once()` accept options only as an
+`EventOptions` object (`prepend`, `global`), but the listener remains the second positional argument and options the
+third (`cordis/lib/types/events.d.ts:93,102,106-111`; `cordis/lib/index.js:1070` `on(name, listener, options = {})`);
+dsh-loci calls `ctx.on('session/event', (session, event) => …)` twice with two arguments (`src/host/index.js:528,568`).
+Service-key separator `.`→`:` keeps legacy keys supported. PTC `scoped-repl`, removed workflow/Ralph tools, agent
+creation/fork refactors and the removed tool-presentation selector are APIs dsh-loci never used. No runtime source file
+changed in 8.6.156 — the only product change is the manifest range/version and the `dshReleases` row.
+
+**Driver note (honest)**: the first driver script (`rc1-driver-905.mjs`) reported `ok:false` only because its
+`panelTitleNow === 'Memory'` selector returned the first visible panel title `插件` under 0.4's multi-panel chrome;
+the Memory panel was actually open (`openedMemoryPanel:true`, `panel.hasRoot:true`, `lociNodes:35`, buttons include
+Feed/Index/Search/Archive/Stats/Refresh, screenshot). Drivers 2 and 3 (`rc1-driver-905b/c.mjs`) asserted the panel DOM
+and the reloaded card and returned `ok:true`.
+
+**Cleanup**: `bench.ps1 stop loci-905` → `stopped: loci-905`; `bench.ps1 delete loci-905` → `deleted instance: loci-905`;
+instance directory gone; `runtime\` back to the other agents' `dock-040.json` / `dockfix.json`; bench list has no
+`loci-905`. Other agents' running instances were not touched; valentines DSH was already 0.4.0-rc.1 and was not
+modified; invictus DSH was not touched. TEST-WINDOWS entry appended (CollabCenter commit `18f7de58`).
+
+### What was NOT verified
+
+- **A real-model turn on 0.4.0-rc.1** — the real-host run covered activation, card, panel, read APIs, write and reload;
+  tool registration/injection on rc.1 was not driven by a real model (unit/integration suite covers the tool code).
+- **`dsh-panel-dock` / multi-plugin profiles on 0.4** — isolated instance with dsh-loci only; the card screenshot is
+  dsh-loci's built-in docked card without the panel-dock plugin.
+- **TokenWorks on a 0.4 build**, **Linux/macOS real host on 0.4** (CI runs the unit suite on Ubuntu only), and
+  **invictus on 0.4** (invictus stays on DSH 0.3.0-rc.5; the user performs the desktop upgrade there).
+- **Range breadth** — `>=0.2.2-rc.1 <0.5.0-0` admits 0.4.0-alpha.*, 0.4.0-rc.* and 0.4.x patch lines by semver; only
+  0.4.0-rc.1 was booted. `dshReleases` records 0.4.0-rc.1 as `verified` alongside the older rows.
 
 ## Upgrading from 0.0.x
 

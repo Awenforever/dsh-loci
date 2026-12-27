@@ -56,6 +56,7 @@ test('an unreadable resources tree changes nothing', () => {
 test('the supported-line check follows engines.dsh instead of a literal', () => {
   assert.equal(hostLineOf('0.3.0-rc.1'), 'same-line');
   assert.equal(hostLineOf('0.2.2-rc.5'), 'same-line');
-  assert.equal(hostLineOf('0.4.0'), 'other-line');
+  assert.equal(hostLineOf('0.4.0-rc.1'), 'same-line', '0.4 line is admitted by engines.dsh since 8.6.156');
+  assert.equal(hostLineOf('0.5.0-rc.1'), 'other-line');
   assert.equal(hostLineOf('garbage'), 'unknown');
 });
