@@ -426,6 +426,10 @@ export function importMarkdown(store, paths, options = {}) {
     }
   };
   const walked = walkMarkdown(dir);
+  // 8.6.159: every directory the walk could not read is reported as a per-directory error entry (non-fatal, like the
+  // truncation note below). It used to be swallowed by the walker: an ACL-denied subdirectory simply vanished and the
+  // import still answered `errors: []`.
+  for (const problem of walked.problems) errors.push(problem);
   if (walked.truncated) {
     // 8.6.146: report what the bounded walk left unexamined instead of returning a silent zero. The entry names the
     // directory that was imported; like the other per-file errors it is non-fatal (exit stays 0, the reached files
@@ -609,12 +613,24 @@ function generatedDocumentFiles(paths) {
  * 8.6.146: the bound used to be silent — a directory the guard turned away was simply never examined and the import
  * still reported `errors 0`. The walker now also reports whether that happened (`truncated`) so importMarkdown can
  * say so; the bound itself is unchanged.
+ *
+ * 8.6.159 (round 209): the walker follows the same rule as the peer importers and the stale-document pruner — it
+ * inspects directory entries themselves (`readdirSync(..., { withFileTypes: true })`) instead of calling `statSync` on
+ * every child. `statSync` follows links, so a junction/symlink placed inside the import root was descended into even
+ * when it pointed outside the memory root, and a linked `.md` file outside was read and imported (observed: a
+ * directory junction under `paths.root` imported the outside document `outside loan document`). Only real directories
+ * are descended and only real regular `.md` files are listed; links are skipped, never followed. A directory that
+ * cannot be read is returned in `problems` (except a missing root, which is the ordinary "not exported yet" state of
+ * the default projection directory) so importMarkdown reports it in `errors` instead of silently dropping its files.
  * @param dir - root directory.
- * @returns `{files, truncated}` — the paths found and whether any directory or file was left unexamined by the bound.
+ * @returns `{files, truncated, problems}` — the paths found, whether any directory or file was left unexamined by the
+ *   bound, and `{file, error}` entries for directories that could not be listed.
  */
 function walkMarkdown(dir) {
   const out = [];
+  const problems = [];
   let truncated = false;
+  const isMarkdownName = (name) => (CASE_INSENSITIVE_PATHS ? name.toLowerCase().endsWith('.md') : name.endsWith('.md'));
   const visit = (current, depth) => {
     if (depth > 4 || out.length > 1000) {
       truncated = true;
@@ -622,24 +638,24 @@ function walkMarkdown(dir) {
     }
     let entries;
     try {
-      entries = readdirSync(current);
-    } catch {
+      entries = readdirSync(current, { withFileTypes: true });
+    } catch (error) {
+      // The default projection directory often does not exist before the first export; that is not a problem to report.
+      if (current === dir && error?.code === 'ENOENT') return;
+      problems.push({ file: current, error: `cannot read directory: ${String(error?.message ?? error)}` });
       return;
     }
-    for (const name of entries) {
-      const full = join(current, name);
-      let info;
-      try {
-        info = statSync(full);
-      } catch {
-        continue;
-      }
-      if (info.isDirectory()) visit(full, depth + 1);
-      else if (info.isFile() && name.endsWith('.md')) out.push(full);
+    for (const entry of entries) {
+      // 8.6.159: never follow a symlink or junction out of the import root (Dirent.isDirectory()/isFile() are false
+      // for links; the explicit check keeps that intent readable if a platform ever reports a link differently).
+      if (entry.isSymbolicLink()) continue;
+      const full = join(current, entry.name);
+      if (entry.isDirectory()) visit(full, depth + 1);
+      else if (entry.isFile() && isMarkdownName(entry.name)) out.push(full);
     }
   };
   visit(dir, 0);
-  return { files: out, truncated };
+  return { files: out, truncated, problems };
 }
 
 /**
