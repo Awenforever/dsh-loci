@@ -225,8 +225,11 @@ test('show human output escapes evidence, renders non-string steps as JSON and n
   // Evidence is JSON-quoted on one line: inner quotes, backslashes and newlines are escaped, not printed raw.
   assert.ok(human.stdout.includes(`evidence: ${JSON.stringify(quote)}\n`), `evidence must be JSON-escaped:\n${human.stdout}`);
   assert.equal(human.stdout.includes('evidence: "quote "with"'), false, 'raw inner quotes must not break the evidence line');
-  // Non-string steps are rendered as JSON, never through JavaScript coercion.
-  for (const line of ['step 1: ok', 'step 2: 42', 'step 3: null', 'step 4: {"a":1}', 'step 5: line\nbreak']) assert.ok(human.stdout.includes(line), `missing ${JSON.stringify(line)} in:\n${human.stdout}`);
+  // Non-string steps are rendered as JSON, never through JavaScript coercion. 8.6.167: metadata labels are single
+  // lines — a newline inside a stored step is folded to a space (r81 printed `step 5: line\nbreak` raw, which let a
+  // stored value forge extra show lines); the stored value itself is unchanged (`--json` below still has the newline).
+  for (const line of ['step 1: ok', 'step 2: 42', 'step 3: null', 'step 4: {"a":1}', 'step 5: line break']) assert.ok(human.stdout.includes(line), `missing ${JSON.stringify(line)} in:\n${human.stdout}`);
+  assert.equal(human.stdout.includes('step 5: line\nbreak'), false, 'a newline in a step no longer splits the labelled line');
   assert.equal(human.stdout.includes('[object Object]'), false);
   // Body carriage returns are shown as line feeds in the human view (JSON stays byte-exact).
   assert.equal(human.stdout.includes('\r'), false, 'human output carries no raw carriage return');

@@ -35,7 +35,7 @@ import { importPeer } from '../src/host/store/importers.js';
 import { listSnapshots, migrate, newestBackup, restoreDatabaseFile } from '../src/host/store/migrate.js';
 import { search, attachPathLabels, decodeCursor } from '../src/host/store/search.js';
 import { Store } from '../src/host/store/store.js';
-import { readProcedureForest, formatProcedureForest, procedureBranchContext, formatProcedureBranchLines } from '../src/host/store/procedure-tree.js';
+import { readProcedureForest, formatProcedureForest, procedureBranchContext, formatProcedureBranchLines, outlineFragment } from '../src/host/store/procedure-tree.js';
 import { applyBoundaryOperation, boundaryOperationEnvelope, BOUNDARY_OPERATIONS } from '../src/host/store/boundary-algebra.js';
 import { parseAsOfInstant } from '../src/host/asof.js';
 import { buildVerifyPreview } from '../src/host/verify-cmd-preview.js';
@@ -1448,15 +1448,35 @@ try {
       ['outcome', entry.outcome],
       ['when', entry.whenCondition],
     ]) {
-      if (typeof value === 'string' && value.length > 0) lines.push(`${label}: ${value}`);
+      if (typeof value === 'string' && value.length > 0) {
+        // 8.6.167: metadata labels are single lines. Stored lesson fields pass cleanText, which keeps newlines, and
+        // procedure fields are stored raw; a newline or ANSI CSI in them used to forge extra `loci show` lines / act
+        // on the terminal. Same outlineFragment as the procedure outline (8.6.165) and branch lines (8.6.166).
+        const text = outlineFragment(value);
+        if (text.length > 0) lines.push(`${label}: ${text}`);
+      }
     }
     if (entry.class === 'procedure') {
-      if (typeof entry.goal === 'string' && entry.goal.length > 0) lines.push(`goal: ${entry.goal}`);
-      if (typeof entry.outcomeKey === 'string' && entry.outcomeKey.length > 0) lines.push(`outcome key: ${entry.outcomeKey}`);
+      if (typeof entry.goal === 'string' && entry.goal.length > 0) {
+        const goal = outlineFragment(entry.goal);
+        if (goal.length > 0) lines.push(`goal: ${goal}`);
+      }
+      if (typeof entry.outcomeKey === 'string' && entry.outcomeKey.length > 0) {
+        const outcomeKey = outlineFragment(entry.outcomeKey);
+        if (outcomeKey.length > 0) lines.push(`outcome key: ${outcomeKey}`);
+      }
       // Steps are strings in the write contract, but a direct write/import can leave other JSON values; render those
       // as JSON instead of JavaScript coercions such as "[object Object]" (reviewer-r81 N3; 8.6.39).
-      if (Array.isArray(entry.steps) && entry.steps.length > 0) entry.steps.forEach((step, index) => lines.push(`step ${index + 1}: ${typeof step === 'string' ? step : JSON.stringify(step)}`));
-      if (typeof entry.verifyCmd === 'string' && entry.verifyCmd.length > 0) lines.push(`verify (not run yet): ${entry.verifyCmd}`);
+      if (Array.isArray(entry.steps) && entry.steps.length > 0) {
+        entry.steps.forEach((step, index) => {
+          const text = typeof step === 'string' ? outlineFragment(step) : JSON.stringify(step);
+          if (text !== undefined && text.length > 0) lines.push(`step ${index + 1}: ${text}`);
+        });
+      }
+      if (typeof entry.verifyCmd === 'string' && entry.verifyCmd.length > 0) {
+        const verify = outlineFragment(entry.verifyCmd);
+        if (verify.length > 0) lines.push(`verify (not run yet): ${verify}`);
+      }
       if (shown.procedureBranches !== undefined) {
         // 8.6.83: the branch context `loci_get` attaches for a current procedure (Z.122 excludes withheld rows).
         for (const line of formatProcedureBranchLines(shown.procedureBranches)) lines.push(line);

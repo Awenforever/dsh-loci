@@ -183,7 +183,7 @@ export function readProcedureForest(db, options = {}) {
  * spaces and drops bidi/format characters; ANSI CSI sequences are removed first so no harmless `[31m` leftovers
  * remain, and all whitespace is folded to single spaces so one fragment stays on one line.
  */
-function outlineFragment(value) {
+export function outlineFragment(value) {
   return cleanText(String(value ?? '').replace(/\u001b\[[0-?]*[ -/]*[@-~]/g, ''), Number.MAX_SAFE_INTEGER)
     .replace(/\s+/g, ' ')
     .trim();
