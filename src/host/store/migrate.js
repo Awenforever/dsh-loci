@@ -850,16 +850,41 @@ export function migrate(db, options = {}) {
 }
 
 /**
- * Keep the newest `keep` snapshots in a backup directory.
+ * Keep the newest `keep` automatic migration backups in a backup directory.
+ *
+ * 8.6.155: this used to rank only by mtime and to blindly `statSync`/`rmSync` every name matching the automatic
+ * backup shape. Copying an old `pre-v22-1000.db` into the backups dir gives it a fresh mtime, so pruning kept that
+ * stale copy and deleted the actual newest migration backup (`pre-v30-<epochMs>.db`, oldest mtime) — while
+ * `newestBackup`/`listSnapshots` had already moved to embedded-timestamp ranking (8.6.149/8.6.150). A directory whose
+ * name merely looks like a backup also made pruning throw EISDIR (after a successful migration backup, inside
+ * migrate), and one vanished entry could abort pruning with ENOENT. Now pruning uses the same ranking as
+ * `listSnapshots` (embedded epoch ms desc, mtimeMs desc, name desc) restricted to regular automatic `pre-v<N>-<ts>.db`
+ * files; non-regular entries and entries that cannot be stat'ed are skipped, and an unreadable backup directory is a
+ * silent no-op (pruning is best-effort cleanup and must not fail a migration that already wrote its backup).
  * @param dir - backup directory.
  * @param keep - how many files to retain.
  */
 export function pruneBackups(dir, keep = 5) {
-  if (!existsSync(dir)) return;
-  const files = readdirSync(dir)
-    .filter((name) => /^pre-v\d+-\d+\.db$/.test(name))
-    .map((name) => ({ name, at: statSync(join(dir, name)).mtimeMs }))
-    .sort((a, b) => b.at - a.at);
+  let names;
+  try {
+    names = readdirSync(dir);
+  } catch {
+    return;
+  }
+  const files = [];
+  for (const name of names) {
+    const match = /^pre-v\d+-(\d+)\.db$/.exec(name);
+    if (!match) continue;
+    let info;
+    try {
+      info = statSync(join(dir, name));
+    } catch {
+      continue;
+    }
+    if (!info.isFile()) continue;
+    files.push({ name, at: Number(match[1]), mtimeMs: info.mtimeMs });
+  }
+  files.sort((a, b) => b.at - a.at || b.mtimeMs - a.mtimeMs || b.name.localeCompare(a.name));
   for (const file of files.slice(keep)) rmSync(join(dir, file.name), { force: true });
 }
 
