@@ -1161,7 +1161,9 @@ function renderRecall(value) {
   const short = returned < Number(value.total ?? 0);
   const partialOnly = !short && value.partial === true;
   const head = value.total === 0
-    ? `nothing remembered for "${value.query}" (clock ${value.now.toFixed(1)})`
+    // 8.6.171 (round 220): the echoed query is a single-line label too; a newline inside the query text used to
+    // split the header and could forge a following line in the recall text. Fold it like every other label.
+    ? `nothing remembered for "${renderLine(value.query)}" (clock ${value.now.toFixed(1)})`
     : short
       ? `clock ${value.now.toFixed(1)}${asOfNote} · ${value.total} matched, ${returned} shown`
       : `clock ${value.now.toFixed(1)}${asOfNote} · ${value.total} entr${value.total === 1 ? 'y' : 'ies'}${partialOnly ? ' · search window partial' : ''}`;
@@ -1313,7 +1315,9 @@ function renderRevise(value) {
     lines.push(`change kind: ${entry.lineage.change} — the old wording was not inherited, because it no longer describes this`);
   }
   if (Array.isArray(entry.aliases) && entry.aliases.length > 0) {
-    lines.push(`still findable as: ${entry.aliases.slice(0, 6).join(', ')}`);
+    // 8.6.171 (round 220): aliases are user-supplied strings (strList only trims; mergeAliases keeps newlines/tabs),
+    // so the feedback label must fold each one or an alias can split the line and forge a following line.
+    lines.push(`still findable as: ${entry.aliases.slice(0, 6).map((alias) => renderLine(alias)).join(', ')}`);
   }
   return lines.join('\n');
 }
@@ -1325,7 +1329,9 @@ function renderWrite(value) {
   }
   const entry = value.entry;
   const lines = [
-    `saved ${entry.id}@${entry.revision} · ${entry.status} · ${entry.class} · ${entry.scope}:${entry.scopeLabel}`,
+    // 8.6.171 (round 220): scopeLabel is stored as given (Store.write keeps it raw; an entry imported from another
+    // writer or resolved from an unusual working-directory name can carry whitespace); fold it like the other labels.
+    `saved ${entry.id}@${entry.revision} · ${entry.status} · ${entry.class} · ${entry.scope}:${renderLine(entry.scopeLabel)}`,
   ];
   if (Array.isArray(value.merged) && value.merged.length > 0) {
     lines.push(
@@ -1411,7 +1417,7 @@ function renderGet(value) {
   const historical = Number.isFinite(value?.asOf);
   const statusText = historical && (entry.status === 'superseded' || entry.status === 'deleted') ? `${entry.status} later` : entry.status;
   const lines = [
-    `${entry.id}@${entry.revision} · ${entry.class} · ${statusText} · ${entry.scope}:${entry.scopeLabel}${historical ? ` · as of ${new Date(value.asOf).toISOString()}` : ''}`,
+    `${entry.id}@${entry.revision} · ${entry.class} · ${statusText} · ${entry.scope}:${renderLine(entry.scopeLabel)}${historical ? ` · as of ${new Date(value.asOf).toISOString()}` : ''}`,
     `title: ${renderLine(entry.title)}`,
     // The external frame, offered as context. A person's "yesterday" and a model's μ distance are different units, and
     // this line is the only bridge between them. It is an observation: no decision in the store reads it.
