@@ -8,7 +8,7 @@
  * `database is locked` error escaping to the model.
  * @module dsh-loci/store/db
  */
-import { mkdirSync, rmSync, existsSync } from 'node:fs';
+import { mkdirSync, existsSync } from 'node:fs';
 import { dirname } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 
@@ -176,7 +176,12 @@ export function withTransaction(db, fn, options = {}) {
  */
 export function backupTo(db, targetFile) {
   mkdirSync(dirname(targetFile), { recursive: true });
-  if (existsSync(targetFile)) rmSync(targetFile, { force: true });
+  // 8.6.157: a snapshot must never replace an existing file. This used to delete an existing target before
+  // `VACUUM INTO`, so two snapshots that resolved to the same name in the same millisecond silently returned the
+  // same path and the earlier snapshot was lost. Callers now pick a free timestamp (Store.snapshot / migrate), and
+  // this guard keeps the destructive overwrite impossible for any future caller. `VACUUM INTO` itself also refuses
+  // an existing output file; checking first turns that into one clear sentence instead of a raw SQLite error.
+  if (existsSync(targetFile)) throw new Error(`backup target already exists: ${targetFile}`);
   db.prepare('VACUUM INTO ?').run(targetFile);
   return targetFile;
 }

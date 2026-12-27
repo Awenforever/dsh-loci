@@ -816,7 +816,15 @@ export function migrate(db, options = {}) {
 
   let backup;
   if (options.backup !== false && options.backupDir) {
-    backup = join(options.backupDir, `pre-v${target}-${now}.db`);
+    // 8.6.157: same-millisecond collision safety for the automatic pre-migration backup — see Store.snapshot.
+    // The embedded epoch-ms suffix is advanced by the smallest free step instead of letting backupTo replace a
+    // file that already holds that name (another migration's backup, or a manual copy a user put there).
+    let stamp = Number(now);
+    backup = join(options.backupDir, `pre-v${target}-${stamp}.db`);
+    while (existsSync(backup)) {
+      stamp += 1;
+      backup = join(options.backupDir, `pre-v${target}-${stamp}.db`);
+    }
     backupTo(db, backup);
     pruneBackups(options.backupDir, 5);
     log?.info?.(`loci: schema v${from} -> v${target}, snapshot at ${backup}`);

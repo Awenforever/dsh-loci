@@ -3341,8 +3341,20 @@ export class Store {
     // an old migration backup. Prefix such labels so the file is `manual-pre-v<N>-<epochMs>.db` and never pruned
     // (the requested label is still what `snapshot --json` reports; only the file name is disambiguated).
     if (/^pre-v\d+$/.test(safeLabel)) safeLabel = `manual-${safeLabel}`;
-    const target = join(this.paths.backups, `${safeLabel}-${this.now()}.db`);
-    return backupTo(this.db, assertInside(this.paths.backups, target));
+    // 8.6.157: two snapshots with the same (sanitised) label in the same millisecond used to produce the same
+    // filename; backupTo replaced the earlier file, so the second call reported success while the first snapshot
+    // was silently lost. Labels that differ only in characters the sanitiser folds to `_` (or beyond its 64-char
+    // cut) share a stem on purpose — the embedded epoch-ms suffix is what separates them. Keep that meaning and
+    // advance the suffix by the smallest step that is free: the newer snapshot then also sorts as the newer one in
+    // listSnapshots/newestBackup, and an unrelated existing file with that name is never overwritten.
+    let at = Number(this.now());
+    let target;
+    for (;;) {
+      target = assertInside(this.paths.backups, join(this.paths.backups, `${safeLabel}-${at}.db`));
+      if (!existsSync(target)) break;
+      at += 1;
+    }
+    return backupTo(this.db, target);
   }
 
   /** Health checks used by `doctor`. */
