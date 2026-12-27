@@ -263,6 +263,23 @@ export function exportMarkdown(store, paths) {
   // after the entry markdown files had been rewritten and stale documents pruned: an export that then failed still
   // changed the projection on disk. A broken exports path now refuses up front and leaves the markdown tree untouched.
   if (existsSync(paths.exports) && !statSync(paths.exports).isDirectory()) throw new Error(`not a directory: ${paths.exports}`);
+  // 8.6.162: containment of the two output ROOTS themselves, before any planning write. Observed on 8.6.161 with
+  // probe-export-rootlink-r211.mjs (throwaway mkdtemp home, real Store/layout, a user sentinel file in a separate
+  // outside dir): with `paths.exports` replaced by a junction to that outside dir, exportMarkdown returned normally
+  // (files 1, bytes 374, staleRemoved 0) and wrote `memory-<ms>.md` (80 bytes) through the junction into the outside
+  // directory next to the sentinel, outside `paths.root`. The summary writer used `join(paths.exports, …)` without
+  // checking where the exports root resolves. Replacing `paths.markdown` by a junction to an outside dir threw, but only
+  // later inside the nested assertInside (when entries existed) and with a message naming the outside target as the
+  // root (`refusing path outside <outsideB>: <home>\…\markdown\workspace`). Both roots now go through
+  // assertInside(paths.root, root) (lexical + realpath of the deepest existing prefix) before the first mkdir/write, so
+  // an outside-resolving junction/symlink is refused up front with `refusing path outside <paths.root>: <root> resolves
+  // to <outside>`. Links that resolve INSIDE paths.root stay allowed here (same containment rule as elsewhere). When
+  // paths.root itself does not exist yet there is nothing under it to resolve, so the check is skipped rather than
+  // letting deepestExisting climb above the missing root (the false-refusal class of 8.6.160/8.6.161).
+  if (existsSync(paths.root)) {
+    assertInside(paths.root, paths.markdown);
+    assertInside(paths.root, paths.exports);
+  }
   // 8.6.160: plan every document and validate its nested target directory BEFORE the first mkdir/write. Observed on
   // 8.6.159 (probe-export-preflight-r210.mjs): with a workspace entry followed by a project entry and a regular file at
   // markdown/project, exportMarkdown wrote workspace/episode/<id>.md and then threw the raw ENOTDIR from mkdirSync; with
