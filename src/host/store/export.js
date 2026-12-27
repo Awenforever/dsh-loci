@@ -259,6 +259,10 @@ export function exportMarkdown(store, paths) {
   // writes into. Direct library callers (and the API route) used to get a raw EEXIST from mkdirSync here when a file
   // occupied the path.
   if (existsSync(paths.markdown) && !statSync(paths.markdown).isDirectory()) throw new Error(`not a directory: ${paths.markdown}`);
+  // 8.6.158: both output directories are checked BEFORE anything is written. The exports guard used to sit at the end,
+  // after the entry markdown files had been rewritten and stale documents pruned: an export that then failed still
+  // changed the projection on disk. A broken exports path now refuses up front and leaves the markdown tree untouched.
+  if (existsSync(paths.exports) && !statSync(paths.exports).isDirectory()) throw new Error(`not a directory: ${paths.exports}`);
   mkdirSync(paths.markdown, { recursive: true });
   let files = 0;
   let bytes = 0;
@@ -308,10 +312,31 @@ export function exportMarkdown(store, paths) {
       /* best effort: a file that cannot be removed now stays for the next export */
     }
   }
-  const exportFile = join(paths.exports, `memory-${Date.now()}.md`);
-  if (existsSync(paths.exports) && !statSync(paths.exports).isDirectory()) throw new Error(`not a directory: ${paths.exports}`);
   mkdirSync(paths.exports, { recursive: true });
-  writeFileSync(exportFile, `# Loci memory export\n\nExported ${new Date().toISOString()} · ${files} files · ${bytes} bytes\n`, 'utf8');
+  // 8.6.158: the summary file is never allowed to replace another export's summary. `memory-<Date.now()>.md` was
+  // timestamp-only, so two exports in the same millisecond silently returned the same path and the first summary was
+  // lost (the same collision 8.6.157 fixed for snapshots). Keep the epoch-ms name and take the smallest free suffix;
+  // `wx` makes the create exclusive so even another process cannot make this export overwrite its file.
+  const summary = `# Loci memory export\n\nExported ${new Date().toISOString()} · ${files} files · ${bytes} bytes\n`;
+  let at = Number(Date.now());
+  let exportFile;
+  for (;;) {
+    exportFile = join(paths.exports, `memory-${at}.md`);
+    if (existsSync(exportFile)) {
+      at += 1;
+      continue;
+    }
+    try {
+      writeFileSync(exportFile, summary, { encoding: 'utf8', flag: 'wx' });
+      break;
+    } catch (error) {
+      if (error?.code === 'EEXIST') {
+        at += 1;
+        continue;
+      }
+      throw error;
+    }
+  }
   return { files, bytes, exportFile, staleRemoved };
 }
 
