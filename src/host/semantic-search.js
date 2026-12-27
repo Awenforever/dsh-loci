@@ -104,7 +104,23 @@ export function createSemanticSearcher({ runtimeDir, modelRoot, verify = 'model'
     try {
       const parsed = JSON.parse(readFileSync(cacheFile, 'utf8'));
       if (parsed && parsed.version === EMBEDDING_CACHE_VERSION && parsed.model === SEMANTIC_MANIFEST.model.localName && parsed.dtype === SEMANTIC_MANIFEST.model.dtype && parsed.textChars === SEMANTIC_SEARCH_DEFAULTS.textChars && parsed.entries && typeof parsed.entries === 'object') {
-        for (const [key, vec] of Object.entries(parsed.entries)) if (Array.isArray(vec) && vec.length === 384) cache.set(key, { vec });
+        // 8.6.164: a cache entry is trusted only when it carries a usable embedding: a 384-slot array of finite numbers
+        // that is not the all-zero vector. Before, any array of length 384 was accepted. Observed on 8.6.163 with
+        // probe-semantic-cache-read-r213.mjs (hand-written cache files with valid version/model/dtype/textChars
+        // metadata, fake embedder, no model/network, throwaway mkdtemp dir; exit 0, stderr 0 bytes): entries filled with
+        // strings gave cacheSizeAfterOpen 2, only one embed call (the query — the documents were never re-embedded) and
+        // both documents scored NaN; entries filled with zeros or nulls gave cacheSizeAfterOpen 2, one embed call and
+        // score 0 for both documents. Because nothing was missing, saveCache never ran, so the poisoned ranking
+        // persisted across every run against that file. Invalid entries are now skipped at load, so their documents
+        // count as missing, get freshly embedded and a successful save heals the file. A control file written by a real
+        // run (two numeric vectors) still loads cacheSize 2, reuses both documents with one embed call and ranks m_cat
+        // at score 1.0000.
+        for (const [key, vec] of Object.entries(parsed.entries)) {
+          if (!Array.isArray(vec) || vec.length !== 384) continue;
+          if (!vec.every((value) => typeof value === 'number' && Number.isFinite(value))) continue;
+          if (!vec.some((value) => value !== 0)) continue;
+          cache.set(key, { vec });
+        }
       }
     } catch { /* fresh cache */ }
   }
