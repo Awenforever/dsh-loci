@@ -264,7 +264,15 @@ export function procedureBranchContext(store, entry, options = {}) {
 
 /**
  * Render a branch context as a few model-readable lines. `safe` lets the host pass its `renderSafe` sanitizer; the
- * MCP facade passes the default (identity), matching its other class-field lines. Text only — never executes anything.
+ * MCP facade and the CLI pass the default (identity). Text only — never executes anything.
+ *
+ * 8.6.166: whatever `safe` does, each rendered field is then passed through `outlineFragment` (whitespace folded to
+ * one line, remaining ANSI CSI / C0-C1 controls dropped). `when` and `outcomeKey` are stored as supplied, and even the
+ * host's `renderSafe` only strips control characters — it keeps newlines. Observed on the 8.6.165 source with
+ * probe-proctree-branchlines-r215.mjs (pure function, no store/files): a hovered branch with when "staging\nfake when"
+ * and outcome "done ESC[31m\nfake outcome" made the default (CLI `loci get` and MCP `loci_get`) output a 3-entry array
+ * that joined to 5 lines and still contained ESC; with the host's renderSafe the ESC was gone but the joined output was
+ * still 5 lines with the injected "fake when" / "fake outcome" lines. Healthy fields read exactly as before.
  */
 export function formatProcedureBranchLines(context, safe = (value) => String(value)) {
   if (!context) return [];
@@ -280,13 +288,14 @@ export function formatProcedureBranchLines(context, safe = (value) => String(val
   for (const branch of list) {
     const when = branch.when ?? '(unconditional)';
     const outcome = branch.outcomeKey ?? '(none)';
+    const field = (value) => outlineFragment(safe(value));
     if (branch.current) {
       lines.push(
-        `  - this: when: ${safe(when)} · outcome: ${safe(outcome)}${branch.interchangeable ? ' · interchangeable with another live branch (same outcome)' : ''}`,
+        `  - this: when: ${field(when)} · outcome: ${field(outcome)}${branch.interchangeable ? ' · interchangeable with another live branch (same outcome)' : ''}`,
       );
     } else {
       lines.push(
-        `  - ${branch.id}: when: ${safe(when)} · outcome: ${safe(outcome)}${branch.interchangeable ? ' · interchangeable with this (same outcome)' : ''} · title: ${safe(branch.title)}`,
+        `  - ${branch.id}: when: ${field(when)} · outcome: ${field(outcome)}${branch.interchangeable ? ' · interchangeable with this (same outcome)' : ''} · title: ${field(branch.title)}`,
       );
     }
   }
