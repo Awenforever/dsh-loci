@@ -263,10 +263,17 @@ export function exportMarkdown(store, paths) {
   // after the entry markdown files had been rewritten and stale documents pruned: an export that then failed still
   // changed the projection on disk. A broken exports path now refuses up front and leaves the markdown tree untouched.
   if (existsSync(paths.exports) && !statSync(paths.exports).isDirectory()) throw new Error(`not a directory: ${paths.exports}`);
-  mkdirSync(paths.markdown, { recursive: true });
-  let files = 0;
-  let bytes = 0;
-  const writtenPaths = new Set();
+  // 8.6.160: plan every document and validate its nested target directory BEFORE the first mkdir/write. Observed on
+  // 8.6.159 (probe-export-preflight-r210.mjs): with a workspace entry followed by a project entry and a regular file at
+  // markdown/project, exportMarkdown wrote workspace/episode/<id>.md and then threw the raw ENOTDIR from mkdirSync; with
+  // a junction at markdown/project pointing outside, it wrote the workspace document and then threw `refusing path
+  // outside … resolves to …`. The two roots were preflighted in 8.6.158, but a broken nested target still failed
+  // halfway through the run, leaving the projection partly rewritten without a summary. Planning below is read-only:
+  // the get/skip decisions, the lexical+realpath containment check (assertInside) and the check that an existing
+  // scope/class component is a directory all run before mkdirSync(paths.markdown) or any write. A preflight failure now
+  // leaves the markdown tree and the exports directory untouched; a directory outside the root still throws the
+  // assertInside refusal, and an existing non-directory component throws `not a directory: <component>`.
+  const planned = [];
   for (const id of ids) {
     let entry;
     try {
@@ -281,14 +288,26 @@ export function exportMarkdown(store, paths) {
     // memory; exporting it made a later import resurrect the merged-away source as a live entry.
     if (entry.status === 'deleted' || entry.status === 'superseded' || (entry.deletedAt !== null && entry.deletedAt !== undefined)) continue;
     // Entry field is `class` (schema v20 renamed kind); reading entry.kind wrote every file under `unknown/`.
-    const dir = assertInside(paths.markdown, join(paths.markdown, safeName(entry.scope), safeName(entry.class ?? 'episode')));
-    mkdirSync(dir, { recursive: true });
-    const file = join(dir, `${safeName(entry.id)}.md`);
-    const text = toMarkdown(entry);
-    writeFileSync(file, text, 'utf8');
-    writtenPaths.add(pathKey(file));
+    // Each component is validated in turn so an existing regular file at <markdown>/<scope> (or <scope>/<class>) is
+    // reported as `not a directory: <that path>` before anything is written, and a link that resolves outside the
+    // markdown root is refused by assertInside even though its Dirent looks like a directory.
+    let dir = paths.markdown;
+    for (const segment of [safeName(entry.scope), safeName(entry.class ?? 'episode')]) {
+      dir = assertInside(paths.markdown, join(dir, segment));
+      if (existsSync(dir) && !statSync(dir).isDirectory()) throw new Error(`not a directory: ${dir}`);
+    }
+    planned.push({ dir, file: join(dir, `${safeName(entry.id)}.md`), text: toMarkdown(entry) });
+  }
+  mkdirSync(paths.markdown, { recursive: true });
+  let files = 0;
+  let bytes = 0;
+  const writtenPaths = new Set();
+  for (const item of planned) {
+    mkdirSync(item.dir, { recursive: true });
+    writeFileSync(item.file, item.text, 'utf8');
+    writtenPaths.add(pathKey(item.file));
     files += 1;
-    bytes += Buffer.byteLength(text, 'utf8');
+    bytes += Buffer.byteLength(item.text, 'utf8');
   }
   let staleRemoved = 0;
   // 8.6.54 (round 96, reviewer-r93 N1): prune by reading the generated directories directly instead of the capped
