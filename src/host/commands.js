@@ -12,6 +12,10 @@ import { search } from './store/search.js';
 import { resolveScopes, readScopeKeys } from './scope.js';
 import { parseAsOfInstant } from './asof.js';
 import { formatDate } from './inject/index-section.js';
+// 8.6.173 (round 222): `/loci search` and `/loci review` are plain-text human lines too; stored titles can carry
+// newlines/tabs/ANSI (legacy rows or direct writes), so fold each title with the same outlineFragment the CLI title
+// lines use since 8.6.167/8.6.168 before interpolating it into a single-line label.
+import { outlineFragment } from './store/procedure-tree.js';
 
 // 8.6.118: the declared host range lives in package.json (one home; scripts/cli.mjs reads the same field). Reading it
 // here lets `/loci doctor` judge the recorded host version exactly as `dsh-loci doctor` does, instead of passing no
@@ -251,7 +255,7 @@ export function registerCommands(ctx, deps) {
             const cursorNote = searchCursor === undefined ? '' : ' · cursor';
             const lines = [`total=${result.total} returned=${result.returned} hasMore=${result.hasMore}${asOfNote}${allNote}${scopeNote}${filterNote}${limitNote}${cursorNote}`];
             for (const hit of result.hits) {
-              lines.push(`${hit.id} · ${hit.class ?? 'entry'} · ${formatDate(hit.validFrom)} · ${hit.title}`);
+              lines.push(`${hit.id} · ${hit.class ?? 'entry'} · ${formatDate(hit.validFrom)} · ${outlineFragment(hit.title)}`);
               // 8.6.91: hits carry flags now — say when a credential-like value was redacted instead of showing it as ordinary.
               if (Array.isArray(hit.flags) && hit.flags.includes('secret-redacted')) lines.push('  note: a credential-like string was redacted before storage');
             }
@@ -292,9 +296,9 @@ export function registerCommands(ctx, deps) {
             // at both human release doors (panel two-click confirmation, or the CLI command added in 8.6.88).
             for (const item of withheld.entries) {
               const reasons = (Array.isArray(item.flags) ? item.flags : []).filter((flag) => flag === 'instruction-like' || flag === 'index-echo');
-              lines.push(`  withheld  ${item.id} · ${item.class ?? 'entry'} · ${item.title}${reasons.length > 0 ? ` · quarantine: ${reasons.join(', ')}` : ''}`);
+              lines.push(`  withheld  ${item.id} · ${item.class ?? 'entry'} · ${outlineFragment(item.title)}${reasons.length > 0 ? ` · quarantine: ${reasons.join(', ')}` : ''}`);
             }
-            for (const item of archived.entries) lines.push(`  archived  ${item.id} · ${item.class ?? 'entry'} · ${item.title}`);
+            for (const item of archived.entries) lines.push(`  archived  ${item.id} · ${item.class ?? 'entry'} · ${outlineFragment(item.title)}`);
             if (withheld.total === 0 && archived.total === 0) lines.push(`nothing withheld or archived ${reviewAll ? 'in this store' : 'in this project'}`);
             // 8.6.105: a scoped review describes this project's read set — if the store holds withheld or archived entries
             // elsewhere, say how many exist in the other scopes and point at --all (8.6.104), exactly like the CLI
