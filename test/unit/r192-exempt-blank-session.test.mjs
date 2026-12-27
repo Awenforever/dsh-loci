@@ -19,6 +19,9 @@ import { test } from 'node:test';
  * Fix (scripts/cli.mjs case 'exempt' only): the empty-string guard now refuses any string whose trim() is empty —
  * same message, same usage line, exit 2, stdout empty, before the store opens — for setting and lifting alike.
  * Non-blank ids are still stored verbatim (never trimmed); '' refusal is the r189 contract and still holds.
+ * 8.6.172 (round 221): the human set/allow messages and the listing now fold the session id and reason with titleLine
+ * (single-line labels; a newline in operator-supplied text cannot forge extra lines). Stored ids stay verbatim,
+ * --json keeps them raw and lookup still uses the exact id; only the human stdout expectations below are updated.
  */
 const CLI = fileURLToPath(new URL('../../scripts/cli.mjs', import.meta.url));
 const USAGE = 'usage: dsh-loci exempt [--session <id>] [--allow] [--reason <text>] [--json] [--home <dir>]';
@@ -80,9 +83,10 @@ test('non-blank ids are still accepted verbatim (not trimmed) and the normal set
   const spaced = run('exempt', '--session', ' r192-spaced ');
   assert.equal(spaced.status, 0, spaced.stderr);
   assert.equal(spaced.stderr, '');
+  // 8.6.172: the human label folds surrounding/repeated spaces (the stored id and --json stay verbatim, see below).
   assert.equal(
     spaced.stdout,
-    ' r192-spaced  will never receive a memory section\nuse --allow to lift it; the section is empty for this session either way,\nbut the tools (loci_search, loci_get) still work — reading is not being shaped.\n',
+    'r192-spaced will never receive a memory section\nuse --allow to lift it; the section is empty for this session either way,\nbut the tools (loci_search, loci_get) still work — reading is not being shaped.\n',
   );
   // normal id + JSON shape unchanged
   assert.deepEqual(parse(run('exempt', '--session', 'r192-a', '--json')), { session_id: 'r192-a', exempt: true, reason: 'memory manager' });
@@ -90,7 +94,7 @@ test('non-blank ids are still accepted verbatim (not trimmed) and the normal set
   const listed = parse(run('exempt', '--json'));
   assert.deepEqual(listed.map((row) => [row.session_id, row.reason]), [[' r192-spaced ', 'memory manager'], ['r192-a', 'memory manager'], ['r192-b', 'why not']]);
   // lift with the exact spaced id works; lifting it again reports not exempt
-  assert.equal(run('exempt', '--session', ' r192-spaced ', '--allow').stdout, ' r192-spaced  may be injected again\n');
+  assert.equal(run('exempt', '--session', ' r192-spaced ', '--allow').stdout, 'r192-spaced may be injected again\n');
   assert.deepEqual(parse(run('exempt', '--session', ' r192-spaced ', '--allow', '--json')), { session_id: ' r192-spaced ', exempt: false, removed: false });
   assert.deepEqual(parse(run('exempt', '--session', 'r192-a', '--allow', '--json')), { session_id: 'r192-a', exempt: false, removed: true });
   assert.equal(run('exempt', '--session', 'r192-b', '--allow').stdout, 'r192-b may be injected again\n');

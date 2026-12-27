@@ -1405,7 +1405,9 @@ try {
     const historical = showAsOf !== undefined;
     const statusText = historical && (entry.status === 'superseded' || entry.status === 'deleted') ? `${entry.status} later` : entry.status;
     const lines = [];
-    lines.push(`${entry.id}@${entry.revision} · ${entry.class ?? 'episode'} · ${statusText} · ${entry.scope}:${entry.scopeLabel}${historical ? ` · as of ${new Date(shown.asOf ?? showAsOf).toISOString()}` : ''}`);
+    // 8.6.172 (round 221): scopeLabel is stored as supplied (Store.write keeps it raw); fold it like the title line so
+    // a whitespace label cannot split the show header.
+    lines.push(`${entry.id}@${entry.revision} · ${entry.class ?? 'episode'} · ${statusText} · ${entry.scope}:${titleLine(entry.scopeLabel)}${historical ? ` · as of ${new Date(shown.asOf ?? showAsOf).toISOString()}` : ''}`);
     lines.push(`title: ${titleLine(entry.title)}`);
     lines.push(`saved: ${stamp(entry.recordedAt ?? entry.createdAt)}`);
     lines.push(`valid: ${stamp(entry.validFrom)} → ${entry.validTo === null || entry.validTo === undefined ? 'now' : stamp(entry.validTo)}`);
@@ -1441,7 +1443,9 @@ try {
       }
       lines.push(`usage: opened ${axis.reads} · recalled ${axis.hit} · injected ${axis.injections}`);
     }
-    if (Array.isArray(entry.tags) && entry.tags.length > 0) lines.push(`tags: ${entry.tags.join(', ')}`);
+    // 8.6.172 (round 221): current writes fold tags at storage, but legacy rows written before that cleaning can
+    // still carry whitespace in a tag; fold each tag on the human line like the host tool has done since 8.6.58.
+    if (Array.isArray(entry.tags) && entry.tags.length > 0) lines.push(`tags: ${entry.tags.map((tag) => titleLine(tag)).join(', ')}`);
     // 8.6.169 (round 218): source is a single-line label too (cleanText keeps newlines/tabs in sourceRef); same folding as the title line.
     if (typeof entry.sourceRef === 'string' && entry.sourceRef.length > 0) lines.push(`source: ${titleLine(entry.sourceRef)}`);
     if (Array.isArray(entry.pathLabels) && entry.pathLabels.length > 0) {
@@ -1554,14 +1558,16 @@ try {
         const rows = store.listInjectionExempt();
         if (json) console.log(JSON.stringify(rows, null, 2));
         else if (rows.length === 0) console.log('no session is exempt from injection');
-        else for (const row of rows) console.log(`  ${row.session_id} · ${row.reason}`);
+        // 8.6.172 (round 221): an exemption stores the session id and reason verbatim (operator supplied); fold both
+        // labels on the human listing so whitespace there cannot forge extra lines (--json keeps the raw strings).
+        else for (const row of rows) console.log(`  ${titleLine(row.session_id)} · ${titleLine(row.reason ?? '')}`);
         return;
       }
       if (argv.includes('--allow')) {
         // 8.6.139: `--json` was advertised in the usage line but the mutation paths printed human text only
         // (`exempt --session X --json` / `--allow --json`). They now emit the outcome with the listing's field names.
         const removed = store.allowInjection(sessionId);
-        emit({ session_id: sessionId, exempt: false, removed }, removed ? `${sessionId} may be injected again` : `${sessionId} was not exempt`);
+        emit({ session_id: sessionId, exempt: false, removed }, removed ? `${titleLine(sessionId)} may be injected again` : `${titleLine(sessionId)} was not exempt`);
         return;
       }
       // 8.6.143: a blank --reason (`exempt --session X --reason ''` or only spaces/tabs/newlines) was stored and
@@ -1573,7 +1579,7 @@ try {
       store.exemptFromInjection(sessionId, reason);
       emit(
         { session_id: sessionId, exempt: true, reason },
-        `${sessionId} will never receive a memory section\nuse --allow to lift it; the section is empty for this session either way,\nbut the tools (loci_search, loci_get) still work — reading is not being shaped.`,
+        `${titleLine(sessionId)} will never receive a memory section\nuse --allow to lift it; the section is empty for this session either way,\nbut the tools (loci_search, loci_get) still work — reading is not being shaped.`,
       );
     });
     break;
