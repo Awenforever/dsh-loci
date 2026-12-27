@@ -22,6 +22,10 @@ import { openTestStore } from '../helpers.mjs';
  * resolving outside the root) and, when a component exists, require statSync(component).isDirectory() or throw
  * `not a directory: <component>`; toMarkdown is computed in the planning loop. Only then mkdir+write each planned file.
  * A preflight failure leaves the markdown tree and exports dir untouched; a healthy export is unchanged.
+ * 8.6.161 follow-up: the first 8.6.160 build ran assertInside(paths.markdown, component) even when paths.markdown did
+ * not exist yet; on a fresh root the realpath check then resolved the deepest existing prefix to the PARENT of the
+ * missing root and refused a healthy first export (caught by the extracted-registry probe-reg8760 healthy control).
+ * exportMarkdown now validates components only when the markdown root already exists; the fresh-root case is test 4.
  */
 const WIN = process.platform === 'win32';
 function fields(scopes, kind) {
@@ -106,4 +110,18 @@ test('control: a healthy export of the same two entries is unchanged', (t) => {
   const files = filesUnder(env.paths.markdown);
   assert.equal(files.filter((f) => f.startsWith('workspace/episode/') && f.endsWith('.md')).length, 1);
   assert.equal(files.filter((f) => f.startsWith('project/episode/') && f.endsWith('.md')).length, 1);
+});
+
+test('fresh root: export works when the markdown directory does not exist yet (8.6.161 regression fix)', (t) => {
+  const env = seedTwo(t);
+  rmSync(env.paths.markdown, { recursive: true, force: true });
+  assert.equal(existsSync(env.paths.markdown), false, 'precondition: markdown root absent before the first export');
+  const result = exportMarkdown(env.store, env.paths);
+  assert.equal(result.files, 2);
+  assert.ok(result.bytes > 0);
+  assert.equal(existsSync(result.exportFile), true);
+  const files = filesUnder(env.paths.markdown);
+  assert.equal(files.filter((f) => f.endsWith('.md')).length, 2);
+  assert.equal(files.filter((f) => f.startsWith('workspace/episode/')).length, 1);
+  assert.equal(files.filter((f) => f.startsWith('project/episode/')).length, 1);
 });

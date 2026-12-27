@@ -273,6 +273,13 @@ export function exportMarkdown(store, paths) {
   // scope/class component is a directory all run before mkdirSync(paths.markdown) or any write. A preflight failure now
   // leaves the markdown tree and the exports directory untouched; a directory outside the root still throws the
   // assertInside refusal, and an existing non-directory component throws `not a directory: <component>`.
+  // 8.6.161: only validate components below the root when that root already exists. On a fresh layout (or a library
+  // caller passing paths before the first export) paths.markdown itself may be absent; assertInside's realpath check
+  // then resolves the deepest existing prefix of <not-yet-existing root>/<scope> to the parent of the missing root
+  // and falsely refuses it (`refusing path outside … resolves to <root>`). With no root there is nothing below it to
+  // validate; the later mkdirSync creates plain directories. The extracted-registry probe-reg8760 caught this on its
+  // healthy fresh-root control (8.6.160 shipped with it; 8.6.161 fixes it and the r211 suite gained a fresh-root test).
+  const markdownRootExists = existsSync(paths.markdown);
   const planned = [];
   for (const id of ids) {
     let entry;
@@ -293,8 +300,11 @@ export function exportMarkdown(store, paths) {
     // markdown root is refused by assertInside even though its Dirent looks like a directory.
     let dir = paths.markdown;
     for (const segment of [safeName(entry.scope), safeName(entry.class ?? 'episode')]) {
-      dir = assertInside(paths.markdown, join(dir, segment));
-      if (existsSync(dir) && !statSync(dir).isDirectory()) throw new Error(`not a directory: ${dir}`);
+      dir = join(dir, segment);
+      if (markdownRootExists) {
+        dir = assertInside(paths.markdown, dir);
+        if (existsSync(dir) && !statSync(dir).isDirectory()) throw new Error(`not a directory: ${dir}`);
+      }
     }
     planned.push({ dir, file: join(dir, `${safeName(entry.id)}.md`), text: toMarkdown(entry) });
   }
