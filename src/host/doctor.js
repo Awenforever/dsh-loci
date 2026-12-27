@@ -6,12 +6,13 @@
  * repairs are explicit commands (`reindex`, `maintenance`, `restore`).
  * @module dsh-loci/doctor
  */
-import { accessSync, constants, existsSync, readFileSync, readdirSync, statSync } from 'node:fs';
+import { accessSync, constants, existsSync, readFileSync, statSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { findDuplicateGroups } from './store/duplicates.js';
 import { detectInstructionLike, renderSafe } from './inject/sanitize.js';
 import { compareVersions } from './update.js';
 import { describeAxis } from './store/axis.js';
+import { listSnapshots } from './store/migrate.js';
 import { PROTOCOL_BODY } from './protocol.js';
 import { MAX_ROOT_DEPTH, findProjectRootInfo, pathDepth } from './scope.js';
 
@@ -367,10 +368,14 @@ export function runDoctor(options) {
     checks.push(check('assembly safety', 'fail', `probe threw: ${String(error?.message ?? error)}`));
   }
 
-  const backups = existsSync(paths.backups) ? readdirSync(paths.backups).filter((name) => name.endsWith('.db')) : [];
+  // 8.6.153: this row used to count every *.db name in the backup directory (an unrelated notes.db and even a
+  // directory named dir-99999999999999.db included) and call the lexicographically last name the newest — while
+  // `snapshots`, `newestBackup` and plain `rollback` had just been unified on listSnapshots (8.6.150/8.6.151).
+  // Doctor now reads the same list: real snapshots only, newest by embedded timestamp first.
+  const backups = listSnapshots(paths.backups);
   checks.push(
     backups.length > 0
-      ? check('backups', 'ok', `${backups.length} snapshot(s), newest ${backups.sort().at(-1)}`)
+      ? check('backups', 'ok', `${backups.length} snapshot(s), newest ${backups[0]}`)
       : check('backups', 'warn', 'no snapshot yet; the next migration will create one'),
   );
 
