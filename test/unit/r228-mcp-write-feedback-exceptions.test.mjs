@@ -86,7 +86,9 @@ test('MCP loci_write keeps the single stored line for boundaries without excepti
   const calls = [
     [30, { ...boundary, title: 'R228 boundary no exceptions' }, 'boundary'],
     [31, { ...boundary, title: 'R228 boundary empty exceptions', exceptions: [] }, 'boundary'],
-    [32, { ...boundary, title: 'R228 boundary null exceptions', exceptions: null }, 'boundary'],
+    // Title renamed in 8.6.179: the old title ('…null exceptions') was itself flagged instruction-like by the store's
+    // write gate, which loci_write now truthfully reports; this test is about clean boundaries keeping one stored line.
+    [32, { ...boundary, title: 'R228 boundary omitted list', exceptions: null }, 'boundary'],
     [33, episode, 'episode'],
     [34, procedure, 'procedure'],
   ];

@@ -200,6 +200,24 @@ function boundaryExceptionsLabel(entry) {
     : '';
 }
 
+/**
+ * The truth notes for an entry's stored flags, in this facade's read wording: a redaction note when a credential-like
+ * string was removed before storage, and the withheld warning when the safety gate flagged `instruction-like` or
+ * `index-echo`. 8.6.179 (round 228): shared by loci_get and loci_write's success reply, so an external caller learns
+ * at write time that its proposal was withheld from recall/search/injection (the lifecycle status stays active) or
+ * that a credential-like string was redacted. Clean entries get no notes.
+ */
+function flagNotes(entry) {
+  const notes = [];
+  const flags = Array.isArray(entry?.flags) ? entry.flags.filter((flag) => typeof flag === 'string' && flag.length > 0) : [];
+  if (flags.includes('secret-redacted')) notes.push('note: a credential-like string was redacted before storage');
+  const withheld = flags.filter((flag) => flag === 'instruction-like' || flag === 'index-echo');
+  if (withheld.length > 0) {
+    notes.push(`withheld (${withheld.join(', ')}) — the safety gate keeps this out of recall, search and injection; a person can release it from quarantine (dsh-loci review · panel Archive → Quarantined)`);
+  }
+  return notes;
+}
+
 /** One-line summary of the fields each class carries, for loci_get. */
 function renderClassFields(entry) {
   const text = (value) => (typeof value === 'string' && value.trim().length > 0 ? value.trim() : undefined);
@@ -417,11 +435,7 @@ async function callTool(name, args) {
       // external agent reading a withheld entry by id). Clean entries print no extra line.
       const shownFlags = Array.isArray(shown.flags) ? shown.flags.filter((flag) => typeof flag === 'string' && flag.length > 0) : [];
       if (shownFlags.length > 0) lines.push(`flags: ${shownFlags.join(', ')}`);
-      if (shownFlags.includes('secret-redacted')) lines.push('note: a credential-like string was redacted before storage');
-      const shownWithheld = shownFlags.filter((flag) => flag === 'instruction-like' || flag === 'index-echo');
-      if (shownWithheld.length > 0) {
-        lines.push(`withheld (${shownWithheld.join(', ')}) — the safety gate keeps this out of recall, search and injection; a person can release it from quarantine (dsh-loci review · panel Archive → Quarantined)`);
-      }
+      lines.push(...flagNotes(shown));
       // 8.6.94: tags and citation, same lines the host tool prints after its flags block. Whitespace is folded so a
       // legacy multi-line tag or source cannot forge an extra line in the facade's plain-text answer; an entry with
       // neither prints nothing here (clean entries keep the compact shape).
@@ -584,8 +598,14 @@ async function callTool(name, args) {
       // 8.6.178 (round 227): an external caller that proposed a boundary with exceptions gets the same folded
       // confirmation of what was stored that the host tools print (8.6.177). Boundaries without exceptions, episodes
       // and procedures keep exactly the single stored line they returned before.
+      // 8.6.179 (round 228): also tell the caller what the store actually kept — a withheld proposal stays status
+      // active but is excluded from recall/search/injection, and a credential-like string is redacted before storage.
+      // Same notes as loci_get, after the stored/exceptions lines; clean entries keep exactly the old single line.
+      const reply = [stored];
       const confirmed = boundaryExceptionsLabel(result.entry);
-      return confirmed === '' ? stored : `${stored}\n${confirmed}`;
+      if (confirmed !== '') reply.push(confirmed);
+      reply.push(...flagNotes(result.entry));
+      return reply.join('\n');
     }
     default:
       throw new Error(`unknown tool: ${name}`);
