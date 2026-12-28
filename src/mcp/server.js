@@ -188,6 +188,18 @@ function requestedWriteClass(args) {
   throw new Error('class is required: episode, boundary or procedure');
 }
 
+/**
+ * The folded one-line `exceptions: …` label for a stored boundary that carries exceptions, or '' when it has none.
+ * 8.6.178 (round 227): shared by loci_get's class fields and loci_write's success confirmation so the read and the
+ * write reply always fold and join the stored list the same way (line() strips ANSI/control characters and folds
+ * whitespace, including tabs in legacy rows, so a stored item cannot break the label onto a second line).
+ */
+function boundaryExceptionsLabel(entry) {
+  return Array.isArray(entry?.exceptions) && entry.exceptions.length > 0
+    ? `exceptions: ${entry.exceptions.map((item) => line(String(item))).join('; ')}`
+    : '';
+}
+
 /** One-line summary of the fields each class carries, for loci_get. */
 function renderClassFields(entry) {
   const text = (value) => (typeof value === 'string' && value.trim().length > 0 ? value.trim() : undefined);
@@ -206,9 +218,8 @@ function renderClassFields(entry) {
     // operations) too; an external agent applying a rule needs to know where it does NOT apply. Additive lines after
     // strength, same wording as the host; whitespace in an exception is folded so a legacy multi-line value cannot
     // forge a line in the plain-text answer. Absent fields print nothing.
-    if (Array.isArray(entry.exceptions) && entry.exceptions.length > 0) {
-      lines.push(`exceptions: ${entry.exceptions.map((item) => line(String(item))).join('; ')}`);
-    }
+    const exceptions = boundaryExceptionsLabel(entry);
+    if (exceptions !== '') lines.push(exceptions);
     if (entry.lineage && typeof entry.lineage === 'object' && Object.keys(entry.lineage).length > 0) {
       lines.push(`lineage: ${JSON.stringify(entry.lineage).slice(0, 300)}`);
     }
@@ -569,7 +580,12 @@ async function callTool(name, args) {
         nodeId: chain.nodeId,
         provenance: chain.chain,
       });
-      return `stored ${result.entry.id} as ${result.entry.class ?? cls} · ${result.entry.status} (via ${client})${result.deduplicated === true ? ' · identical entry already present' : ''}`;
+      const stored = `stored ${result.entry.id} as ${result.entry.class ?? cls} · ${result.entry.status} (via ${client})${result.deduplicated === true ? ' · identical entry already present' : ''}`;
+      // 8.6.178 (round 227): an external caller that proposed a boundary with exceptions gets the same folded
+      // confirmation of what was stored that the host tools print (8.6.177). Boundaries without exceptions, episodes
+      // and procedures keep exactly the single stored line they returned before.
+      const confirmed = boundaryExceptionsLabel(result.entry);
+      return confirmed === '' ? stored : `${stored}\n${confirmed}`;
     }
     default:
       throw new Error(`unknown tool: ${name}`);

@@ -79,9 +79,13 @@ test('MCP loci_write boundary stores explicit exceptions (trimmed, deduped) and 
   for (const old of ['scope must be workspace, project or global', 'strength must be hard, soft or advisory', 'tags and entities must be arrays', 'an invalid value is a tool error and nothing is written']) {
     assert.ok(tool.description.includes(old), 'existing description rule kept: ' + old);
   }
-  for (const [id] of calls) {
+  for (const [id, args] of calls) {
     assert.equal(res.isError(id), false, 'write ' + id + ' ok: ' + res.textOf(id));
-    assert.match(res.textOf(id), /^stored m_[A-Z0-9]+ as boundary · active \(via external-mcp\)$/);
+    const replyLines = res.textOf(id).split('\n');
+    assert.match(replyLines[0], /^stored m_[A-Z0-9]+ as boundary · active \(via external-mcp\)$/);
+    // 8.6.178 (round 227): a boundary that stored exceptions now confirms the stored list on a second folded line;
+    // boundaries with no stored exceptions keep exactly the single stored line this test asserted before.
+    assert.equal(replyLines.length, (args.exceptions ?? []).length > 0 ? 2 : 1, 'id ' + id + ': ' + res.textOf(id));
   }
   const store = openAgain(home);
   try {
