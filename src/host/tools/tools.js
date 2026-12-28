@@ -1340,6 +1340,12 @@ function renderRevise(value) {
   if (Array.isArray(value.fieldsUpdated) && value.fieldsUpdated.length > 0) {
     lines.push(`updated fields: ${value.fieldsUpdated.join(', ')}`);
   }
+  // 8.6.177 (round 226): when exceptions were touched, say what is stored now. The rewrite is normalised (trimmed,
+  // de-duplicated, one line per item), so "updated fields: exceptions" alone never told the model the accepted list
+  // or that clearing left none. Fold each stored item like every other single-line label.
+  if (Array.isArray(value.fieldsUpdated) && value.fieldsUpdated.includes('exceptions') && entry.class === 'boundary' && Array.isArray(entry.exceptions)) {
+    lines.push(entry.exceptions.length > 0 ? `exceptions: ${entry.exceptions.map((item) => renderLine(item)).join('; ')}` : 'exceptions: (none)');
+  }
   if (typeof value.fieldsHint === 'string' && value.fieldsHint.length > 0) {
     lines.push(value.fieldsHint);
   }
@@ -1377,6 +1383,11 @@ function renderWrite(value) {
   }
   if (value.deduplicated === true) lines.push('an identical entry already existed; returned it unchanged');
   if (value.updated === true) lines.push(`new revision; revision ${entry.revision - 1} is closed but still readable`);
+  // 8.6.177 (round 226): the save line alone gave no confirmation of the stored exceptions list. Echo it for a boundary
+  // that carries exceptions (folded single-line labels, same form as loci_get); boundaries without any stay unchanged.
+  if (entry.class === 'boundary' && Array.isArray(entry.exceptions) && entry.exceptions.length > 0) {
+    lines.push(`exceptions: ${entry.exceptions.map((item) => renderLine(item)).join('; ')}`);
+  }
   // There is no approval step: an entry with evidence is live the moment it is written. What can still be true is that the
   // library withheld it, which is a flag rather than a status — and saying so is the difference between "it did not stick"
   // and "it stuck and is being kept away from you".
