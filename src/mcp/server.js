@@ -106,7 +106,7 @@ if (allowWrite) {
   TOOLS.push({
     name: 'loci_write',
     description:
-      'Propose a memory for the user\'s store. Pick the class and supply the fields it requires: episode needs situation, attempt, outcome, next; procedure needs goal, steps, outcomeKey, verifyCmd (and optionally when); boundary needs constraint (and optionally strength). Every class needs evidence — the observation the claim rests on. The entry records which MCP client wrote it, because an external client has no DSH session to attest to. Never write secrets. scope must be workspace, project or global (session is accepted as an alias for workspace); strength must be hard, soft or advisory; tags and entities must be arrays; an invalid value is a tool error and nothing is written.',
+      'Propose a memory for the user\'s store. Pick the class and supply the fields it requires: episode needs situation, attempt, outcome, next; procedure needs goal, steps, outcomeKey, verifyCmd (and optionally when); boundary needs constraint (and optionally strength and exceptions). Every class needs evidence — the observation the claim rests on. The entry records which MCP client wrote it, because an external client has no DSH session to attest to. Never write secrets. scope must be workspace, project or global (session is accepted as an alias for workspace); strength must be hard, soft or advisory; tags and entities must be arrays; exceptions must be an array of strings on a boundary only: explicit single-line cases where the rule does not apply, each 1 to 300 characters, at most 20, trimmed and de-duplicated; an invalid value is a tool error and nothing is written.',
     inputSchema: {
       type: 'object',
       properties: {
@@ -126,6 +126,7 @@ if (allowWrite) {
         verifyCmd: { type: 'string', description: 'procedure: how to re-run and confirm it still works.' },
         constraint: { type: 'string', description: 'boundary: the rule itself, as must or must-not.' },
         strength: { type: 'string', enum: ['hard', 'soft', 'advisory'], description: 'boundary: hard refuses, soft warns, advisory only records. Default hard.' },
+        exceptions: { type: 'array', items: { type: 'string' }, description: 'boundary: explicit cases where the rule does not apply, one single-line exception per array item. Absent, null or [] means no exceptions.' },
         tags: { type: 'array', items: { type: 'string' } },
         entities: { type: 'array', items: { type: 'string' } },
       },
@@ -486,6 +487,27 @@ async function callTool(name, args) {
       // The old facade sent the retired `kind` (ignored by the store, so every write landed as an episode) and no
       // evidence at all; a client asking for a procedure silently got an episode.
       const cls = requestedWriteClass(args);
+      // 8.6.175 (round 224): a boundary's explicit exceptions were readable through this facade (loci_get prints them)
+      // but this write facade had no `exceptions` input, so a client passing the key had it silently dropped. Accept the
+      // same shape and limits as the host tools: an array of single-line strings, trimmed, non-empty, 1..300 characters,
+      // at most 20 items, de-duplicated in first-seen order; absent / null / [] mean no exceptions; only a boundary takes
+      // it. The store's assertSingleLineExceptions still refuses CR/LF inside an item and nothing is written then.
+      const rawExceptions = args?.exceptions;
+      if (cls !== 'boundary' && rawExceptions !== undefined && rawExceptions !== null) {
+        throw new Error('exceptions can only be set on a boundary');
+      }
+      let boundaryExceptions;
+      if (cls === 'boundary' && rawExceptions !== undefined && rawExceptions !== null) {
+        if (!Array.isArray(rawExceptions)) throw new Error('exceptions must be an array of strings');
+        if (rawExceptions.length > 20) throw new Error('exceptions must have at most 20 items');
+        boundaryExceptions = [];
+        for (const item of rawExceptions) {
+          if (typeof item !== 'string') throw new Error('exceptions must be an array of strings');
+          const trimmed = item.trim();
+          if (trimmed.length === 0 || trimmed.length > 300) throw new Error('exceptions items must be 1..300 characters');
+          if (!boundaryExceptions.includes(trimmed)) boundaryExceptions.push(trimmed);
+        }
+      }
       const text = (value) => (typeof value === 'string' ? value.trim() : '');
       const title = text(args?.title);
       const body = text(args?.body);
@@ -516,7 +538,7 @@ async function callTool(name, args) {
       } else {
         const constraint = text(args?.constraint);
         if (constraint.length === 0) throw new Error('a boundary needs constraint: the rule itself, stated as must or must-not');
-        fields = { strength: rawStrength ?? 'hard', whenCondition: constraint };
+        fields = { strength: rawStrength ?? 'hard', whenCondition: constraint, ...(boundaryExceptions === undefined ? {} : { exceptions: boundaryExceptions }) };
       }
       // The provenance chain is the one every other writer uses (user → device → agent → workspace → leaf), with the
       // external MCP client as the leaf. The old hand-written path had a doubled `workspace:` segment and passed no
