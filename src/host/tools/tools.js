@@ -1318,6 +1318,22 @@ function renderRecall(value) {
   return lines.join('\n');
 }
 
+/**
+ * Truthful notices about the stored entry's gate flags, in the host write reply's wording. 8.6.180 (round 229):
+ * shared by renderWrite and renderRevise — a revise can rewrite a boundary/episode into instruction-shaped text
+ * (withheld from recall/search/injection while the lifecycle status stays active) or introduce a credential-like
+ * string that the store redacts before storage; the revise reply said nothing about either. Clean entries get none.
+ */
+function writeFlagNotices(entry) {
+  const notices = [];
+  const withheld = (entry.flags ?? []).filter((flag) => flag === 'instruction-like' || flag === 'index-echo');
+  if (withheld.length > 0) {
+    notices.push(`status: withheld (${withheld.join(', ')}) — recall will not return this until a person releases it from quarantine in Memory → Archive`);
+  }
+  if (entry.flags?.includes('secret-redacted')) notices.push('a credential-like string was redacted before storage');
+  return notices;
+}
+
 function renderRevise(value) {
   const entry = value.entry ?? {};
   const head = `${value.action} · ${entry.id}@${entry.revision} · ${entry.status}`;
@@ -1346,6 +1362,10 @@ function renderRevise(value) {
   if (Array.isArray(value.fieldsUpdated) && value.fieldsUpdated.includes('exceptions') && entry.class === 'boundary' && Array.isArray(entry.exceptions)) {
     lines.push(entry.exceptions.length > 0 ? `exceptions: ${entry.exceptions.map((item) => renderLine(item)).join('; ')}` : 'exceptions: (none)');
   }
+  // 8.6.180 (round 229): a rewrite can change what the safety gate thinks of the entry; say what is true of the stored
+  // entry now, in the same wording as loci_record's write reply. Clean revisions (including one that clears a gate
+  // flag) add nothing, so their output is unchanged.
+  lines.push(...writeFlagNotices(entry));
   if (typeof value.fieldsHint === 'string' && value.fieldsHint.length > 0) {
     lines.push(value.fieldsHint);
   }
@@ -1390,14 +1410,8 @@ function renderWrite(value) {
   }
   // There is no approval step: an entry with evidence is live the moment it is written. What can still be true is that the
   // library withheld it, which is a flag rather than a status — and saying so is the difference between "it did not stick"
-  // and "it stuck and is being kept away from you".
-  const withheldFlags = (entry.flags ?? []).filter((f) => f === 'instruction-like' || f === 'index-echo');
-  if (withheldFlags.length > 0) {
-    lines.push(
-      `status: withheld (${withheldFlags.join(', ')}) — recall will not return this until a person releases it from quarantine in Memory → Archive`,
-    );
-  }
-  if (entry.flags?.includes('secret-redacted')) lines.push('a credential-like string was redacted before storage');
+  // and "it stuck and is being kept away from you". Shared wording with renderRevise (8.6.180, round 229).
+  lines.push(...writeFlagNotices(entry));
   for (const warning of value.warnings ?? []) lines.push(`warning: ${warning}`);
   for (const hit of value.possibleDuplicates ?? []) {
     lines.push(`possible duplicate: ${hit.id} · ${renderSafe(indexTitle(hit.title, 80))}`);
