@@ -1526,7 +1526,9 @@ function renderGet(value) {
     // 8.6.170 (round 219): the evidence quote is a single-line block label too; a stored newline used to split it
     // and could forge a following line (the markdown export already folds newlines to spaces). renderLine keeps
     // renderSafe's escaping last, so markup / brace guards survive the folding; the body block above stays multi-line.
-    lines.push('', `evidence: “${renderLine(quote)}”${entry.sourceSession ? ` (session ${entry.sourceSession})` : ''}`);
+    // 8.6.176 (round 225): the trailing session label is a single-line label too. Store.write keeps sourceSession as
+    // supplied (imports / API / legacy rows), so a newline there split the evidence line and could forge a next line.
+    lines.push('', `evidence: “${renderLine(quote)}”${entry.sourceSession ? ` (session ${renderLine(entry.sourceSession)})` : ''}`);
   }
   const history = Array.isArray(value.history) ? value.history : [];
   if (history.length > 1) {

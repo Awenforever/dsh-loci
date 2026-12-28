@@ -435,7 +435,9 @@ async function callTool(name, args) {
       const quote = shown.evidence?.quote;
       // 8.6.170 (round 219): fold the quote to one line like every other single-line label here; a stored newline
       // used to split the evidence line (the body block above stays multi-line).
-      if (typeof quote === 'string' && quote.length > 0) lines.push('', `evidence: “${line(quote)}”${shown.sourceSession ? ` (session ${shown.sourceSession})` : ''}`);
+      // 8.6.176 (round 225): fold the stored sourceSession label after the quote; Store.write keeps it raw and a newline
+      // there split the evidence line and could forge a following label line in this facade's answer.
+      if (typeof quote === 'string' && quote.length > 0) lines.push('', `evidence: “${line(quote)}”${shown.sourceSession ? ` (session ${line(shown.sourceSession)})` : ''}`);
       if (entry.history.length > 1) {
         lines.push('', `history: ${entry.history.length} revisions`);
         for (const revision of entry.history) {

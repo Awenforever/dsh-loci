@@ -1509,7 +1509,9 @@ try {
     const quote = entry.evidence?.quote;
     // JSON-quote the evidence so embedded quotes, backslashes and newlines cannot forge or break the human line; for
     // ordinary text this looks exactly like before ("observed …"). --json already carries the raw string (8.6.39).
-    if (typeof quote === 'string' && quote.length > 0) lines.push('', `evidence: ${JSON.stringify(quote)}${entry.sourceSession ? ` (session ${entry.sourceSession})` : ''}`);
+    // 8.6.176 (round 225): fold the stored sourceSession label after the quote (the quote itself is JSON-escaped, but
+    // the session suffix used to print raw and a newline there split the human `show` line).
+    if (typeof quote === 'string' && quote.length > 0) lines.push('', `evidence: ${JSON.stringify(quote)}${entry.sourceSession ? ` (session ${titleLine(entry.sourceSession)})` : ''}`);
     const history = Array.isArray(shown.history) ? shown.history : [];
     if (history.length > 0) {
       lines.push('', `history: ${history.length} revision${history.length === 1 ? '' : 's'}`);
