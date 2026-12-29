@@ -35,7 +35,7 @@ import { importPeer } from '../src/host/store/importers.js';
 import { listSnapshots, migrate, newestBackup, restoreDatabaseFile } from '../src/host/store/migrate.js';
 import { search, attachPathLabels, decodeCursor } from '../src/host/store/search.js';
 import { Store } from '../src/host/store/store.js';
-import { readProcedureForest, formatProcedureForest, procedureBranchContext, formatProcedureBranchLines, outlineFragment } from '../src/host/store/procedure-tree.js';
+import { buildProcedureForest, readProcedureForest, formatProcedureForest, procedureBranchContext, formatProcedureBranchLines, outlineFragment } from '../src/host/store/procedure-tree.js';
 import { applyBoundaryOperation, boundaryOperationEnvelope, BOUNDARY_OPERATIONS } from '../src/host/store/boundary-algebra.js';
 import { parseAsOfInstant } from '../src/host/asof.js';
 import { buildVerifyPreview } from '../src/host/verify-cmd-preview.js';
@@ -465,7 +465,12 @@ try {
       break;
     }
     if (ptBad) break;
-    const forest = await withStore((store) => readProcedureForest(store.db), { readOnly: true });
+    // 8.6.181: readOnly withStore hands back null when memory.db does not exist yet (it must not create one). A fresh
+    // home has no procedures; describe that empty forest instead of dereferencing null.
+    const forest = await withStore(
+      (store) => (store === null ? buildProcedureForest([]) : readProcedureForest(store.db)),
+      { readOnly: true },
+    );
     emit(forest, formatProcedureForest(forest));
     break;
   }
@@ -792,12 +797,16 @@ try {
       process.exitCode = 2;
       break;
     }
+    // 8.6.181: same fresh-home guard as procedure-tree: no database yet means no active procedures to preview, and
+    // previewing must never create memory.db.
     const preview = await withStore(
       (store) =>
         buildVerifyPreview(
-          store.db
-            .prepare("SELECT id, title, verify_cmd FROM memory WHERE class='procedure' AND status='active' AND valid_to IS NULL ORDER BY ord ASC")
-            .all(),
+          store === null
+            ? []
+            : store.db
+                .prepare("SELECT id, title, verify_cmd FROM memory WHERE class='procedure' AND status='active' AND valid_to IS NULL ORDER BY ord ASC")
+                .all(),
         ),
       { readOnly: true },
     );
