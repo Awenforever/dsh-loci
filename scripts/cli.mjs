@@ -23,7 +23,7 @@
  * Common options: --home <path> (default $DSH_HOME), --json
  */
 import { existsSync, readFileSync, readdirSync, statSync } from 'node:fs';
-import { join } from 'node:path';
+import { join, resolve } from 'node:path';
 import { effectiveConfig } from '../src/host/config.js';
 import { formatDoctor, runDoctor } from '../src/host/doctor.js';
 import { ensureMemoryRoot, layout, resolveDshHome, resolveMemoryRoot } from '../src/host/paths.js';
@@ -35,6 +35,7 @@ import { importPeer } from '../src/host/store/importers.js';
 import { listSnapshots, migrate, newestBackup, restoreDatabaseFile } from '../src/host/store/migrate.js';
 import { search, attachPathLabels, decodeCursor } from '../src/host/store/search.js';
 import { Store } from '../src/host/store/store.js';
+import { SCHEMA_VERSION } from '../src/host/store/schema.js';
 import { buildProcedureForest, readProcedureForest, formatProcedureForest, procedureBranchContext, formatProcedureBranchLines, outlineFragment } from '../src/host/store/procedure-tree.js';
 import { applyBoundaryOperation, boundaryOperationEnvelope, BOUNDARY_OPERATIONS } from '../src/host/store/boundary-algebra.js';
 import { parseAsOfInstant } from '../src/host/asof.js';
@@ -156,6 +157,16 @@ async function withStore(fn, options = {}) {
   // Read-only diagnostics on a fresh home: there is no database to open, and asking must not create or migrate one.
   // `runDoctor` understands `store: null` and reports "fresh home — nothing to check" instead of throwing ENOENT.
   if (options.readOnly === true && !existsSync(paths.db)) return fn(null);
+  // 8.6.182: diagnostics that only read on a fresh home should answer empties without creating memory.db, while an
+  // existing store keeps its previous open mode (a read-only SQLite open of a WAL database leaves -wal/-shm files and
+  // would make `rollback` refuse). Check blocked paths first, without creating any missing directories.
+  if (options.nullWhenMissing === true && !existsSync(paths.db)) {
+    const root = resolve(memoryRoot);
+    for (const dir of [root, join(root, 'backups'), join(root, 'exports'), join(root, 'markdown')]) {
+      if (existsSync(dir) && !statSync(dir).isDirectory()) throw new Error(`not a directory: ${dir}`);
+    }
+    return fn(null);
+  }
   ensureMemoryRoot(memoryRoot);
   // Read-only unless the caller is actually changing something.
   //
@@ -407,10 +418,30 @@ try {
       process.exitCode = 2;
       break;
     }
+    // 8.6.182: a fresh home has no database; stats is a read-only question and must answer zeroes without creating it.
     const result = await withStore((store) => {
       const { scopeKeys } = diagnosticScope();
+      if (store === null) {
+        const mode = effectiveConfig({ home }).vectorMode ?? 'off';
+        return {
+          schemaVersion: SCHEMA_VERSION,
+          indexRev: 1,
+          revisions: 0,
+          heads: 0,
+          byStatus: {},
+          byKind: {},
+          byScope: {},
+          hostVersion: null,
+          withheld: 0,
+          lastInjection: null,
+          dbBytes: 0,
+          vector: { mode, healthy: false, lastError: null, lastCheckedAt: null, configured: false, calls: 0, vectors: 0, parkedUntil: null },
+          memoryRoot,
+          injections: [],
+        };
+      }
       return { ...store.stats({ scopeKeys }), injections: store.recentInjections(10) };
-    });
+    }, { nullWhenMissing: true });
     if (json) console.log(JSON.stringify(result, null, 2));
     else {
       const statuses = Object.entries(result.byStatus).map(([key, count]) => `${key}=${count}`).join(' ') || 'empty';
@@ -848,6 +879,7 @@ try {
     const daysAsked = daysFlag === undefined ? 7 : Math.max(1, Number(daysFlag.slice('--days='.length)));
     const days = Number.isFinite(daysAsked) ? daysAsked : 7;
     const report = await withStore((store) => {
+      if (store === null) return { rows: [], muNow: 0, withheld: 0, archived: 0 };
       // A whole-library diary, like stats and doctor: it deliberately does not narrow to the shell's cwd. (The old
       // version captured diagnosticScope()'s scopeKeys into the JSON but never applied them, so --scope / --session
       // silently returned every scope; the field is gone rather than pretending to scope the view.)
@@ -876,7 +908,7 @@ try {
         withheld: store.stats({}).withheld,
         archived: store.archivedEntries({ limit: 1 }).total,
       };
-    });
+    }, { nullWhenMissing: true });
 
     if (json) {
       console.log(JSON.stringify(report, null, 2));
@@ -1156,6 +1188,11 @@ try {
       }
     }
     const result = await withStore(async (store) => {
+      if (store === null) {
+        const emptyPage = { total: 0, matchedTotal: 0, partial: false, returned: 0, limit: searchLimit, hasMore: false, cursor: null, channels: [], tookMs: 0, hits: [] };
+        if (searchCursor !== undefined) return { ...emptyPage, error: decodeCursor(searchCursor) === undefined ? 'cursor-invalid' : 'cursor-mismatch' };
+        return emptyPage;
+      }
       // Default stays the current directory's scope (the same restriction the model's recall has). --all searches
       // every scope in the store, like `review --all`; without it a person running the CLI from an unrelated folder
       // used to get "total=0" with no hint that their memories lived in another workspace scope. 8.6.107: --scope narrows
@@ -1183,7 +1220,7 @@ try {
         sessionId: 'cli',
         scopeKey: scopes.workspace,
       });
-    });
+    }, { nullWhenMissing: true });
     if (result === undefined) break;
     // 8.6.109: a rejected cursor is an error, never an empty page — otherwise "the cursor is invalid / belongs to
     // another search" would read exactly like "there are no more hits".
@@ -1609,15 +1646,15 @@ try {
       // active | superseded | deleted), so those queries always returned 0 and the "approve with --status" advice was
       // refused by verify. What a person can actually review now is what the safety gate withheld and what was set aside.
       const { scopes, scopeKeys } = argv.includes('--all')
-        ? { scopes: { labels: { workspace: '(all scopes)' } }, scopeKeys: store.allScopeKeys() }
+        ? { scopes: { labels: { workspace: '(all scopes)' } }, scopeKeys: store === null ? [] : store.allScopeKeys() }
         : sessionsScope();
-      const withheld = store.quarantinedEntries({ scopeKeys, limit: 50 });
-      const archived = store.archivedEntries({ scopeKeys, limit: 50 });
+      const withheld = store === null ? { entries: [], total: 0 } : store.quarantinedEntries({ scopeKeys, limit: 50 });
+      const archived = store === null ? { entries: [], total: 0 } : store.archivedEntries({ scopeKeys, limit: 50 });
       // A scoped review describes the directory it runs in; entries set aside or withheld in another workspace would
       // make "nothing withheld or archived in this scope" look like an empty store. Count what else exists across the
       // store and point at --all — the count only, never the other scopes' titles (8.6.33).
       let elsewhere = null;
-      if (!argv.includes('--all')) {
+      if (!argv.includes('--all') && store !== null) {
         const allWithheld = store.quarantinedEntries({ scopeKeys: store.allScopeKeys(), limit: 1 }).total;
         const allArchived = store.archivedEntries({ limit: 1 }).total;
         const otherWithheld = Math.max(0, allWithheld - withheld.total);
@@ -1641,7 +1678,7 @@ try {
         if (withheld.total > 0) console.log("withheld entries stay out of recall, search and injection; they are listed here and in the panel Archive tab, where a person can release one from quarantine (Release from quarantine), or from the command line: dsh-loci release-quarantine <id> [--reason '<text>']");
         if (archived.total > 0) console.log('archived entries are kept aside; restore one from the panel (Memory → Archive), POST /api/loci/archive, or dsh-loci restore <id>');
       }
-    });
+    }, { nullWhenMissing: true });
     break;
   }
   // A person pinning an entry (or lifting the pin). The tool surface deliberately has no equivalent — the model must
@@ -1691,9 +1728,12 @@ try {
       break;
     }
     await withStore((store) => {
-      const result = exportMarkdown(store, paths);
+      // 8.6.182: exporting an empty fresh home is a read-only store question plus the normal export files; it must not
+      // create memory.db just to discover there are zero entries to project.
+      const emptyStore = { allHeadIds: () => [], get: () => ({}) };
+      const result = exportMarkdown(store === null ? emptyStore : store, paths);
       emit(result, `wrote ${result.files} files (${result.bytes} bytes) · ${result.exportFile}`);
-    });
+    }, { nullWhenMissing: true });
     break;
   }
   case 'import': {
