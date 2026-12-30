@@ -3227,7 +3227,8 @@ mark.loci-hit { background: var(--pd-card-warn, var(--dsw-alias-state-warn-prima
               opNotice === undefined || entry.class !== 'boundary'
                 ? null
                 : h('div', { ref: noticeRef, tabIndex: -1, className: 'loci-muted loci-boundary-notice', role: 'status' }, opNotice),
-              entry.class === 'boundary' && entry.status === 'active' && (entry.archivedAt === null || entry.archivedAt === undefined)
+              entry.class === 'boundary' && entry.status === 'active' && (entry.archivedAt === null || entry.archivedAt === undefined) &&
+              !(Array.isArray(entry.flags) && (entry.flags.includes('instruction-like') || entry.flags.includes('index-echo')))
                 ? h(BoundaryOps, { entry, t, onNotice: setOpNotice, onDone: () => { reload(); onChange?.(); } })
                 : null,
               // Every scalar the API returned. `body` gets its own section, `edges` its own, and the title is already the

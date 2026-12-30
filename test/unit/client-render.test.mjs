@@ -2466,15 +2466,16 @@ test('a live boundary detail posts relax/tighten/retire to boundary-op with stre
   }
 });
 
-test('the boundary operations block is only offered on a live boundary: episodes, archived and soft-deleted rules hide it', async () => {
+test('the boundary operations block is only offered on a live boundary: episodes, archived, soft-deleted and withheld rules hide it', async () => {
   const cases = [
     { id: 'm_e1', cls: 'episode', status: 'active', archivedAt: null },
     { id: 'm_b2', cls: 'boundary', status: 'active', archivedAt: 1_700_000_100_000 },
     { id: 'm_b3', cls: 'boundary', status: 'deleted', archivedAt: null },
+    { id: 'm_b4', cls: 'boundary', status: 'active', archivedAt: null, flags: ['instruction-like'] },
   ];
   for (const item of cases) {
     OVERRIDES.unshift([/\/activity/, () => ({ items: [{ id: item.id, action: 'recorded', ts: 1_700_000_000_000, title: `entry ${item.id}`, chain: ['recorded'], class: item.cls, scope: 'workspace' }] })]);
-    OVERRIDES.unshift([/\/item/, () => ({ entry: { id: item.id, revision: 1, class: item.cls, status: item.status, title: `entry ${item.id}`, body: 'body', archivedAt: item.archivedAt, pinned: false, scope: 'workspace', scopeLabel: 'workspace', validFrom: 1_700_000_000_000, validTo: null, strength: 'hard', exceptions: [] }, edges: [], history: [] })]);
+    OVERRIDES.unshift([/\/item/, () => ({ entry: { id: item.id, revision: 1, class: item.cls, status: item.status, title: `entry ${item.id}`, body: 'body', archivedAt: item.archivedAt, flags: item.flags ?? [], pinned: false, scope: 'workspace', scopeLabel: 'workspace', validFrom: 1_700_000_000_000, validTo: null, strength: 'hard', exceptions: [] }, edges: [], history: [] })]);
     const { renderer, registrations, restore } = await mountClient({ dock: null });
     try {
       const panel = registrations.find((entry) => entry.slot === 'main');

@@ -96,7 +96,10 @@ test('boundary algebra refuses every carried legacy multi-line list (no write, n
   const { store, scopes, root } = openTestStore(t);
   const legacy = boundary(store, scopes, { title: 'legacy rule', exceptions: ['placeholder'] });
   makeLegacy(store, legacy.id, ['legacy line\nsecond line', 'keep']);
-  const clean = boundary(store, scopes, { title: 'clean rule', exceptions: ['clean exception'] });
+  // r260 (8.6.207): the detector flags the phrase "clean rule" as instruction-like (a false positive of the sealed
+  // detector), and boundary algebra now refuses a withheld boundary until a person releases it. This fixture is about
+  // legacy multi-line exceptions, so it uses a neutral title that stays outside the quarantine gate.
+  const clean = boundary(store, scopes, { title: 'ordinary rule', exceptions: ['clean exception'] });
   const loser = boundary(store, scopes, { title: 'loser rule', exceptions: [] });
   const source = boundary(store, scopes, { title: 'legacy source rule', exceptions: ['source placeholder'] });
   makeLegacy(store, source.id, ['source\nlegacy']);

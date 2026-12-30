@@ -67,6 +67,15 @@ function getBoundary(store, id) {
   if (entry.archivedAt !== null && entry.archivedAt !== undefined) {
     throw new Error(`${id} is archived; restore it before changing it with boundary algebra`);
   }
+  // 8.6.207 (round 260): a boundary withheld by the quarantine gate (instruction-like / index-echo flags) is not
+  // operable either. The gate keeps its text out of recall and injection until a person releases it; relax / tighten /
+  // retire, or using it as a split/synthesize/merge source or a resolve winner/loser before that release, would write
+  // revisions onto (or close) a boundary the store currently withholds. Release it first (panel Archive tab /
+  // release-quarantine CLI / store.releaseQuarantine), then operate.
+  const heldFlags = Array.isArray(entry.flags) ? entry.flags : [];
+  if (heldFlags.includes('instruction-like') || heldFlags.includes('index-echo')) {
+    throw new Error(`${id} is withheld by the quarantine gate; release it before changing it with boundary algebra`);
+  }
   return entry;
 }
 
