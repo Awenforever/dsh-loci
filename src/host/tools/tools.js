@@ -965,10 +965,15 @@ export function createTools(deps) {
     },
     timeoutMs: 10_000,
     isConcurrencySafe: () => false,
-    execute: async (args) => {
+    execute: async (args, exec) => {
       const id = str(args, 'id', { required: true, maxChars: 64 });
       const text = requiredText(args, 'text', { maxChars: 4000 }) ?? (() => { throw new Error('text is required'); })();
       const why = requiredText(args, 'why', { maxChars: 2000 }) ?? (() => { throw new Error('why is required'); })();
+      // 8.6.202 (round 255): a graduation proposal mutates the entry's lineage and returns its hit span, so it is an
+      // id-addressed write like revise/get and must honor the same session read set. This guard was missing: a session
+      // could append a proposal to a foreign scope's entry by id and read back sessions/workspaces counts.
+      const context = execContext(exec, deps);
+      assertInScope(store, id, readScopeKeys(context.scopes, { includeGlobal: config('includeGlobal') }), 'loci_graduate');
       return store.proposeGraduation(id, { text, why });
     },
   };
