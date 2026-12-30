@@ -154,7 +154,12 @@ export function buildProcedureForest(entries) {
  * Unarchiving / releasing the quarantine brings the branch back on the next read — this function only reads.
  */
 export function readProcedureForest(db, options = {}) {
-  const scopeKeys = Array.isArray(options.scopeKeys) && options.scopeKeys.length > 0 ? options.scopeKeys : null;
+  // 8.6.185: an explicit empty array means the caller can read no scopes; it must stay closed. Treating it as
+  // "no filter" made GET /api/loci/procedure-tree?scope=session (or global/project) return every scope's procedures
+  // whenever that kind had no stored keys (adminScopeKeys returns []). Omitted / non-array scopeKeys still means
+  // the store-wide view used by the CLI `procedure-tree` and by store-backed callers without a scope filter.
+  if (Array.isArray(options.scopeKeys) && options.scopeKeys.length === 0) return buildProcedureForest([]);
+  const scopeKeys = Array.isArray(options.scopeKeys) ? options.scopeKeys : null;
   const scopeClause = scopeKeys ? ` AND m.scope_key IN (${scopeKeys.map(() => '?').join(', ')})` : '';
   const rows = db
     .prepare(
