@@ -16,11 +16,11 @@ import { copyFileSync, existsSync, mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
-const REPO = 'file:///E:/__VIVE__/Documents/deepseek-harness/default-workspace/dsh-loci';
-const { Store } = await import(`${REPO}/src/host/store/store.js`);
-const { ensureMemoryRoot, layout } = await import(`${REPO}/src/host/paths.js`);
-const { effectiveConfig } = await import(`${REPO}/src/host/config.js`);
-const { resolveScopes } = await import(`${REPO}/src/host/scope.js`);
+const repo = (path) => new URL(`../../${path}`, import.meta.url).href;
+const { Store } = await import(repo('src/host/store/store.js'));
+const { ensureMemoryRoot, layout, resolveDshHome, resolveMemoryRoot } = await import(repo('src/host/paths.js'));
+const { effectiveConfig } = await import(repo('src/host/config.js'));
+const { resolveScopes } = await import(repo('src/host/scope.js'));
 
 const asJson = process.argv.includes('--json');
 const results = [];
@@ -155,16 +155,17 @@ const entry = (suffix) => ({
 
 // ── 6. 三档分布 — histogram of the live store, read from a migrated copy ───────────────────────────────────────
 {
-  const liveRoot = join(process.env.USERPROFILE, '.dsh', 'memory', 'loci');
+  const liveRoot = resolveMemoryRoot(resolveDshHome(''));
   let histogram = null;
   const copyDir = mkdtempSync(join(tmpdir(), 'loci-axis-histogram-'));
+  let copy = null;
   try {
     for (const name of ['memory.db', 'memory.db-wal', 'memory.db-shm']) {
       const from = join(liveRoot, name);
       if (existsSync(from)) copyFileSync(from, join(copyDir, name));
     }
     const copyConfig = effectiveConfig({});
-    const copy = new Store({
+    copy = new Store({
       memoryRoot: copyDir,
       paths: layout(copyDir),
       config: copyConfig,
@@ -173,19 +174,29 @@ const entry = (suffix) => ({
     });
     const rows = copy.muPositions().entries;
     const muNow = copy.muNow();
+    // 8.6.183: use the store's effective entrance depth, not a hard-coded 400, so a configured R cannot drift
+    // from the buckets the store itself uses for regions.
+    const rawEntrance = Number(copyConfig.axisEntranceDepth);
+    const R = Number.isFinite(rawEntrance) && rawEntrance > 0 ? rawEntrance : 400;
     const buckets = { entrance: 0, spreading: 0, nearZero: 0, sunk: 0 };
     for (const row of rows) {
       const p = Number(row.p);
-      if (p >= 0.6 * 400) buckets.entrance += 1;
-      else if (p >= 0.05 * 400) buckets.spreading += 1;
-      else if (p >= -0.05 * 400) buckets.nearZero += 1;
+      if (p >= 0.6 * R) buckets.entrance += 1;
+      else if (p >= 0.05 * R) buckets.spreading += 1;
+      else if (p >= -0.05 * R) buckets.nearZero += 1;
       else buckets.sunk += 1;
     }
-    histogram = { total: rows.length, buckets, muNow };
+    histogram = { total: rows.length, buckets, muNow, R };
     copy.close();
+    copy = null;
   } catch (error) {
     histogram = { error: String(error?.message ?? error).slice(0, 140) };
   } finally {
+    try {
+      copy?.close();
+    } catch {
+      /* keep the original failure */
+    }
     rmSync(copyDir, { recursive: true, force: true });
   }
 
@@ -194,12 +205,16 @@ const entry = (suffix) => ({
   } else {
     const shape = `${histogram.total} entries · entrance ${histogram.buckets.entrance} · spreading ${histogram.buckets.spreading} · nearZero ${histogram.buckets.nearZero} · sunk ${histogram.buckets.sunk}`;
     const peakNearZero = histogram.buckets.nearZero >= Math.max(1, Math.round(histogram.total * 0.5));
-    // R is 400 μ by default. Below a tenth of it, nothing has had the time to travel, so the shape is impossible rather than wrong.
-    const young = histogram.muNow < 0.1 * 400;
+    // 8.6.183: a fresh entry lands at +R and travels left one μ per μ; recalls do not move a positive position
+    // right, and the near-zero bucket starts below +0.05R. So a store with clock ≤ 0.95R cannot yet have any
+    // entry in that bucket from a fresh write — absence is expected, not a failed shape. (An imported/legacy
+    // entry may already sit there; peakNearZero is checked first so a real peak still passes.)
+    const minClockForNearZero = 0.95 * histogram.R;
+    const young = histogram.muNow <= minClockForNearZero;
     record(
       '三档分布',
       peakNearZero ? 'PASS' : young ? 'PENDING' : 'FAIL',
-      `${shape} · clock ${histogram.muNow.toFixed(1)} μ of R=400${peakNearZero ? '' : young ? ' — too young for the shape to exist yet' : ''}`,
+      `${shape} · clock ${histogram.muNow.toFixed(1)} μ of R=${histogram.R}${peakNearZero ? '' : young ? ` — too young for the shape to exist yet (needs > ${minClockForNearZero.toFixed(0)} μ)` : ''}`,
     );
   }
 }

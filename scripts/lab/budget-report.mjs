@@ -13,19 +13,19 @@
  * It reads a **copy** of the live store (migrating the copy, never the original), the same way `axis-acceptance.mjs` reads its
  * histogram.
  */
-import { copyFileSync, existsSync, mkdtempSync, rmSync } from 'node:fs';
+import { copyFileSync, existsSync, mkdtempSync, readFileSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
-const REPO = 'file:///E:/__VIVE__/Documents/deepseek-harness/default-workspace/dsh-loci';
-const { Store } = await import(`${REPO}/src/host/store/store.js`);
-const { ensureMemoryRoot, layout } = await import(`${REPO}/src/host/paths.js`);
-const { effectiveConfig } = await import(`${REPO}/src/host/config.js`);
-const { BUDGET_DEFAULTS, budgetFor } = await import(`${REPO}/src/host/budget.js`);
+const repo = (path) => new URL(`../../${path}`, import.meta.url).href;
+const { Store } = await import(repo('src/host/store/store.js'));
+const { ensureMemoryRoot, layout, resolveDshHome, resolveMemoryRoot } = await import(repo('src/host/paths.js'));
+const { effectiveConfig } = await import(repo('src/host/config.js'));
+const { BUDGET_DEFAULTS, budgetFor } = await import(repo('src/host/budget.js'));
 
 const asJson = process.argv.includes('--json');
 const asCheck = process.argv.includes('--check');
-const liveRoot = join(process.env.USERPROFILE, '.dsh', 'memory', 'loci');
+const liveRoot = resolveMemoryRoot(resolveDshHome(''));
 const copyDir = mkdtempSync(join(tmpdir(), 'loci-budget-report-'));
 
 const quantile = (sorted, q) => sorted[Math.min(sorted.length - 1, Math.floor(q * sorted.length))];
@@ -43,13 +43,16 @@ const summarise = (values) => {
 };
 
 let report;
+let store = null;
 try {
-  for (const name of ['memory.db', 'memory.db-wal', 'memory.db-shm']) {
+  // 8.6.183: the compression section below reads audit.jsonl from the copy; without copying it the report
+  // always saw zero events and the third calibration criterion could never leave PENDING.
+  for (const name of ['memory.db', 'memory.db-wal', 'memory.db-shm', 'audit.jsonl']) {
     const from = join(liveRoot, name);
     if (existsSync(from)) copyFileSync(from, join(copyDir, name));
   }
   const config = effectiveConfig({});
-  const store = new Store({
+  store = new Store({
     memoryRoot: copyDir,
     paths: layout(copyDir),
     config,
@@ -172,7 +175,15 @@ try {
 
 
   store.close();
+  store = null;
 } finally {
+  // 8.6.183: close the copy before removing it; on Windows an open handle makes rmSync fail EPERM and would
+  // mask the original error from the report computation.
+  try {
+    store?.close();
+  } catch {
+    /* keep the original failure */
+  }
   rmSync(copyDir, { recursive: true, force: true });
 }
 
