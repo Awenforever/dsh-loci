@@ -753,7 +753,9 @@ try {
           const row = store.get(id).entry;
           // 8.6.195: an archived (or deleted) procedure is set aside and not runnable even if its id is allowlisted.
           if (!row || row.class !== 'procedure' || row.status !== 'active' || (row.archivedAt !== null && row.archivedAt !== undefined) || (row.deletedAt !== null && row.deletedAt !== undefined)) return null;
-          return { id: row.id, title: row.title, verifyCmd: row.verifyCmd };
+          // 8.6.206 (round 259): carry the quarantine flags to the policy — a withheld procedure is not runnable
+          // until a person releases the gate (the policy refuses it as blocked_by_policy before any host check).
+          return { id: row.id, title: row.title, verifyCmd: row.verifyCmd, flags: Array.isArray(row.flags) ? row.flags : [] };
         } catch {
           return null;
         }
@@ -837,7 +839,7 @@ try {
           store === null
             ? []
             : store.db
-                .prepare("SELECT id, title, verify_cmd FROM memory WHERE class='procedure' AND status='active' AND valid_to IS NULL AND archived_at IS NULL AND deleted_at IS NULL ORDER BY ord ASC")
+                .prepare("SELECT id, title, verify_cmd FROM memory WHERE class='procedure' AND status='active' AND valid_to IS NULL AND archived_at IS NULL AND deleted_at IS NULL AND COALESCE(flags, '[]') NOT LIKE '%\"instruction-like\"%' AND COALESCE(flags, '[]') NOT LIKE '%\"index-echo\"%' ORDER BY ord ASC")
                 .all(),
         ),
       { readOnly: true },

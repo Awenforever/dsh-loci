@@ -326,6 +326,8 @@ export function registerApiRoutes(ctx, deps) {
         `SELECT id, title, verify_cmd FROM memory
          WHERE class = 'procedure' AND status = 'active' AND valid_to IS NULL
            AND archived_at IS NULL AND deleted_at IS NULL
+           AND COALESCE(flags, '[]') NOT LIKE '%"instruction-like"%'
+           AND COALESCE(flags, '[]') NOT LIKE '%"index-echo"%'
            AND scope_key IN (${scopeKeys.map(() => '?').join(', ')})
          ORDER BY ord ASC`,
       )

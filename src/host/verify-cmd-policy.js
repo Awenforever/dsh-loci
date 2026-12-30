@@ -82,6 +82,24 @@ export function planVerifyRun(procedure, options = {}) {
   if ((deleted !== undefined && deleted !== null) || (typeof procedure?.status === 'string' && procedure.status !== 'active')) {
     return { ...base, status: 'blocked_by_policy', reason: 'this procedure is not active; verifyCmd execution requires an active, non-archived, non-deleted procedure' };
   }
+  // 8.6.206 (round 259): a procedure withheld by the quarantine gate (instruction-like / index-echo flags) is not
+  // runnable either. The gate keeps that text out of recall and injection until a person releases it; reaching the
+  // executor through verify-run without that release would let withheld content drive execution. Accept the flags as
+  // an array (store entries) or as the raw JSON column text (direct DB rows).
+  const rawFlags = procedure?.flags ?? procedure?.flags_json;
+  let flags = [];
+  if (Array.isArray(rawFlags)) flags = rawFlags;
+  else if (typeof rawFlags === 'string') {
+    try {
+      const parsed = JSON.parse(rawFlags);
+      if (Array.isArray(parsed)) flags = parsed;
+    } catch {
+      /* an unreadable flags column withholds nothing extra; the other gates still apply */
+    }
+  }
+  if (flags.includes('instruction-like') || flags.includes('index-echo')) {
+    return { ...base, status: 'blocked_by_policy', reason: 'this procedure is withheld by the quarantine gate; release it before requesting verifyCmd execution' };
+  }
   if (!allowlist.includes(id)) {
     return {
       ...base,
