@@ -2045,7 +2045,13 @@ export class Store {
 
   activeScopeKeys() {
     const active = this.#activeConversation();
-    if (active !== undefined && Array.isArray(active.scopeKeys) && active.scopeKeys.length > 0) return active.scopeKeys;
+    // 8.6.188: an explicit scopeKeys array on the active conversation is authoritative, including an empty one.
+    // Before this, length 0 fell through to the newest request_stat row or to allScopeKeys() — widening an empty
+    // read set into every stored scope. `noteActiveConversation` always records the array (string entries only);
+    // an old payload without an array still uses the fallbacks below.
+    if (active !== undefined && Array.isArray(active.scopeKeys)) {
+      return active.scopeKeys.filter((key) => typeof key === 'string' && key !== '');
+    }
     const row = this.db
       .prepare(
         `SELECT session_id, scope_key FROM request_stat
