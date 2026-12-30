@@ -3436,20 +3436,31 @@ export class Store {
   }
 
   #findByHash(scopeKey, contentHash) {
+    // 8.6.200 (round 253): a duplicate is only a live, injectable entry. An archived, superseded or quarantined head
+    // has status active/superseded and deleted_at NULL; matching it here made write() return that non-live row with
+    // deduplicated:true, silently swallowing the new memory (a set-aside or merged-away entry never enters recall).
     return this.db
       .prepare(
         `SELECT m.id, m.revision FROM memory m JOIN memory_head h ON h.ord = m.ord
-         WHERE m.scope_key = ? AND m.content_hash = ? AND m.deleted_at IS NULL
+         WHERE m.scope_key = ? AND m.content_hash = ? AND h.status = 'active' AND m.deleted_at IS NULL
+           AND m.archived_at IS NULL
+           AND COALESCE(m.flags, '[]') NOT LIKE '%"instruction-like"%'
+           AND COALESCE(m.flags, '[]') NOT LIKE '%"index-echo"%'
          ORDER BY m.revision DESC LIMIT 1`,
       )
       .get(scopeKey, contentHash);
   }
 
   #findByTitle(scopeKey, titleNorm) {
+    // 8.6.200 (round 253): same live predicate as #findByHash — an archived/superseded/quarantined row must not be
+    // reported as the existing same-title entry (nor be the target of allowUpdateByTitle).
     return this.db
       .prepare(
         `SELECT m.id, m.revision FROM memory m JOIN memory_head h ON h.ord = m.ord
-         WHERE m.scope_key = ? AND m.title_norm = ? AND m.deleted_at IS NULL
+         WHERE m.scope_key = ? AND m.title_norm = ? AND h.status = 'active' AND m.deleted_at IS NULL
+           AND m.archived_at IS NULL
+           AND COALESCE(m.flags, '[]') NOT LIKE '%"instruction-like"%'
+           AND COALESCE(m.flags, '[]') NOT LIKE '%"index-echo"%'
          ORDER BY m.revision DESC LIMIT 1`,
       )
       .get(scopeKey, titleNorm);
@@ -3476,7 +3487,10 @@ export class Store {
          FROM memory_fts
          JOIN memory m ON m.ord = memory_fts.rowid
          JOIN memory_head h ON h.ord = m.ord
-         WHERE memory_fts MATCH ? AND m.scope_key = ? AND h.status <> 'deleted'
+         WHERE memory_fts MATCH ? AND m.scope_key = ? AND h.status = 'active' AND m.deleted_at IS NULL
+           AND m.archived_at IS NULL
+           AND COALESCE(m.flags, '[]') NOT LIKE '%"instruction-like"%'
+           AND COALESCE(m.flags, '[]') NOT LIKE '%"index-echo"%'
          LIMIT 16`,
       )
       .all(`"${anchor.token}"`, scopeKey);
