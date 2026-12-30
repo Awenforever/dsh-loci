@@ -3091,7 +3091,7 @@ export class Store {
   }
 
   /**
-   * Which entries spend prompt budget without being opened.
+   * Which live entries spend prompt budget without being opened.
    *
    * @param options - `scopeKeys`, `limit`.
    * @returns rows sorted by injections desc, reads asc.
@@ -3102,6 +3102,12 @@ export class Store {
     // Same rule as `stats`: an explicit empty list means no rows; an absent one means the
     // whole store, which is what the panel's admin report asks for.
     if (Array.isArray(options.scopeKeys) && options.scopeKeys.length === 0) return [];
+    // 8.6.205 (round 258): "which entries spend prompt budget without being opened" is a question about entries that
+    // can still be injected. The report only filtered deleted_at, so archived entries, quarantined (withheld) heads and
+    // superseded merge sources with historical injection counts still appeared in the panel's dead-weight list even
+    // though nothing can inject them again. Restrict to the live/injectable predicate used by indexEntries / ruleEntries
+    // / search / provenanceTree / spaceShape / stats.live.
+    const now = this.now();
     const marks = keys.length > 0 ? ` AND m.scope_key IN (${keys.map(() => '?').join(', ')})` : '';
     const rows = this.db
       .prepare(
@@ -3113,11 +3119,14 @@ export class Store {
          FROM memory m
          JOIN memory_head h ON h.ord = m.ord
          LEFT JOIN memory_usage u ON u.id = m.id
-         WHERE m.deleted_at IS NULL${marks}
+         WHERE h.status = 'active' AND m.deleted_at IS NULL AND m.archived_at IS NULL
+           AND (m.valid_to IS NULL OR m.valid_to > ?)
+           AND COALESCE(m.flags, '[]') NOT LIKE '%"instruction-like"%'
+           AND COALESCE(m.flags, '[]') NOT LIKE '%"index-echo"%'${marks}
          ORDER BY COALESCE(u.inject_count, 0) DESC, COALESCE(u.read_count, 0) ASC
          LIMIT ?`,
       )
-      .all(...keys, limit);
+      .all(now, ...keys, limit);
     return rows.map((row) => ({
       id: row.id,
       title: row.title,
