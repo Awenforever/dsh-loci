@@ -102,6 +102,9 @@ function queryHash(request) {
     // 8.6.190: an explicitly empty read set is a different result set (none) from the omitted whole-tree default.
     // Appended only for closed requests, so cursor hashes for every existing open/omitted request stay unchanged.
     ...(request.scopeKeysClosed === true ? ['scopeKeysClosed'] : []),
+    // 8.6.191: a supplied non-empty `within` with no usable node id is closed, not the whole tree. Only closed
+    // requests get the marker, so existing cursor hashes stay unchanged.
+    ...(request.withinClosed === true ? ['withinClosed'] : []),
   ];
   return createHash('sha1').update(parts.join('\u0000'), 'utf8').digest('hex').slice(0, 16);
 }
@@ -121,12 +124,17 @@ function queryHash(request) {
  * never *included* by `within`, because claiming they belong to a subtree would be inventing an ancestor. They are not
  * excluded by `excluding` either: they are simply outside the region being subtracted.
  *
+ * 8.6.191: a supplied non-empty `within` whose entries are all unusable (non-string or empty) matches nothing
+ * (`1 = 0`) instead of falling back to the whole-tree default. An empty `within: []` still means no partition; an
+ * unusable `excluding` list subtracts nothing because exclusion cannot widen.
+ *
  * @param base - normalized request.
  * @param alias - table alias for `memory`.
  * @returns `{sql, params}` for the partition alone, or `{sql: '1=1', params: []}` when neither bound is set.
  */
 function partitionSql(base, alias = 'm') {
-  const within = (Array.isArray(base.within) ? base.within : []).filter((id) => typeof id === 'string' && id !== '');
+  const suppliedWithin = Array.isArray(base.within) ? base.within : [];
+  const within = suppliedWithin.filter((id) => typeof id === 'string' && id !== '');
   const excluding = (Array.isArray(base.excluding) ? base.excluding : []).filter(
     (id) => typeof id === 'string' && id !== '',
   );
@@ -151,6 +159,7 @@ function partitionSql(base, alias = 'm') {
   };
 
   if (within.length > 0) clauses.push(subtree(within));
+  else if (suppliedWithin.length > 0) clauses.push('1 = 0');
   if (excluding.length > 0) clauses.push(`NOT ${subtree(excluding)}`);
   if (clauses.length === 0) return { sql: '1=1', params: [] };
   return { sql: clauses.join(' AND '), params };
@@ -573,6 +582,7 @@ export function lexicalDetail(row, plan) {
  * @param request - `query`, `scopeKeys`, `statuses`, `kinds`, `tags`, `asOf`,
  *   `limit`, `cursor`, `detail`, `sessionId`, `scopeKey`, `channel`. An explicit `scopeKeys: []`
  *   closes the search; omitting `scopeKeys` keeps the whole-tree default for within/excluding callers.
+ *   A supplied non-empty `within` with no usable node id also closes the search.
  * @returns `{total, matchedTotal, partial, returned, hasMore, cursor, channels, tookMs, hits}`.
  */
 export async function search(store, request) {
@@ -582,11 +592,17 @@ export async function search(store, request) {
   // hash, the filter, the recent list — sees the same shape. 8.6.190: remember whether the array was *supplied*:
   // an explicitly empty read set is closed, while an omitted one stays the whole-tree default.
   const scopeKeysClosed = Array.isArray(request.scopeKeys) && request.scopeKeys.length === 0;
+  // 8.6.191: a supplied non-empty `within` whose entries are all unusable must not widen to the whole tree.
+  const withinClosed =
+    Array.isArray(request.within) &&
+    request.within.length > 0 &&
+    request.within.every((id) => typeof id !== 'string' || id === '');
   const scoped = {
     ...request,
     scopeKeys: Array.isArray(request.scopeKeys) ? request.scopeKeys : [],
     scopeKeysClosed,
     within: Array.isArray(request.within) ? request.within : [],
+    withinClosed,
     excluding: Array.isArray(request.excluding) ? request.excluding : [],
     includeArchived: request.includeArchived === true,
   };
@@ -617,9 +633,10 @@ export async function search(store, request) {
   const emptyPage = { total: 0, matchedTotal: 0, partial: false, returned: 0, limit, hasMore: false, cursor: null, channels: [], tookMs: 0, hits: [] };
   const cursor = decodeCursor(scoped.cursor);
   if (scoped.cursor !== undefined && cursor === undefined) return { ...emptyPage, error: 'cursor-invalid' };
-  // 8.6.190: a supplied empty read set has no result set at all. Checked before the query-plan shortcut so a valid
-  // cursor still reports cursor-mismatch and no candidate query (lexical, entity, vector) runs.
-  if (scopeKeysClosed) {
+  // 8.6.190 / 8.6.191: a supplied empty read set or a supplied non-empty `within` with no usable node id has no
+  // result set at all. Checked before the query-plan shortcut so a valid cursor still reports cursor-mismatch and no
+  // candidate query (lexical, entity, vector) runs.
+  if (scopeKeysClosed || withinClosed) {
     if (cursor !== undefined) return { ...emptyPage, error: 'cursor-mismatch' };
     return { ...emptyPage };
   }
@@ -632,6 +649,7 @@ export async function search(store, request) {
     query,
     scopeKeys: scoped.scopeKeys,
     scopeKeysClosed,
+    withinClosed,
     // The provenance bounds. `within` unions subtrees, `excluding` subtracts from the result; both are node ids (a
     // node id also selects everything beneath it). Empty means the whole tree.
     within: Array.isArray(request.within) ? request.within : [],
@@ -1026,6 +1044,7 @@ function hashForListing(request) {
     query: '',
     scopeKeys: request.scopeKeys,
     scopeKeysClosed: request.scopeKeysClosed === true,
+    withinClosed: request.withinClosed === true,
     statuses: request.statuses ?? ['active'],
     kinds: request.kinds,
     classes: request.classes,
