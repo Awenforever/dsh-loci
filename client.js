@@ -2010,9 +2010,12 @@ mark.loci-hit { background: var(--pd-card-warn, var(--dsw-alias-state-warn-prima
       const byStatus = data?.byStatus ?? {};
       // Live means: readable by this conversation right now. It replaces three counters that all measured this, under three
       // names, one of which (verified) no longer exists as a status value at all.
-      const active = Number(byStatus.active ?? data?.heads ?? 0);
+      // 8.6.204 (round 257): byStatus.active includes archived and withheld heads (archiving keeps status 'active' and
+      // quarantine is a flag), so the card counted archived/withheld entries as live and showed a withheld entry twice.
+      // The host now reports `live` / `liveByKind` over the live/injectable predicate; old payloads fall back to byStatus.
+      const active = Number(data?.live ?? byStatus.active ?? data?.heads ?? 0);
       const byKind = data?.byKind ?? {};
-      const classes = Object.keys(byKind).length;
+      const classes = Object.keys(data?.liveByKind ?? byKind).length;
       // The gate's own count. This is the one number here that a person may need to act on, because a withheld entry is
       // invisible to the model but visible in the panel.
       const withheld = Number(data?.withheld ?? 0);

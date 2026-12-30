@@ -354,6 +354,70 @@ test('the sidebar card renders as a card in the host slot', async () => {
   }
 });
 
+test('the sidebar card counts live entries from stats.live, not status active (round 257)', async () => {
+  // Archiving keeps status 'active' and quarantine is a flag, so a payload's byStatus.active (4 here) and byKind
+  // (3 kinds) can disagree with the live picture (1 live entry of 1 kind) — as they do on a store holding archived,
+  // withheld or deleted entries. The card's "live" and "kinds" must use the host's live/liveByKind fields; withheld
+  // stays a separate counter. Old payloads without live fall back to byStatus (the default fixture above covers that).
+  OVERRIDES.unshift([
+    /\/stats/,
+    () => ({
+      schemaVersion: 23,
+      indexRev: 3,
+      revisions: 8,
+      heads: 6,
+      byStatus: { active: 4, deleted: 1, superseded: 1 },
+      byKind: { episode: 3, boundary: 2, procedure: 1 },
+      live: 1,
+      liveByKind: { episode: 1 },
+      byScope: { workspace: 6 },
+      hostVersion: '0.2.2-rc.5',
+      withheld: 1,
+      lastInjection: null,
+      dbBytes: 1024,
+      vector: { mode: 'off', healthy: true },
+      memoryRoot: 'C:/tmp/loci',
+      usage: [],
+      mu: { now: 12.5, entries: [], regions: { entrance: 0, digesting: 0, habitat: 0, compressing: 0, forgotten: 0, unknown: 0 }, parameters: { entranceDepth: 400, recallBase: 30 }, untracked: 0, retireAfter: 0 },
+      muTrail: [],
+      audit: [],
+      injections: [],
+      pluginVersion: '8.6.204',
+      generatedAt: 1_700_000_000_000,
+    }),
+  ]);
+
+  const { renderer, registrations, restore } = await mountClient();
+  try {
+    const card = registrations.find((entry) => entry.slot === 'sidebar.footer.action');
+    assert.ok(card, 'the sidebar card is registered');
+    const pass = { t: (key) => key, wide: true, openPanel: () => {} };
+    renderer.reset();
+    renderer.render(card.component, pass);
+    await renderer.runEffects();
+    renderer.reset();
+    const tree = renderer.render(card.component, pass);
+    const statsLine = collect(tree, (node) => String(node.props?.className ?? '').split(/\s+/).includes('loci-card-stats'))[0];
+    assert.ok(statsLine, 'the counts line is drawn');
+    const flatText = (node) => {
+      if (typeof node === 'string') return node;
+      if (node === null || node === undefined) return '';
+      if (Array.isArray(node)) return node.map(flatText).join('');
+      const kids = node.children === undefined ? [] : Array.isArray(node.children) ? node.children : [node.children];
+      return kids.map(flatText).join('');
+    };
+    const text = flatText(statsLine);
+    assert.ok(text.includes('1 card.active'), `live comes from stats.live (saw ${text})`);
+    assert.equal(text.includes('4 card.active'), false, 'archived/withheld heads are not counted as live');
+    assert.ok(text.includes('1 card.classes'), `kinds come from stats.liveByKind (saw ${text})`);
+    assert.equal(text.includes('3 card.classes'), false, 'kinds present only in archived/withheld rows are not in use');
+    assert.ok(text.includes('1 card.withheld'), 'the withheld counter stays separate');
+  } finally {
+    OVERRIDES.length = 0;
+    restore();
+  }
+});
+
 test('the card still renders when a dock answers', async () => {
   // With a dock present the card is expected to hand over. A stub that reports our panel keeps DockedCard on the path that
   // reads the side and asks the dock for its shell, which is the code a real dock would exercise.

@@ -2374,6 +2374,8 @@ export class Store {
         byStatus: {},
         byKind: {},
         byScope: {},
+        live: 0,
+        liveByKind: {},
         hostVersion: this.hostVersion ?? readMeta(this.db, META_KEYS.hostVersion) ?? null,
         withheld: 0,
         lastInjection: null,
@@ -2406,6 +2408,30 @@ export class Store {
       )
       .all(...keys)) {
       byScope[row.scope] = Number(row.n);
+    }
+    // 8.6.204 (round 257): the sidebar card's "live" counter ("Memories this conversation can read right now")
+    // read byStatus.active, but archiving keeps status 'active' and quarantine is a flag — archived and withheld rows
+    // were counted as live, and a withheld entry also appeared separately as `withheld` in the same line. `live` and
+    // `liveByKind` count the current live/injectable heads with the same predicate as indexEntries / ruleEntries /
+    // search / provenanceTree / spaceShape; byStatus stays the administrative head-status count.
+    const now = this.now();
+    const liveClause =
+      `h.status = 'active' AND m.deleted_at IS NULL AND m.archived_at IS NULL
+        AND (m.valid_to IS NULL OR m.valid_to > ?)
+        AND COALESCE(m.flags, '[]') NOT LIKE '%"instruction-like"%'
+        AND COALESCE(m.flags, '[]') NOT LIKE '%"index-echo"%'`;
+    const live = Number(
+      this.db
+        .prepare(`SELECT COUNT(*) AS n FROM memory m JOIN memory_head h ON h.ord = m.ord WHERE ${liveClause}${marks}`)
+        .get(now, ...keys)?.n ?? 0,
+    );
+    const liveByKind = {};
+    for (const row of this.db
+      .prepare(
+        `SELECT m.class AS class, COUNT(*) AS n FROM memory m JOIN memory_head h ON h.ord = m.ord WHERE ${liveClause}${marks} GROUP BY m.class`,
+      )
+      .all(now, ...keys)) {
+      liveByKind[row.class] = Number(row.n);
     }
     // Entries the quarantine gate keeps out of recall.
     //
@@ -2440,6 +2466,8 @@ export class Store {
       // promise; this is the record of what actually opened the file.
       hostVersion: this.hostVersion ?? readMeta(this.db, META_KEYS.hostVersion) ?? null,
       withheld,
+      live,
+      liveByKind,
       lastInjection:
         lastInjection === undefined
           ? null
