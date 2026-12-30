@@ -105,6 +105,8 @@ function queryHash(request) {
     // 8.6.191: a supplied non-empty `within` with no usable node id is closed, not the whole tree. Only closed
     // requests get the marker, so existing cursor hashes stay unchanged.
     ...(request.withinClosed === true ? ['withinClosed'] : []),
+    // 8.6.192: a non-empty classes/kinds list with no usable entry is closed, not "every class".
+    ...(request.classFilterClosed === true ? ['classFilterClosed'] : []),
   ];
   return createHash('sha1').update(parts.join('\u0000'), 'utf8').digest('hex').slice(0, 16);
 }
@@ -236,13 +238,16 @@ function filterSql(base, alias = 'm') {
   // the withheld count is scoped to the class the caller asked for. `classes` is the surviving taxonomy; the older
   // `kinds` key from the HTTP routes is mapped onto the same `m.class` column (schema v20 dropped memory.kind; Store.list()
   // already maps kinds → m.class the same way). Z.40 review fix: kinds used to emit m.kind IN (...) and crash.
+  let classFilterClosed = false;
   for (const key of ['kinds', 'classes']) {
-    const requested = Array.isArray(base[key]) ? base[key].filter((c) => typeof c === 'string' && c !== '') : [];
+    const supplied = Array.isArray(base[key]) ? base[key] : [];
+    const requested = supplied.filter((c) => typeof c === 'string' && c !== '');
     if (requested.length > 0) {
       parts.push(`${alias}.class IN (${requested.map(() => '?').join(', ')})`);
       params.push(...requested);
-    }
+    } else if (supplied.length > 0) classFilterClosed = true;
   }
+  if (classFilterClosed) parts.push('1 = 0');
 
   // Instruction-shaped text and index echoes are withheld, and this is the only gate left.
   //
@@ -582,7 +587,8 @@ export function lexicalDetail(row, plan) {
  * @param request - `query`, `scopeKeys`, `statuses`, `kinds`, `tags`, `asOf`,
  *   `limit`, `cursor`, `detail`, `sessionId`, `scopeKey`, `channel`. An explicit `scopeKeys: []`
  *   closes the search; omitting `scopeKeys` keeps the whole-tree default for within/excluding callers.
- *   A supplied non-empty `within` with no usable node id also closes the search.
+ *   A supplied non-empty `within` with no usable node id also closes the search, as do a supplied `scopeKeys`
+ *   array with no usable key and a non-empty `classes` / `kinds` list with no usable entry.
  * @returns `{total, matchedTotal, partial, returned, hasMore, cursor, channels, tookMs, hits}`.
  */
 export async function search(store, request) {
@@ -591,18 +597,29 @@ export async function search(store, request) {
   // would be an argument about history rather than about the search. Normalised here so every downstream reader — the
   // hash, the filter, the recent list — sees the same shape. 8.6.190: remember whether the array was *supplied*:
   // an explicitly empty read set is closed, while an omitted one stays the whole-tree default.
-  const scopeKeysClosed = Array.isArray(request.scopeKeys) && request.scopeKeys.length === 0;
+  const usableScopeKeys = Array.isArray(request.scopeKeys)
+    ? request.scopeKeys.filter((key) => typeof key === 'string' && key !== '')
+    : [];
+  // 8.6.192: a supplied scopeKeys array with no usable key is closed just like [] (8.6.190), and unusable entries
+  // never reach SQLite as unbound parameter types.
+  const scopeKeysClosed = Array.isArray(request.scopeKeys) && usableScopeKeys.length === 0;
   // 8.6.191: a supplied non-empty `within` whose entries are all unusable must not widen to the whole tree.
   const withinClosed =
     Array.isArray(request.within) &&
     request.within.length > 0 &&
     request.within.every((id) => typeof id !== 'string' || id === '');
+  // 8.6.192: a non-empty classes/kinds list whose entries are all unusable names no class; it must not widen to all.
+  const classFilterClosed = ['kinds', 'classes'].some((key) => {
+    const value = request[key];
+    return Array.isArray(value) && value.length > 0 && !value.some((c) => typeof c === 'string' && c !== '');
+  });
   const scoped = {
     ...request,
-    scopeKeys: Array.isArray(request.scopeKeys) ? request.scopeKeys : [],
+    scopeKeys: usableScopeKeys,
     scopeKeysClosed,
     within: Array.isArray(request.within) ? request.within : [],
     withinClosed,
+    classFilterClosed,
     excluding: Array.isArray(request.excluding) ? request.excluding : [],
     includeArchived: request.includeArchived === true,
   };
@@ -633,10 +650,10 @@ export async function search(store, request) {
   const emptyPage = { total: 0, matchedTotal: 0, partial: false, returned: 0, limit, hasMore: false, cursor: null, channels: [], tookMs: 0, hits: [] };
   const cursor = decodeCursor(scoped.cursor);
   if (scoped.cursor !== undefined && cursor === undefined) return { ...emptyPage, error: 'cursor-invalid' };
-  // 8.6.190 / 8.6.191: a supplied empty read set or a supplied non-empty `within` with no usable node id has no
-  // result set at all. Checked before the query-plan shortcut so a valid cursor still reports cursor-mismatch and no
-  // candidate query (lexical, entity, vector) runs.
-  if (scopeKeysClosed || withinClosed) {
+  // 8.6.190 / 8.6.191 / 8.6.192: a supplied read set with no usable key, a supplied non-empty `within` with no
+  // usable node id, or a non-empty `classes`/`kinds` list with no usable entry has no result set at all. Checked
+  // before the query-plan shortcut so a valid cursor still reports cursor-mismatch and no candidate query runs.
+  if (scopeKeysClosed || withinClosed || classFilterClosed) {
     if (cursor !== undefined) return { ...emptyPage, error: 'cursor-mismatch' };
     return { ...emptyPage };
   }
@@ -650,6 +667,7 @@ export async function search(store, request) {
     scopeKeys: scoped.scopeKeys,
     scopeKeysClosed,
     withinClosed,
+    classFilterClosed,
     // The provenance bounds. `within` unions subtrees, `excluding` subtracts from the result; both are node ids (a
     // node id also selects everything beneath it). Empty means the whole tree.
     within: Array.isArray(request.within) ? request.within : [],
@@ -1045,6 +1063,7 @@ function hashForListing(request) {
     scopeKeys: request.scopeKeys,
     scopeKeysClosed: request.scopeKeysClosed === true,
     withinClosed: request.withinClosed === true,
+    classFilterClosed: request.classFilterClosed === true,
     statuses: request.statuses ?? ['active'],
     kinds: request.kinds,
     classes: request.classes,
