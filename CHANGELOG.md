@@ -4,6 +4,10 @@ All notable changes to this project are documented here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/); the project follows
 [Semantic Versioning](https://semver.org/spec/v2.0.0.html) from 1.0.0.
 
+## [Unreleased] — 2026-12-30
+
+Tests and docs only (no product code/version change, no new tag, no npm publish; published npm 8.6.194 tarball unchanged): **fix the throwaway-home leak in two unit-test files.** `test/unit/quarantine-visibility.test.mjs` (3 tests) and `test/unit/tool-output-json.test.mjs` (4 tests) called `openTestStore({ after() {}, before() {} })` — a fake `node:test` context whose `after` never runs — so every full `npm test` run leaked 7 `loci-unit-*` directories. 138 directories (~32 MB) had accumulated in TEMP before this round. Both files now take the real test context `async (t)` and call `openTestStore(t)`; the existing manual `p.store.close()` calls were kept (they are idempotent and the cleanup now also runs through `t.after`). New `test/unit/r247-test-store-cleanup.test.mjs` guards the convention across all test files: every `openTestStore(` call must receive `t`. Verified: both fixed files 7 tests / 7 pass / 979.3967ms; r247 2/2 pass; 138 leaked directories removed (TEMP `loci-unit-*` remaining 0); full Windows `npm test` 1202 tests / 1200 pass / 0 fail / 2 skipped / todo 0 / exit 0 / duration_ms 158667.3023; temp-dir residual after the full run 0. No product source, schema v23, 99-file package, defaults or live config changed; earlier 8.6.185–8.6.194 fixes stay.
+
 ## [8.6.194] — 2026-12-30
 
 **A filter value that is supplied but is not an array now closes uniformly for `within`, `classes` and `kinds` as well.** On 8.6.193, `statuses`/`tags` had been normalized, but `within`, `classes` and `kinds` still treated any non-array value as if the filter had never been supplied: `within: 'session:x'` silently became the whole-tree default, and `classes: 'episode'` / `kinds: 'boundary'` silently matched every class. `excluding` is a subtraction and cannot widen, so a non-array `excluding` stays the same no-op as an unusable `excluding` list (8.6.191).

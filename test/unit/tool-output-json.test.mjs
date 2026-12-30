@@ -39,8 +39,8 @@ const episode = {
   evidence: '发布窗口固定在周四凌晨两点到四点',
 };
 
-test('a recall that matches nothing is still lossless JSON', async () => {
-  const p = openTestStore({ after() {}, before() {} });
+test('a recall that matches nothing is still lossless JSON', async (t) => {
+  const p = openTestStore(t);
   const tools = toolsFor(p.store);
   const context = fakeExec('session-test', p.home);
 
@@ -51,8 +51,8 @@ test('a recall that matches nothing is still lossless JSON', async () => {
   p.store.close();
 });
 
-test('a recall that matches something is lossless JSON', async () => {
-  const p = openTestStore({ after() {}, before() {} });
+test('a recall that matches something is lossless JSON', async (t) => {
+  const p = openTestStore(t);
   const tools = toolsFor(p.store);
   const context = fakeExec('session-test', p.home);
   await tools.loci_record.execute(episode, context);
@@ -63,8 +63,8 @@ test('a recall that matches something is lossless JSON', async () => {
   p.store.close();
 });
 
-test('every tool result is lossless JSON', async () => {
-  const p = openTestStore({ after() {}, before() {} });
+test('every tool result is lossless JSON', async (t) => {
+  const p = openTestStore(t);
   const tools = toolsFor(p.store);
   const context = fakeExec('session-test', p.home);
 
@@ -91,11 +91,11 @@ test('every tool result is lossless JSON', async () => {
   p.store.close();
 });
 
-test('recall reports what matched, what it showed, and that it was truncated', async () => {
+test('recall reports what matched, what it showed, and that it was truncated', async (t) => {
   // The failure this prevents: `total` used to be the count *after* the per-group slice, so it always equalled the visible rows and
   // a model could not tell "nothing is remembered" from "the window filled up". Two memories, one per group, with limit 1 means
   // three entries matched and one was shown — the numbers have to disagree, and the text has to say so.
-  const p = openTestStore({ after() {}, before() {} });
+  const p = openTestStore(t);
   const tools = toolsFor(p.store);
   const context = fakeExec('session-test', p.home);
 

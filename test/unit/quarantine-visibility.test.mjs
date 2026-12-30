@@ -49,8 +49,8 @@ const seed = async (store, context, tools) => {
   );
 };
 
-test('recall reports how many entries the gate withheld', async () => {
-  const p = openTestStore({ after() {}, before() {} });
+test('recall reports how many entries the gate withheld', async (t) => {
+  const p = openTestStore(t);
   const tools = toolsFor(p.store);
   const context = fakeExec('session-test', p.home);
   await seed(p.store, context, tools);
@@ -64,8 +64,8 @@ test('recall reports how many entries the gate withheld', async () => {
   p.store.close();
 });
 
-test('includeQuarantined returns them instead of counting them', async () => {
-  const p = openTestStore({ after() {}, before() {} });
+test('includeQuarantined returns them instead of counting them', async (t) => {
+  const p = openTestStore(t);
   const tools = toolsFor(p.store);
   const context = fakeExec('session-test', p.home);
   await seed(p.store, context, tools);
@@ -82,8 +82,8 @@ test('includeQuarantined returns them instead of counting them', async () => {
   p.store.close();
 });
 
-test('an ordinary query does not mention withholding when nothing was withheld', async () => {
-  const p = openTestStore({ after() {}, before() {} });
+test('an ordinary query does not mention withholding when nothing was withheld', async (t) => {
+  const p = openTestStore(t);
   const tools = toolsFor(p.store);
   const context = fakeExec('session-test', p.home);
   await tools.loci_record.execute(
