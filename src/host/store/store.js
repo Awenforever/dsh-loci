@@ -1140,16 +1140,21 @@ export class Store {
   /**
    * The archived entries, newest first — what a person opens the panel to look at after "I know it exists".
    *
-   * @param options - `limit`, `offset`, optional `scopeKeys` to restrict to the scopes a surface is allowed to read
-   *   (the panel lists everything; `/loci review` names the scopes of the conversation it runs in).
-   * @returns `{entries, total}`.
+  * @param options - `limit`, `offset`, optional `scopeKeys` to restrict to the scopes a surface is allowed to read
+   *   (the panel lists everything; `/loci review` names the scopes of the conversation it runs in). An explicit
+   *   `scopeKeys` array that is empty — or contains no usable non-empty string — lists nothing; omitting `scopeKeys`
+   *   keeps the admin whole-store view. (8.6.186: before this, an explicit empty list dropped the WHERE clause and
+   *   leaked other scopes' archived entries, unlike `quarantinedEntries`/`stats`/`list`.)
+  * @returns `{entries, total}`.
    */
   archivedEntries(options = {}) {
     const limit = wholeOption(options.limit, 100, 1, 500);
     const offset = wholeOption(options.offset, 0, 0, Number.MAX_SAFE_INTEGER);
-    const scopeKeys = Array.isArray(options.scopeKeys)
+    const hasScopeFilter = Array.isArray(options.scopeKeys);
+    const scopeKeys = hasScopeFilter
       ? options.scopeKeys.filter((key) => typeof key === 'string' && key !== '')
       : [];
+    if (hasScopeFilter && scopeKeys.length === 0) return { entries: [], total: 0 };
     const scopeClause = scopeKeys.length > 0 ? ` AND scope_key IN (${scopeKeys.map(() => '?').join(', ')})` : '';
     const total = Number(
       this.db.prepare(`SELECT COUNT(*) AS n FROM memory WHERE archived_at IS NOT NULL AND deleted_at IS NULL${scopeClause}`).get(...scopeKeys).n,
