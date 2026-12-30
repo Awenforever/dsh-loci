@@ -401,9 +401,11 @@ export function registerApiRoutes(ctx, deps) {
     if (query.trim().length > 0) {
       // 8.6.187: adminScopeKeys returns [] when the requested scope kind has no stored key (for example
       // scope=session on a store holding only workspace entries). The empty-query branch below goes through
-      // store.list({ scopeKeys: [] }), which is closed; the query branch passes scopeKeys to search(), where an
-      // empty array means "no legacy scope filter" (the whole tree, kept for within/excluding callers). Returning
-      // an empty page here keeps the scoped query closed instead of leaking other scopes' entries.
+      // store.list({ scopeKeys: [] }), which is closed. The query branch used to pass that empty array to
+      // search(), where an empty array meant "no legacy scope filter" (the whole tree, kept for within/excluding
+      // callers) and leaked other scopes; this guard closed the route. Since 8.6.190 search() itself treats an
+      // explicitly supplied empty scopeKeys array as closed (omitting it remains the whole-tree default). The guard
+      // stays to keep the response shape and cursor errors unchanged.
       const limit = queryWhole(url, 'limit', 20, 1, 50);
       if (scopeKeys.length === 0) {
         const empty = {

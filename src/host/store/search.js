@@ -99,6 +99,9 @@ function queryHash(request) {
     // Whether archived / quarantined rows belong to this result set: toggling either changes the rows a cursor walks.
     request.includeArchived === true ? 'archived' : '',
     request.includeQuarantined === true ? 'quarantined' : '',
+    // 8.6.190: an explicitly empty read set is a different result set (none) from the omitted whole-tree default.
+    // Appended only for closed requests, so cursor hashes for every existing open/omitted request stay unchanged.
+    ...(request.scopeKeysClosed === true ? ['scopeKeysClosed'] : []),
   ];
   return createHash('sha1').update(parts.join('\u0000'), 'utf8').digest('hex').slice(0, 16);
 }
@@ -183,11 +186,14 @@ function filterSql(base, alias = 'm') {
   // Two independent narrowing filters. The provenance partition (`within` / `excluding`) names places in the tree;
   // `scopeKeys` is the legacy coarse scope. When both are present the result is their intersection: naming a subtree
   // must never widen what the caller's scope already restricts (8.6.8). A caller that supplies no scopeKeys searches
-  // the whole tree by default, so a bare `within` still acts as the partition it always was.
+  // the whole tree by default, so a bare `within` still acts as the partition it always was. An explicitly empty
+  // `scopeKeys` array is not the same thing (8.6.190): it says this caller reads no scope, so nothing matches even
+  // when `within` names a subtree.
   if (partition.sql !== '1=1') {
     parts.push(partition.sql);
     params.push(...partition.params);
   }
+  if (base.scopeKeysClosed === true) parts.push('1 = 0');
   if (base.scopeKeys.length > 0) {
     parts.push(`${alias}.scope_key IN (${base.scopeKeys.map(() => '?').join(', ')})`);
     params.push(...base.scopeKeys);
@@ -317,6 +323,7 @@ function recentCandidates(store, base, limit) {
  * @returns `{rows, hits}` where `hits` maps id to matched-entity count.
  */
 function entityCandidates(store, base) {
+  if (base.scopeKeysClosed === true) return { rows: [], hits: new Map() };
   const tokens = base.plan.tokens.filter((token) => token.length >= 2).slice(0, 12);
   if (tokens.length === 0) return { rows: [], hits: new Map() };
   const scopeMarks = base.scopeKeys.map(() => '?').join(', ');
@@ -564,17 +571,21 @@ export function lexicalDetail(row, plan) {
  *
  * @param store - open store.
  * @param request - `query`, `scopeKeys`, `statuses`, `kinds`, `tags`, `asOf`,
- *   `limit`, `cursor`, `detail`, `sessionId`, `scopeKey`, `channel`.
+ *   `limit`, `cursor`, `detail`, `sessionId`, `scopeKey`, `channel`. An explicit `scopeKeys: []`
+ *   closes the search; omitting `scopeKeys` keeps the whole-tree default for within/excluding callers.
  * @returns `{total, matchedTotal, partial, returned, hasMore, cursor, channels, tookMs, hits}`.
  */
 export async function search(store, request) {
   const started = Date.now();
   // A caller that partitions by provenance tree has no legacy scope to name, and forcing it to pass an empty array
   // would be an argument about history rather than about the search. Normalised here so every downstream reader — the
-  // hash, the filter, the recent list — sees the same shape.
+  // hash, the filter, the recent list — sees the same shape. 8.6.190: remember whether the array was *supplied*:
+  // an explicitly empty read set is closed, while an omitted one stays the whole-tree default.
+  const scopeKeysClosed = Array.isArray(request.scopeKeys) && request.scopeKeys.length === 0;
   const scoped = {
     ...request,
     scopeKeys: Array.isArray(request.scopeKeys) ? request.scopeKeys : [],
+    scopeKeysClosed,
     within: Array.isArray(request.within) ? request.within : [],
     excluding: Array.isArray(request.excluding) ? request.excluding : [],
     includeArchived: request.includeArchived === true,
@@ -606,6 +617,12 @@ export async function search(store, request) {
   const emptyPage = { total: 0, matchedTotal: 0, partial: false, returned: 0, limit, hasMore: false, cursor: null, channels: [], tookMs: 0, hits: [] };
   const cursor = decodeCursor(scoped.cursor);
   if (scoped.cursor !== undefined && cursor === undefined) return { ...emptyPage, error: 'cursor-invalid' };
+  // 8.6.190: a supplied empty read set has no result set at all. Checked before the query-plan shortcut so a valid
+  // cursor still reports cursor-mismatch and no candidate query (lexical, entity, vector) runs.
+  if (scopeKeysClosed) {
+    if (cursor !== undefined) return { ...emptyPage, error: 'cursor-mismatch' };
+    return { ...emptyPage };
+  }
   const plan = buildQueryPlan(query, { hub: store.hubPredicate?.() });
   if (plan.match.length === 0 && plan.fallbackChars.length === 0) {
     if (cursor !== undefined) return { ...emptyPage, error: 'cursor-mismatch' };
@@ -614,6 +631,7 @@ export async function search(store, request) {
   const base = {
     query,
     scopeKeys: scoped.scopeKeys,
+    scopeKeysClosed,
     // The provenance bounds. `within` unions subtrees, `excluding` subtracts from the result; both are node ids (a
     // node id also selects everything beneath it). Empty means the whole tree.
     within: Array.isArray(request.within) ? request.within : [],
@@ -930,6 +948,7 @@ function listRecent(store, request, options) {
   const { limit, detail, started } = options;
   const filter = filterSql({
     scopeKeys: request.scopeKeys,
+    scopeKeysClosed: request.scopeKeysClosed === true,
     statuses: request.statuses ?? ['active'],
     kinds: request.kinds,
     classes: request.classes,
@@ -1006,6 +1025,7 @@ function hashForListing(request) {
   return queryHash({
     query: '',
     scopeKeys: request.scopeKeys,
+    scopeKeysClosed: request.scopeKeysClosed === true,
     statuses: request.statuses ?? ['active'],
     kinds: request.kinds,
     classes: request.classes,
