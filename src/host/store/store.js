@@ -931,6 +931,15 @@ export class Store {
           .prepare('UPDATE memory SET node_id = ?, path = ? WHERE id = ? AND revision = ?')
           .run(inheritedNodeId, inheritedPath, id, revision);
       }
+      // 8.6.199 (round 252): archived_at is likewise absent from `#insertRevision`'s column list. Without carrying it, an
+      // edit of an archived entry inserted a new active head with archived_at NULL and silently pulled the entry back
+      // into recall (observed on 8.6.198: archivedAt null after update; search returned it again). The new revision of
+      // an archived entry starts archived at the same instant; restore/unarchive still clears it via archive(id, false).
+      if (head.row.archived_at !== null && head.row.archived_at !== undefined) {
+        this.db
+          .prepare('UPDATE memory SET archived_at = ? WHERE id = ? AND revision = ?')
+          .run(head.row.archived_at, id, revision);
+      }
       // Supersession used to be recorded twice — in the `supersedes` column and as a `memory_edge` row. The
       // edge copy is gone with the rest of the graph; the column is the record, and every reader uses it.
       // A revision is not always a full replacement. "The rollback window is 45 minutes
@@ -1155,15 +1164,20 @@ export class Store {
       ? options.scopeKeys.filter((key) => typeof key === 'string' && key !== '')
       : [];
     if (hasScopeFilter && scopeKeys.length === 0) return { entries: [], total: 0 };
-    const scopeClause = scopeKeys.length > 0 ? ` AND scope_key IN (${scopeKeys.map(() => '?').join(', ')})` : '';
+    // 8.6.199 (round 252): only the current head revision decides whether an entry is archived. Counting/selecting over
+    // every revision (the old query had no memory_head join) counted a superseded archived revision once per edit and
+    // could list an id whose live head was no longer archived. Joined to memory_head so one entry is one row.
+    const scopeClause = scopeKeys.length > 0 ? ` AND m.scope_key IN (${scopeKeys.map(() => '?').join(', ')})` : '';
     const total = Number(
-      this.db.prepare(`SELECT COUNT(*) AS n FROM memory WHERE archived_at IS NOT NULL AND deleted_at IS NULL${scopeClause}`).get(...scopeKeys).n,
+      this.db
+        .prepare(`SELECT COUNT(*) AS n FROM memory m JOIN memory_head h ON h.ord = m.ord WHERE m.archived_at IS NOT NULL AND m.deleted_at IS NULL${scopeClause}`)
+        .get(...scopeKeys).n,
     );
     const ids = this.db
       .prepare(
-        `SELECT id FROM memory
-          WHERE archived_at IS NOT NULL AND deleted_at IS NULL${scopeClause}
-          ORDER BY archived_at DESC LIMIT ? OFFSET ?`,
+        `SELECT m.id FROM memory m JOIN memory_head h ON h.ord = m.ord
+          WHERE m.archived_at IS NOT NULL AND m.deleted_at IS NULL${scopeClause}
+          ORDER BY m.archived_at DESC LIMIT ? OFFSET ?`,
       )
       .all(...scopeKeys, limit, offset)
       .map((row) => row.id);
