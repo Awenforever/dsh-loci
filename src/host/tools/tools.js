@@ -926,7 +926,12 @@ export function createTools(deps) {
       });
       // The write is stored; titles for other sessions that still lack one are filled as a side effect of ordinary work, not on a timer.
       pokeTitleBackfill();
-      return { ...result, budget };
+      // 8.6.189 (round 241): feedback rides on the write again. The note is deterministic: an entry stored in a
+      // scope this session does not read will never be injected here. `scopeKeys` above is the write target; the
+      // feedback check needs the caller's full readable set (session/workspace/project and, if enabled, global).
+      const readableKeys = readScopeKeys(context.scopes, { includeGlobal: config('includeGlobal') });
+      const notes = writeFeedback({ entry: result.entry, scopeKeys: readableKeys });
+      return { ...result, budget, ...(notes.length === 0 ? {} : { feedback: notes }) };
     },
   };
 

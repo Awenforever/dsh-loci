@@ -6,90 +6,47 @@ import { openTestStore, workspaceFields } from '../helpers.mjs';
 /**
  * Feedback rides on the write, because a model does not go looking for the health of its own memory.
  *
- * The rule this file enforces: every note must be something the store can compute *and* something the model
- * can act on in the same turn. A note it cannot act on is noise that costs bytes on every write.
+ * 8.6.189 (round 241): the note is a deterministic immediate fact, not a proxy: an entry written to a scope
+ * this session does not read will not be injected here. The retired candidate review-queue note and the
+ * three-never-injected-writes proxy were removed (the queue no longer exists, and fresh writes have never
+ * been injected yet within the same turn).
  */
 
 function seed(store, scopes, entry) {
   return store.write({ ...workspaceFields(scopes), status: 'active', trustSource: 'user', ...entry });
 }
 
-test('nothing is said when there is nothing to say', (t) => {
+test('nothing is said when the written entry is in a scope the session reads', (t) => {
   const { store, scopes } = openTestStore(t);
-  // An empty store, because "nothing to say" now needs one: anything written is something the reader has not seen, and the
-  // feedback layer says so rather than staying silent about it.
-  const notes = writeFeedback({ store, sessionId: 'session-quiet', scopeKeys: [scopes.workspace] });
-  assert.deepEqual(notes, [], 'a healthy store produces no noise');
+  const written = seed(store, scopes, { class: 'episode', title: 'visible', body: '正文。' });
+  assert.deepEqual(writeFeedback({ entry: written.entry, scopeKeys: [scopes.workspace] }), [], 'a healthy store produces no noise');
 });
 
-test('a session whose writes never reached a prompt is told so', (t) => {
-  // A verified entry that was never injected usually means the scope is one this session does not read
-  // from. Saying it is the difference between "I recorded that" and a silent no-op.
+test('an entry in a scope outside the readable set is reported in one line', (t) => {
   const { store, scopes } = openTestStore(t);
-  for (let i = 0; i < 4; i += 1) {
-    store.write({
-      ...workspaceFields(scopes),
-      status: 'active',
-      trustSource: 'user',
-      class: 'episode',
-      applies: 'topic',
-      title: `本会话写入的条目 ${i}`,
-      body: '正文。',
-      sourceSession: 'session-invisible',
-    });
-  }
-  const notes = writeFeedback({ store, sessionId: 'session-invisible', scopeKeys: [scopes.workspace] });
-  assert.equal(notes.length >= 1, true, 'at least one note is produced');
-  assert.match(notes[0], /never been injected/);
-  assert.match(notes[0], /scope/, 'and it points at the thing to check');
-});
-
-test('one or two invisible writes is not yet a signal', (t) => {
-  // A topical entry that simply has not come up is normal. Only a pattern is worth a note.
-  const { store, scopes } = openTestStore(t);
-  store.write({
-    ...workspaceFields(scopes),
+  const written = store.write({
+    scope: 'global',
+    scopeKey: 'global:',
+    scopeLabel: 'global',
     status: 'active',
     trustSource: 'user',
     class: 'episode',
-    applies: 'topic',
-    title: '只有一条',
+    title: 'global rule',
     body: '正文。',
-    sourceSession: 'session-sparse',
   });
-  const notes = writeFeedback({ store, sessionId: 'session-sparse', scopeKeys: [scopes.workspace] });
-  assert.equal(notes.some((note) => /never been injected/.test(note)), false);
+  const notes = writeFeedback({ entry: written.entry, scopeKeys: [scopes.session, scopes.workspace, scopes.project] });
+  assert.equal(notes.length, 1);
+  assert.match(notes[0], /scope this session does not read/);
+  assert.match(notes[0], /not be injected here/);
+  assert.equal(notes[0].includes('\n'), false, 'one line only');
+  const readable = writeFeedback({ entry: written.entry, scopeKeys: ['global:'] });
+  assert.deepEqual(readable, [], 'a readable global scope produces no note');
 });
 
-test('the review queue is reported, because candidates never reach the prompt', (t) => {
-  const { store, scopes } = openTestStore(t);
-  for (let i = 0; i < 2; i += 1) {
-    store.write({
-      ...workspaceFields(scopes),
-      status: 'active',
-      trustSource: 'user',
-      class: 'episode',
-      applies: 'topic',
-      title: `待审条目 ${i}`,
-      body: '正文。',
-    });
-  }
-  const notes = writeFeedback({ store, scopeKeys: [scopes.workspace] });
-  const pending = notes.find((note) => /waiting for review/.test(note));
-  assert.ok(pending !== undefined, `expected a review note, got ${JSON.stringify(notes)}`);
-  assert.match(pending, /^2 entries are/);
-});
-
-
-
-test('a broken store does not turn a diagnostic into a failed write', (t) => {
-  // The real constraint: this runs inside the write path. Anything it does must be unable to break a write.
-  const fakeStore = {
-    db: {
-      prepare() {
-        throw new Error('database is on fire');
-      },
-    },
-  };
-  assert.deepEqual(writeFeedback({ store: fakeStore, sessionId: 's', scopeKeys: ['w'] }), []);
+test('malformed input is ignored, never a reason to fail a write', () => {
+  assert.deepEqual(writeFeedback(), []);
+  assert.deepEqual(writeFeedback({ entry: null, scopeKeys: ['w'] }), []);
+  assert.deepEqual(writeFeedback({ entry: {}, scopeKeys: ['w'] }), []);
+  assert.deepEqual(writeFeedback({ entry: { scopeKey: 'global:' }, scopeKeys: 'global:' }), []);
+  assert.equal(writeFeedback({ entry: { scopeKey: 'global:' }, scopeKeys: ['', 7] }).length, 1, 'invalid keys are dropped; the entry is still reported as unread');
 });
