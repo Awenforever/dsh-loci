@@ -71,6 +71,17 @@ export function planVerifyRun(procedure, options = {}) {
   if (id === '' || !base.commandPresent) {
     return { ...base, status: 'blocked_by_policy', reason: 'procedure id and a stored command are required' };
   }
+  // 8.6.195: archived / deleted / inactive rows are not runnable procedures. Archiving keeps status 'active' and
+  // valid_to NULL, and a direct caller may hand in a row without the CLI's own class/status filter, so the policy is
+  // the single gate that must refuse these here.
+  const archived = procedure?.archivedAt ?? procedure?.archived_at;
+  if (archived !== undefined && archived !== null) {
+    return { ...base, status: 'blocked_by_policy', reason: 'this procedure is archived; restore it before requesting verifyCmd execution' };
+  }
+  const deleted = procedure?.deletedAt ?? procedure?.deleted_at;
+  if ((deleted !== undefined && deleted !== null) || (typeof procedure?.status === 'string' && procedure.status !== 'active')) {
+    return { ...base, status: 'blocked_by_policy', reason: 'this procedure is not active; verifyCmd execution requires an active, non-archived, non-deleted procedure' };
+  }
   if (!allowlist.includes(id)) {
     return {
       ...base,

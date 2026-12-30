@@ -325,6 +325,7 @@ export function registerApiRoutes(ctx, deps) {
       .prepare(
         `SELECT id, title, verify_cmd FROM memory
          WHERE class = 'procedure' AND status = 'active' AND valid_to IS NULL
+           AND archived_at IS NULL AND deleted_at IS NULL
            AND scope_key IN (${scopeKeys.map(() => '?').join(', ')})
          ORDER BY ord ASC`,
       )

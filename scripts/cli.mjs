@@ -751,7 +751,8 @@ try {
         if (!store) return null;
         try {
           const row = store.get(id).entry;
-          if (!row || row.class !== 'procedure' || row.status !== 'active') return null;
+          // 8.6.195: an archived (or deleted) procedure is set aside and not runnable even if its id is allowlisted.
+          if (!row || row.class !== 'procedure' || row.status !== 'active' || (row.archivedAt !== null && row.archivedAt !== undefined) || (row.deletedAt !== null && row.deletedAt !== undefined)) return null;
           return { id: row.id, title: row.title, verifyCmd: row.verifyCmd };
         } catch {
           return null;
@@ -836,7 +837,7 @@ try {
           store === null
             ? []
             : store.db
-                .prepare("SELECT id, title, verify_cmd FROM memory WHERE class='procedure' AND status='active' AND valid_to IS NULL ORDER BY ord ASC")
+                .prepare("SELECT id, title, verify_cmd FROM memory WHERE class='procedure' AND status='active' AND valid_to IS NULL AND archived_at IS NULL AND deleted_at IS NULL ORDER BY ord ASC")
                 .all(),
         ),
       { readOnly: true },
