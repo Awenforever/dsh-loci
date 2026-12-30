@@ -2713,6 +2713,21 @@ export class Store {
     };
 
     const view = this.muPositions();
+    // 8.6.201 (round 254): muPositions deliberately still tracks archived entries (r125: show/axis keep their position
+    // and budget) and includes quarantined heads, but the provenance tree is the live picture: its contract and the
+    // panel hint say "live entries". Restrict the leaves (and therefore every node total / byClass rollup) to current
+    // live, injectable heads — same predicate as indexEntries / search / buildKnowledge / list({live:true}).
+    const liveIds = new Set(
+      this.db
+        .prepare(
+          `SELECT m.id FROM memory m JOIN memory_head h ON h.ord = m.ord
+            WHERE h.status = 'active' AND m.deleted_at IS NULL AND m.archived_at IS NULL
+              AND COALESCE(m.flags, '[]') NOT LIKE '%"instruction-like"%'
+              AND COALESCE(m.flags, '[]') NOT LIKE '%"index-echo"%'`,
+        )
+        .all()
+        .map((row) => row.id),
+    );
     const paths = new Map(
       this.db
         .prepare('SELECT id, path FROM memory WHERE valid_to IS NULL')
@@ -2721,6 +2736,7 @@ export class Store {
     );
 
     for (const entry of view.entries) {
+      if (!liveIds.has(entry.id)) continue;
       const raw = paths.get(entry.id) ?? null;
       const chain = raw === null ? [entry.scopeKey].filter((id) => typeof id === 'string') : raw.split('/').filter(Boolean);
       if (chain.length === 0) continue;
