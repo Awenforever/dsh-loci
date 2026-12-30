@@ -69,6 +69,10 @@ export function buildKnowledge(store, options = {}) {
   if (scopeKeys.length === 0) return empty;
 
   const marks = scopeKeys.map(() => '?').join(', ');
+  // 8.6.196 (round 249): the card answers "what is currently understood", so an entry a person archived or the
+  // quarantine gate withheld is not a note. Archiving keeps status='active' and valid_to=NULL; without the archive /
+  // quarantine predicates those rows still appeared as the card's latest note. Spelled out explicitly (deleted_at as
+  // well as status) so the live predicate is self-contained and matches indexEntries / ruleEntries / search.
   const rows = store.db
     .prepare(
       `SELECT m.id, m.class, m.title, m.body, m.scope_label, m.status, m.pinned,
@@ -78,6 +82,10 @@ export function buildKnowledge(store, options = {}) {
        WHERE m.scope_key IN (${marks})
          AND m.status = 'active'
          AND m.valid_to IS NULL
+         AND m.archived_at IS NULL
+         AND m.deleted_at IS NULL
+         AND COALESCE(m.flags, '[]') NOT LIKE '%"instruction-like"%'
+         AND COALESCE(m.flags, '[]') NOT LIKE '%"index-echo"%'
        ORDER BY (u.mu_base IS NULL) ASC, u.mu_base DESC, m.pinned DESC, at DESC
        LIMIT ?`,
     )

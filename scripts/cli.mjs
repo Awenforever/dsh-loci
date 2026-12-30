@@ -2101,8 +2101,10 @@ try {
           const { scopeKeys, scopes } = allScopes ? { scopes: { workspace: undefined }, scopeKeys: store.allScopeKeys() } : sessionsScope();
           const quarantine = `COALESCE(flags, '[]') NOT LIKE '%"instruction-like"%' AND COALESCE(flags, '[]') NOT LIKE '%"index-echo"%'`;
           const scopeClause = scopeKeys && scopeKeys.length > 0 ? ` AND scope_key IN (${scopeKeys.map(() => '?').join(', ')})` : '';
+          // 8.6.196 (round 249): archiving keeps status='active' and valid_to=NULL. Semantic search is a search surface,
+          // so archived/deleted rows must not be gathered as candidates (an archived-only store is an empty result).
           const rows = store.db
-            .prepare(`SELECT id, class, title, body FROM memory WHERE status = 'active' AND valid_to IS NULL AND ${quarantine}${scopeClause}`)
+            .prepare(`SELECT id, class, title, body FROM memory WHERE status = 'active' AND valid_to IS NULL AND archived_at IS NULL AND deleted_at IS NULL AND ${quarantine}${scopeClause}`)
             .all(...(scopeKeys ?? []));
           let lexicalIds = [];
           if (mode === 'hybrid') {
