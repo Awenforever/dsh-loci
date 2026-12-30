@@ -2278,12 +2278,21 @@ export class Store {
     // closed by a later edit still carries `status = 'superseded'` today but was the current one then.
     const asOf = Number.isFinite(options.asOf) ? Number(options.asOf) : undefined;
     const statusClause = asOf === undefined ? ` AND m.status IN (${statusMarks})` : '';
+    // 8.6.198 (round 251): optional present-time "live/injectable" restriction (same predicate as indexEntries /
+    // ruleEntries / search): an archived or quarantined row keeps status='active' and valid_to NULL, so a status-only
+    // listing still includes it. Omitted/false keeps the administrative listing's existing behaviour.
+    const liveClause =
+      options.live === true
+        ? ` AND m.archived_at IS NULL AND m.deleted_at IS NULL
+            AND COALESCE(m.flags, '[]') NOT LIKE '%"instruction-like"%'
+            AND COALESCE(m.flags, '[]') NOT LIKE '%"index-echo"%'`
+        : '';
     const where =
       asOf === undefined
-        ? `(m.valid_to IS NULL OR m.valid_to > ?) AND m.scope_key IN (${keyMarks})${statusClause}${kindClause}`
+        ? `(m.valid_to IS NULL OR m.valid_to > ?) AND m.scope_key IN (${keyMarks})${statusClause}${kindClause}${liveClause}`
         : `m.valid_from <= ? AND (m.valid_to IS NULL OR m.valid_to > ?) AND m.recorded_at <= ? AND (m.deleted_at IS NULL OR m.deleted_at > ?) ` +
           `AND NOT EXISTS (SELECT 1 FROM memory_absence gap WHERE gap.id = m.id AND gap.kind = 'deleted' AND gap.start_at <= ? AND gap.end_at > ?) ` +
-          `AND m.scope_key IN (${keyMarks})${kindClause}`;
+          `AND m.scope_key IN (${keyMarks})${kindClause}${liveClause}`;
     const params =
       asOf === undefined
         ? [nowOrMax(options.now), ...keys, ...statuses, ...(kinds ?? [])]

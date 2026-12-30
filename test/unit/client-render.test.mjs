@@ -726,6 +726,70 @@ test('the index tab renders the section it was given, not a loading placeholder'
   }
 });
 
+test('the index tab entries view renders the stored entries the list route returns (items, not hits)', async () => {
+  // Round 251 (8.6.198): the entries switch under Index read `listed.data?.hits`, but /api/loci/list answers an empty
+  // query with `{items, total, offset, limit, hasMore}`. The view therefore always drew the "No entries are stored yet"
+  // note, even on a store full of entries, and the entries it was supposed to show were never reachable from the panel.
+  OVERRIDES.unshift([
+    /\/preview/,
+    () => ({
+      text: '- [m_1] a boundary about retries\n',
+      bytes: 120,
+      listed: 1,
+      hidden: 0,
+      scopeKeys: ['workspace:w'],
+      scopeLabel: 'default-workspace',
+      surface: { sectionMaxBytes: 3584, recallMode: 'index' },
+    }),
+  ]);
+  OVERRIDES.unshift([
+    /\/list/,
+    () => ({
+      items: [{ id: 'm_listed_1', title: 'listed memory item', class: 'episode', scope: 'workspace', status: 'active', pinned: false, validFrom: 1_700_000_000_000, snippet: 'listed snippet' }],
+      total: 1,
+      offset: 0,
+      limit: 60,
+      hasMore: false,
+    }),
+  ]);
+  const { renderer, registrations, restore } = await mountClient({ dock: null });
+  try {
+    const panel = registrations.find((entry) => entry.slot === 'main');
+    const props = { t: (key) => key };
+    const render = async () => {
+      renderer.reset();
+      const tree = renderer.render(panel.component, props);
+      await renderer.runEffects();
+      renderer.reset();
+      return renderer.render(panel.component, props);
+    };
+    await render();
+    let tree = await render();
+    const tab = collect(tree, (node) => {
+      const kids = Array.isArray(node.children) ? node.children : [node.children];
+      return kids.some((child) => child === 'panel.index') && typeof node.props?.onClick === 'function';
+    })[0];
+    assert.ok(tab, 'the index tab control must be reachable');
+    tab.props.onClick();
+    tree = await render();
+    const toggle = collect(tree, (node) => {
+      const kids = Array.isArray(node.children) ? node.children : [node.children];
+      return kids.some((child) => child === 'panel.indexEntries') && typeof node.props?.onClick === 'function';
+    })[0];
+    assert.ok(toggle, 'the entries view switch must be reachable');
+    toggle.props.onClick();
+    tree = await render();
+    const textOf = (node) => (Array.isArray(node.children) ? node.children.join('') : String(node.children ?? ''));
+    const names = collect(tree, (node) => node.props?.className === 'loci-name').map(textOf);
+    assert.ok(names.includes('listed memory item'), 'the entries from /list items render');
+    const emptyNotes = collect(tree, (node) => node.props?.className === 'loci-empty-note').length;
+    assert.equal(emptyNotes, 0, 'the empty note must not claim nothing is stored while entries exist');
+  } finally {
+    OVERRIDES.length = 0;
+    restore();
+  }
+});
+
 test('the axis draws a different shape per class, and one flare for a cluster', async () => {
   // The four marks are a vocabulary, not decoration: diamond = boundary, sparkle = episode, star5 = procedure, flare = a cluster. This pins
   // the mapping at the level that renders, because a shape that silently falls back to the default makes the legend a lie.

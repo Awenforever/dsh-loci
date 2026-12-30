@@ -3353,7 +3353,11 @@ mark.loci-hit { background: var(--pd-card-warn, var(--dsw-alias-state-warn-prima
       const [view, setView] = useState('text');
       // Only when the reader asks for it: firing two requests on mount made the page sit on "Loading" while the store answered the heavier
       // list query first, and the entries view is a second question anyway.
-      const listed = useJson('/list?limit=60&status=any', { enabled: view === 'entries' });
+      // Round 251 (8.6.198): `/list` answers an empty query with `{items, total, …}` (search answers with `hits`). The
+      // view used to read `.hits`, so it always showed "No entries are stored yet". It asks for `live=1` too: the
+      // entries this page describes are the ones the index would name — not archived or quarantined rows.
+      const listed = useJson('/list?limit=60&status=any&live=1', { enabled: view === 'entries' });
+      const listedItems = Array.isArray(listed.data?.items) ? listed.data.items : [];
       const ceiling = data?.surface?.sectionMaxBytes ?? null;
       const mode = data?.surface?.recallMode ?? null;
       const used = Number(data?.bytes ?? 0);
@@ -3417,9 +3421,9 @@ mark.loci-hit { background: var(--pd-card-warn, var(--dsw-alias-state-warn-prima
               null,
               h(ErrorLine, { error: listed.error, t }),
               listed.loading && listed.data === undefined ? h('div', { className: 'loci-muted' }, t('panel.loading')) : null,
-              (listed.data?.hits ?? []).length === 0
+              listedItems.length === 0
                 ? h('div', { className: 'loci-empty-note' }, t('panel.indexNoEntries'))
-                : (listed.data?.hits ?? []).map((hit) => h(Row, { key: hit.id, t, item: hit, onOpen })),
+                : listedItems.map((item) => h(Row, { key: item.id, t, item, onOpen })),
             )
           : data
             ? data.text.length === 0

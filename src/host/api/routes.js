@@ -444,7 +444,11 @@ export function registerApiRoutes(ctx, deps) {
     // An index without a query is still a question about which world is being listed: with `asOf` it must list the rows
     // that were current then (store.list uses the same temporal predicate and deleted-gap exclusion as search), not the
     // present head with a past timestamp attached (review finding F9: the empty-query branch used to ignore asOf).
-    const result = store.list({ scopeKeys, statuses, kinds, limit: PANEL_PAGE, offset, asOf });
+    // 8.6.198 (round 251): `live=1` restricts the empty-query listing to entries the index would name (not archived,
+    // not quarantined, not deleted). The panel's Index → Entries switch asks for it; without the parameter the
+    // administrative listing keeps every active head as before.
+    const liveOnly = url.searchParams.get('live') === '1';
+    const result = store.list({ scopeKeys, statuses, kinds, limit: PANEL_PAGE, offset, asOf, live: liveOnly });
     return json({ ...result, offset, limit: PANEL_PAGE, hasMore: offset + result.items.length < result.total });
   });
 
