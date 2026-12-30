@@ -81,6 +81,9 @@ export function findDuplicateGroups(store, options = {}) {
   const rawThreshold = numericInput(options.threshold);
   const threshold = Number.isFinite(rawThreshold) ? Math.max(0, Math.min(1, rawThreshold)) : SIMILARITY_THRESHOLD;
 
+  // 8.6.197 (round 250): "live, injectable" means the same gate the index/rule/recall passes: archived rows stay
+  // active + valid_to NULL, and quarantined rows stay active, so archived or withheld pairs used to appear as merge
+  // candidates. Exclude both here (and deleted_at stays explicit alongside status).
   const rows = store.db
     .prepare(
       `SELECT id, title, body, tags
@@ -88,7 +91,10 @@ export function findDuplicateGroups(store, options = {}) {
        WHERE m.revision = (SELECT MAX(revision) FROM memory x WHERE x.id = m.id)
          AND m.status = 'active'
          AND m.deleted_at IS NULL
+         AND m.archived_at IS NULL
          AND m.valid_to IS NULL
+         AND COALESCE(m.flags, '[]') NOT LIKE '%"instruction-like"%'
+         AND COALESCE(m.flags, '[]') NOT LIKE '%"index-echo"%'
        ORDER BY m.ord DESC
        LIMIT ?`,
     )
