@@ -107,6 +107,9 @@ function queryHash(request) {
     ...(request.withinClosed === true ? ['withinClosed'] : []),
     // 8.6.192: a non-empty classes/kinds list with no usable entry is closed, not "every class".
     ...(request.classFilterClosed === true ? ['classFilterClosed'] : []),
+    // 8.6.193: closed statuses/tags lists are closed result sets, distinct from the open default.
+    ...(request.statusesClosed === true ? ['statusesClosed'] : []),
+    ...(request.tagsClosed === true ? ['tagsClosed'] : []),
   ];
   return createHash('sha1').update(parts.join('\u0000'), 'utf8').digest('hex').slice(0, 16);
 }
@@ -214,8 +217,13 @@ function filterSql(base, alias = 'm') {
   // below, so this filter is skipped when `asOf` is set — otherwise time travel silently returns only the newest revision, which
   // looks authoritative and answers a question about the past with the present.
   if (base.asOf === undefined) {
-    parts.push(`${alias}.status IN (${base.statuses.map(() => '?').join(', ')})`);
-    params.push(...base.statuses);
+    // 8.6.193: an empty usable statuses list matches nothing explicitly (an empty IN list used to work in SQLite by
+    // accident; `1 = 0` keeps the intent readable and portable).
+    if (base.statuses.length === 0) parts.push('1 = 0');
+    else {
+      parts.push(`${alias}.status IN (${base.statuses.map(() => '?').join(', ')})`);
+      params.push(...base.statuses);
+    }
   }
   // Archived entries are deliberately out of the way, so recall does not return them. They are not hidden — `loci_get`
   // reads one by id and the panel lists them — because "I know this exists and I am not using it" is a state a person
@@ -588,7 +596,8 @@ export function lexicalDetail(row, plan) {
  *   `limit`, `cursor`, `detail`, `sessionId`, `scopeKey`, `channel`. An explicit `scopeKeys: []`
  *   closes the search; omitting `scopeKeys` keeps the whole-tree default for within/excluding callers.
  *   A supplied non-empty `within` with no usable node id also closes the search, as do a supplied `scopeKeys`
- *   array with no usable key and a non-empty `classes` / `kinds` list with no usable entry.
+ *   array with no usable key, a non-empty `classes` / `kinds` list with no usable entry, and a supplied
+ *   `statuses` / `tags` value that is not an array or is a non-empty array with no usable entry.
  * @returns `{total, matchedTotal, partial, returned, hasMore, cursor, channels, tookMs, hits}`.
  */
 export async function search(store, request) {
@@ -613,10 +622,31 @@ export async function search(store, request) {
     const value = request[key];
     return Array.isArray(value) && value.length > 0 && !value.some((c) => typeof c === 'string' && c !== '');
   });
+  // 8.6.193: statuses and tags are filter arrays too. Normalize supplied values to usable non-empty strings so a
+  // non-array value or a non-string entry never reaches SQLite as an unbound parameter type and a supplied filter that
+  // names nothing cannot silently widen. Omitted/null `statuses` keeps the ['active'] default; an empty `statuses` list
+  // already matched nothing (now closed explicitly); an empty `tags: []` stays the documented "no tag filter".
+  const statusesSupplied = request.statuses !== undefined && request.statuses !== null;
+  const usableStatuses = Array.isArray(request.statuses)
+    ? request.statuses.filter((s) => typeof s === 'string' && s !== '')
+    : [];
+  const statusesClosed =
+    statusesSupplied && (!Array.isArray(request.statuses) || usableStatuses.length === 0);
+  const statuses = statusesSupplied ? usableStatuses : ['active'];
+  const tagsSupplied = request.tags !== undefined && request.tags !== null;
+  const usableTags = Array.isArray(request.tags)
+    ? request.tags.filter((t) => typeof t === 'string' && t !== '')
+    : [];
+  const tagsClosed =
+    tagsSupplied && (!Array.isArray(request.tags) || (request.tags.length > 0 && usableTags.length === 0));
   const scoped = {
     ...request,
     scopeKeys: usableScopeKeys,
     scopeKeysClosed,
+    statuses,
+    statusesClosed,
+    tags: usableTags,
+    tagsClosed,
     within: Array.isArray(request.within) ? request.within : [],
     withinClosed,
     classFilterClosed,
@@ -650,10 +680,11 @@ export async function search(store, request) {
   const emptyPage = { total: 0, matchedTotal: 0, partial: false, returned: 0, limit, hasMore: false, cursor: null, channels: [], tookMs: 0, hits: [] };
   const cursor = decodeCursor(scoped.cursor);
   if (scoped.cursor !== undefined && cursor === undefined) return { ...emptyPage, error: 'cursor-invalid' };
-  // 8.6.190 / 8.6.191 / 8.6.192: a supplied read set with no usable key, a supplied non-empty `within` with no
-  // usable node id, or a non-empty `classes`/`kinds` list with no usable entry has no result set at all. Checked
-  // before the query-plan shortcut so a valid cursor still reports cursor-mismatch and no candidate query runs.
-  if (scopeKeysClosed || withinClosed || classFilterClosed) {
+  // 8.6.190 / 8.6.191 / 8.6.192 / 8.6.193: a supplied read set with no usable key, a supplied non-empty `within` with
+  // no usable node id, a non-empty `classes`/`kinds` list with no usable entry, or a supplied `statuses`/`tags` value
+  // with no usable entry has no result set at all. Checked before the query-plan shortcut so a valid cursor still
+  // reports cursor-mismatch and no candidate query runs.
+  if (scopeKeysClosed || withinClosed || classFilterClosed || statusesClosed || tagsClosed) {
     if (cursor !== undefined) return { ...emptyPage, error: 'cursor-mismatch' };
     return { ...emptyPage };
   }
@@ -668,13 +699,15 @@ export async function search(store, request) {
     scopeKeysClosed,
     withinClosed,
     classFilterClosed,
+    statusesClosed,
+    tagsClosed,
     // The provenance bounds. `within` unions subtrees, `excluding` subtracts from the result; both are node ids (a
     // node id also selects everything beneath it). Empty means the whole tree.
     within: Array.isArray(request.within) ? request.within : [],
     excluding: Array.isArray(request.excluding) ? request.excluding : [],
     includeArchived: request.includeArchived === true,
     includeQuarantined: request.includeQuarantined === true,
-    statuses: scoped.statuses ?? ['active'],
+    statuses: scoped.statuses,
     kinds: scoped.kinds,
     classes: Array.isArray(scoped.classes) ? scoped.classes : [],
     now: scoped.now ?? Date.now(),
@@ -996,10 +1029,12 @@ function listRecent(store, request, options) {
     asOf: Number.isFinite(request.asOf) ? request.asOf : undefined,
   });
   const tagClauses =
-    Array.isArray(request.tags) && request.tags.length > 0
-      ? ` AND ${request.tags.map(() => 'EXISTS (SELECT 1 FROM json_each(m.tags) WHERE value = ?)').join(' AND ')}`
-      : '';
-  const tagParams = Array.isArray(request.tags) ? request.tags : [];
+    request.tagsClosed === true
+      ? ' AND 1 = 0'
+      : Array.isArray(request.tags) && request.tags.length > 0
+        ? ` AND ${request.tags.map(() => 'EXISTS (SELECT 1 FROM json_each(m.tags) WHERE value = ?)').join(' AND ')}`
+        : '';
+  const tagParams = request.tagsClosed === true ? [] : Array.isArray(request.tags) ? request.tags : [];
   const total = Number(
     store.db
       .prepare(`SELECT COUNT(*) AS n FROM memory m WHERE ${filter.sql}${tagClauses}`)
@@ -1064,6 +1099,8 @@ function hashForListing(request) {
     scopeKeysClosed: request.scopeKeysClosed === true,
     withinClosed: request.withinClosed === true,
     classFilterClosed: request.classFilterClosed === true,
+    statusesClosed: request.statusesClosed === true,
+    tagsClosed: request.tagsClosed === true,
     statuses: request.statuses ?? ['active'],
     kinds: request.kinds,
     classes: request.classes,
