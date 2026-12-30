@@ -2934,7 +2934,25 @@ export class Store {
    */
   spaceShape() {
     const view = this.muPositions();
-    const ages = view.entries
+    // 8.6.203 (round 256): the Stats tab serves this shape beside provenanceTree(), which since 8.6.201 counts live,
+    // injectable entries only; muPositions() still maps archived entries for the axis (r125) and includes quarantined
+    // heads, so the same /api/loci/space answer used to report two different totals. Restrict the shape to the same
+    // current live/injectable heads (h.status = 'active', not deleted, not archived, no instruction-like / index-echo
+    // flags) and recompute regions/ages from those entries. muPositions() itself is unchanged: show/axis keep tracking
+    // archived entries for position and budget.
+    const liveIds = new Set(
+      this.db
+        .prepare(
+          `SELECT m.id FROM memory m JOIN memory_head h ON h.ord = m.ord
+            WHERE h.status = 'active' AND m.deleted_at IS NULL AND m.archived_at IS NULL
+              AND COALESCE(m.flags, '[]') NOT LIKE '%"instruction-like"%'
+              AND COALESCE(m.flags, '[]') NOT LIKE '%"index-echo"%'`,
+        )
+        .all()
+        .map((row) => row.id),
+    );
+    const liveEntries = view.entries.filter((entry) => liveIds.has(entry.id));
+    const ages = liveEntries
       .map((entry) => Number(entry.age))
       .filter((value) => Number.isFinite(value))
       .sort((a, b) => a - b);
@@ -2950,11 +2968,13 @@ export class Store {
             youngest: ages[0],
           };
 
+    const regions = { entrance: 0, digesting: 0, habitat: 0, compressing: 0, forgotten: 0, unknown: 0 };
+    for (const entry of liveEntries) regions[entry.region] = (regions[entry.region] ?? 0) + 1;
     return {
       now: view.now,
-      total: view.entries.length,
-      regions: view.regions,
-      untracked: view.untracked,
+      total: liveEntries.length,
+      regions,
+      untracked: liveEntries.filter((entry) => !entry.tracked).length,
       ages: summary,
     };
   }
