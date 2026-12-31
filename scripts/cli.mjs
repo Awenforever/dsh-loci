@@ -629,6 +629,16 @@ try {
           console.log(`    constraint: ${titleLine(view.constraint ?? '(none)')}`);
           if (view.exceptions.length > 0) console.log(`    exceptions: ${titleLine(view.exceptions.join('; '))}`);
           if (Object.keys(view.lineage).length > 0) console.log(`    lineage: ${JSON.stringify(view.lineage).slice(0, 300)}`);
+          // 8.6.209 (round 262): an operation can write text the sanitizer flags instruction-like / index-echo (the
+          // revision is then withheld from recall/search/injection until a person releases it, and boundary algebra
+          // refuses further moves on it since 8.6.207). Name the stored flags and the quarantine state here, as the
+          // operator `show` view already does, so the human output never hides that the result was withheld.
+          const viewFlags = Array.isArray(view.flags) ? view.flags : [];
+          if (viewFlags.length > 0) console.log(`    flags: ${titleLine(viewFlags.join(', '))}`);
+          const heldFlags = viewFlags.filter((flag) => flag === 'instruction-like' || flag === 'index-echo');
+          if (heldFlags.length > 0) {
+            console.log(`    withheld (${heldFlags.join(', ')}) — kept out of recall, search and injection until a person releases it`);
+          }
         }
       }
     } catch (error) {

@@ -102,7 +102,7 @@ test('POST /api/loci/boundary-op applies relax, returns the boundary view and pr
   assert.deepEqual(relaxed.body.entry.exceptions, ['read-only dashboards']);
   assert.equal(relaxed.body.entry.lineage.derivedFromBoundary, target.id);
   // The view never leaks the raw evidence body; it is the pure boundaryView shape.
-  assert.deepEqual(Object.keys(relaxed.body.entry).sort(), ['archived', 'constraint', 'exceptions', 'id', 'lineage', 'revision', 'strength', 'title']);
+  assert.deepEqual(Object.keys(relaxed.body.entry).sort(), ['archived', 'constraint', 'exceptions', 'flags', 'id', 'lineage', 'revision', 'strength', 'title']);
 
   const revisionBefore = p.store.get(target.id).entry.revision;
   const badOp = await api.post('/api/loci/boundary-op', { op: 'explode', id: target.id, reason: 'x' });

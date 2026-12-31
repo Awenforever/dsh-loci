@@ -348,6 +348,11 @@ export function boundaryView(entry) {
     exceptions: Array.isArray(entry.exceptions) ? entry.exceptions : [],
     lineage: entry.lineage && typeof entry.lineage === 'object' ? entry.lineage : {},
     archived: entry.archivedAt !== undefined && entry.archivedAt !== null,
+    // 8.6.209 (round 262): expose the stored flags so an operation result tells its caller when the new revision was
+    // withheld (instruction-like / index-echo) or redacted (secret-redacted). Without this the API/CLI envelope and
+    // the CLI human output showed a boundary that had just been quarantined as if it were ordinary; a returned copy
+    // keeps callers from mutating the stored flags array.
+    flags: Array.isArray(entry.flags) ? entry.flags.filter((flag) => typeof flag === 'string' && flag.length > 0) : [],
   };
 }
 
