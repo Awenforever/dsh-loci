@@ -585,7 +585,20 @@ export function importMarkdown(store, paths, options = {}) {
   for (const file of walked.files) {
     try {
       const parsed = fromMarkdown(readFileSync(file, 'utf8'));
-      if (parsed === undefined || typeof parsed.front.title !== 'string' || typeof parsed.body !== 'string') {
+      if (parsed === undefined || typeof parsed.body !== 'string') {
+        skipped += 1;
+        continue;
+      }
+      const front = parsed.front;
+      // 8.6.217 (round 270): the document header is validated. A front-matter note without a title (or with an
+      // explicit null title) is still treated as a foreign document and skipped silently, but a present title of
+      // another type is a malformed document and is reported instead of vanishing behind skipped + errors [].
+      if (front.title === undefined || front.title === null) {
+        skipped += 1;
+        continue;
+      }
+      if (typeof front.title !== 'string') {
+        errors.push({ file, error: 'title must be a string' });
         skipped += 1;
         continue;
       }
@@ -594,7 +607,20 @@ export function importMarkdown(store, paths, options = {}) {
       // document (counted in skipped, not an error). New exports do not write tombstones at all.
       // 8.6.47 (round 89, reviewer-r89 N1): the same goes for status "superseded" (a merged-away source) — not a live
       // memory, and importing it turned closed history into a live entry again.
-      if (parsed.front.status === 'deleted' || parsed.front.status === 'superseded') {
+      if (front.status === 'deleted' || front.status === 'superseded') {
+        skipped += 1;
+        continue;
+      }
+      // 8.6.217 (round 270): a present status must be a string (a number imported as active), and a present format
+      // must be 1 or 2 — the parser reads any number >= 2 with the current format's rules, so format: 3 was
+      // silently misread as format 2 and a string "2" fell back to the legacy format 1.
+      if (front.status !== undefined && front.status !== null && typeof front.status !== 'string') {
+        errors.push({ file, error: 'status must be a string' });
+        skipped += 1;
+        continue;
+      }
+      if (front.format !== undefined && front.format !== null && front.format !== 1 && front.format !== 2) {
+        errors.push({ file, error: 'format must be 1 or 2' });
         skipped += 1;
         continue;
       }
@@ -603,7 +629,6 @@ export function importMarkdown(store, paths, options = {}) {
       // entry in the fallback bucket, a non-boolean archived / pinned imported active / unpinned, and a non-string
       // evidence_quote / source_ref / path dropped the quote, citation or ancestry. Missing / null keeps the legacy
       // defaults (workspace, fallbackScopeKey, active, unpinned, no quote); anything else wrong refuses the file.
-      const front = parsed.front;
       if (front.scope !== undefined && front.scope !== null && (typeof front.scope !== 'string' || !SCOPE_KINDS.includes(front.scope))) {
         errors.push({ file, error: 'scope must be one of session, workspace, project or global' });
         skipped += 1;
