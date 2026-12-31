@@ -37,8 +37,8 @@ _As of 2026-12-19 (Asia/Shanghai)._
 
 | | Now |
 |---|---|
-| Version | **8.6.213**, schema v23 |
-| Distribution | **Published on npm as `latest`** — tag `v8.6.213`, OIDC provenance; also installable from the repository |
+| Version | **8.6.214**, schema v23 |
+| Distribution | **Published on npm as `latest`** — tag `v8.6.214`, OIDC provenance; also installable from the repository |
 | DSH compatibility | **Verified against DSH 0.3.0-rc.4, 0.3.0-rc.5 and 0.4.0-rc.1** — rc.4: official desktop install and isolated host: docked Memory card, real `loci_record`/`loci_recall` turns, no-dock three-card fallback, five Memory tabs + Refresh, dock side toggle; **rc.5 (2026-12-24, 8.6.79, isolated host on `valentines`)**: compat-probe 9/9 on the npm package and the desktop `app.asar`, Memory card `v8.6.79`, five Memory tabs, panel API write/read round trip (`hostVersion "0.3.0-rc.5"`), reload picks up the saved entry, 0 errors (Z.118); **rc.1 (2026-12-27, 8.6.156, isolated `bench` instance `loci-905` on `valentines`, DSH 0.4.0-rc.1 already installed)**: compat-probe 9/9 on the `@deepseek-ai/dsh@0.4.0-rc.1` npm package, Memory card `Memory v8.6.156`, five Memory tabs, panel API write/read round trip (`hostVersion "0.4.0-rc.1"`), reload picks up the saved entry, 0 page exceptions/errors/warnings (Z.200).; **TokenWorks 0.3.4 on `ustc-wjh` (2026-12-28, already-upgraded DSH 0.3.0-rc.5 boot commit `42235f1`; dsh-loci updated 8.4.2 → 8.6.177 from npm)**: `Memory v8.6.177` card in the dock strip, five Memory tabs, seven read-only GET panel API routes 200 (`hostVersion "0.3.0-rc.5"`, `schemaVersion 23`), position toggle right→left→right, no console error/exception and no `dsh-loci` host-log line (Z.222; plugin update + self-check on the already-upgraded app, not a replayed DSH upgrade) `engines.dsh` `>=0.2.2-rc.1 <0.5.0-0` |
 | Real model, end to end | **Verified** — in an isolated profile whose prompt named no tools, a real model recorded a constraint on its own (2026-11-21); on rc.4 a real `loci_record` → `loci_recall` round trip returned the written entry (2026-12-18) |
 | Trigger surface | **Named system-prompt section** delivered through `dsh-prompt-registry` (`loci-rules`); the `AGENTS.md` protocol block is only the fallback when the registry entry is absent |
@@ -70,7 +70,7 @@ From a local tarball:
 ```powershell
 npm pack --quiet
 $env:DSH_HOME = "$env:TEMP\loci-test"
-dsh plugin --profile web add <path>\dsh-loci-8.6.213.tgz
+dsh plugin --profile web add <path>\dsh-loci-8.6.214.tgz
 dsh --profile web --dump-config      # should list - id: dsh-loci
 ```
 

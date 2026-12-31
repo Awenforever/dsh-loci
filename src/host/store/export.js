@@ -92,6 +92,19 @@ function structuralLineage(value) {
 }
 
 /**
+ * 8.6.214 (round 267): a list field a document writes (tags, entities, exceptions, steps) must be a JSON array of
+ * strings when it is present. fromMarkdown now keeps a malformed bracket value as its raw text (it used to fabricate
+ * [] on a JSON syntax error and so silently dropped the list), and a present non-array tags / entities value was
+ * dropped while a non-string tag item was coerced by the store — the same rule 8.6.213 / round 266 applied to
+ * exceptions and steps. Missing stays fine ([] / the class default); anything present that is not an array of
+ * strings refuses the whole file with a named error.
+ */
+function arrayOfStringsProblem(field, value) {
+  if (value === undefined) return undefined;
+  return Array.isArray(value) && value.every((item) => typeof item === 'string') ? undefined : `${field} must be an array of strings`;
+}
+
+/**
  * Class-specific fields that belong in the projection (8.6.44, round 86).
  *
  * The first version of the Markdown export carried only the shared envelope (id, scope, class, tags, …). A boundary
@@ -228,7 +241,11 @@ export function fromMarkdown(text) {
       try {
         front[key] = JSON.parse(raw);
       } catch {
-        front[key] = [];
+        // 8.6.214 (round 267): a bracket value that is not valid JSON is kept as the raw text it is, never
+        // fabricated into [] — the empty array was indistinguishable from a real empty list and hid the syntax error
+        // (exceptions: ["valid waiver", / steps: ["step one", / tags: [alpha, beta] all imported as empty lists).
+        // importMarkdown then refuses a present list field that is not an array of strings.
+        front[key] = raw;
       }
     } else {
       try {
@@ -574,6 +591,20 @@ export function importMarkdown(store, paths, options = {}) {
       // skip it, instead of letting it poison the whole ≤200-entry batch as a '<batch>' error.
       const front = parsed.front;
       const importedClass = typeof front.class === 'string' ? front.class : undefined;
+      // 8.6.214 (round 267): tags / entities are list fields on every class; a present value must be an array of
+      // strings (a malformed JSON array now arrives here as raw text instead of []).
+      const tagsProblem = arrayOfStringsProblem('tags', front.tags);
+      if (tagsProblem !== undefined) {
+        errors.push({ file, error: tagsProblem });
+        skipped += 1;
+        continue;
+      }
+      const entitiesProblem = arrayOfStringsProblem('entities', front.entities);
+      if (entitiesProblem !== undefined) {
+        errors.push({ file, error: entitiesProblem });
+        skipped += 1;
+        continue;
+      }
       // 8.6.212 (round 265): restore only the validated structural lineage subset; the import's own derivesFrom record
       // below is written after it and is never replaced by the document's lineage.
       const restoredLineage = structuralLineage(front.lineage);
@@ -583,8 +614,10 @@ export function importMarkdown(store, paths, options = {}) {
         // 8.6.213 (round 266): a present exceptions field must be an array of strings. The old map(String) coerced
         // [null, 123, true, {"x":1}] into ["null","123","true","[object Object]"], and a present non-array was silently
         // dropped — while boundary algebra (8.6.210), the host tools and the MCP write facade refuse those items.
-        if (front.exceptions !== undefined && (!Array.isArray(front.exceptions) || front.exceptions.some((item) => typeof item !== 'string'))) {
-          errors.push({ file, error: 'exceptions must be an array of strings' });
+        // 8.6.214 (round 267): the shared helper also catches the malformed JSON array fromMarkdown used to hide as [].
+        const exceptionsProblem = arrayOfStringsProblem('exceptions', front.exceptions);
+        if (exceptionsProblem !== undefined) {
+          errors.push({ file, error: exceptionsProblem });
           skipped += 1;
           continue;
         }
@@ -599,8 +632,10 @@ export function importMarkdown(store, paths, options = {}) {
       } else if (importedClass === 'procedure') {
         // 8.6.213 (round 266): same rule for a procedure's steps; the old map(String) stored ["ok", 5, null] as
         // ["ok","5","null"] and a present non-array was silently dropped.
-        if (front.steps !== undefined && (!Array.isArray(front.steps) || front.steps.some((item) => typeof item !== 'string'))) {
-          errors.push({ file, error: 'steps must be an array of strings' });
+        // 8.6.214 (round 267): uses the shared helper, which also refuses a malformed JSON array kept as raw text.
+        const stepsProblem = arrayOfStringsProblem('steps', front.steps);
+        if (stepsProblem !== undefined) {
+          errors.push({ file, error: stepsProblem });
           skipped += 1;
           continue;
         }
