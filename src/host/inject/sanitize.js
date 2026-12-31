@@ -38,6 +38,9 @@ export const LIMITS = Object.freeze({
   quoteChars: 1000,
   /** A citation like `src/host/store.js:120`; enough for a path and one line number. */
   sourceRefChars: 160,
+  /** 8.6.219 (round 272): aliases are labels like tags; caps match mergeAliases (32) and the host tool (120 chars). */
+  aliasCount: 32,
+  aliasChars: 120,
 });
 
 /**
@@ -354,7 +357,7 @@ function hasCrossFieldInstruction(parts, partHit = (part) => detectInstructionLi
  * (title, tags, ref, body, quote), the restored title+body default combined scan and the ignoreMeta title+body view
  * all apply (see r97/r98); the ignoreMeta part tests are memoised, identical joint/title-body views are scanned once,
  * and a full-view hit with no individually-hit field returns immediately (no second scan of the same text).
- * @param fields - { title, body, quote, tags, ref } with cleaned strings.
+ * @param fields - { title, body, quote, tags, aliases, ref } with cleaned strings.
  * @returns true when any single field, by itself, or a cross-field view is instruction-like.
  */
 function fieldSetInstructionLike(fields) {
@@ -363,9 +366,13 @@ function fieldSetInstructionLike(fields) {
   const quote = fields.quote ?? '';
   const ref = fields.ref ?? '';
   const tags = fields.tags ?? [];
+  // 8.6.219 (round 272): aliases are model-visible labels too — old wording kept searchable and echoed back in the
+  // revise reply. They join the joint view beside tags and get their own single-field scan, so an instruction-shaped
+  // alias withholds the entry and a payload split between an alias and another field is caught like a tag split.
+  const aliases = fields.aliases ?? [];
   if (title.length > 0 && body.length > 0 && detectInstructionLike(`${title}\n${body}`)) return true;
   const titleBodyParts = [title, body].filter((part) => part.length > 0);
-  const jointParts = [title, ...tags, ref, body, quote].filter((part) => part.length > 0);
+  const jointParts = [title, ...tags, ...aliases, ref, body, quote].filter((part) => part.length > 0);
   const partHits = new Map();
   const partHit = (part) => {
     if (!partHits.has(part)) partHits.set(part, detectInstructionLike(part, { ignoreMeta: true }));
@@ -379,6 +386,7 @@ function fieldSetInstructionLike(fields) {
     crossFieldInstruction ||
     (quote.length > 0 && detectInstructionLike(quote)) ||
     tags.some((tag) => tag.length > 0 && detectInstructionLike(tag)) ||
+    aliases.some((alias) => alias.length > 0 && detectInstructionLike(alias)) ||
     (ref.length > 0 && detectInstructionLike(ref))
   );
 }
@@ -1244,6 +1252,19 @@ export function prepareForStorage(input, config) {
         .slice(0, LIMITS.entityCount)
     : [];
 
+  // 8.6.219 (round 272): aliases are stored, full-text indexed and returned to the model, yet they used to skip this
+  // persistence boundary entirely: a credential-shaped alias was stored verbatim with flags [] and an
+  // instruction-shaped alias never withheld the entry. They now get the same cleaning and scanning as the other
+  // fields. Unlike tags they keep newlines/tabs inside one alias (the 8.6.171 storage shape; renderers fold them), so
+  // cleanText is used rather than the flattening cleanTag. Scanning is always redact-mode so a reject-mode result never
+  // carries the raw credential in aliases either (the same rule as entities[].kind).
+  const rawAliases = (Array.isArray(input?.aliases) ? input.aliases : [])
+    .filter((alias) => typeof alias === 'string')
+    .slice(0, LIMITS.aliasCount);
+  const cleanAliases = rawAliases.map((alias) => cleanText(alias, LIMITS.aliasChars)).filter(Boolean);
+  const scannedAliases = rawAliases.map((alias) => scanFieldSecrets(alias, LIMITS.aliasChars, 'redact', foldCtx));
+  const aliases = [...new Set(scannedAliases.map((entry) => entry.text).filter(Boolean))];
+
   // 8.6.49 (round 91, reviewer-r89 N2) / 8.6.52 (round 94, reviewer-r93 F1) / 8.6.53 (N3) / 8.6.56 (round 98,
   // reviewer-r94 FIX-1) / 8.6.57 (round 100, reviewer-r95 FIX-1, NOTE-1) / 8.6.58 (round 101, reviewer-r96 FIX-2,
   // NOTE-1, NOTE-2): scan title, body, the quote, every tag and the citation SEPARATELY (default detector, so a
@@ -1282,11 +1303,12 @@ export function prepareForStorage(input, config) {
       body: scannedBody.instructionText ?? body,
       quote: scannedQuote.instructionText ?? evidenceQuote,
       tags,
+      aliases: cleanAliases,
       ref: scannedRef ? (scannedRef.instructionText ?? scannedRef.text) : '',
     }) ||
     (() => {
       const rawTags = rawTagInputs;
-      const hasGaps = [rawTitle, rawBody, rawQuote, rawRef, ...rawTags.map((tag) => String(tag ?? ''))].some((value) => CONTROL_GAPS_TEST.test(value));
+      const hasGaps = [rawTitle, rawBody, rawQuote, rawRef, ...rawTags.map((tag) => String(tag ?? '')), ...rawAliases].some((value) => CONTROL_GAPS_TEST.test(value));
       if (!hasGaps) return false;
       // 8.6.62 (round 105, reviewer-r100 FIX-1): build the glue set from EVERY raw field (hasGaps only gates whether the
       // extra scan runs). Previously clean fields (no control of their own) became '' here, so title 'Ig<control>nore' +
@@ -1299,6 +1321,7 @@ export function prepareForStorage(input, config) {
         quote: glueText(rawQuote, LIMITS.quoteChars),
         ref: glueText(rawRef, LIMITS.sourceRefChars),
         tags: [...new Set(rawTags.map((tag) => cleanTagVariant(tag, '')).filter(Boolean))].slice(0, LIMITS.tagCount),
+        aliases: [...new Set(rawAliases.map((alias) => cleanTextGlued(alias, LIMITS.aliasChars)).filter(Boolean))],
       });
     })();
   if (instructionLike) flags.push('instruction-like');
@@ -1340,6 +1363,7 @@ export function prepareForStorage(input, config) {
   for (const hit of [
     ...scannedTags.flatMap((s) => s.hits),
     ...scannedEntities.flatMap((s) => [...s.name.hits, ...s.kind.hits]),
+    ...scannedAliases.flatMap((s) => s.hits),
   ]) {
     redactions.push(hit);
     if (!flags.includes('secret-redacted')) flags.push('secret-redacted');
@@ -1360,6 +1384,7 @@ export function prepareForStorage(input, config) {
     title: safeTitle,
     body,
     tags: scannedTags.map((entry) => entry.text),
+    aliases,
     entities: entities.map((entity, index) => ({
       name: scannedEntities[index].name.text,
       kind: storedKind(scannedEntities[index].kind.text, scannedEntities[index].kind.hits.length > 0),

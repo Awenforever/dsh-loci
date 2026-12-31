@@ -552,7 +552,6 @@ export class Store {
         ...input,
         expectedRevision: sameTitle.revision,
         status,
-        preparedOverride: prepared,
       });
     }
 
@@ -628,7 +627,9 @@ export class Store {
         exceptions: Array.isArray(input.exceptions) ? input.exceptions : [],
         // A brand new entry has no revision history, so its lineage is empty. It is filled by `update()`.
         lineage: input.lineage ?? {},
-        aliases: Array.isArray(input.aliases) ? input.aliases : [],
+        // 8.6.219 (round 272): store what the sanitizer prepared (secret-scanned, instruction-scanned), not the raw
+        // caller list. prepareForStorage always returns an array; the fallback only covers a synthetic prepared value.
+        aliases: Array.isArray(prepared.aliases) ? prepared.aliases : [],
         revisionReason: null,
         // It has just been written, so it is as processed as it will ever be.
         muProducedNow: true,
@@ -745,6 +746,15 @@ export class Store {
     // title-only update erased the entry's text. A claim/reversal does not inherit the old support.
     const inheritedBody = typeof input.body === 'string' ? input.body : String(head.row.body ?? '');
     const inheritedEvidence = input.evidence !== undefined ? input.evidence : (substantive ? {} : parseJsonObject(head.row.evidence));
+    // 8.6.219 (round 272): aliases join the prepared field set. Merge first (incoming or inherited, plus the old-title
+    // alias) so the list that is actually stored is the list the sanitizer scans for secrets and instruction-like text.
+    // The order and caps are unchanged from mergeAliases (32 aliases, trimmed, deduplicated).
+    const mergedAliases = substantive
+      ? mergeAliases([], Array.isArray(input.aliases) ? input.aliases : [])
+      : mergeAliases(
+          Array.isArray(input.aliases) ? input.aliases : parseJsonArray(head.row.aliases),
+          [head.row.title_norm, input.previousAlias],
+        );
     const effective = {
       ...input,
       title: inheritedTitle,
@@ -752,8 +762,11 @@ export class Store {
       evidence: inheritedEvidence,
       tags: inheritedTags,
       entities: inheritedEntities,
+      aliases: mergedAliases,
     };
-    const prepared = input.preparedOverride ?? prepareForStorage(effective, { secretPolicy: this.live('secretPolicy') });
+    // 8.6.219 (round 272): always prepare here (the write() same-title path used to hand over an override prepared
+    // without the merged aliases, which would have skipped the scan of the inherited old-title alias).
+    const prepared = prepareForStorage(effective, { secretPolicy: this.live('secretPolicy') });
     const lesson = this.#lessonFields(input);
     if (prepared.rejected) {
       throw new MemoryRejectedError(`memory contains a high-confidence secret (${prepared.redactions.join(', ')})`);
@@ -795,6 +808,7 @@ export class Store {
           typeof evidence.quote === 'string' ? evidence.quote : '',
           typeof evidence.ref === 'string' ? evidence.ref : '',
           ...(Array.isArray(prepared.tags) ? prepared.tags : []),
+          ...(Array.isArray(prepared.aliases) ? prepared.aliases : []),
           ...(Array.isArray(prepared.entities) ? prepared.entities.flatMap((entity) => [entity?.name, entity?.kind]) : []),
         ];
         // 8.6.59 (round 102, reviewer-r97 NOTE-1): only complete placeholders scanSecrets can actually emit count;
@@ -902,12 +916,9 @@ export class Store {
         // After a reversal, "回滚窗口 30 分钟" would match an entry that says 45 minutes. That is not
         // discoverability, it is a wrong answer with a helpful shape. Callers that decide a particular old term is
         // still a fair way to find the new claim can name it: `aliases` is then taken as given.
-        aliases: substantive
-          ? mergeAliases([], Array.isArray(input.aliases) ? input.aliases : [])
-          : mergeAliases(
-              Array.isArray(input.aliases) ? input.aliases : parseJsonArray(head.row.aliases),
-              [head.row.title_norm, input.previousAlias],
-            ),
+        // 8.6.219 (round 272): these are the PREPARED aliases computed from mergedAliases above — the raw list is
+        // never stored without the secret scan / instruction-like scan.
+        aliases: Array.isArray(prepared.aliases) ? prepared.aliases : mergedAliases,
         // Evidence is the support for a claim. When the claim changed, the old support supports the old words; it
         // has to be restated, and inheriting it would hang someone else's proof on a new statement. 8.6.48 (round 90):
         // write the PREPARED evidence computed above — this line used to override it with the caller's raw object, so
