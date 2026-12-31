@@ -777,6 +777,8 @@ window.__ModuleLoader__.load({
       'panel.confirmReleaseQuarantine': 'Release it into recall?',
       'panel.quarantined': 'Quarantined (withheld from recall)',
       'panel.quarantinedHint': 'Entries the safety gate keeps out of recall and injection because their text reads like an instruction to a model or echoes the stored index. They are not awaiting approval: if you have read one and judge it benign, Release from quarantine lifts that gate for the current text (a later edit is sanitised again).',
+      // 8.6.211 (round 264): the detail view marks a withheld entry in place and says why boundary operations are absent.
+      'panel.withheldDetailNote': 'Kept out of recall, search and injection until a person releases it from quarantine; boundary operations are unavailable while it is held.',
       'panel.clearDispute': 'Clear',
       'panel.open': 'Open',
       'panel.reviewHint': 'Only entries that could be injected are listed. A summary of a past session is history, not a claim.',
@@ -1486,6 +1488,7 @@ mark.loci-hit { background: var(--pd-card-warn, var(--dsw-alias-state-warn-prima
 .loci-error { color: var(--pd-card-danger, var(--dsw-alias-state-error-primary)); font-size: 12px; margin: 6px 0; }
 .loci-boundary-ops { margin: 14px 0 4px; padding: 2px 12px 12px; border: 1px solid var(--pd-card-border, var(--dsw-alias-border-l1)); border-radius: 8px; background: var(--dsw-alias-bg-layer-1); }
 .loci-boundary-notice { margin: 10px 0 0; }
+.loci-quarantine-note { margin: 10px 0 4px; padding: 8px 10px; border: 1px solid var(--pd-card-border, var(--dsw-alias-border-l1)); border-radius: 6px; background: var(--dsw-alias-bg-layer-1); font-size: 12px; line-height: 18px; }
 .loci-boundary-ops .loci-section { margin-top: 12px; }
 .loci-boundary-form { display: flex; flex-wrap: wrap; gap: 8px 12px; margin: 8px 0; }
 .loci-boundary-field { display: flex; flex-direction: column; gap: 4px; flex: 1 1 150px; min-width: 0; font-size: 12px; color: var(--pd-card-muted, var(--dsw-alias-label-secondary)); }
@@ -2941,6 +2944,10 @@ mark.loci-hit { background: var(--pd-card-warn, var(--dsw-alias-state-warn-prima
           });
           const updated = result?.entry;
           const revision = updated?.revision;
+          // 8.6.211 (round 264): the operation envelope carries the stored flags (8.6.209); name the quarantine in the
+          // result line so an operator is not left with "relax ok" while the Boundary operations card disappears.
+          const updatedFlags = Array.isArray(updated?.flags) ? updated.flags.filter((flag) => typeof flag === 'string' && flag.length > 0) : [];
+          const quarantinedFlags = updatedFlags.filter((flag) => flag === 'instruction-like' || flag === 'index-echo');
           heldRevisionRef.current = typeof revision === 'number' ? revision : undefined;
           // Hold the server-confirmed values until /item lands: dropping the overrides here showed the old strength and
           // exceptions next to the new-revision notice while the reload was in flight (8.6.35).
@@ -2952,7 +2959,7 @@ mark.loci-hit { background: var(--pd-card-warn, var(--dsw-alias-state-warn-prima
             setExceptionsText(undefined);
           }
           setReason('');
-          onNotice?.(`${op} ok${revision === undefined ? '' : ` · rev ${revision}`}`);
+          onNotice?.(`${op} ok${revision === undefined ? '' : ` · rev ${revision}`}${quarantinedFlags.length > 0 ? ` · withheld (${quarantinedFlags.join(', ')})` : ''}`);
           onDone?.();
           outcomeRef.current = 'ok';
         } catch (failure) {
@@ -3220,6 +3227,17 @@ mark.loci-hit { background: var(--pd-card-warn, var(--dsw-alias-state-warn-prima
                     ),
                 h('span', { className: 'loci-detail-chip is-quiet' }, `${fmtDate(entry.validFrom)} → ${entry.validTo === null ? 'now' : fmtDate(entry.validTo)}`),
               ),
+              // 8.6.211 (round 264): a withheld entry keeps its flags in Properties, but the state deserves a plain line:
+              // the gate keeps it out of recall/search/injection and the Boundary operations card is hidden while held.
+              (() => {
+                const heldFlags = Array.isArray(entry.flags) ? entry.flags.filter((flag) => flag === 'instruction-like' || flag === 'index-echo') : [];
+                if (heldFlags.length === 0) return null;
+                return h(
+                  'div',
+                  { className: 'loci-quarantine-note', role: 'status', 'data-loci-quarantine': 'withheld', title: t('panel.quarantinedHint') },
+                  `${t('panel.quarantined')} · ${heldFlags.join(', ')} · ${t('panel.withheldDetailNote')}`,
+                );
+              })(),
               // Operator boundary operations (8.6.34): single-entry algebra on a live rule — relax / tighten / retire.
               // Multi-entry moves (merge, split, synthesize, resolve) need several ids, so they stay in the CLI/API.
               // The result line lives in Detail so a retire (which archives the entry and hides the card) still reports

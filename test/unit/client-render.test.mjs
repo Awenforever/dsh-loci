@@ -3157,3 +3157,73 @@ test('R85-F2: a reload landing a later revision than the relax response still dr
     restore();
   }
 });
+
+test('the panel marks a withheld entry and reports when a boundary operation lands in quarantine', async () => {
+  let item = { revision: 1, strength: 'hard', exceptions: [], archivedAt: null, flags: [] };
+  let reply = null;
+  const entryView = () => ({ id: 'm_q1', revision: item.revision, class: 'boundary', status: 'active', title: 'quarantine rule', body: 'never deploy on fridays', whenCondition: 'never deploy on fridays', strength: item.strength, exceptions: item.exceptions.slice(), archivedAt: item.archivedAt, flags: item.flags.slice(), pinned: false, scope: 'workspace', scopeLabel: 'workspace', validFrom: 1_700_000_000_000, validTo: null, budget: null });
+  OVERRIDES.unshift([/\/activity/, () => ({ items: [{ id: 'm_q1', action: 'recorded', ts: 1_700_000_000_000, title: 'quarantine rule', chain: ['recorded'], class: 'boundary', scope: 'workspace' }] })]);
+  OVERRIDES.unshift([/\/item/, () => ({ entry: entryView(), edges: [], history: [{ revision: item.revision, status: 'active', validFrom: 1_700_000_000_000, validTo: null }] })]);
+  const { renderer, registrations, restore } = await mountClient({ dock: null });
+  const feed = globalThis.fetch;
+  globalThis.fetch = (url, init) => {
+    const target = String(url);
+    if (target.includes('/boundary-op') && reply !== null) {
+      const r = reply;
+      if (r.status === 200 && r.body?.entry) {
+        item = {
+          revision: r.body.entry.revision ?? item.revision,
+          strength: r.body.entry.strength ?? item.strength,
+          exceptions: Array.isArray(r.body.entry.exceptions) ? r.body.entry.exceptions.slice() : item.exceptions,
+          flags: Array.isArray(r.body.entry.flags) ? r.body.entry.flags.slice() : item.flags,
+          archivedAt: item.archivedAt,
+        };
+      }
+      return Promise.resolve({ ok: r.status === 200, status: r.status, text: () => Promise.resolve(JSON.stringify(r.body)) });
+    }
+    return feed(url, init);
+  };
+  try {
+    const panel = registrations.find((entry) => entry.slot === 'main');
+    const props = { t: (key) => key };
+    const render = async () => {
+      renderer.reset();
+      const tree = renderer.render(panel.component, props);
+      await renderer.runEffects();
+      return tree;
+    };
+    const textOf = (node) => (Array.isArray(node.children) ? node.children.join('') : String(node.children ?? ''));
+    await render();
+    let tree = await render();
+    const row = collect(tree, (node) => node.type === 'button' && typeof node.props?.className === 'string' && node.props.className.includes('loci-feed-row'))[0];
+    assert.ok(row, 'feed row is reachable');
+    row.props.onClick();
+    await render();
+    tree = await render();
+    const notice = () => collect(tree, (node) => typeof node.props?.className === 'string' && node.props.className.split(' ').includes('loci-boundary-notice')).map(textOf);
+    const quarantine = () => collect(tree, (node) => node.props?.['data-loci-quarantine'] !== undefined).map(textOf);
+    assert.deepEqual(quarantine(), [], 'a live boundary with no flags shows no quarantine notice');
+    const field = (cls) => collect(tree, (node) => node.props?.className === cls)[0];
+    const button = (label) => collect(tree, (node) => node.type === 'button').find((node) => textOf(node) === label);
+    field('loci-boundary-reason').props.onChange({ target: { value: 'land in quarantine' } });
+    tree = await render();
+    field('loci-boundary-strength').props.onChange({ target: { value: 'soft' } });
+    tree = await render();
+    field('loci-boundary-exceptions').props.onChange({ target: { value: 'canary' } });
+    tree = await render();
+    reply = { status: 200, body: { op: 'relax', id: 'm_q1', archived: [], entry: { id: 'm_q1', revision: 2, strength: 'soft', exceptions: ['canary'], archived: false, flags: ['instruction-like'] } } };
+    button('panel.boundaryRelax').props.onClick();
+    await render();
+    tree = await render();
+    tree = await render();
+    assert.ok(notice().some((line) => line.includes('relax ok · rev 2') && line.includes('withheld (instruction-like)')), `the success notice names the quarantine: ${JSON.stringify(notice())}`);
+    const notes = quarantine();
+    assert.equal(notes.length, 1, 'the reloaded withheld entry shows one quarantine banner');
+    assert.ok(notes[0].includes('panel.quarantined') && notes[0].includes('instruction-like') && notes[0].includes('panel.withheldDetailNote'), `banner explains the state: ${JSON.stringify(notes)}`);
+    assert.equal(collect(tree, (node) => node.props?.className === 'loci-boundary-ops').length, 0, 'Boundary operations are hidden while the boundary is withheld');
+  } finally {
+    globalThis.fetch = feed;
+    OVERRIDES.length = 0;
+    restore();
+  }
+});
