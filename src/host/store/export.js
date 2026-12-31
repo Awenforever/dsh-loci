@@ -116,6 +116,15 @@ function stringProblem(field, value) {
 }
 
 /**
+ * 8.6.216 (round 269): a present boolean flag must be a boolean (null is treated like absent). `archived: "true"` or
+ * `pinned: 1` used to fail the `=== true` test and import the entry active / unpinned without a word.
+ */
+function booleanProblem(field, value) {
+  if (value === undefined || value === null) return undefined;
+  return typeof value === 'boolean' ? undefined : `${field} must be a boolean`;
+}
+
+/**
  * Class-specific fields that belong in the projection (8.6.44, round 86).
  *
  * The first version of the Markdown export carried only the shared envelope (id, scope, class, tags, …). A boundary
@@ -589,18 +598,63 @@ export function importMarkdown(store, paths, options = {}) {
         skipped += 1;
         continue;
       }
+      // 8.6.216 (round 269): the envelope fields the importer reads are validated when present. A typo'd scope
+      // ("workspce") or a numeric scope used to fall back to workspace, a non-string scope_key silently landed the
+      // entry in the fallback bucket, a non-boolean archived / pinned imported active / unpinned, and a non-string
+      // evidence_quote / source_ref / path dropped the quote, citation or ancestry. Missing / null keeps the legacy
+      // defaults (workspace, fallbackScopeKey, active, unpinned, no quote); anything else wrong refuses the file.
+      const front = parsed.front;
+      if (front.scope !== undefined && front.scope !== null && (typeof front.scope !== 'string' || !SCOPE_KINDS.includes(front.scope))) {
+        errors.push({ file, error: 'scope must be one of session, workspace, project or global' });
+        skipped += 1;
+        continue;
+      }
+      if (front.scope_key !== undefined && front.scope_key !== null && (typeof front.scope_key !== 'string' || front.scope_key.length === 0)) {
+        errors.push({ file, error: 'scope_key must be a non-empty string' });
+        skipped += 1;
+        continue;
+      }
+      const archivedProblem = booleanProblem('archived', front.archived);
+      if (archivedProblem !== undefined) {
+        errors.push({ file, error: archivedProblem });
+        skipped += 1;
+        continue;
+      }
+      const pinnedProblem = booleanProblem('pinned', front.pinned);
+      if (pinnedProblem !== undefined) {
+        errors.push({ file, error: pinnedProblem });
+        skipped += 1;
+        continue;
+      }
+      const quoteProblem = stringProblem('evidence_quote', front.evidence_quote);
+      if (quoteProblem !== undefined) {
+        errors.push({ file, error: quoteProblem });
+        skipped += 1;
+        continue;
+      }
+      const sourceRefProblem = stringProblem('source_ref', front.source_ref);
+      if (sourceRefProblem !== undefined) {
+        errors.push({ file, error: sourceRefProblem });
+        skipped += 1;
+        continue;
+      }
+      const pathProblem = stringProblem('path', front.path);
+      if (pathProblem !== undefined) {
+        errors.push({ file, error: pathProblem });
+        skipped += 1;
+        continue;
+      }
       // Trust the document about where it came from; fall back only when the
       // file predates the scope fields.
-      const scope = SCOPE_KINDS.includes(parsed.front.scope) ? parsed.front.scope : 'workspace';
+      const scope = SCOPE_KINDS.includes(front.scope) ? front.scope : 'workspace';
       const scopeKey =
-        typeof parsed.front.scope_key === 'string' && parsed.front.scope_key.length > 0
-          ? parsed.front.scope_key
+        typeof front.scope_key === 'string' && front.scope_key.length > 0
+          ? front.scope_key
           : fallbackScopeKey;
       // 8.6.44 (round 86): read back the class-specific fields toMarkdown now writes. A document from an older export
       // simply has none of these lines and imports with the same defaults as before. Boundary exceptions containing a
       // line break are a legacy shape the Store refuses in any new revision (8.6.42/8.6.43): report that one file and
       // skip it, instead of letting it poison the whole ≤200-entry batch as a '<batch>' error.
-      const front = parsed.front;
       const importedClass = typeof front.class === 'string' ? front.class : undefined;
       // 8.6.215 (round 268): a named class must be one of the three classes; missing / null keeps the legacy episode
       // default of documents written before class existed. An unknown or non-string class used to reach Store.write,
