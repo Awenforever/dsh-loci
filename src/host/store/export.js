@@ -580,7 +580,15 @@ export function importMarkdown(store, paths, options = {}) {
       const importedFields = {};
       if (typeof front.when_condition === 'string' && front.when_condition.length > 0) importedFields.whenCondition = front.when_condition;
       if (importedClass === 'boundary') {
-        const exceptions = Array.isArray(front.exceptions) ? front.exceptions.map((item) => String(item)) : [];
+        // 8.6.213 (round 266): a present exceptions field must be an array of strings. The old map(String) coerced
+        // [null, 123, true, {"x":1}] into ["null","123","true","[object Object]"], and a present non-array was silently
+        // dropped — while boundary algebra (8.6.210), the host tools and the MCP write facade refuse those items.
+        if (front.exceptions !== undefined && (!Array.isArray(front.exceptions) || front.exceptions.some((item) => typeof item !== 'string'))) {
+          errors.push({ file, error: 'exceptions must be an array of strings' });
+          skipped += 1;
+          continue;
+        }
+        const exceptions = Array.isArray(front.exceptions) ? front.exceptions.slice() : [];
         if (hasLineBreakExceptions(exceptions)) {
           errors.push({ file, error: SINGLE_LINE_EXCEPTIONS_MESSAGE });
           skipped += 1;
@@ -589,9 +597,16 @@ export function importMarkdown(store, paths, options = {}) {
         importedFields.strength = front.strength === 'soft' || front.strength === 'advisory' ? front.strength : 'hard';
         importedFields.exceptions = exceptions;
       } else if (importedClass === 'procedure') {
+        // 8.6.213 (round 266): same rule for a procedure's steps; the old map(String) stored ["ok", 5, null] as
+        // ["ok","5","null"] and a present non-array was silently dropped.
+        if (front.steps !== undefined && (!Array.isArray(front.steps) || front.steps.some((item) => typeof item !== 'string'))) {
+          errors.push({ file, error: 'steps must be an array of strings' });
+          skipped += 1;
+          continue;
+        }
         if (typeof front.goal === 'string') importedFields.goal = front.goal;
         if (typeof front.outcome_key === 'string') importedFields.outcomeKey = front.outcome_key;
-        if (Array.isArray(front.steps)) importedFields.steps = front.steps.map((item) => String(item));
+        if (Array.isArray(front.steps)) importedFields.steps = front.steps.slice();
         if (typeof front.verify_cmd === 'string') importedFields.verifyCmd = front.verify_cmd;
       } else if (importedClass === 'episode') {
         if (typeof front.attempt === 'string') importedFields.attempt = front.attempt;
