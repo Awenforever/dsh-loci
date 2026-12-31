@@ -56,6 +56,18 @@ function requireReason(reason) {
   return text.slice(0, 400);
 }
 
+/**
+ * 8.6.208 (round 261): title and body passed to relax / tighten / merge / resolve must be strings. These operations
+ * used to coerce with String(...) — `null` became the literal title "null", `123` became "123", an object became
+ * "[object Object]" — and a null title/body in a resolve patch passed the non-empty check (String(null) is not empty),
+ * wrote a revision and archived the losers while the survivor's text stayed unchanged. split / synthesize children
+ * already require strings (validateChild). Trim only strings; refuse anything else before any write.
+ */
+function stringField(value, name) {
+  if (typeof value !== 'string') throw new Error(`${name} must be a string`);
+  return value.trim();
+}
+
 function getBoundary(store, id) {
   if (typeof id !== 'string' || id.length === 0) throw new Error('boundary id is required');
   const entry = store.get(id).entry;
@@ -213,8 +225,8 @@ export function applyBoundaryOperation(store, op, input = {}) {
       }
     }
     const constraint = input.constraint === undefined ? entry.whenCondition : requireConstraint(input.constraint);
-    const title = input.title === undefined ? entry.title : String(input.title).trim();
-    const body = input.body === undefined ? entry.body : String(input.body).trim();
+    const title = input.title === undefined ? entry.title : stringField(input.title, 'title');
+    const body = input.body === undefined ? entry.body : stringField(input.body, 'body');
     if (!title || !body) throw new Error('boundary title and body must not be empty');
     const changed =
       strength !== currentStrength ||
@@ -247,8 +259,8 @@ export function applyBoundaryOperation(store, op, input = {}) {
     // up front, inside the transaction, before anything is written.
     const strength = input.strength === undefined ? undefined : requireStrength(input.strength, target.strength ?? 'hard');
     const exceptions = input.exceptions === undefined ? undefined : normalizeExceptions(input.exceptions);
-    const title = input.title === undefined ? undefined : String(input.title).trim();
-    const body = input.body === undefined ? undefined : String(input.body).trim();
+    const title = input.title === undefined ? undefined : stringField(input.title, 'title');
+    const body = input.body === undefined ? undefined : stringField(input.body, 'body');
     if (title !== undefined && !title) throw new Error('title must not be empty');
     if (body !== undefined && !body) throw new Error('body must not be empty');
     const result = store.merge({
@@ -303,8 +315,14 @@ export function applyBoundaryOperation(store, op, input = {}) {
       if (patch.constraint !== undefined) patch.constraint = requireConstraint(patch.constraint);
       if (patch.strength !== undefined) patch.strength = requireStrength(patch.strength, winner.strength);
       if (patch.exceptions !== undefined) patch.exceptions = normalizeExceptions(patch.exceptions);
-      if (patch.title !== undefined && !String(patch.title).trim()) throw new Error('title must not be empty');
-      if (patch.body !== undefined && !String(patch.body).trim()) throw new Error('body must not be empty');
+      if (patch.title !== undefined) {
+        patch.title = stringField(patch.title, 'title');
+        if (!patch.title) throw new Error('title must not be empty');
+      }
+      if (patch.body !== undefined) {
+        patch.body = stringField(patch.body, 'body');
+        if (!patch.body) throw new Error('body must not be empty');
+      }
       const updated = store.update(winner.id, {
         ...revisionPatch(winner, patch, { resolvedConflictWith: loserIds }, `resolve: ${reason}`),
         expectedRevision: winner.revision,
