@@ -676,6 +676,17 @@ export function importMarkdown(store, paths, options = {}) {
         typeof front.scope_key === 'string' && front.scope_key.length > 0
           ? front.scope_key
           : fallbackScopeKey;
+      // 8.6.218 (round 271): the scope key must belong to the scope. Every key in this codebase is `<kind>:...`
+      // (session:<id>, workspace:<hash>, project:<hash>, global:); before this, scope: "global" without a key landed
+      // in the caller's workspace fallback bucket, scope: "workspace" with scope_key "global:" imported into the
+      // global bucket while calling itself a workspace entry, and a project: key without a scope line resolved to the
+      // workspace default with a project key. Keyless legacy documents still use the fallback key when it carries the
+      // default workspace prefix.
+      if (!scopeKey.startsWith(`${scope}:`)) {
+        errors.push({ file, error: `scope_key must start with "${scope}:"` });
+        skipped += 1;
+        continue;
+      }
       // 8.6.44 (round 86): read back the class-specific fields toMarkdown now writes. A document from an older export
       // simply has none of these lines and imports with the same defaults as before. Boundary exceptions containing a
       // line break are a legacy shape the Store refuses in any new revision (8.6.42/8.6.43): report that one file and
