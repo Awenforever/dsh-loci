@@ -103,6 +103,12 @@ function requireStrength(value, fallback) {
 
 function normalizeExceptions(list) {
   if (!Array.isArray(list)) throw new Error('exceptions must be an array of strings');
+  // 8.6.210 (round 263): every item must be a string. The old `String(item).trim()` coerced non-strings into stored
+  // text — null became "null", 123 became "123", true became "true", an object became "[object Object]" — across
+  // relax / tighten (including addExceptions / removeExceptions), merge, resolve and the split / synthesize children.
+  // The error message always said "array of strings" and the host tools / MCP write facade already refuse non-string
+  // items; only boundary algebra coerced.
+  if (list.some((item) => typeof item !== 'string')) throw new Error('exceptions must be an array of strings');
   // One exception is one line of text: the panel edits the list as a textarea (one per line) and splits on line breaks,
   // so a stored exception containing a line break could never round-trip — it silently became two exceptions on the next
   // submit (reviewer-r78 N4). Refuse line breaks in the one normalizer every operation uses (8.6.36), instead of
@@ -110,7 +116,7 @@ function normalizeExceptions(list) {
   if (hasLineBreakExceptions(list)) {
     throw new Error(SINGLE_LINE_EXCEPTIONS_MESSAGE);
   }
-  const values = list.map((item) => String(item).trim()).filter(Boolean);
+  const values = list.map((item) => item.trim()).filter(Boolean);
   return [...new Set(values)];
 }
 
