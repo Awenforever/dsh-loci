@@ -35,6 +35,63 @@ function scalar(value) {
 }
 
 /**
+ * 8.6.212 (round 265): the structural part of `entry.lineage` that a markdown backup may write and a document may
+ * restore. Boundary algebra records `operation` (`boundary-algebra` / `split` / `synthesize` / `merge`), the source id
+ * (`derivedFromBoundary`, `splitFrom`), the source id list (`synthesizedFrom`, `resolvedConflictWith`) and, for a
+ * merge, `contributions`. Those survived neither export (toMarkdown never wrote a lineage line) nor import (every
+ * imported entry's lineage was replaced by `{ derivesFrom: { kind: 'import', file, originPath } }`), so a backup round
+ * trip turned a derived boundary back into an ordinary one.
+ *
+ * Only this structural subset travels: known operation names, bounded id strings, and bounded merge contribution rows
+ * (id, revision, class, status, muBorn). Free-text `reason`, `derivesFrom` (the export's own revision pointer), and
+ * unknown objects such as `proposals` are never exported or imported — an imported document cannot inject arbitrary
+ * text or shape into the lineage the model reads. The import still sets its own `derivesFrom` import record.
+ */
+const LINEAGE_OPERATIONS = new Set(['boundary-algebra', 'split', 'synthesize', 'merge']);
+const LINEAGE_ID_LIMIT = 120;
+
+function lineageId(value) {
+  return typeof value === 'string' && value.length > 0 && value.length <= LINEAGE_ID_LIMIT ? value : undefined;
+}
+
+function structuralLineage(value) {
+  let source = value;
+  if (typeof source === 'string') {
+    try {
+      source = JSON.parse(source);
+    } catch {
+      return undefined;
+    }
+  }
+  if (source === null || source === undefined || typeof source !== 'object' || Array.isArray(source)) return undefined;
+  const out = {};
+  if (typeof source.operation === 'string' && LINEAGE_OPERATIONS.has(source.operation)) out.operation = source.operation;
+  for (const key of ['derivedFromBoundary', 'splitFrom']) {
+    const id = lineageId(source[key]);
+    if (id !== undefined) out[key] = id;
+  }
+  for (const key of ['synthesizedFrom', 'resolvedConflictWith']) {
+    if (!Array.isArray(source[key])) continue;
+    const ids = source[key].slice(0, 32).map(lineageId).filter((id) => id !== undefined);
+    if (ids.length > 0) out[key] = ids;
+  }
+  if (Array.isArray(source.contributions)) {
+    const contributions = source.contributions
+      .slice(0, 64)
+      .filter((item) => item !== null && typeof item === 'object' && !Array.isArray(item) && lineageId(item.id) !== undefined)
+      .map((item) => ({
+        id: item.id,
+        revision: Number.isSafeInteger(item.revision) ? item.revision : null,
+        class: typeof item.class === 'string' ? item.class.slice(0, 40) : null,
+        status: typeof item.status === 'string' ? item.status.slice(0, 40) : null,
+        muBorn: Number.isFinite(item.muBorn) ? item.muBorn : null,
+      }));
+    if (contributions.length > 0) out.contributions = contributions;
+  }
+  return Object.keys(out).length > 0 ? out : undefined;
+}
+
+/**
  * Class-specific fields that belong in the projection (8.6.44, round 86).
  *
  * The first version of the Markdown export carried only the shared envelope (id, scope, class, tags, …). A boundary
@@ -76,6 +133,7 @@ function classFields(entry) {
  */
 export function toMarkdown(entry) {
   const evidenceQuote = typeof entry.evidence?.quote === 'string' && entry.evidence.quote.length > 0 ? entry.evidence.quote : null;
+  const lineage = structuralLineage(entry.lineage);
   const front = [
     '---',
     `format: ${EXPORT_FORMAT}`,
@@ -109,6 +167,8 @@ export function toMarkdown(entry) {
     // 8.6.44 (round 86): strength / exceptions / when_condition for a boundary, goal / outcome_key / steps /
     // verify_cmd for a procedure, attempt / outcome / next for an episode — so a round trip keeps what the entry says.
     ...classFields(entry).map(([key, value]) => `${key}: ${scalar(value)}`),
+    // 8.6.212 (round 265): boundary-algebra structural lineage, as one JSON object line (empty for ordinary entries).
+    ...(lineage === undefined ? [] : [`lineage: ${JSON.stringify(lineage)}`]),
     // 8.6.46 (round 88): lifecycle the person chose travels with the entry. Archived / pinned entries used to come
     // back active / unpinned on import because neither state was projected; soft-deleted tombstones are no longer
     // exported at all (exportMarkdown skips them) — see the notes there and in importMarkdown.
@@ -514,6 +574,9 @@ export function importMarkdown(store, paths, options = {}) {
       // skip it, instead of letting it poison the whole ≤200-entry batch as a '<batch>' error.
       const front = parsed.front;
       const importedClass = typeof front.class === 'string' ? front.class : undefined;
+      // 8.6.212 (round 265): restore only the validated structural lineage subset; the import's own derivesFrom record
+      // below is written after it and is never replaced by the document's lineage.
+      const restoredLineage = structuralLineage(front.lineage);
       const importedFields = {};
       if (typeof front.when_condition === 'string' && front.when_condition.length > 0) importedFields.whenCondition = front.when_condition;
       if (importedClass === 'boundary') {
@@ -562,6 +625,7 @@ export function importMarkdown(store, paths, options = {}) {
 
         // The chain this entry gets is its own, computed here. The exported one travels as ancestry.
         lineage: {
+          ...(restoredLineage ?? {}),
           derivesFrom: {
             kind: 'import',
             file,
