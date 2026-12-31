@@ -105,6 +105,17 @@ function arrayOfStringsProblem(field, value) {
 }
 
 /**
+ * 8.6.215 (round 268): a present scalar text field must be a string (null is treated like absent — a missing field
+ * and an explicit null both import with the column default). The old `typeof ... === 'string'` guards silently
+ * dropped a number / array / object / boolean written in the document: goal: 12345 imported with goal null,
+ * when_condition: 5 with no condition, attempt: 7 with attempt null, verify_cmd: true with null.
+ */
+function stringProblem(field, value) {
+  if (value === undefined || value === null) return undefined;
+  return typeof value === 'string' ? undefined : `${field} must be a string`;
+}
+
+/**
  * Class-specific fields that belong in the projection (8.6.44, round 86).
  *
  * The first version of the Markdown export carried only the shared envelope (id, scope, class, tags, …). A boundary
@@ -591,6 +602,15 @@ export function importMarkdown(store, paths, options = {}) {
       // skip it, instead of letting it poison the whole ≤200-entry batch as a '<batch>' error.
       const front = parsed.front;
       const importedClass = typeof front.class === 'string' ? front.class : undefined;
+      // 8.6.215 (round 268): a named class must be one of the three classes; missing / null keeps the legacy episode
+      // default of documents written before class existed. An unknown or non-string class used to reach Store.write,
+      // which stores anything not boundary / procedure as an episode — a typo like "boundry" silently turned a
+      // boundary document into an episode and dropped its when_condition / strength / exceptions.
+      if (front.class !== undefined && front.class !== null && (typeof front.class !== 'string' || !GENERATED_CLASSES.includes(front.class))) {
+        errors.push({ file, error: 'class must be episode, boundary or procedure' });
+        skipped += 1;
+        continue;
+      }
       // 8.6.214 (round 267): tags / entities are list fields on every class; a present value must be an array of
       // strings (a malformed JSON array now arrives here as raw text instead of []).
       const tagsProblem = arrayOfStringsProblem('tags', front.tags);
@@ -609,6 +629,14 @@ export function importMarkdown(store, paths, options = {}) {
       // below is written after it and is never replaced by the document's lineage.
       const restoredLineage = structuralLineage(front.lineage);
       const importedFields = {};
+      // 8.6.215 (round 268): class-specific text fields must be strings when present (a number / array / object was
+      // silently dropped before: when_condition: 5, goal: 12345, attempt: 7, verify_cmd: true, next: false).
+      const whenProblem = stringProblem('when_condition', front.when_condition);
+      if (whenProblem !== undefined) {
+        errors.push({ file, error: whenProblem });
+        skipped += 1;
+        continue;
+      }
       if (typeof front.when_condition === 'string' && front.when_condition.length > 0) importedFields.whenCondition = front.when_condition;
       if (importedClass === 'boundary') {
         // 8.6.213 (round 266): a present exceptions field must be an array of strings. The old map(String) coerced
@@ -627,6 +655,13 @@ export function importMarkdown(store, paths, options = {}) {
           skipped += 1;
           continue;
         }
+        // 8.6.215 (round 268): a present strength must be one of the three ranks; it used to fall back to 'hard' on
+        // any other value, silently strengthening a rule written as soft / advisory with a typo (or a number).
+        if (front.strength !== undefined && front.strength !== null && front.strength !== 'hard' && front.strength !== 'soft' && front.strength !== 'advisory') {
+          errors.push({ file, error: 'strength must be hard, soft or advisory' });
+          skipped += 1;
+          continue;
+        }
         importedFields.strength = front.strength === 'soft' || front.strength === 'advisory' ? front.strength : 'hard';
         importedFields.exceptions = exceptions;
       } else if (importedClass === 'procedure') {
@@ -639,11 +674,47 @@ export function importMarkdown(store, paths, options = {}) {
           skipped += 1;
           continue;
         }
+        const goalProblem = stringProblem('goal', front.goal);
+        if (goalProblem !== undefined) {
+          errors.push({ file, error: goalProblem });
+          skipped += 1;
+          continue;
+        }
+        const outcomeKeyProblem = stringProblem('outcome_key', front.outcome_key);
+        if (outcomeKeyProblem !== undefined) {
+          errors.push({ file, error: outcomeKeyProblem });
+          skipped += 1;
+          continue;
+        }
+        const verifyCmdProblem = stringProblem('verify_cmd', front.verify_cmd);
+        if (verifyCmdProblem !== undefined) {
+          errors.push({ file, error: verifyCmdProblem });
+          skipped += 1;
+          continue;
+        }
         if (typeof front.goal === 'string') importedFields.goal = front.goal;
         if (typeof front.outcome_key === 'string') importedFields.outcomeKey = front.outcome_key;
         if (Array.isArray(front.steps)) importedFields.steps = front.steps.slice();
         if (typeof front.verify_cmd === 'string') importedFields.verifyCmd = front.verify_cmd;
       } else if (importedClass === 'episode') {
+        const attemptProblem = stringProblem('attempt', front.attempt);
+        if (attemptProblem !== undefined) {
+          errors.push({ file, error: attemptProblem });
+          skipped += 1;
+          continue;
+        }
+        const outcomeProblem = stringProblem('outcome', front.outcome);
+        if (outcomeProblem !== undefined) {
+          errors.push({ file, error: outcomeProblem });
+          skipped += 1;
+          continue;
+        }
+        const nextProblem = stringProblem('next', front.next);
+        if (nextProblem !== undefined) {
+          errors.push({ file, error: nextProblem });
+          skipped += 1;
+          continue;
+        }
         if (typeof front.attempt === 'string') importedFields.attempt = front.attempt;
         if (typeof front.outcome === 'string') importedFields.outcome = front.outcome;
         if (typeof front.next === 'string') importedFields.next = front.next;
