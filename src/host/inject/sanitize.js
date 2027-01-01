@@ -59,6 +59,12 @@ export const LIMITS = Object.freeze({
   sourceSessionChars: 300,
   sourceSessionTitleChars: 300,
   lineageValueChars: 2000,
+  /** 8.6.223 (round 276): structured metadata — evidence extras, hit sets and provenance labels. */
+  evidenceValueChars: 2000,
+  hitSessionCount: 128,
+  hitSessionValueChars: 300,
+  provenanceNodeCount: 64,
+  provenanceValueChars: 2000,
 });
 
 /**
@@ -1383,51 +1389,76 @@ export function prepareForStorage(input, config) {
   const preparedSourceSessionTitle = hasSourceSessionTitle
     ? (scannedSourceSessionTitle.hits.length > 0 ? scannedSourceSessionTitle.text : rawSourceSessionTitle)
     : null;
-  const lineageSource = input?.lineage !== undefined && input?.lineage !== null && typeof input.lineage === 'object' ? input.lineage : {};
-  const lineageHits = [];
-  const lineageRawStrings = [];
-  const lineageExtras = [];
-  let lineageNodes = 0;
-  const sanitizeLineageValue = (value, depth) => {
-    lineageNodes += 1;
-    if (lineageNodes > 500) return value;
-    if (typeof value === 'string') {
-      const scanned = scanFieldSecrets(value, LIMITS.lineageValueChars, 'redact', foldCtx, false);
-      for (const hit of scanned.hits) lineageHits.push(hit);
-      lineageExtras.push(scanned.instructionText ?? scanned.text);
-      if (scanned.hits.length > 0) return scanned.text;
-      lineageRawStrings.push(value);
-      return value;
-    }
-    if (Array.isArray(value)) {
-      if (depth >= 6) return value;
-      return value.map((item) => sanitizeLineageValue(item, depth + 1));
-    }
-    if (value !== null && typeof value === 'object' && depth < 6) {
-      const out = {};
-      for (const [key, item] of Object.entries(value)) {
-        // Keys are rendered in the lineage JSON line too, so they are scanned with the same rule.
-        lineageNodes += 1;
-        let outKey = key;
-        if (lineageNodes <= 500) {
-          const scannedKey = scanFieldSecrets(key, LIMITS.lineageValueChars, 'redact', foldCtx, false);
-          for (const hit of scannedKey.hits) lineageHits.push(hit);
-          lineageExtras.push(scannedKey.instructionText ?? scannedKey.text);
-          if (scannedKey.hits.length > 0) outKey = scannedKey.text;
-          else lineageRawStrings.push(key);
-        }
-        out[outKey] = sanitizeLineageValue(item, depth + 1);
+  // 8.6.223 (round 276): one deep scanner for structured metadata — lineage, the non-quote/ref evidence keys, and the
+  // provenance chain labels (rendered in recall / get `from:` lines). Same named-pattern secret policy as the other
+  // metadata (redact placeholder, secret-redacted, redactions; reject refuses); a string without a hit stays exactly as
+  // supplied, a hit is replaced by its cleaned, redacted text. Keys are scanned too (lineage JSON renders them).
+  const scanStructuredStrings = (source, maxChars, maxNodes, depthLimit) => {
+    const hits = [];
+    const extras = [];
+    const rawStrings = [];
+    let nodes = 0;
+    const walk = (value, depth) => {
+      nodes += 1;
+      if (nodes > maxNodes) return value;
+      if (typeof value === 'string') {
+        const scanned = scanFieldSecrets(value, maxChars, 'redact', foldCtx, false);
+        for (const hit of scanned.hits) hits.push(hit);
+        extras.push(scanned.instructionText ?? scanned.text);
+        if (scanned.hits.length > 0) return scanned.text;
+        rawStrings.push(value);
+        return value;
       }
-      return out;
-    }
-    return value;
+      if (Array.isArray(value)) {
+        if (depth >= depthLimit) return value;
+        return value.map((item) => walk(item, depth + 1));
+      }
+      if (value !== null && typeof value === 'object' && depth < depthLimit) {
+        const out = {};
+        for (const [key, item] of Object.entries(value)) {
+          nodes += 1;
+          let outKey = key;
+          if (nodes <= maxNodes) {
+            const scannedKey = scanFieldSecrets(key, maxChars, 'redact', foldCtx, false);
+            for (const hit of scannedKey.hits) hits.push(hit);
+            extras.push(scannedKey.instructionText ?? scannedKey.text);
+            if (scannedKey.hits.length > 0) outKey = scannedKey.text;
+            else rawStrings.push(key);
+          }
+          out[outKey] = walk(item, depth + 1);
+        }
+        return out;
+      }
+      return value;
+    };
+    return { value: walk(source, 0), hits, extras, rawStrings };
   };
-  const preparedLineage = sanitizeLineageValue(lineageSource, 0);
+  const lineageSource = input?.lineage !== undefined && input?.lineage !== null && typeof input.lineage === 'object' ? input.lineage : {};
+  const lineageScan = scanStructuredStrings(lineageSource, LIMITS.lineageValueChars, 500, 6);
+  const preparedLineage = lineageScan.value;
+  const evidenceSource = input?.evidence !== undefined && input?.evidence !== null && typeof input.evidence === 'object' && !Array.isArray(input.evidence) ? { ...input.evidence } : {};
+  delete evidenceSource.quote;
+  delete evidenceSource.ref;
+  delete evidenceSource.redacted;
+  const evidenceScan = scanStructuredStrings(evidenceSource, LIMITS.evidenceValueChars, 300, 6);
+  const hitSessionSource = Array.isArray(input?.hitSessions) ? input.hitSessions.slice(0, LIMITS.hitSessionCount) : null;
+  const hitSessionScan = hitSessionSource === null
+    ? null
+    : scanStructuredStrings(hitSessionSource, LIMITS.hitSessionValueChars, 384, 4);
+  const provenanceSource = Array.isArray(input?.provenance) ? input.provenance.slice(0, LIMITS.provenanceNodeCount) : null;
+  const provenanceScan = provenanceSource === null
+    ? null
+    : scanStructuredStrings(provenanceSource, LIMITS.provenanceValueChars, 300, 4);
+  const preparedHitSessions = hitSessionScan === null ? null : hitSessionScan.value;
+  const preparedProvenance = provenanceScan === null ? null : provenanceScan.value;
   for (const hit of [
     ...scannedScopeLabel.hits,
     ...(scannedSourceSession ? scannedSourceSession.hits : []),
     ...(scannedSourceSessionTitle ? scannedSourceSessionTitle.hits : []),
-    ...lineageHits,
+    ...lineageScan.hits,
+    ...evidenceScan.hits,
+    ...(hitSessionScan ? hitSessionScan.hits : []),
+    ...(provenanceScan ? provenanceScan.hits : []),
   ]) {
     redactions.push(hit);
     if (!flags.includes('secret-redacted')) flags.push('secret-redacted');
@@ -1436,14 +1467,18 @@ export function prepareForStorage(input, config) {
     scannedScopeLabel.instructionText ?? scannedScopeLabel.text,
     scannedSourceSession ? (scannedSourceSession.instructionText ?? scannedSourceSession.text) : '',
     scannedSourceSessionTitle ? (scannedSourceSessionTitle.instructionText ?? scannedSourceSessionTitle.text) : '',
-    ...lineageExtras,
+    ...lineageScan.extras,
+    ...evidenceScan.extras,
+    ...(provenanceScan ? provenanceScan.extras : []),
   ].filter((part) => part.length > 0);
   const scanExtras = [...classExtras, ...metadataExtras];
   const glueRawExtras = [
     rawScopeLabel,
     rawSourceSession,
     rawSourceSessionTitle,
-    ...lineageRawStrings,
+    ...lineageScan.rawStrings,
+    ...evidenceScan.rawStrings,
+    ...(provenanceScan ? provenanceScan.rawStrings : []),
   ];
   const glueHasGaps = [...rawClassForGlue, ...glueRawExtras].some((value) => CONTROL_GAPS_TEST.test(value));
 
@@ -1518,7 +1553,9 @@ export function prepareForStorage(input, config) {
           glueText(rawScopeLabel, LIMITS.scopeLabelChars),
           glueText(rawSourceSession, LIMITS.sourceSessionChars),
           glueText(rawSourceSessionTitle, LIMITS.sourceSessionTitleChars),
-          ...lineageRawStrings.map((value) => glueText(value, LIMITS.lineageValueChars)),
+          ...lineageScan.rawStrings.map((value) => glueText(value, LIMITS.lineageValueChars)),
+          ...evidenceScan.rawStrings.map((value) => glueText(value, LIMITS.evidenceValueChars)),
+          ...(provenanceScan ? provenanceScan.rawStrings.map((value) => glueText(value, LIMITS.provenanceValueChars)) : []),
         ].filter((part) => part.length > 0),
       });
     })();
@@ -1576,8 +1613,7 @@ export function prepareForStorage(input, config) {
   ];
   // The citation is only kept when it is clean: a ref that trips the secret scanner is dropped (the documented
   // behaviour; a raw evidence.ref supplied without sourceRef is removed here too so it cannot leak past the scan).
-  const preparedEvidence = input?.evidence && typeof input.evidence === 'object' ? { ...input.evidence } : {};
-  delete preparedEvidence.ref;
+  const preparedEvidence = evidenceScan.value;
   return {
     title: safeTitle,
     body,
@@ -1596,6 +1632,8 @@ export function prepareForStorage(input, config) {
     sourceSession: preparedSourceSession,
     sourceSessionTitle: preparedSourceSessionTitle,
     lineage: preparedLineage,
+    hitSessions: preparedHitSessions,
+    provenance: preparedProvenance,
     entities: entities.map((entity, index) => ({
       name: scannedEntities[index].name.text,
       kind: storedKind(scannedEntities[index].kind.text, scannedEntities[index].kind.hits.length > 0),
@@ -1604,7 +1642,6 @@ export function prepareForStorage(input, config) {
       ...preparedEvidence,
       quote: evidenceQuote,
       ...(scannedRef !== undefined && scannedRef.hits.length === 0 ? { ref: scannedRef.text } : {}),
-      ...(typeof input?.evidence?.sessionId === 'string' ? { sessionId: input.evidence.sessionId } : {}),
       ...(Number.isSafeInteger(input?.evidence?.eventSeq) ? { eventSeq: input.evidence.eventSeq } : {}),
       ...(redactedTypes.length > 0 ? { redacted: redactedTypes } : {}),
     },

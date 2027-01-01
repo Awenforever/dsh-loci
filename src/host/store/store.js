@@ -643,7 +643,8 @@ export class Store {
         // v13: the conversation this came from is the entry's directory, and its title is the densest available
         // summary of the context that produced it.
         sourceSessionTitle: prepared.sourceSessionTitle ?? null,
-        hitSessions: Array.isArray(input.hitSessions) ? input.hitSessions : [],
+        // 8.6.223 (round 276): prepared hitSessions (secret-scanned; technical ids are hygiene only, not instruction text).
+        hitSessions: Array.isArray(prepared.hitSessions) ? prepared.hitSessions : [],
       });
       // The relation graph is gone: relations that are recorded live on the entry as `lineage` and `supersedes`.
       // v14: where this memory comes from. The path is written by a second statement rather than added to
@@ -651,7 +652,8 @@ export class Store {
       // fragile thing in this file — it has already drifted once and produced a silent column shift. Two statements
       // inside the same transaction are cheap; a miscounted placeholder is not.
       if (typeof input.path === 'string' && input.path !== '') {
-        this.#attachProvenance(id, 1, input.provenance, input.nodeId ?? null, input.path, now);
+        // 8.6.223 (round 276): upsert the prepared provenance chain (labels secret-scanned / instruction-gated).
+        this.#attachProvenance(id, 1, prepared.provenance ?? input.provenance, input.nodeId ?? null, input.path, now);
       }
       // A new memory is growth, and growth is one of the two things that move the clock. It also
       // stamps the entry's own birth so its distance can be computed later without guessing.
@@ -804,6 +806,8 @@ export class Store {
       sourceSession: input.sourceSession ?? head.row.source_session ?? null,
       sourceSessionTitle: input.sourceSessionTitle ?? head.row.source_session_title ?? null,
       lineage: finalLineage,
+      // 8.6.223 (round 276): hitSessions join the prepared field set (incoming or inherited).
+      hitSessions: Array.isArray(input.hitSessions) ? input.hitSessions : parseJsonArray(head.row.hit_sessions),
     };
     // 8.6.219 (round 272): always prepare here (the write() same-title path used to hand over an override prepared
     // without the merged aliases, which would have skipped the scan of the inherited old-title alias).
@@ -865,6 +869,10 @@ export class Store {
           prepared.sourceSession ?? '',
           prepared.sourceSessionTitle ?? '',
           JSON.stringify(prepared.lineage ?? {}),
+          // 8.6.223 (round 276): structured evidence / hit sets are returned by JSON surfaces too.
+          JSON.stringify(prepared.evidence ?? {}),
+          JSON.stringify(prepared.hitSessions ?? []),
+          JSON.stringify(prepared.provenance ?? []),
         ];
         // 8.6.59 (round 102, reviewer-r97 NOTE-1): only complete placeholders scanSecrets can actually emit count;
         // a user-forged [REDACTED:fake] must not keep the secret-redacted label alive on a title-only update.
@@ -980,9 +988,7 @@ export class Store {
         // v13: inherited unconditionally. Provenance and usage are history; a changed claim does not change where
         // the memory came from or which conversations have already needed it.
         sourceSessionTitle: prepared.sourceSessionTitle ?? null,
-        hitSessions: Array.isArray(input.hitSessions)
-          ? input.hitSessions
-          : parseJsonArray(head.row.hit_sessions),
+        hitSessions: Array.isArray(prepared.hitSessions) ? prepared.hitSessions : parseJsonArray(head.row.hit_sessions),
       });
       // The tree position travels with the revision. It is not in `#insertRevision`'s column list, and without this the edited memory
       // silently moved from its session to its workspace — the tree claimed the provenance changed when only the wording did.
@@ -1717,6 +1723,8 @@ export class Store {
           sourceSession: prepared.sourceSession ?? null,
           // 8.6.222 (round 275): the bulk path now stores the prepared session title too (was left NULL).
           sourceSessionTitle: prepared.sourceSessionTitle ?? null,
+          // 8.6.223 (round 276): bulk writes carry the prepared hit set too (previously left at its [] default).
+          hitSessions: Array.isArray(prepared.hitSessions) ? prepared.hitSessions : [],
           sourceEvent: Number.isSafeInteger(input.sourceEvent) ? input.sourceEvent : null,
           pinned: input.pinned === true ? 1 : 0,
           contentHash: createHash('sha256')
@@ -1730,7 +1738,8 @@ export class Store {
         // The provenance tree, same as a single write. An import has no session to derive it from, so the caller
         // computes the chain and it is attached here — otherwise every imported row is a memory of unknown origin.
         if (typeof input.path === 'string' && input.path !== '') {
-          this.#attachProvenance(id, 1, input.provenance, input.nodeId ?? null, input.path, now);
+          // 8.6.223 (round 276): upsert the prepared provenance chain.
+          this.#attachProvenance(id, 1, prepared.provenance ?? input.provenance, input.nodeId ?? null, input.path, now);
         }
         ids.push(id);
       }
