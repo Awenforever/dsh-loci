@@ -1711,12 +1711,18 @@ export class Store {
         hit: 0,
       };
     const usages = [targetId, ...sourceIds].map(usageOf);
+    // 8.6.249 (round 304): the merged entry was last needed when any of its parents was. inject_count, read_count,
+    // hit and last_* were already aggregated below, but the use stamp mu_active stayed the target's own value — NULL
+    // when the target had never been used — so muPositions().sinceActive reported "never used" (or an older reading)
+    // for a merged entry whose usageReport showed inherited counts and a later lastReadAt. Take MAX(mu_active) over
+    // the parents too (SQLite MAX ignores NULLs, so all-NULL parents keep NULL: merging never invents a use).
     this.db
       .prepare(
         `UPDATE memory_usage
             SET inject_count = ?, read_count = ?, hit = ?,
                 last_injected_at = (SELECT MAX(last_injected_at) FROM memory_usage WHERE id IN (${[targetId, ...sourceIds].map(() => '?').join(',')})),
-                last_read_at     = (SELECT MAX(last_read_at)     FROM memory_usage WHERE id IN (${[targetId, ...sourceIds].map(() => '?').join(',')}))
+                last_read_at     = (SELECT MAX(last_read_at)     FROM memory_usage WHERE id IN (${[targetId, ...sourceIds].map(() => '?').join(',')})),
+                mu_active        = (SELECT MAX(mu_active)        FROM memory_usage WHERE id IN (${[targetId, ...sourceIds].map(() => '?').join(',')}))
           WHERE id = ?`,
       )
       .run(
@@ -1724,6 +1730,8 @@ export class Store {
         usages.reduce((most, row) => Math.max(most, Number(row.read_count ?? 0)), 0),
         usages.reduce((most, row) => Math.max(most, Number(row.hit ?? 0)), 0),
         // The most recent sighting of any parent: the merged entry was last needed when any of its parts was.
+        targetId,
+        ...sourceIds,
         targetId,
         ...sourceIds,
         targetId,
