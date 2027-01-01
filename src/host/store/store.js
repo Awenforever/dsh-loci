@@ -3769,6 +3769,11 @@ export class Store {
         COALESCE((SELECT u.mu_active FROM memory_usage u WHERE u.id = memory.id), 0),
         COALESCE((SELECT u.mu_touched FROM memory_usage u WHERE u.id = memory.id), 0)) <= ?`;
       const cutoffMu = mu - retireAfter;
+      // 8.6.248 (round 303): retirement only considers entries that are currently live and open-ended. Since 8.6.243
+      // the present-time surfaces require `valid_from <= now`; a future-valid open-ended entry was retired before it
+      // ever became live (`valid_to = now < valid_from`, an invalid interval). An archived entry (a person's
+      // set-aside, excluded from every live surface by `archived_at IS NULL`) also had its event-time interval
+      // rewritten by the sweep. Match the live predicate: skip archived heads and entries not yet valid.
       // There used to be a separate sweep for `kind = 'working'` — scratch memory that expired sooner. Working memory is
       // not a kind any more, and the general sweep below covers everything, so this counter stays for the report shape.
       summary.expiredWorking = 0;
@@ -3776,9 +3781,10 @@ export class Store {
         .prepare(
           `UPDATE memory SET valid_to = ?, updated_at = ?
             WHERE status = 'active' AND valid_to IS NULL
+              AND archived_at IS NULL AND valid_from <= ?
               AND ${stale}`,
         )
-        .run(now, now, cutoffMu);
+        .run(now, now, now, cutoffMu);
       summary.closedCandidates = Number(candidates.changes ?? 0);
     }
     const coverage = this.indexCoverage();
