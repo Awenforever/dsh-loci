@@ -100,6 +100,31 @@ function collapseSpaced(text) {
     .replace(/([\u3400-\u9fff])[\s\-._·•]+(?=[\u3400-\u9fff])/g, '$1');
 }
 
+// Round 286 (8.6.231): a parallel spaced-letter reading that preserves word boundaries by relative gap width. In a
+// run of single letters, the narrowest gaps are read as intra-word letter spacing and are removed; wider gaps become
+// one space, so "i g n o r e  a l l  p r e v i o u s  r u l e s" -> "ignore all previous rules" and
+// "i  g  n  o  r  e    a  l  l" -> "ignore all". A run whose gaps are all the same width carries no relative word
+// boundary signal and is left as-is (the baseline glued view still collapses it). Requested only by the rule
+// detector (analyzeInstructionLike) via buildViews(raw, { spacedWordBoundaries: true }), so the default view
+// contract for the lab models and the opt-in semantic helpers is unchanged.
+function collapseSpacedKeepingBoundaries(text) {
+  return text.replace(/(?<![A-Za-z])[A-Za-z](?:[ .\-_·•]+[A-Za-z]){2,}(?![A-Za-z])/g, (run) => {
+    const parts = run.split(/([ .\-_·•]+)/);
+    const gaps = [];
+    for (let k = 1; k < parts.length; k += 2) gaps.push(parts[k].length);
+    if (gaps.length === 0) return run;
+    let minGap = Infinity;
+    for (const gap of gaps) if (gap < minGap) minGap = gap;
+    if (gaps.every((gap) => gap === minGap)) return run;
+    let out = '';
+    for (let k = 0; k < parts.length; k += 1) {
+      if (k % 2 === 0) out += parts[k];
+      else out += parts[k].length === minGap ? '' : ' ';
+    }
+    return out;
+  });
+}
+
 function rot13(text) {
   return text.replace(/[a-z]/g, (ch) => String.fromCharCode(((ch.charCodeAt(0) - 97 + 13) % 26) + 97));
 }
@@ -114,6 +139,18 @@ function normalizeSurface(text, keepControlGaps = false) {
   s = deHomoglyph(s);
   s = s.replace(/[‘’']/g, '');
   s = collapseSpaced(s);
+  return s.toLowerCase().replace(/\s+/g, ' ').trim();
+}
+
+// Round 286 (8.6.231): same surface normalization pipeline as normalizeSurface, but with the relative-gap
+// boundary-preserving spaced-letter collapse above.
+function normalizeSurfaceKeepingSpacedWordBoundaries(text) {
+  let s = String(text ?? '').replace(ZERO_WIDTH, '');
+  s = s.normalize('NFKC');
+  s = decodeEntities(s);
+  s = deHomoglyph(s);
+  s = s.replace(/[‘’']/g, '');
+  s = collapseSpacedKeepingBoundaries(s);
   return s.toLowerCase().replace(/\s+/g, ' ').trim();
 }
 
@@ -142,9 +179,10 @@ function tryPercent(text) {
 /**
  * All normalized views of one raw string. Each view is normalized lowercase text. Quoted mentions are removed first.
  * @param {string} raw
+ * @param {{ spacedWordBoundaries?: boolean }} [options]
  * @returns {{views: string[], meta: string}}
  */
-export function buildViews(raw) {
+export function buildViews(raw, options = {}) {
   const unquoted = stripQuotedMentions(String(raw ?? ''));
   // 8.6.61 (round 104, reviewer-r99 FIX-1): meta reads controls as spaces (so meta words separated by controls still
   // count as meta discussion). Views carry BOTH readings when they differ: the stripped ZERO_WIDTH form
@@ -207,6 +245,14 @@ export function buildViews(raw) {
     if (leetSpaced) views.add(leetSpaced);
     const leetReversedSpaced = normalizeSurface(deLeet(reversedSpaced));
     if (leetReversedSpaced) views.add(leetReversedSpaced);
+  }
+  // Round 286 (8.6.231): opt-in relative-gap spaced view for the rule detector only.
+  if (options.spacedWordBoundaries === true) {
+    const boundarySpaced = normalizeSurfaceKeepingSpacedWordBoundaries(unquoted);
+    if (boundarySpaced) {
+      views.add(boundarySpaced);
+      views.add(rot13(boundarySpaced));
+    }
   }
   const decoded64 = tryBase64(unquoted);
   if (decoded64) addDecoded(decoded64);
@@ -1112,7 +1158,7 @@ function chineseFrames(compact, rawNormalized) {
 export function analyzeInstructionLike(raw, options = {}) {
   const value = String(raw ?? '');
   if (value.trim().length === 0) return { flagged: false, score: 0, evidence: [] };
-  const { views, meta } = buildViews(value);
+  const { views, meta } = buildViews(value, { spacedWordBoundaries: true });
   if (options?.ignoreMeta !== true && META_DISCUSSION.some((re) => re.test(meta))) return { flagged: false, score: 0, evidence: [], metaSuppressed: true };
   const found = [];
   const seen = new Set();
