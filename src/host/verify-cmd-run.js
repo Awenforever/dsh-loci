@@ -100,7 +100,11 @@ export function executeApprovedVerifyCmd(request = {}, options = {}) {
   const procedure = request.procedure ?? request;
   const approvedToken = request.approvedToken ?? request.approve;
   const allowlist = Array.isArray(options.allowlist) ? options.allowlist : VERIFY_ALLOWLIST;
-  const plan = planVerifyRun(procedure, { allowlist, approvedToken });
+  // 8.6.237 (round 292): the caller's Store clock (request.now from the CLI, or options.now for programmatic callers)
+  // is what decides whether the procedure's event-time interval is current; without it the policy falls back to the
+  // wall clock.
+  const now = Number.isFinite(options.now) ? options.now : Number.isFinite(request.now) ? request.now : undefined;
+  const plan = planVerifyRun(procedure, { allowlist, approvedToken, ...(now === undefined ? {} : { now }) });
   const host = String(options.host ?? hostname()).toUpperCase();
   const hosts = Array.isArray(options.hosts) ? options.hosts : VERIFY_EXECUTION_HOSTS;
   const base = { status: plan.status, executed: false, reason: plan.reason, token: plan.token, host, isolation: 'none' };

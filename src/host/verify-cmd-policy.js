@@ -82,6 +82,20 @@ export function planVerifyRun(procedure, options = {}) {
   if ((deleted !== undefined && deleted !== null) || (typeof procedure?.status === 'string' && procedure.status !== 'active')) {
     return { ...base, status: 'blocked_by_policy', reason: 'this procedure is not active; verifyCmd execution requires an active, non-archived, non-deleted procedure' };
   }
+  // 8.6.237 (round 292): the event-time interval is part of "currently valid" (same contract as verify-preview,
+  // recall, indexEntries and procedure-tree). An expired procedure (valid_to <= now) or a not-yet-valid one
+  // (valid_from > now) is not runnable even when its id is allowlisted and the token matches. Direct callers may hand
+  // in a row that skipped the CLI's own interval filter, so the policy enforces it here; callers with a Store clock
+  // pass it as options.now (falling back to the wall clock).
+  const now = Number.isFinite(options.now) ? options.now : Date.now();
+  const validTo = procedure?.validTo ?? procedure?.valid_to;
+  if (typeof validTo === 'number' && Number.isFinite(validTo) && validTo <= now) {
+    return { ...base, status: 'blocked_by_policy', reason: 'this procedure has expired; verifyCmd execution requires a currently valid procedure' };
+  }
+  const validFrom = procedure?.validFrom ?? procedure?.valid_from;
+  if (typeof validFrom === 'number' && Number.isFinite(validFrom) && validFrom > now) {
+    return { ...base, status: 'blocked_by_policy', reason: 'this procedure is not yet valid; verifyCmd execution requires a currently valid procedure' };
+  }
   // 8.6.206 (round 259): a procedure withheld by the quarantine gate (instruction-like / index-echo flags) is not
   // runnable either. The gate keeps that text out of recall and injection until a person releases it; reaching the
   // executor through verify-run without that release would let withheld content drive execution. Accept the flags as

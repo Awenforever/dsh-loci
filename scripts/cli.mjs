@@ -765,7 +765,17 @@ try {
           if (!row || row.class !== 'procedure' || row.status !== 'active' || (row.archivedAt !== null && row.archivedAt !== undefined) || (row.deletedAt !== null && row.deletedAt !== undefined)) return null;
           // 8.6.206 (round 259): carry the quarantine flags to the policy — a withheld procedure is not runnable
           // until a person releases the gate (the policy refuses it as blocked_by_policy before any host check).
-          return { id: row.id, title: row.title, verifyCmd: row.verifyCmd, flags: Array.isArray(row.flags) ? row.flags : [] };
+          // 8.6.237 (round 292): carry the event-time interval and the Store clock so the policy can refuse an expired
+          // or not-yet-valid procedure as blocked_by_policy (verify-preview already omits it from the current list).
+          return {
+            id: row.id,
+            title: row.title,
+            verifyCmd: row.verifyCmd,
+            flags: Array.isArray(row.flags) ? row.flags : [],
+            validFrom: typeof row.validFrom === 'number' ? row.validFrom : null,
+            validTo: typeof row.validTo === 'number' ? row.validTo : null,
+            clockNow: typeof store.now === 'function' ? store.now() : Date.now(),
+          };
         } catch {
           return null;
         }
@@ -782,6 +792,7 @@ try {
       approvedToken: approve ?? undefined,
       // Only used when the policy declares staged packages for this id (#41 → read-only semver); never a general package path.
       stageRoot: flag('stage-root') || undefined,
+      now: loaded.clockNow,
     });
     // Opt-in persistence (RFC §8.2 item 5): only an ACTUALLY EXECUTED run is appended, as one redacted JSONL line under
     // the selected DSH home's memory root. Blocked/not-run results never create or touch the audit log.
