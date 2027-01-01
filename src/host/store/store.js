@@ -747,7 +747,10 @@ export class Store {
     this.#assertWritable();
     const now = this.now();
     const head = this.#headRow(id);
-    if (head === undefined || head.status === 'deleted') throw new MemoryNotFoundError(id);
+    // 8.6.238 (round 293): #headRow now exposes the memory_head lifecycle. Only an active head (archived or not) may
+    // be revised; a soft-deleted entry (previously resurrected here because head.status was always undefined) and a
+    // merged-away superseded chain are closed history.
+    if (head === undefined || head.status !== 'active') throw new MemoryNotFoundError(id);
     if (Number.isSafeInteger(input.expectedRevision) && input.expectedRevision !== Number(head.row.revision)) {
       throw new RevisionConflictError(id, input.expectedRevision, Number(head.row.revision));
     }
@@ -1116,7 +1119,7 @@ export class Store {
   touch(id) {
     this.#assertWritable();
     const head = this.#headRow(id);
-    if (head === undefined || head.status === 'deleted') throw new MemoryNotFoundError(id);
+    if (head === undefined || head.status !== 'active') throw new MemoryNotFoundError(id);
     const mu = this.muNow();
     this.db
       .prepare('UPDATE memory SET mu_processed = ? WHERE id = ? AND revision = ?')
@@ -1141,7 +1144,7 @@ export class Store {
   contest(id, input = {}) {
     this.#assertWritable();
     const head = this.#headRow(id);
-    if (head === undefined || head.status === 'deleted') throw new MemoryNotFoundError(id);
+    if (head === undefined || head.status !== 'active') throw new MemoryNotFoundError(id);
     const evidence = typeof input.evidence === 'string' ? input.evidence.trim() : '';
     if (evidence.length === 0) {
       throw new MemoryRejectedError('contest requires evidence: a doubt without an observation is a guess');
@@ -1172,7 +1175,7 @@ export class Store {
   strengthen(id, input = {}) {
     this.#assertWritable();
     const head = this.#headRow(id);
-    if (head === undefined || head.status === 'deleted') throw new MemoryNotFoundError(id);
+    if (head === undefined || head.status !== 'active') throw new MemoryNotFoundError(id);
     const amount = Number.isFinite(input.amount) ? Math.max(0, Number(input.amount)) : 10;
     const mu = this.muNow();
     // The birth reading is pulled toward the present, so an entry that keeps proving itself is treated as current
@@ -1228,6 +1231,13 @@ export class Store {
     this.#assertWritable();
     const head = this.#headRow(id);
     if (head === undefined) throw new MemoryNotFoundError(id);
+    // 8.6.238 (round 293): a superseded head is a merged-away closed chain, not a live entry. Setting or clearing
+    // archived_at on it used to turn an archived merge source into a ghost listed by archivedEntries and let
+    // archive(id, false) answer with a superseded entry as if it had been restored. Refuse both directions; the
+    // archive state of a live entry is the only one this operation governs.
+    if (head.status === 'superseded') {
+      throw new MemoryRejectedError(`${id} is superseded (merged away); it cannot be archived or restored`);
+    }
     // A forgotten (soft-deleted) entry is gone from every surface; giving it an archived_at would be a latent state that
     // resurfaces if the deletion is later restored. One guard in the store covers every door — CLI, HTTP API, boundary
     // algebra and any other caller (8.6.35).
@@ -1276,15 +1286,18 @@ export class Store {
     // every revision (the old query had no memory_head join) counted a superseded archived revision once per edit and
     // could list an id whose live head was no longer archived. Joined to memory_head so one entry is one row.
     const scopeClause = scopeKeys.length > 0 ? ` AND m.scope_key IN (${scopeKeys.map(() => '?').join(', ')})` : '';
+    // 8.6.238 (round 293): archivedEntries lists the entries a person set aside — a live head with archived_at set.
+    // A superseded head (merged-away source) is closed history even if an older release left archived_at on it (and
+    // merge now refuses archived participants outright); it must never appear here for a person to "restore".
     const total = Number(
       this.db
-        .prepare(`SELECT COUNT(*) AS n FROM memory m JOIN memory_head h ON h.ord = m.ord WHERE m.archived_at IS NOT NULL AND m.deleted_at IS NULL${scopeClause}`)
+        .prepare(`SELECT COUNT(*) AS n FROM memory m JOIN memory_head h ON h.ord = m.ord WHERE m.archived_at IS NOT NULL AND m.deleted_at IS NULL AND h.status = 'active'${scopeClause}`)
         .get(...scopeKeys).n,
     );
     const ids = this.db
       .prepare(
         `SELECT m.id FROM memory m JOIN memory_head h ON h.ord = m.ord
-          WHERE m.archived_at IS NOT NULL AND m.deleted_at IS NULL${scopeClause}
+          WHERE m.archived_at IS NOT NULL AND m.deleted_at IS NULL AND h.status = 'active'${scopeClause}
           ORDER BY m.archived_at DESC LIMIT ? OFFSET ?`,
       )
       .all(...scopeKeys, limit, offset)
@@ -1391,7 +1404,7 @@ export class Store {
     const sessionId = typeof input.sessionId === 'string' ? input.sessionId : undefined;
     if (sessionId === undefined || sessionId.length === 0) return null;
     const head = this.#headRow(id);
-    if (head === undefined || head.status === 'deleted') return null;
+    if (head === undefined || head.status !== 'active') return null;
 
     const hits = parseHits(head.row.hit_sessions);
     const workspace = typeof input.workspace === 'string' ? input.workspace : null;
@@ -1481,7 +1494,7 @@ export class Store {
   proposeGraduation(id, input = {}) {
     this.#assertWritable();
     const head = this.#headRow(id);
-    if (head === undefined || head.status === 'deleted') throw new MemoryNotFoundError(id);
+    if (head === undefined || head.status !== 'active') throw new MemoryNotFoundError(id);
     const text = typeof input.text === 'string' ? input.text.trim() : '';
     const why = typeof input.why === 'string' ? input.why.trim() : '';
     if (text.length === 0) throw new MemoryRejectedError('a graduation proposal needs the text it proposes');
@@ -1571,12 +1584,23 @@ export class Store {
 
     const now = this.now();
     const target = this.#headRow(targetId);
-    if (target === undefined || target.status === 'deleted') throw new MemoryNotFoundError(targetId);
+    if (target === undefined || target.status !== 'active') throw new MemoryNotFoundError(targetId);
     const sources = sourceIds.map((id) => {
       const head = this.#headRow(id);
-      if (head === undefined || head.status === 'deleted') throw new MemoryNotFoundError(id);
+      if (head === undefined || head.status !== 'active') throw new MemoryNotFoundError(id);
       return { id, head };
     });
+    // 8.6.238 (round 293): an archived entry is one a person deliberately set aside; merging it (as target or source)
+    // would turn it into a superseded ghost — the old archived_at stayed on the source and archivedEntries listed it
+    // for a "restore" that returned a superseded entry. Merge only live entries; restore an archived one first.
+    if (target.row.archived_at !== null && target.row.archived_at !== undefined) {
+      throw new MemoryRejectedError(`merge cannot include archived entry ${targetId}; restore it before merging`);
+    }
+    for (const source of sources) {
+      if (source.head.row.archived_at !== null && source.head.row.archived_at !== undefined) {
+        throw new MemoryRejectedError(`merge cannot include archived entry ${source.id}; restore it before merging`);
+      }
+    }
 
     // Optimistic lock, when the caller supplies revisions (target first, then
     // sources in the order given). A stale expectation aborts before any write.
@@ -1933,7 +1957,7 @@ export class Store {
   setPinned(id, pinned, actor = 'panel') {
     this.#assertWritable();
     const head = this.#headRow(id);
-    if (head === undefined) throw new MemoryNotFoundError(id);
+    if (head === undefined || head.status !== 'active') throw new MemoryNotFoundError(id);
     withTransaction(this.db, () => {
       this.db
         .prepare('UPDATE memory SET pinned = ?, updated_at = ? WHERE id = ? AND revision = ?')
@@ -1954,6 +1978,10 @@ export class Store {
     const mode = options.mode ?? 'soft';
     const head = this.#headRow(id);
     if (head === undefined) throw new MemoryNotFoundError(id);
+    // 8.6.238 (round 293): a merged-away superseded chain is closed history; soft-delete / restore do not apply to it
+    // (purge still may remove the whole chain). Without this, forget() operated on the superseded source row and
+    // moved it between deleted and active while memory_head stayed superseded.
+    if (mode !== 'purge' && head.status === 'superseded') throw new MemoryNotFoundError(id);
     const now = this.now();
 
     if (mode === 'purge') {
@@ -3736,13 +3764,18 @@ export class Store {
   }
 
   #headRow(id) {
-    const row = this.db
+    // 8.6.238 (round 293): carry memory_head.status explicitly as `status`. This used to return only `{ row }`, so
+    // every `head.status === 'deleted'` guard (update, touch, contest, strengthen, recordHit, proposeGraduation,
+    // merge, setPinned) compared undefined and never fired: a soft-deleted entry could be updated back into an active
+    // revision, a merged-away source could be resurrected the same way, and merge accepted deleted participants.
+    const fetched = this.db
       .prepare(
-        `SELECT m.* FROM memory m JOIN memory_head h ON h.ord = m.ord WHERE m.id = ? LIMIT 1`,
+        `SELECT m.*, h.status AS head_status FROM memory m JOIN memory_head h ON h.ord = m.ord WHERE m.id = ? LIMIT 1`,
       )
       .get(id);
-    if (row === undefined) return undefined;
-    return { row };
+    if (fetched === undefined) return undefined;
+    const { head_status: headStatus, ...row } = fetched;
+    return { row, status: headStatus };
   }
 
   #findByHash(scopeKey, contentHash) {
