@@ -411,7 +411,7 @@ export function runDoctor(options) {
               AND COALESCE(m.flags, '[]') NOT LIKE '%"instruction-like"%'
               AND COALESCE(m.flags, '[]') NOT LIKE '%"index-echo"%'`,
         )
-        .get(Date.now())?.n ?? 0,
+        .get(typeof store.now === 'function' ? store.now() : Date.now())?.n ?? 0,
     );
     // Nothing injects any more, so "no prompt assembly" is the expected state rather than evidence of a fault. What the
     // row can still usefully say is whether the store is reachable and what a recall would find.

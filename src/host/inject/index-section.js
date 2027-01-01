@@ -85,7 +85,9 @@ const bytes = (value) => Buffer.byteLength(value, 'utf8');
 export function renderIndexBody(options) {
   const { store, scopeKeys, scopeLabel } = options;
   const cfg = options.config;
-  const now = options.now ?? Date.now();
+  // 8.6.235 (round 290): when the caller does not pin an instant, read the Store clock (the same one list / stats /
+  // indexEntries use), not the wall clock. This keeps a Store with a `now` hook consistent on the rendered section too.
+  const now = options.now ?? (typeof store.now === 'function' ? store.now() : Date.now());
   const maxBytes = Math.max(1024, Math.min(16384, cfg('sectionMaxBytes')));
   const rulesMaxBytes = Math.max(0, Math.min(maxBytes, cfg('rulesMaxBytes')));
   const maxEntries = Math.max(1, Math.min(2000, cfg('indexMaxEntries')));
@@ -297,7 +299,7 @@ export function createIndexSection(options) {
       config('indexMaxEntries'),
       config('indexLineMaxChars'),
     ].join(':');
-    const now = Date.now();
+    const now = typeof store.now === 'function' ? store.now() : Date.now();
     const day = new Date(now).toISOString().slice(0, 10);
     // The pending count is part of the key: if it is not, a newly queued candidate
     // stays invisible until something else invalidates the cache, which defeats

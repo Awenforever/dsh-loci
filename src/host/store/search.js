@@ -722,7 +722,9 @@ export async function search(store, request) {
     statuses: scoped.statuses,
     kinds: scoped.kinds,
     classes: Array.isArray(scoped.classes) ? scoped.classes : [],
-    now: scoped.now ?? Date.now(),
+    // 8.6.235 (round 290): default to the Store clock rather than the wall clock, so a Store with a `now` hook
+    // (tests, embedders) has search / list / stats / indexEntries agree on which entries are current.
+    now: scoped.now ?? (typeof store.now === 'function' ? store.now() : Date.now()),
     asOf: Number.isFinite(scoped.asOf) ? scoped.asOf : undefined,
     plan,
     // Defaulted here rather than required from every caller.
@@ -1039,7 +1041,7 @@ function listRecent(store, request, options) {
     excluding: request.excluding,
     includeArchived: request.includeArchived === true,
     includeQuarantined: request.includeQuarantined === true,
-    now: request.now ?? Date.now(),
+    now: request.now ?? (typeof store.now === 'function' ? store.now() : Date.now()),
     asOf: Number.isFinite(request.asOf) ? request.asOf : undefined,
   });
   const tagClauses =

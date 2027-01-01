@@ -298,6 +298,10 @@ export function createTools(deps) {
       const detail = oneOf(args, 'detail', ['snippet', 'full'], 'snippet');
       const scopeKeys = readScopeKeys(context.scopes, { scope: scopeKind, includeGlobal: config('includeGlobal') });
       const asOf = parseAsOf(args);
+      // 8.6.235 (round 290): the Store clock is the source of truth for "now" on every read surface. A Store built with
+      // a `now` hook (tests, embedders, time travel) must not have recall evaluate expiry against the wall clock while
+      // list / stats / indexEntries use the hook. A future `validTo` larger than this instant is still live.
+      const wallNow = typeof store.now === 'function' ? store.now() : Date.now();
 
       // Query-level filters shared by every page this recall asks for.
       const request = {
@@ -319,7 +323,7 @@ export function createTools(deps) {
         sessionId: context.sessionId,
         scopeKey: context.scopes.workspace,
         channel: store.embedding,
-        now: Date.now(),
+        now: wallNow,
       };
       // With no class named, each group is drawn from its own ranked page (8.6.12). One shared page used to let the
       // dominant class fill the whole fetch window (limit × 4, at most 50) and leave the other groups empty even though
@@ -352,7 +356,11 @@ export function createTools(deps) {
               ? store.get(id, { revision: Number.isSafeInteger(hit.revision) ? hit.revision : undefined }).entry
               : store.get(id).entry;
           if (entry === undefined) continue;
-          if (asOf === undefined && entry.validTo !== null) continue;
+          // 8.6.235 (round 290): this guard used to drop every row with a non-null validTo, which also dropped a
+          // future-valid entry that search already judged live (valid_to > now). Only a row closed by this instant is
+          // skipped; when `asOf` is set, search's historic predicate already chose the revision (which normally closes
+          // later), so the guard does not apply there.
+          if (asOf === undefined && entry.validTo !== null && entry.validTo !== undefined && Number(entry.validTo) <= wallNow) continue;
           const kind = entry.class ?? 'episode';
           if (onlyClass !== undefined && kind !== onlyClass) continue;
           if (groups[kind] === undefined) continue;
