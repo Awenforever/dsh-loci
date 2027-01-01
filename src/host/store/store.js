@@ -1358,6 +1358,12 @@ export class Store {
     this.#assertWritable();
     const head = this.#headRow(id);
     if (head === undefined) throw new MemoryNotFoundError(id);
+    // 8.6.240 (round 295): a merged-away superseded chain is closed history, like every other mutator since 8.6.238.
+    // This was the last guard still reading head.row.status and it happily cleared the quarantine flags of a
+    // superseded merge source (observed: flags ["instruction-like"] -> [] on a status 'superseded' entry).
+    if (head.status === 'superseded') {
+      throw new MemoryRejectedError(`${id} is superseded (merged away); it cannot be released from quarantine`);
+    }
     // A soft-deleted entry is out of recall and out of the quarantine list; lifting its gate flags would be an action
     // nobody can observe as "released", so it is refused until the entry is restored.
     if (head.row.status === 'deleted') throw new MemoryRejectedError(`${id} is deleted; restore it before releasing it from quarantine`);
