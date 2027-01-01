@@ -3657,8 +3657,29 @@ export class Store {
   hubPredicate() {
     const total = Number(this.db.prepare('SELECT COUNT(*) AS n FROM memory_head').get()?.n ?? 0);
     if (total < 20) return () => false;
-    const statement = this.db.prepare('SELECT df FROM token_stat WHERE token = ?');
-    return (token) => Number(statement.get(token)?.df ?? 0) / total > 0.15;
+    // 8.6.252 (round 307): "a term present in more than 15% of the store" is a question about entries, not memory rows.
+    // token_stat.df was maintained per row/revision: update() added one for every new revision (and reindex /
+    // #recomputeTokenStats counted every revision), so one entry edited past 21 times made its rare title word a
+    // "hub" (df 21 over 20 heads). Measure the document frequency from the FTS index restricted to current head rows
+    // instead; cached per token for this predicate. The denominator stays the memory_head count.
+    const statement = this.db.prepare(
+      `SELECT COUNT(*) AS n FROM memory_fts JOIN memory m ON m.ord = memory_fts.rowid JOIN memory_head h ON h.ord = m.ord
+        WHERE memory_fts MATCH ?`,
+    );
+    const cache = new Map();
+    return (token) => {
+      const key = String(token);
+      if (!cache.has(key)) {
+        let df = 0;
+        try {
+          df = Number(statement.get('"' + key.replace(/"/g, '""') + '"')?.n ?? 0);
+        } catch {
+          df = 0;
+        }
+        cache.set(key, df / total > 0.15);
+      }
+      return cache.get(key);
+    };
   }
 
   /**
@@ -3969,9 +3990,23 @@ export class Store {
     if (tokens.length === 0) return [];
     const total = Number(this.db.prepare('SELECT COUNT(*) AS n FROM memory_head').get()?.n ?? 0);
     if (total < 2) return [];
-    const dfStatement = this.db.prepare('SELECT df FROM token_stat WHERE token = ?');
+    // 8.6.252 (round 307): rank title tokens by their frequency among current head entries (FTS over memory_head),
+    // not token_stat.df — that counter adds one per revision, so a once-edited entry made its own title terms look
+    // like hubs and this anchor check silently returned no candidates (no similar-entry warning for a near-duplicate).
+    const dfStatement = this.db.prepare(
+      `SELECT COUNT(*) AS n FROM memory_fts JOIN memory m ON m.ord = memory_fts.rowid JOIN memory_head h ON h.ord = m.ord
+        WHERE memory_fts MATCH ?`,
+    );
     const ranked = tokens
-      .map((token) => ({ token, df: Number(dfStatement.get(token)?.df ?? 0) }))
+      .map((token) => {
+        let df = 0;
+        try {
+          df = Number(dfStatement.get('"' + token.replace(/"/g, '""') + '"')?.n ?? 0);
+        } catch {
+          df = 0;
+        }
+        return { token, df };
+      })
       .sort((a, b) => a.df - b.df);
     const anchor = ranked[0];
     if (anchor.df === 0 || anchor.df / total > 0.15) return [];
