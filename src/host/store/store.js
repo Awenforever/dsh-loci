@@ -2038,6 +2038,13 @@ export class Store {
       this.db.prepare('DELETE FROM memory WHERE id = ?').run(id);
       this.db.prepare('DELETE FROM memory_head WHERE id = ?').run(id);
       this.db.prepare('DELETE FROM memory_absence WHERE id = ?').run(id);
+      // 8.6.250 (round 305): a purge removes the whole entry, including its use telemetry. memory_usage is keyed by
+      // id alone and was never deleted here, so a purged entry left an orphan row; writing a new entry with the same
+      // id afterwards (write/writeMany accept a caller-supplied id) found that row through #anchorEntrance's upsert,
+      // which preserves the usage counters and the use stamp — the brand-new entry reported the purged one's
+      // inject_count/read_count/hit, last_* instants and mu_active (usageReport "used" and sinceActive from the old
+      // entry) although it had never been injected or read. Soft delete/restore keep the row: the entry still exists.
+      this.db.prepare('DELETE FROM memory_usage WHERE id = ?').run(id);
       this.#recomputeTokenStats();
         this.bumpIndexRev();
       });
