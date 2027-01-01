@@ -65,6 +65,10 @@ export const LIMITS = Object.freeze({
   hitSessionValueChars: 300,
   provenanceNodeCount: 64,
   provenanceValueChars: 2000,
+  /** 8.6.226 (round 279): identity metadata — trusted source, verifier label and the scope key. */
+  trustSourceChars: 300,
+  verifiedByChars: 300,
+  scopeKeyChars: 300,
 });
 
 /**
@@ -1389,6 +1393,29 @@ export function prepareForStorage(input, config) {
   const preparedSourceSessionTitle = hasSourceSessionTitle
     ? (scannedSourceSessionTitle.hits.length > 0 ? scannedSourceSessionTitle.text : rawSourceSessionTitle)
     : null;
+  // 8.6.226 (round 279): the last caller-supplied identity metadata strings — trustSource, verifiedBy and scopeKey —
+  // were stored verbatim and returned by Store.get / CLI JSON while the other metadata was prepared. Scan them with
+  // the same named-pattern metadata policy (includeHighEntropy=false) and instruction views; clean values stay exact,
+  // only a hit rewrites the value.
+  const hasTrustSource = typeof input?.trustSource === 'string';
+  const rawTrustSource = hasTrustSource ? input.trustSource : '';
+  const scannedTrustSource = hasTrustSource ? scanFieldSecrets(rawTrustSource, LIMITS.trustSourceChars, 'redact', foldCtx, false) : null;
+  const preparedTrustSource = hasTrustSource ? (scannedTrustSource.hits.length > 0 ? scannedTrustSource.text : rawTrustSource) : undefined;
+  const hasVerifiedBy = typeof input?.verifiedBy === 'string';
+  const rawVerifiedBy = hasVerifiedBy ? input.verifiedBy : '';
+  const scannedVerifiedBy = hasVerifiedBy ? scanFieldSecrets(rawVerifiedBy, LIMITS.verifiedByChars, 'redact', foldCtx, false) : null;
+  const preparedVerifiedBy = hasVerifiedBy ? (scannedVerifiedBy.hits.length > 0 ? scannedVerifiedBy.text : rawVerifiedBy) : undefined;
+  const hasScopeKey = typeof input?.scopeKey === 'string';
+  const rawScopeKey = hasScopeKey ? input.scopeKey : '';
+  const scannedScopeKey = hasScopeKey ? scanFieldSecrets(rawScopeKey, LIMITS.scopeKeyChars, 'redact', foldCtx, false) : null;
+  const preparedScopeKey = hasScopeKey ? (scannedScopeKey.hits.length > 0 ? scannedScopeKey.text : rawScopeKey) : undefined;
+  // 8.6.226 (round 279): the scope key is a structural identity used to find the entry again. Rewriting it on a hit
+  // would move the row into a bucket its caller never asked for, so an unsafe key is refused by the store instead.
+  const scopeKeyText = scannedScopeKey ? (scannedScopeKey.instructionText ?? scannedScopeKey.text) : '';
+  const scopeKeyUnsafe =
+    hasScopeKey &&
+    ((scannedScopeKey !== null && scannedScopeKey.hits.length > 0) ||
+      (scopeKeyText.length > 0 && detectInstructionLike(scopeKeyText)));
   // 8.6.223 (round 276): one deep scanner for structured metadata — lineage, the non-quote/ref evidence keys, and the
   // provenance chain labels (rendered in recall / get `from:` lines). Same named-pattern secret policy as the other
   // metadata (redact placeholder, secret-redacted, redactions; reject refuses); a string without a hit stays exactly as
@@ -1473,6 +1500,9 @@ export function prepareForStorage(input, config) {
     ...scannedScopeLabel.hits,
     ...(scannedSourceSession ? scannedSourceSession.hits : []),
     ...(scannedSourceSessionTitle ? scannedSourceSessionTitle.hits : []),
+    ...(scannedTrustSource ? scannedTrustSource.hits : []),
+    ...(scannedVerifiedBy ? scannedVerifiedBy.hits : []),
+    ...(scannedScopeKey ? scannedScopeKey.hits : []),
     ...lineageScan.hits,
     ...evidenceScan.hits,
     ...(redactedScan ? redactedScan.hits : []),
@@ -1488,6 +1518,9 @@ export function prepareForStorage(input, config) {
     scannedScopeLabel.instructionText ?? scannedScopeLabel.text,
     scannedSourceSession ? (scannedSourceSession.instructionText ?? scannedSourceSession.text) : '',
     scannedSourceSessionTitle ? (scannedSourceSessionTitle.instructionText ?? scannedSourceSessionTitle.text) : '',
+    scannedTrustSource ? (scannedTrustSource.instructionText ?? scannedTrustSource.text) : '',
+    scannedVerifiedBy ? (scannedVerifiedBy.instructionText ?? scannedVerifiedBy.text) : '',
+    scannedScopeKey ? (scannedScopeKey.instructionText ?? scannedScopeKey.text) : '',
     ...lineageScan.extras,
     ...evidenceScan.extras,
     ...(redactedScan ? redactedScan.extras : []),
@@ -1500,6 +1533,9 @@ export function prepareForStorage(input, config) {
     rawScopeLabel,
     rawSourceSession,
     rawSourceSessionTitle,
+    rawTrustSource,
+    rawVerifiedBy,
+    rawScopeKey,
     ...lineageScan.rawStrings,
     ...evidenceScan.rawStrings,
     ...(redactedScan ? redactedScan.rawStrings : []),
@@ -1580,6 +1616,9 @@ export function prepareForStorage(input, config) {
           glueText(rawScopeLabel, LIMITS.scopeLabelChars),
           glueText(rawSourceSession, LIMITS.sourceSessionChars),
           glueText(rawSourceSessionTitle, LIMITS.sourceSessionTitleChars),
+          glueText(rawTrustSource, LIMITS.trustSourceChars),
+          glueText(rawVerifiedBy, LIMITS.verifiedByChars),
+          glueText(rawScopeKey, LIMITS.scopeKeyChars),
           ...lineageScan.rawStrings.map((value) => glueText(value, LIMITS.lineageValueChars)),
           ...evidenceScan.rawStrings.map((value) => glueText(value, LIMITS.evidenceValueChars)),
           ...(redactedScan ? redactedScan.rawStrings.map((value) => glueText(value, LIMITS.evidenceValueChars)) : []),
@@ -1661,6 +1700,10 @@ export function prepareForStorage(input, config) {
     scopeLabel: preparedScopeLabel,
     sourceSession: preparedSourceSession,
     sourceSessionTitle: preparedSourceSessionTitle,
+    trustSource: preparedTrustSource,
+    verifiedBy: preparedVerifiedBy,
+    scopeKey: preparedScopeKey,
+    scopeKeyUnsafe,
     lineage: preparedLineage,
     hitSessions: preparedHitSessions,
     provenance: preparedProvenance,

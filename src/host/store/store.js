@@ -505,15 +505,20 @@ export class Store {
         `memory contains a high-confidence secret (${prepared.redactions.join(', ')}) and secretPolicy is "reject"`,
       );
     }
+    if (prepared.scopeKeyUnsafe === true) {
+      throw new MemoryRejectedError('scopeKey must not contain a high-confidence secret or instruction-like text');
+    }
     if (prepared.title.length === 0) throw new MemoryRejectedError('memory title must not be empty');
     if (prepared.body.length === 0) throw new MemoryRejectedError('memory body must not be empty');
 
     const scope = input.scope ?? 'workspace';
-    const scopeKey = input.scopeKey;
+    // 8.6.226 (round 279): unsafe scopeKeys are refused above; a clean key is stored byte-for-byte as prepared.
+    const scopeKey = prepared.scopeKey ?? input.scopeKey;
     if (typeof scopeKey !== 'string' || scopeKey.length === 0) {
       throw new MemoryRejectedError('scopeKey is required');
     }
-    const trustSource = input.trustSource ?? 'tool';
+    // 8.6.226 (round 279): prepared identity metadata (named-pattern secret scan; instruction-like flagged).
+    const trustSource = prepared.trustSource ?? input.trustSource ?? 'tool';
     const evidence = prepared.evidence ?? {};
     const status = this.#resolveStatus();
 
@@ -611,7 +616,7 @@ export class Store {
         contentHash,
         createdAt: now,
         now,
-        verifiedBy: status === 'active' ? (input.verifiedBy ?? trustSource) : null,
+        verifiedBy: status === 'active' ? (prepared.verifiedBy ?? input.verifiedBy ?? trustSource) : null,
         verifiedAt: status === 'active' ? now : null,
         // 8.6.221 (round 274): store the class-specific fields the sanitizer prepared (secret-scanned, redacted under
         // the policy and instruction-scanned), not the raw caller values. Lesson ceilings match the old #lessonFields
@@ -808,6 +813,10 @@ export class Store {
       scopeLabel: input.scopeLabel ?? head.row.scope_label,
       sourceSession: input.sourceSession ?? head.row.source_session ?? null,
       sourceSessionTitle: input.sourceSessionTitle ?? head.row.source_session_title ?? null,
+      // 8.6.226 (round 279): identity metadata joins the prepared field set (incoming or inherited / current default).
+      trustSource: input.trustSource ?? head.row.trust_source,
+      verifiedBy: input.verifiedBy ?? 'tool',
+      scopeKey: input.scopeKey ?? head.row.scope_key,
       lineage: finalLineage,
       // 8.6.223 (round 276): hitSessions join the prepared field set (incoming or inherited).
       hitSessions: Array.isArray(input.hitSessions) ? input.hitSessions : parseJsonArray(head.row.hit_sessions),
@@ -820,6 +829,9 @@ export class Store {
     const prepared = prepareForStorage(effective, { secretPolicy: this.live('secretPolicy') });
     if (prepared.rejected) {
       throw new MemoryRejectedError(`memory contains a high-confidence secret (${prepared.redactions.join(', ')})`);
+    }
+    if (prepared.scopeKeyUnsafe === true) {
+      throw new MemoryRejectedError('scopeKey must not contain a high-confidence secret or instruction-like text');
     }
     // The row's evidence is the prepared one (redacted quote, policy-checked). A substantive edit that does not restate
     // evidence still stores {} — the old support belonged to the old words.
@@ -882,6 +894,10 @@ export class Store {
           // 8.6.224 (round 277): path / nodeId placeholders keep the secret-redacted label alive on title-only edits.
           typeof prepared.path === 'string' ? prepared.path : '',
           typeof prepared.nodeId === 'string' ? prepared.nodeId : '',
+          // 8.6.226 (round 279): identity metadata placeholders keep the secret-redacted label alive on title-only edits.
+          typeof prepared.trustSource === 'string' ? prepared.trustSource : '',
+          typeof prepared.verifiedBy === 'string' ? prepared.verifiedBy : '',
+          typeof prepared.scopeKey === 'string' ? prepared.scopeKey : '',
         ];
         // 8.6.59 (round 102, reviewer-r97 NOTE-1): only complete placeholders scanSecrets can actually emit count;
         // a user-forged [REDACTED:fake] must not keep the secret-redacted label alive on a title-only update.
@@ -914,7 +930,7 @@ export class Store {
         id,
         revision,
         scope: input.scope ?? head.row.scope,
-        scopeKey: input.scopeKey ?? head.row.scope_key,
+        scopeKey: prepared.scopeKey ?? input.scopeKey ?? head.row.scope_key,
         scopeLabel: prepared.scopeLabel ?? head.row.scope_label ?? '',
         title: prepared.title,
         titleNorm: normalizeTitle(prepared.title),
@@ -922,7 +938,7 @@ export class Store {
         tags: prepared.tags,
         entities: prepared.entities,
         status,
-        trustSource: input.trustSource ?? head.row.trust_source,
+        trustSource: prepared.trustSource ?? input.trustSource ?? head.row.trust_source,
         flags: flagsForStorage(prepared.flags, carriedFlags),
         validFrom: Number.isFinite(input.validFrom) ? input.validFrom : now,
         validTo: Number.isFinite(input.validTo) ? input.validTo : null,
@@ -948,7 +964,7 @@ export class Store {
         whenCondition: prepared.whenCondition ?? null,
         createdAt: Number(head.row.created_at),
         now,
-        verifiedBy: status === 'active' ? (input.verifiedBy ?? 'tool') : null,
+        verifiedBy: status === 'active' ? (prepared.verifiedBy ?? input.verifiedBy ?? 'tool') : null,
         verifiedAt: status === 'active' ? now : null,
         // ---------------------------------------------------------------- v12
         //
@@ -1046,7 +1062,7 @@ export class Store {
         rev: revision,
         op: 'update',
         status,
-        scopeKey: input.scopeKey ?? head.row.scope_key,
+        scopeKey: prepared.scopeKey ?? input.scopeKey ?? head.row.scope_key,
         bytes: bytesAfter,
         bytesBefore,
         mu: this.muNow(),
@@ -1675,6 +1691,9 @@ export class Store {
             `memory contains a high-confidence secret (${prepared.redactions.join(', ')}) and secretPolicy is "reject"`,
           );
         }
+        if (prepared.scopeKeyUnsafe === true) {
+          throw new MemoryRejectedError('scopeKey must not contain a high-confidence secret or instruction-like text');
+        }
         if (prepared.title.length === 0 || prepared.body.length === 0) {
           throw new MemoryRejectedError('memory title and body must not be empty');
         }
@@ -1682,12 +1701,12 @@ export class Store {
         for (const flag of prepared.flags) auditFlags.add(flag);
         const id = input.id ?? newMemoryId(now);
         const status = 'active';
-        const trustSource = input.trustSource ?? 'import';
+        const trustSource = prepared.trustSource ?? input.trustSource ?? 'import';
         this.#insertRevision({
           id,
           revision: 1,
           scope: input.scope ?? 'workspace',
-          scopeKey: input.scopeKey,
+          scopeKey: prepared.scopeKey ?? input.scopeKey,
           scopeLabel: prepared.scopeLabel ?? '',
           title: prepared.title,
           titleNorm: normalizeTitle(prepared.title),
@@ -1743,7 +1762,7 @@ export class Store {
             .digest('hex'),
           createdAt: now,
           now,
-          verifiedBy: status === 'active' ? trustSource : null,
+          verifiedBy: status === 'active' ? (prepared.verifiedBy ?? input.verifiedBy ?? trustSource) : null,
           verifiedAt: status === 'active' ? now : null,
         });
         // The provenance tree, same as a single write. An import has no session to derive it from, so the caller
