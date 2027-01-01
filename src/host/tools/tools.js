@@ -400,11 +400,17 @@ export function createTools(deps) {
       if (asOf === undefined) {
         for (const list of Object.values(groups)) {
           for (const entry of list) {
-            store.recordHit(entry.id, {
-              sessionId: context.sessionId,
-              workspace: context.scopes?.workspace,
-              mu: now,
-            });
+            try {
+              store.recordHit(entry.id, {
+                sessionId: context.sessionId,
+                workspace: context.scopes?.workspace,
+                mu: now,
+              });
+            } catch (error) {
+              // 8.6.228 (round 282): recordHit refuses a high-confidence secret under the reject policy; hit telemetry
+              // must never fail a read, and the refused secret was not stored.
+              if (!(error instanceof MemoryRejectedError)) throw error;
+            }
           }
         }
       }
@@ -1185,6 +1191,8 @@ function renderGraduate(value) {
   ];
   if (span.recommendGlobal === true) lines.push('this entry also looks global by the same evidence');
   lines.push('', 'proposed text:', ...String(proposal.text ?? '').split('\n').map((line) => `  ${line}`));
+  const redacted = Array.isArray(value?.redactions) ? value.redactions.filter((type) => typeof type === 'string' && type.length > 0) : [];
+  if (redacted.length > 0) lines.push('', 'note: a credential-like string was redacted before storage');
   lines.push('', 'nothing has been written to AGENTS.md; a person approves that, because the file loads every turn.');
   return lines.join('\n');
 }

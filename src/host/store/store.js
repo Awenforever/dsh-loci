@@ -1406,9 +1406,33 @@ export class Store {
     // Bounded: the set is evidence, not an archive. Dropping the oldest readings keeps the derived workspace count
     // about current use rather than everything since the beginning.
     const bounded = hits.length > 64 ? hits.slice(hits.length - 64) : hits;
-    this.db
-      .prepare('UPDATE memory SET hit_sessions = ? WHERE id = ? AND revision = ?')
-      .run(JSON.stringify(bounded), id, Number(head.row.revision));
+    // 8.6.228 (round 282): hit_sessions is a persisted metadata field sanitized on write/update/writeMany (round 276);
+    // this direct telemetry mutator used to append sessionId/workspace raw. Prepare the bounded set through the
+    // hitSessions slot: named-pattern secrets are redacted (or rejected under the reject policy), clean values stay
+    // exact, legacy raw hits heal on the next hit, and a redaction marks the entry secret-redacted.
+    const preparedHits = prepareForStorage(
+      { title: 'hit record', body: 'hit record', hitSessions: bounded },
+      { secretPolicy: this.live('secretPolicy') },
+    );
+    if (preparedHits.rejected) {
+      throw new MemoryRejectedError(`hit record contains a high-confidence secret (${preparedHits.redactions.join(', ')})`);
+    }
+    const safeHits = Array.isArray(preparedHits.hitSessions) ? preparedHits.hitSessions : bounded;
+    const hitRedactions = [...new Set(Array.isArray(preparedHits.redactions) ? preparedHits.redactions : [])];
+    const currentFlags = parseJsonArray(head.row.flags);
+    const nextFlags =
+      hitRedactions.length > 0 && !currentFlags.includes('secret-redacted')
+        ? [...currentFlags, 'secret-redacted']
+        : currentFlags;
+    if (hitRedactions.length > 0) {
+      this.db
+        .prepare('UPDATE memory SET hit_sessions = ?, flags = ? WHERE id = ? AND revision = ?')
+        .run(JSON.stringify(safeHits), JSON.stringify(nextFlags), id, Number(head.row.revision));
+    } else {
+      this.db
+        .prepare('UPDATE memory SET hit_sessions = ? WHERE id = ? AND revision = ?')
+        .run(JSON.stringify(safeHits), id, Number(head.row.revision));
+    }
     return this.get(id).entry;
   }
 
@@ -1463,12 +1487,33 @@ export class Store {
     if (text.length === 0) throw new MemoryRejectedError('a graduation proposal needs the text it proposes');
     if (why.length === 0) throw new MemoryRejectedError('a graduation proposal needs its evidence');
 
+    // 8.6.228 (round 282): proposals are persisted in the entry's lineage and rendered (the graduate reply and the
+    // boundary lineage line), yet this direct mutator used to write text/why raw past prepareForStorage. Prepare them
+    // through the body / verifyCmd string slots (ceilings 8192 / 2000 cover the 4000 / 2000 proposal ceilings):
+    // named-pattern secrets are redacted (or rejected under the reject policy), control characters are cleaned, and
+    // instruction-like or index-echo proposal text is refused before anything is written.
+    const preparedProposal = prepareForStorage(
+      { title: 'graduation proposal', body: text.slice(0, 4000), verifyCmd: why.slice(0, 2000) },
+      { secretPolicy: this.live('secretPolicy') },
+    );
+    if (preparedProposal.rejected) {
+      throw new MemoryRejectedError(`a graduation proposal contains a high-confidence secret (${preparedProposal.redactions.join(', ')})`);
+    }
+    if (preparedProposal.instructionLike || preparedProposal.indexEcho) {
+      throw new MemoryRejectedError('a graduation proposal must not contain instruction-like or index-echo text');
+    }
+    const safeText = preparedProposal.body;
+    const safeWhy = preparedProposal.verifyCmd ?? '';
+    if (safeText.length === 0) throw new MemoryRejectedError('a graduation proposal needs the text it proposes');
+    if (safeWhy.length === 0) throw new MemoryRejectedError('a graduation proposal needs its evidence');
+    const proposalRedactions = [...new Set(Array.isArray(preparedProposal.redactions) ? preparedProposal.redactions : [])];
+
     const span = this.hitWorkspaces(id);
     const proposal = {
       memoryId: id,
       revision: Number(head.row.revision),
-      text: text.slice(0, 4000),
-      why: why.slice(0, 2000),
+      text: safeText,
+      why: safeWhy,
       state: 'proposed',
       span,
       at: this.now(),
@@ -1479,11 +1524,22 @@ export class Store {
     const lineage = parseJsonObject(head.row.lineage);
     const proposals = Array.isArray(lineage.proposals) ? lineage.proposals : [];
     proposals.push(proposal);
-    this.db
-      .prepare('UPDATE memory SET lineage = ? WHERE id = ? AND revision = ?')
-      .run(JSON.stringify({ ...lineage, proposals: proposals.slice(-8) }), id, Number(head.row.revision));
+    const currentFlags = parseJsonArray(head.row.flags);
+    const nextFlags =
+      proposalRedactions.length > 0 && !currentFlags.includes('secret-redacted')
+        ? [...currentFlags, 'secret-redacted']
+        : currentFlags;
+    if (proposalRedactions.length > 0) {
+      this.db
+        .prepare('UPDATE memory SET lineage = ?, flags = ? WHERE id = ? AND revision = ?')
+        .run(JSON.stringify({ ...lineage, proposals: proposals.slice(-8) }), JSON.stringify(nextFlags), id, Number(head.row.revision));
+    } else {
+      this.db
+        .prepare('UPDATE memory SET lineage = ? WHERE id = ? AND revision = ?')
+        .run(JSON.stringify({ ...lineage, proposals: proposals.slice(-8) }), id, Number(head.row.revision));
+    }
     this.audit.append('graduate', { id, text: proposal.text, span }, { sync: true });
-    return { proposal, span };
+    return { proposal, span, ...(proposalRedactions.length > 0 ? { redactions: proposalRedactions } : {}) };
   }
 
   /**
