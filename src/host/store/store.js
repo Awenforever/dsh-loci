@@ -934,6 +934,14 @@ export class Store {
     // 'active', plus a `#textWasVerified` check whose result could not change the outcome — the trust model had already been deleted, the
     // code just still described it.)
     const status = input.status ?? 'active';
+    // 8.6.242 (round 297): an edit preserved wording, tags, archived_at and provenance but reset the event-time
+    // interval every time: an omitted validFrom became now and an omitted validTo became null. A future-valid entry
+    // lost its end and an expired entry became live again after the smallest edit (merge targets too, because merge
+    // calls update). The interval belongs to the claim, not to the revision text; inherit it from the head unless the
+    // caller supplies validFrom / validTo. A finite number overrides it, `validTo: null` explicitly clears it to
+    // open-ended, and a supplied non-finite value keeps the old fallback for that field.
+    const inheritedValidFrom = Number.isFinite(head.row.valid_from) ? Number(head.row.valid_from) : now;
+    const inheritedValidTo = Number.isFinite(head.row.valid_to) ? Number(head.row.valid_to) : null;
 
     const ord = withTransaction(this.db, () => {
       this.db
@@ -956,8 +964,8 @@ export class Store {
         status,
         trustSource: prepared.trustSource ?? input.trustSource ?? head.row.trust_source,
         flags: flagsForStorage(prepared.flags, carriedFlags),
-        validFrom: Number.isFinite(input.validFrom) ? input.validFrom : now,
-        validTo: Number.isFinite(input.validTo) ? input.validTo : null,
+        validFrom: input.validFrom === undefined ? inheritedValidFrom : Number.isFinite(input.validFrom) ? input.validFrom : now,
+        validTo: input.validTo === undefined ? inheritedValidTo : Number.isFinite(input.validTo) ? input.validTo : null,
         supersedes: `${id}@${Number(head.row.revision)}`,
         // Provenance is inherited unconditionally: a revision is the same memory in a new form, so the conversation it
         // was born in does not change because somebody edited the wording in a different session.
