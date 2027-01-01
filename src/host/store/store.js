@@ -3401,19 +3401,49 @@ export class Store {
       (entry) => typeof entry?.sessionId === 'string' && entry.sessionId.length > 0 && typeof entry?.title === 'string' && entry.title.trim().length > 0,
     );
     if (usable.length === 0) return 0;
+    // 8.6.229 (round 283): the title snapshot is persisted metadata rendered beside the entry (store.get / CLI show
+    // --json / provenanceTree session labels), yet this backfill wrote the caller's title raw past prepareForStorage.
+    // Prepare every trimmed 200-char title through the sourceSessionTitle slot with the live secret policy: named-pattern
+    // secrets become [REDACTED:...] placeholders (the whole batch is refused under the reject policy), control
+    // characters are cleaned, and the prepared flags (secret-redacted / instruction-like / index-echo) are merged into
+    // the flags of every affected row so an instruction-shaped title withholds the entries like the write path does.
+    const preparedTitles = usable.map((entry) => {
+      const prepared = prepareForStorage(
+        { title: 'session title', body: 'session title', sourceSessionTitle: entry.title.trim().slice(0, 200) },
+        { secretPolicy: this.live('secretPolicy') },
+      );
+      if (prepared.rejected) {
+        throw new MemoryRejectedError(`session title contains a high-confidence secret (${prepared.redactions.join(', ')})`);
+      }
+      return {
+        sessionId: entry.sessionId,
+        title: prepared.sourceSessionTitle ?? '',
+        flags: Array.isArray(prepared.flags) ? prepared.flags : [],
+      };
+    });
     let updated = 0;
+    let withheld = 0;
     withTransaction(this.db, () => {
-      const statement = this.db.prepare(
-        `UPDATE memory
-            SET source_session_title = ?
+      const selectRows = this.db.prepare(
+        `SELECT id, revision, flags FROM memory
           WHERE source_session = ?
             AND (source_session_title IS NULL OR LENGTH(TRIM(source_session_title)) = 0)`,
       );
-      for (const entry of usable) {
-        const result = statement.run(entry.title.trim().slice(0, 200), entry.sessionId);
-        updated += Number(result.changes ?? 0);
+      const statement = this.db.prepare(
+        'UPDATE memory SET source_session_title = ?, flags = ? WHERE id = ? AND revision = ?',
+      );
+      for (const entry of preparedTitles) {
+        for (const row of selectRows.all(entry.sessionId)) {
+          const existing = parseJsonArray(row.flags);
+          const merged = [...new Set([...existing, ...entry.flags])];
+          if (entry.flags.some((flag) => QUARANTINE_FLAGS.includes(flag) && !existing.includes(flag))) withheld += 1;
+          statement.run(entry.title, JSON.stringify(merged), row.id, Number(row.revision));
+          updated += 1;
+        }
       }
     });
+    // A newly withheld entry leaves recall/search/injection, so the injected index has to be rebuilt on the next turn.
+    if (withheld > 0) this.bumpIndexRev();
     if (updated > 0) this.audit.append('backfill', { sessions: usable.length, rows: updated }, { sync: true });
     return updated;
   }
