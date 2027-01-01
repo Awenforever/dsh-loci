@@ -935,6 +935,12 @@ export class Store {
            WHERE id = ? AND revision = ?`,
         )
         .run(now, `${id}@${revision}`, now, id, Number(head.row.revision));
+      // 8.6.245 (round 300): a substantive revision supersedes the old claim, so the documented supersede term
+      // (ln2 per superseded claim) advances μ; a wording edit is the same knowledge restated and moves nothing.
+      // The new claim is born at that post-advance reading (age/drift start at zero).
+      const claimMu = substantive
+        ? this.#advanceMu({ superseded: 1, reason: 'supersede', now })
+        : this.muNow();
       const inserted = this.#insertRevision({
         id,
         revision,
@@ -995,8 +1001,8 @@ export class Store {
         //
         // A merge supplies its own: the combined entry is as old as its oldest parent, so it takes an explicit value
         // rather than either default.
-        muBorn: Number.isFinite(input.muBorn) ? Number(input.muBorn) : substantive ? this.muNow() : (head.row.mu_born ?? null),
-        muProcessed: this.muNow(),
+        muBorn: Number.isFinite(input.muBorn) ? Number(input.muBorn) : substantive ? claimMu : (head.row.mu_born ?? null),
+        muProcessed: claimMu,
         // Lineage answers "where did this come from, and why did it change". Each hop is recorded rather than
         // replacing the previous one, so a compressed entry still knows it descends from a longer original.
         //
@@ -1025,6 +1031,10 @@ export class Store {
         sourceSessionTitle: prepared.sourceSessionTitle ?? null,
         hitSessions: Array.isArray(prepared.hitSessions) ? prepared.hitSessions : parseJsonArray(head.row.hit_sessions),
       });
+      // 8.6.245 (round 300): a new claim is born at the entrance with the post-supersede reading as its anchor
+      // (usage counters and last-used instants survive the reset; before this the age restarted but the position
+      // stayed at the old claim's spot). Wording edits keep the inherited anchor.
+      if (substantive) this.#anchorEntrance(id, claimMu);
       // The tree position travels with the revision. It is not in `#insertRevision`'s column list, and without this the edited memory
       // silently moved from its session to its workspace — the tree claimed the provenance changed when only the wording did.
       // 8.6.224 (round 277): store the prepared tree position computed from the inherited/supplied effective values.
@@ -1733,9 +1743,18 @@ export class Store {
         .run(now, mergedAt, now, source.id, Number(source.head.row.revision));
       this.db.prepare('UPDATE memory_head SET status = ? WHERE id = ?').run('superseded', source.id);
     }
+    // 8.6.245 (round 300): every source a merge supersedes is one world-moved event (ln2 each) — the documented
+    // `superseded` term in the μ equation was never called before this. The target was written by update() above;
+    // set its processed reading to the post-supersede clock so the consolidated entry's drift starts at zero.
+    if (sources.length > 0) {
+      const finalMu = this.#advanceMu({ superseded: sources.length, reason: 'merge', now });
+      this.db
+        .prepare('UPDATE memory SET mu_processed = ? WHERE id = ? AND revision = ?')
+        .run(finalMu, targetId, Number(merged.revision));
+    }
     this.#recomputeTokenStats();
     this.bumpIndexRev();
-    return merged;
+    return this.get(targetId).entry;
     });
 
     this.audit.append(
@@ -2945,6 +2964,15 @@ export class Store {
    */
   #stampBirthMu(id, mu) {
     this.db.prepare('UPDATE memory SET mu_born = ?, mu_processed = ? WHERE id = ?').run(mu, mu, id);
+    this.#anchorEntrance(id, mu);
+  }
+
+  /**
+   * 8.6.245 (round 300): upsert an entry's entrance anchor at μ while preserving its usage counters and last-used
+   * instants. Shared by #stampBirthMu (a new write/import row lands at the entrance) and substantive update() (a new
+   * claim is born at the entrance at the post-supersede reading, with its history of use kept).
+   */
+  #anchorEntrance(id, mu) {
     const born = anchorForCreation(mu, this.#axisParameters().entranceDepth);
     this.db
       .prepare(

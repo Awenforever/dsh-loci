@@ -109,7 +109,9 @@ test('a claim change makes the knowledge new, so its age restarts', (t) => {
   const revised = store.get(first.id).entry;
   // A corrected fact is current knowledge, not ancient knowledge. Keeping the original birth reading would make the
   // store treat a fresh correction as stale and let it drift toward the forgotten end immediately.
-  assert.equal(revised.muBorn, clockAfter, 'a changed claim is new knowledge and starts now');
+  // 8.6.245 (round 300): a substantive claim supersedes the old claim and advances μ by ln2 (the documented
+  // supersede term); the new claim is born at that post-advance reading.
+  assert.equal(revised.muBorn, clockAfter + Math.LN2, 'a changed claim is new knowledge and starts at the post-supersede clock');
 });
 
 test('the change kind is recorded, so a reader can tell what happened', (t) => {
