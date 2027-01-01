@@ -448,7 +448,9 @@ export function registerApiRoutes(ctx, deps) {
     // present head with a past timestamp attached (review finding F9: the empty-query branch used to ignore asOf).
     // 8.6.198 (round 251): `live=1` restricts the empty-query listing to entries the index would name (not archived,
     // not quarantined, not deleted). The panel's Index → Entries switch asks for it; without the parameter the
-    // administrative listing keeps every active head as before.
+    // administrative listing keeps every active head as before. 8.6.234 (round 289): combined with `asOf`, the
+    // restriction is evaluated at that instant (store.list follows search's as-of archive gap predicate), so an entry
+    // archived or deleted later still appears in the listing of the past.
     const liveOnly = url.searchParams.get('live') === '1';
     const result = store.list({ scopeKeys, statuses, kinds, limit: PANEL_PAGE, offset, asOf, live: liveOnly });
     return json({ ...result, offset, limit: PANEL_PAGE, hasMore: offset + result.items.length < result.total });

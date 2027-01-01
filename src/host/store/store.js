@@ -2476,14 +2476,24 @@ export class Store {
     // closed by a later edit still carries `status = 'superseded'` today but was the current one then.
     const asOf = Number.isFinite(options.asOf) ? Number(options.asOf) : undefined;
     const statusClause = asOf === undefined ? ` AND m.status IN (${statusMarks})` : '';
-    // 8.6.198 (round 251): optional present-time "live/injectable" restriction (same predicate as indexEntries /
-    // ruleEntries / search): an archived or quarantined row keeps status='active' and valid_to NULL, so a status-only
-    // listing still includes it. Omitted/false keeps the administrative listing's existing behaviour.
+    // 8.6.198 (round 251): optional "live/injectable" restriction (same predicate as indexEntries / ruleEntries /
+    // search): an archived or quarantined row keeps status='active' and valid_to NULL, so a status-only listing still
+    // includes it. Omitted/false keeps the administrative listing's existing behaviour.
+    // 8.6.234 (round 289): with `asOf`, live must mean live *then*, not live now — search() compares archived_at with
+    // the instant and honours closed archived gaps from memory_absence (deleted_at and deleted gaps are already
+    // compared in the base as-of predicate above). A row archived or deleted later was still listed by the index at
+    // asOf, so the present-time `archived_at IS NULL AND deleted_at IS NULL` clause used to hide it from the historical
+    // listing while the same query returned it from search().
     const liveClause =
       options.live === true
-        ? ` AND m.archived_at IS NULL AND m.deleted_at IS NULL
-            AND COALESCE(m.flags, '[]') NOT LIKE '%"instruction-like"%'
-            AND COALESCE(m.flags, '[]') NOT LIKE '%"index-echo"%'`
+        ? asOf === undefined
+          ? ` AND m.archived_at IS NULL AND m.deleted_at IS NULL
+              AND COALESCE(m.flags, '[]') NOT LIKE '%"instruction-like"%'
+              AND COALESCE(m.flags, '[]') NOT LIKE '%"index-echo"%'`
+          : ` AND (m.archived_at IS NULL OR m.archived_at > ?)
+              AND NOT EXISTS (SELECT 1 FROM memory_absence gap WHERE gap.id = m.id AND gap.kind = 'archived' AND gap.start_at <= ? AND gap.end_at > ?)
+              AND COALESCE(m.flags, '[]') NOT LIKE '%"instruction-like"%'
+              AND COALESCE(m.flags, '[]') NOT LIKE '%"index-echo"%'`
         : '';
     const where =
       asOf === undefined
@@ -2494,7 +2504,7 @@ export class Store {
     const params =
       asOf === undefined
         ? [Number.isFinite(options.now) ? options.now : this.now(), ...keys, ...statuses, ...(kinds ?? [])]
-        : [asOf, asOf, asOf, asOf, asOf, asOf, ...keys, ...(kinds ?? [])];
+        : [asOf, asOf, asOf, asOf, asOf, asOf, ...keys, ...(kinds ?? []), ...(options.live === true ? [asOf, asOf, asOf] : [])];
     const total = Number(
       this.db
         .prepare(
