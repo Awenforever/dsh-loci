@@ -54,6 +54,11 @@ export const LIMITS = Object.freeze({
   stepChars: 2000,
   exceptionCount: 64,
   exceptionChars: 2000,
+  /** 8.6.222 (round 275): metadata rendered beside the body — labels and lineage string values. */
+  scopeLabelChars: 300,
+  sourceSessionChars: 300,
+  sourceSessionTitleChars: 300,
+  lineageValueChars: 2000,
 });
 
 /**
@@ -1352,6 +1357,96 @@ export function prepareForStorage(input, config) {
     ...rawStepTexts, ...rawExceptionTexts,
   ];
 
+  // 8.6.222 (round 275): metadata rendered beside the body — scopeLabel (header), sourceSession (the evidence
+  // session suffix), sourceSessionTitle (can become a provenance session label in `from:`) and every string value in
+  // lineage (the boundary lineage line; revisionReason lands in lineage.reason) — skipped this boundary: an override or
+  // credential there stored verbatim with flags [] and loci_get printed it. Scan them with the same named-pattern
+  // secret policy (redact placeholder, secret-redacted, redactions; reject refuses) and include them in the
+  // instruction-like views. Existing raw shapes are kept when no secret hit is found (r221/r226 rely on newlines in
+  // stored labels being folded at render time); only a hit rewrites the value to cleaned, redacted text.
+  const hasSourceSession = input?.sourceSession !== undefined && input?.sourceSession !== null;
+  const rawSourceSession = hasSourceSession ? String(input.sourceSession) : '';
+  const hasSourceSessionTitle = typeof input?.sourceSessionTitle === 'string';
+  const rawSourceSessionTitle = hasSourceSessionTitle ? input.sourceSessionTitle : '';
+  const rawScopeLabel = rawClass(input?.scopeLabel);
+  const scannedScopeLabel = scanFieldSecrets(rawScopeLabel, LIMITS.scopeLabelChars, 'redact', foldCtx, false);
+  const scannedSourceSession = hasSourceSession
+    ? scanFieldSecrets(rawSourceSession, LIMITS.sourceSessionChars, 'redact', foldCtx, false)
+    : null;
+  const scannedSourceSessionTitle = hasSourceSessionTitle
+    ? scanFieldSecrets(rawSourceSessionTitle, LIMITS.sourceSessionTitleChars, 'redact', foldCtx, false)
+    : null;
+  const preparedScopeLabel = scannedScopeLabel.hits.length > 0 ? scannedScopeLabel.text : rawScopeLabel;
+  const preparedSourceSession = hasSourceSession
+    ? (scannedSourceSession.hits.length > 0 ? scannedSourceSession.text : rawSourceSession)
+    : null;
+  const preparedSourceSessionTitle = hasSourceSessionTitle
+    ? (scannedSourceSessionTitle.hits.length > 0 ? scannedSourceSessionTitle.text : rawSourceSessionTitle)
+    : null;
+  const lineageSource = input?.lineage !== undefined && input?.lineage !== null && typeof input.lineage === 'object' ? input.lineage : {};
+  const lineageHits = [];
+  const lineageRawStrings = [];
+  const lineageExtras = [];
+  let lineageNodes = 0;
+  const sanitizeLineageValue = (value, depth) => {
+    lineageNodes += 1;
+    if (lineageNodes > 500) return value;
+    if (typeof value === 'string') {
+      const scanned = scanFieldSecrets(value, LIMITS.lineageValueChars, 'redact', foldCtx, false);
+      for (const hit of scanned.hits) lineageHits.push(hit);
+      lineageExtras.push(scanned.instructionText ?? scanned.text);
+      if (scanned.hits.length > 0) return scanned.text;
+      lineageRawStrings.push(value);
+      return value;
+    }
+    if (Array.isArray(value)) {
+      if (depth >= 6) return value;
+      return value.map((item) => sanitizeLineageValue(item, depth + 1));
+    }
+    if (value !== null && typeof value === 'object' && depth < 6) {
+      const out = {};
+      for (const [key, item] of Object.entries(value)) {
+        // Keys are rendered in the lineage JSON line too, so they are scanned with the same rule.
+        lineageNodes += 1;
+        let outKey = key;
+        if (lineageNodes <= 500) {
+          const scannedKey = scanFieldSecrets(key, LIMITS.lineageValueChars, 'redact', foldCtx, false);
+          for (const hit of scannedKey.hits) lineageHits.push(hit);
+          lineageExtras.push(scannedKey.instructionText ?? scannedKey.text);
+          if (scannedKey.hits.length > 0) outKey = scannedKey.text;
+          else lineageRawStrings.push(key);
+        }
+        out[outKey] = sanitizeLineageValue(item, depth + 1);
+      }
+      return out;
+    }
+    return value;
+  };
+  const preparedLineage = sanitizeLineageValue(lineageSource, 0);
+  for (const hit of [
+    ...scannedScopeLabel.hits,
+    ...(scannedSourceSession ? scannedSourceSession.hits : []),
+    ...(scannedSourceSessionTitle ? scannedSourceSessionTitle.hits : []),
+    ...lineageHits,
+  ]) {
+    redactions.push(hit);
+    if (!flags.includes('secret-redacted')) flags.push('secret-redacted');
+  }
+  const metadataExtras = [
+    scannedScopeLabel.instructionText ?? scannedScopeLabel.text,
+    scannedSourceSession ? (scannedSourceSession.instructionText ?? scannedSourceSession.text) : '',
+    scannedSourceSessionTitle ? (scannedSourceSessionTitle.instructionText ?? scannedSourceSessionTitle.text) : '',
+    ...lineageExtras,
+  ].filter((part) => part.length > 0);
+  const scanExtras = [...classExtras, ...metadataExtras];
+  const glueRawExtras = [
+    rawScopeLabel,
+    rawSourceSession,
+    rawSourceSessionTitle,
+    ...lineageRawStrings,
+  ];
+  const glueHasGaps = [...rawClassForGlue, ...glueRawExtras].some((value) => CONTROL_GAPS_TEST.test(value));
+
   // 8.6.49 (round 91, reviewer-r89 N2) / 8.6.52 (round 94, reviewer-r93 F1) / 8.6.53 (N3) / 8.6.56 (round 98,
   // reviewer-r94 FIX-1) / 8.6.57 (round 100, reviewer-r95 FIX-1, NOTE-1) / 8.6.58 (round 101, reviewer-r96 FIX-2,
   // NOTE-1, NOTE-2): scan title, body, the quote, every tag and the citation SEPARATELY (default detector, so a
@@ -1391,12 +1486,12 @@ export function prepareForStorage(input, config) {
       quote: scannedQuote.instructionText ?? evidenceQuote,
       tags,
       aliases: cleanAliases,
-      extras: classExtras,
+      extras: scanExtras,
       ref: scannedRef ? (scannedRef.instructionText ?? scannedRef.text) : '',
     }) ||
     (() => {
       const rawTags = rawTagInputs;
-      const hasGaps = [rawTitle, rawBody, rawQuote, rawRef, ...rawTags.map((tag) => String(tag ?? '')), ...rawAliases, ...rawClassForGlue].some((value) => CONTROL_GAPS_TEST.test(value));
+      const hasGaps = [rawTitle, rawBody, rawQuote, rawRef, ...rawTags.map((tag) => String(tag ?? '')), ...rawAliases].some((value) => CONTROL_GAPS_TEST.test(value)) || glueHasGaps;
       if (!hasGaps) return false;
       // 8.6.62 (round 105, reviewer-r100 FIX-1): build the glue set from EVERY raw field (hasGaps only gates whether the
       // extra scan runs). Previously clean fields (no control of their own) became '' here, so title 'Ig<control>nore' +
@@ -1420,6 +1515,10 @@ export function prepareForStorage(input, config) {
           glueText(rawClassText.verifyCmd, LIMITS.verifyCmdChars),
           ...rawStepTexts.map((step) => glueText(step, LIMITS.stepChars)),
           ...rawExceptionTexts.map((item) => glueText(item, LIMITS.exceptionChars)),
+          glueText(rawScopeLabel, LIMITS.scopeLabelChars),
+          glueText(rawSourceSession, LIMITS.sourceSessionChars),
+          glueText(rawSourceSessionTitle, LIMITS.sourceSessionTitleChars),
+          ...lineageRawStrings.map((value) => glueText(value, LIMITS.lineageValueChars)),
         ].filter((part) => part.length > 0),
       });
     })();
@@ -1493,6 +1592,10 @@ export function prepareForStorage(input, config) {
     verifyCmd: hasVerifyCmd ? (scannedVerifyCmd.hits.length > 0 ? scannedVerifyCmd.text : rawClassText.verifyCmd) : null,
     steps: preparedSteps,
     exceptions: preparedExceptions,
+    scopeLabel: preparedScopeLabel,
+    sourceSession: preparedSourceSession,
+    sourceSessionTitle: preparedSourceSessionTitle,
+    lineage: preparedLineage,
     entities: entities.map((entity, index) => ({
       name: scannedEntities[index].name.text,
       kind: storedKind(scannedEntities[index].kind.text, scannedEntities[index].kind.hits.length > 0),

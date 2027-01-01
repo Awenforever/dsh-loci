@@ -588,7 +588,9 @@ export class Store {
         revision: 1,
         scope,
         scopeKey,
-        scopeLabel: input.scopeLabel ?? '',
+        // 8.6.222 (round 275): the sanitizer-prepared metadata (labels / lineage) is what is stored; without a
+        // secret hit the prepared value is the raw input (newline-preserving labels stay raw for the render folding).
+        scopeLabel: prepared.scopeLabel ?? '',
         title: prepared.title,
         titleNorm,
         body: prepared.body,
@@ -601,7 +603,7 @@ export class Store {
         validTo: Number.isFinite(input.validTo) ? input.validTo : null,
         supersedes: null,
         evidence,
-        sourceSession: input.sourceSession ?? null,
+        sourceSession: prepared.sourceSession ?? null,
         sourceEvent: Number.isSafeInteger(input.sourceEvent) ? input.sourceEvent : null,
         pinned: input.pinned === true ? 1 : 0,
         // Anything other than an explicit 'always' is 'topic'. See `docs/MEMORY-CONTRACT.md` §1: the
@@ -631,7 +633,7 @@ export class Store {
         strength: input.strength === 'soft' || input.strength === 'advisory' ? input.strength : 'hard',
         exceptions: Array.isArray(prepared.exceptions) ? prepared.exceptions : [],
         // A brand new entry has no revision history, so its lineage is empty. It is filled by `update()`.
-        lineage: input.lineage ?? {},
+        lineage: prepared.lineage ?? {},
         // 8.6.219 (round 272): store what the sanitizer prepared (secret-scanned, instruction-scanned), not the raw
         // caller list. prepareForStorage always returns an array; the fallback only covers a synthetic prepared value.
         aliases: Array.isArray(prepared.aliases) ? prepared.aliases : [],
@@ -640,7 +642,7 @@ export class Store {
         muProducedNow: true,
         // v13: the conversation this came from is the entry's directory, and its title is the densest available
         // summary of the context that produced it.
-        sourceSessionTitle: typeof input.sourceSessionTitle === 'string' ? input.sourceSessionTitle : null,
+        sourceSessionTitle: prepared.sourceSessionTitle ?? null,
         hitSessions: Array.isArray(input.hitSessions) ? input.hitSessions : [],
       });
       // The relation graph is gone: relations that are recorded live on the entry as `lineage` and `supersedes`.
@@ -772,6 +774,15 @@ export class Store {
     const inheritedSteps = input.steps ?? parseJsonArray(head.row.steps);
     const inheritedVerifyCmd = input.verifyCmd ?? head.row.verify_cmd ?? null;
     const inheritedExceptions = input.exceptions === undefined ? parseJsonArray(head.row.exceptions) : storedExceptions(input.exceptions);
+    // 8.6.222 (round 275): metadata joins the prepared field set too. Build the final lineage (inherited + incoming +
+    // change / reason / derivesFrom) before preparing so the sanitizer scans exactly the lineage that is stored.
+    const finalLineage = {
+      ...parseJsonObject(head.row.lineage),
+      ...(input.lineage ?? {}),
+      change: declaredChange,
+      reason: typeof input.revisionReason === 'string' ? input.revisionReason : (input.lineage?.reason ?? null),
+      derivesFrom: input.lineage?.derivesFrom ?? `memory:${id}@${Number(head.row.revision)}`,
+    };
     const effective = {
       ...input,
       title: inheritedTitle,
@@ -789,6 +800,10 @@ export class Store {
       steps: inheritedSteps,
       verifyCmd: inheritedVerifyCmd,
       exceptions: inheritedExceptions,
+      scopeLabel: input.scopeLabel ?? head.row.scope_label,
+      sourceSession: input.sourceSession ?? head.row.source_session ?? null,
+      sourceSessionTitle: input.sourceSessionTitle ?? head.row.source_session_title ?? null,
+      lineage: finalLineage,
     };
     // 8.6.219 (round 272): always prepare here (the write() same-title path used to hand over an override prepared
     // without the merged aliases, which would have skipped the scan of the inherited old-title alias).
@@ -845,6 +860,11 @@ export class Store {
           prepared.verifyCmd ?? '',
           ...(Array.isArray(prepared.steps) ? prepared.steps : []),
           ...(Array.isArray(prepared.exceptions) ? prepared.exceptions : []),
+          // 8.6.222 (round 275): metadata is rendered too (header / evidence suffix / lineage line).
+          prepared.scopeLabel ?? '',
+          prepared.sourceSession ?? '',
+          prepared.sourceSessionTitle ?? '',
+          JSON.stringify(prepared.lineage ?? {}),
         ];
         // 8.6.59 (round 102, reviewer-r97 NOTE-1): only complete placeholders scanSecrets can actually emit count;
         // a user-forged [REDACTED:fake] must not keep the secret-redacted label alive on a title-only update.
@@ -878,7 +898,7 @@ export class Store {
         revision,
         scope: input.scope ?? head.row.scope,
         scopeKey: input.scopeKey ?? head.row.scope_key,
-        scopeLabel: input.scopeLabel ?? head.row.scope_label,
+        scopeLabel: prepared.scopeLabel ?? head.row.scope_label ?? '',
         title: prepared.title,
         titleNorm: normalizeTitle(prepared.title),
         body: prepared.body,
@@ -892,7 +912,7 @@ export class Store {
         supersedes: `${id}@${Number(head.row.revision)}`,
         // Provenance is inherited unconditionally: a revision is the same memory in a new form, so the conversation it
         // was born in does not change because somebody edited the wording in a different session.
-        sourceSession: input.sourceSession ?? head.row.source_session ?? null,
+        sourceSession: prepared.sourceSession ?? null,
         sourceEvent: Number.isSafeInteger(input.sourceEvent)
           ? input.sourceEvent
           : (head.row.source_event ?? null),
@@ -940,13 +960,8 @@ export class Store {
         //
         // `derivesFrom` is a string for an ordinary revision and an **array** for a merge: a merged entry has as
         // many parents as it had sources, and naming only one of them would make the others unattributable.
-        lineage: {
-          ...parseJsonObject(head.row.lineage),
-          ...(input.lineage ?? {}),
-          change: declaredChange,
-          reason: typeof input.revisionReason === 'string' ? input.revisionReason : (input.lineage?.reason ?? null),
-          derivesFrom: input.lineage?.derivesFrom ?? `memory:${id}@${Number(head.row.revision)}`,
-        },
+        // 8.6.222 (round 275): stored from the prepared lineage computed above (finalLineage was prepared).
+        lineage: prepared.lineage ?? finalLineage,
         // Old titles stay searchable — **for a wording change only.**
         //
         // After a reversal, "回滚窗口 30 分钟" would match an entry that says 45 minutes. That is not
@@ -964,7 +979,7 @@ export class Store {
         revisionReason: typeof input.revisionReason === 'string' ? input.revisionReason : null,
         // v13: inherited unconditionally. Provenance and usage are history; a changed claim does not change where
         // the memory came from or which conversations have already needed it.
-        sourceSessionTitle: input.sourceSessionTitle ?? head.row.source_session_title ?? null,
+        sourceSessionTitle: prepared.sourceSessionTitle ?? null,
         hitSessions: Array.isArray(input.hitSessions)
           ? input.hitSessions
           : parseJsonArray(head.row.hit_sessions),
@@ -1656,7 +1671,7 @@ export class Store {
           revision: 1,
           scope: input.scope ?? 'workspace',
           scopeKey: input.scopeKey,
-          scopeLabel: input.scopeLabel ?? '',
+          scopeLabel: prepared.scopeLabel ?? '',
           title: prepared.title,
           titleNorm: normalizeTitle(prepared.title),
           body: prepared.body,
@@ -1674,7 +1689,7 @@ export class Store {
           flags: flagsForStorage(prepared.flags, input.flags),
           // The ancestor chain, for imports. Dropping it here was silently flattening every migration into rows that
           // claim to have appeared from nowhere.
-          lineage: input.lineage ?? {},
+          lineage: prepared.lineage ?? {},
           class: input.class === 'boundary' || input.class === 'procedure' ? input.class : 'episode',
           // 8.6.42 (reviewer-r81 N6 follow-up): the bulk/import path used to drop strength and exceptions for a
           // boundary (the columns took their defaults), so a bulk-imported boundary silently lost its carve-outs and
@@ -1699,7 +1714,9 @@ export class Store {
           validTo: Number.isFinite(input.validTo) ? input.validTo : null,
           supersedes: null,
           evidence: prepared.evidence ?? {},
-          sourceSession: input.sourceSession ?? null,
+          sourceSession: prepared.sourceSession ?? null,
+          // 8.6.222 (round 275): the bulk path now stores the prepared session title too (was left NULL).
+          sourceSessionTitle: prepared.sourceSessionTitle ?? null,
           sourceEvent: Number.isSafeInteger(input.sourceEvent) ? input.sourceEvent : null,
           pinned: input.pinned === true ? 1 : 0,
           contentHash: createHash('sha256')
