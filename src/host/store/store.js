@@ -2862,12 +2862,19 @@ export class Store {
     // clock would silently stop advancing on writes.
     // Round 287 (8.6.232): currently valid means the event-time interval is still open (valid_to IS NULL OR
     // valid_to > now) — an entry whose interval has ended is not part of the live corpus.
+    // 8.6.239 (round 294): the novelty corpus is the live, injectable corpus — the same predicate as #findByHash /
+    // #findByTitle / #findSimilar: only the active head, not deleted, archived, superseded or quarantined rows. With
+    // only the interval filter a soft-deleted, archived or quarantined entry with the same words made a genuinely new
+    // live write score zero novelty, so the memory-unit clock did not advance at all.
     const wallNow = this.now();
     const rows = this.db
       .prepare(
-        `SELECT id, title, body FROM memory
-          WHERE (valid_to IS NULL OR valid_to > ?) AND (? IS NULL OR id <> ?)
-          ORDER BY created_at DESC LIMIT 200`,
+        `SELECT m.id, m.title, m.body FROM memory m JOIN memory_head h ON h.ord = m.ord
+          WHERE h.status = 'active' AND m.deleted_at IS NULL AND m.archived_at IS NULL
+            AND COALESCE(m.flags, '[]') NOT LIKE '%"instruction-like"%'
+            AND COALESCE(m.flags, '[]') NOT LIKE '%"index-echo"%'
+            AND (m.valid_to IS NULL OR m.valid_to > ?) AND (? IS NULL OR m.id <> ?)
+          ORDER BY m.created_at DESC LIMIT 200`,
       )
       .all(wallNow, excludeId, excludeId);
     let mostSimilar = 0;
