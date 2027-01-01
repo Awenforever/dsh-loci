@@ -161,20 +161,21 @@ export function readProcedureForest(db, options = {}) {
   if (Array.isArray(options.scopeKeys) && options.scopeKeys.length === 0) return buildProcedureForest([]);
   const scopeKeys = Array.isArray(options.scopeKeys) ? options.scopeKeys : null;
   const scopeClause = scopeKeys ? ` AND m.scope_key IN (${scopeKeys.map(() => '?').join(', ')})` : '';
-  // Round 287 (8.6.232): a procedure whose event-time interval is still open is live now (valid_to IS NULL OR
-  // valid_to > now), matching indexEntries / ruleEntries / search; callers pass the store's clock as `now`.
+  // Round 287 (8.6.232) + 8.6.243 (round 298): a procedure is live now when its event-time interval covers now
+  // (valid_from <= now AND (valid_to IS NULL OR valid_to > now)), matching indexEntries / ruleEntries / search;
+  // callers pass the store's clock as `now`.
   const now = Number.isFinite(options.now) ? options.now : Date.now();
   const rows = db
     .prepare(
       `SELECT m.id, m.revision, m.title, m.goal, m.when_condition, m.outcome_key, m.steps, m.verify_cmd,
               m.scope_key, m.flags
        FROM memory m
-       WHERE m.class = 'procedure' AND m.status = 'active' AND (m.valid_to IS NULL OR m.valid_to > ?) AND m.archived_at IS NULL
+        WHERE m.class = 'procedure' AND m.status = 'active' AND (m.valid_to IS NULL OR m.valid_to > ?) AND m.valid_from <= ? AND m.archived_at IS NULL
          AND COALESCE(m.flags, '[]') NOT LIKE '%"instruction-like"%'
          AND COALESCE(m.flags, '[]') NOT LIKE '%"index-echo"%'${scopeClause}
        ORDER BY m.ord ASC`,
     )
-    .all(now, ...(scopeKeys ?? []));
+    .all(now, now, ...(scopeKeys ?? []));
   return buildProcedureForest(rows);
 }
 

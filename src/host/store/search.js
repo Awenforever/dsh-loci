@@ -289,8 +289,10 @@ function filterSql(base, alias = 'm') {
     );
     params.push(base.asOf, base.asOf, base.asOf, base.asOf, base.asOf, base.asOf);
   } else {
-    parts.push(`(${alias}.valid_to IS NULL OR ${alias}.valid_to > ?)`);
-    params.push(base.now);
+    // 8.6.243 (round 298): the present-time predicate is the whole event-time interval [valid_from, valid_to) — an
+    // entry whose valid_from is still in the future has not started yet, matching the as-of predicate above.
+    parts.push(`(${alias}.valid_from <= ? AND (${alias}.valid_to IS NULL OR ${alias}.valid_to > ?))`);
+    params.push(base.now, base.now);
   }
   // Derived after every structured filter (including the as-of/deleted predicate), so it counts exactly the withheld
   // rows those filters admit — not a query-match count (see the 8.6.85 note at the quarantine gate above). Z.40 review

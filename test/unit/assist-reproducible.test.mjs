@@ -20,8 +20,12 @@ const DAY = 86_400_000;
 async function seed(t) {
   const { store, scopes } = openTestStore(t);
   const fields = workspaceFields(scopes);
-  store.write({ ...fields, class: 'episode', trustSource: 'user', title: '回滚窗口是三十分钟', body: '出问题后三十分钟内决定。' });
-  store.write({ ...fields, class: 'episode', trustSource: 'user', title: '回滚演练每半年一次', body: '演练安排在淡季。' });
+  // Round 298 (8.6.243): the tests evaluate the assist block at `Date.now() - DAY`. Present-time reads now honour
+  // the full bitemporal interval (valid_from <= now), so entries meant to exist at that simulated instant must have
+  // started before it rather than at the wall-clock write time.
+  const validFrom = Date.now() - 2 * DAY;
+  store.write({ ...fields, class: 'episode', trustSource: 'user', title: '回滚窗口是三十分钟', body: '出问题后三十分钟内决定。', validFrom });
+  store.write({ ...fields, class: 'episode', trustSource: 'user', title: '回滚演练每半年一次', body: '演练安排在淡季。', validFrom });
   return { store, scopes };
 }
 

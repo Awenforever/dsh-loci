@@ -855,16 +855,17 @@ try {
     // 8.6.181: same fresh-home guard as procedure-tree: no database yet means no active procedures to preview, and
     // previewing must never create memory.db.
     const preview = await withStore(
-      (store) =>
-        buildVerifyPreview(
-          store === null
-            ? []
-            : store.db
-                // Round 288 (8.6.233): the event-time interval is part of "currently valid" (same predicate as the
-                // API verify-preview and indexEntries): a future valid_to is live, an expired procedure is not.
-                .prepare("SELECT id, title, verify_cmd FROM memory WHERE class='procedure' AND status='active' AND (valid_to IS NULL OR valid_to > ?) AND archived_at IS NULL AND deleted_at IS NULL AND COALESCE(flags, '[]') NOT LIKE '%\"instruction-like\"%' AND COALESCE(flags, '[]') NOT LIKE '%\"index-echo\"%' ORDER BY ord ASC")
-                .all(typeof store.now === 'function' ? store.now() : Date.now()),
-        ),
+      (store) => {
+        if (store === null) return buildVerifyPreview([]);
+        // Round 288 (8.6.233) + 8.6.243 (round 298): the event-time interval is part of "currently valid" (same
+        // predicate as the API verify-preview and indexEntries): a future valid_to is live, an expired procedure is
+        // not, and a procedure whose valid_from is still in the future has not started yet.
+        const vpNow = typeof store.now === 'function' ? store.now() : Date.now();
+        const rows = store.db
+          .prepare("SELECT id, title, verify_cmd FROM memory WHERE class='procedure' AND status='active' AND (valid_to IS NULL OR valid_to > ?) AND valid_from <= ? AND archived_at IS NULL AND deleted_at IS NULL AND COALESCE(flags, '[]') NOT LIKE '%\"instruction-like\"%' AND COALESCE(flags, '[]') NOT LIKE '%\"index-echo\"%' ORDER BY ord ASC")
+          .all(vpNow, vpNow);
+        return buildVerifyPreview(rows);
+      },
       { readOnly: true },
     );
     emit(
@@ -922,13 +923,13 @@ try {
                   h.status
              FROM memory m JOIN memory_head h ON h.ord = m.ord
              LEFT JOIN memory_usage u ON u.id = m.id
-            WHERE (m.valid_to IS NULL OR m.valid_to > ?) AND h.status <> 'deleted' AND m.deleted_at IS NULL
+            WHERE (m.valid_to IS NULL OR m.valid_to > ?) AND m.valid_from <= ? AND h.status <> 'deleted' AND m.deleted_at IS NULL
               -- The answer-eval fixture writes invented facts into a scope of its own. They are test data,
               -- not memories, and must never appear in a view a person reads.
               AND m.scope_key NOT LIKE 'session:answer-eval%'
             ORDER BY m.created_at DESC`,
         )
-        .all(journalNow);
+        .all(journalNow, journalNow);
       return {
         rows: rows.map((row) => ({ ...row })),
         muNow: store.muNow(),
@@ -2135,8 +2136,8 @@ try {
           // (same predicate as search / indexEntries / the CLI journal).
           const semanticNow = typeof store.now === 'function' ? store.now() : Date.now();
           const rows = store.db
-            .prepare(`SELECT id, class, title, body FROM memory WHERE status = 'active' AND (valid_to IS NULL OR valid_to > ?) AND archived_at IS NULL AND deleted_at IS NULL AND ${quarantine}${scopeClause}`)
-            .all(semanticNow, ...(scopeKeys ?? []));
+            .prepare(`SELECT id, class, title, body FROM memory WHERE status = 'active' AND (valid_to IS NULL OR valid_to > ?) AND valid_from <= ? AND archived_at IS NULL AND deleted_at IS NULL AND ${quarantine}${scopeClause}`)
+            .all(semanticNow, semanticNow, ...(scopeKeys ?? []));
           let lexicalIds = [];
           if (mode === 'hybrid') {
             const lexical = await search(store, {

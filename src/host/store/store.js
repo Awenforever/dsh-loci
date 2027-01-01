@@ -1332,14 +1332,16 @@ export class Store {
     if (scopeKeys.length === 0) return { entries: [], total: 0 };
     const now = options.now ?? this.now();
     const marks = scopeKeys.map(() => '?').join(', ');
+    // 8.6.243 (round 298): "currently valid" is the whole event-time interval [valid_from, valid_to) — a row whose
+    // valid_from is still in the future has not started yet (the same contract search(asOf) already uses).
     const where =
       `(COALESCE(flags, '[]') LIKE '%"instruction-like"%' OR COALESCE(flags, '[]') LIKE '%"index-echo"%')
-       AND status = 'active' AND deleted_at IS NULL AND archived_at IS NULL AND (valid_to IS NULL OR valid_to > ?)
+       AND status = 'active' AND deleted_at IS NULL AND archived_at IS NULL AND (valid_to IS NULL OR valid_to > ?) AND valid_from <= ?
        AND scope_key IN (${marks})`;
-    const total = Number(this.db.prepare(`SELECT COUNT(*) AS n FROM memory WHERE ${where}`).get(now, ...scopeKeys).n);
+    const total = Number(this.db.prepare(`SELECT COUNT(*) AS n FROM memory WHERE ${where}`).get(now, now, ...scopeKeys).n);
     const ids = this.db
       .prepare(`SELECT id FROM memory WHERE ${where} ORDER BY updated_at DESC LIMIT ? OFFSET ?`)
-      .all(now, ...scopeKeys, limit, offset)
+      .all(now, now, ...scopeKeys, limit, offset)
       .map((row) => row.id);
     return { entries: ids.map((id) => this.get(id).entry), total };
   }
@@ -2074,11 +2076,12 @@ export class Store {
            AND m.deleted_at IS NULL
            AND m.archived_at IS NULL
            AND (m.valid_to IS NULL OR m.valid_to > ?)
+           AND m.valid_from <= ?
            AND m.scope_key IN (${placeholders})
          ORDER BY m.pinned DESC, m.created_at ASC, m.ord ASC
          LIMIT ?`,
       )
-      .all(now, ...keys, limit);
+      .all(now, now, ...keys, limit);
     return rows.map((row) => ({
       id: row.id,
       revision: Number(row.revision),
@@ -2111,9 +2114,9 @@ export class Store {
              AND COALESCE(m.flags, '[]') NOT LIKE '%"index-echo"%'
              AND m.deleted_at IS NULL
              AND m.archived_at IS NULL
-             AND (m.valid_to IS NULL OR m.valid_to > ?) AND m.scope_key IN (${marks})`,
+             AND (m.valid_to IS NULL OR m.valid_to > ?) AND m.valid_from <= ? AND m.scope_key IN (${marks})`,
         )
-        .get(now, ...scopeKeys)?.n ?? 0,
+        .get(now, now, ...scopeKeys)?.n ?? 0,
     );
   }
 
@@ -2166,12 +2169,13 @@ export class Store {
     return Number(
       this.db
         .prepare(
-          `SELECT COUNT(*) AS n FROM memory m
+           `SELECT COUNT(*) AS n FROM memory m
            WHERE ${statusClause} AND m.deleted_at IS NULL
              AND (m.valid_to IS NULL OR m.valid_to > ?)
+             AND m.valid_from <= ?
              AND m.scope_key IN (${marks})${kindClause}`,
         )
-        .get(now, ...scopeKeys, ...(kinds ?? [])).n,
+        .get(now, now, ...scopeKeys, ...(kinds ?? [])).n,
     );
   }
 
@@ -2195,11 +2199,12 @@ export class Store {
            AND m.deleted_at IS NULL
            AND m.archived_at IS NULL
            AND (m.valid_to IS NULL OR m.valid_to > ?)
+           AND m.valid_from <= ?
            AND m.scope_key IN (${placeholders})
          ORDER BY m.pinned DESC, m.created_at ASC
          LIMIT ?`,
       )
-      .all(now, ...keys, wholeOption(options.limit, 40, 1, 500))
+      .all(now, now, ...keys, wholeOption(options.limit, 40, 1, 500))
       .map((row) => ({ id: row.id, title: row.title, updatedAt: Number(row.updated_at) }));
   }
 
@@ -2548,13 +2553,14 @@ export class Store {
         : '';
     const where =
       asOf === undefined
-        ? `(m.valid_to IS NULL OR m.valid_to > ?) AND m.scope_key IN (${keyMarks})${statusClause}${kindClause}${liveClause}`
+        ? `m.valid_from <= ? AND (m.valid_to IS NULL OR m.valid_to > ?) AND m.scope_key IN (${keyMarks})${statusClause}${kindClause}${liveClause}`
         : `m.valid_from <= ? AND (m.valid_to IS NULL OR m.valid_to > ?) AND m.recorded_at <= ? AND (m.deleted_at IS NULL OR m.deleted_at > ?) ` +
           `AND NOT EXISTS (SELECT 1 FROM memory_absence gap WHERE gap.id = m.id AND gap.kind = 'deleted' AND gap.start_at <= ? AND gap.end_at > ?) ` +
           `AND m.scope_key IN (${keyMarks})${kindClause}${liveClause}`;
+    const listNow = Number.isFinite(options.now) ? options.now : this.now();
     const params =
       asOf === undefined
-        ? [Number.isFinite(options.now) ? options.now : this.now(), ...keys, ...statuses, ...(kinds ?? [])]
+        ? [listNow, listNow, ...keys, ...statuses, ...(kinds ?? [])]
         : [asOf, asOf, asOf, asOf, asOf, asOf, ...keys, ...(kinds ?? []), ...(options.live === true ? [asOf, asOf, asOf] : [])];
     const total = Number(
       this.db
@@ -2662,20 +2668,20 @@ export class Store {
     const now = this.now();
     const liveClause =
       `h.status = 'active' AND m.deleted_at IS NULL AND m.archived_at IS NULL
-        AND (m.valid_to IS NULL OR m.valid_to > ?)
+        AND (m.valid_to IS NULL OR m.valid_to > ?) AND m.valid_from <= ?
         AND COALESCE(m.flags, '[]') NOT LIKE '%"instruction-like"%'
         AND COALESCE(m.flags, '[]') NOT LIKE '%"index-echo"%'`;
     const live = Number(
       this.db
         .prepare(`SELECT COUNT(*) AS n FROM memory m JOIN memory_head h ON h.ord = m.ord WHERE ${liveClause}${marks}`)
-        .get(now, ...keys)?.n ?? 0,
+        .get(now, now, ...keys)?.n ?? 0,
     );
     const liveByKind = {};
     for (const row of this.db
       .prepare(
         `SELECT m.class AS class, COUNT(*) AS n FROM memory m JOIN memory_head h ON h.ord = m.ord WHERE ${liveClause}${marks} GROUP BY m.class`,
       )
-      .all(now, ...keys)) {
+      .all(now, now, ...keys)) {
       liveByKind[row.class] = Number(row.n);
     }
     // Entries the quarantine gate keeps out of recall.
@@ -2691,12 +2697,12 @@ export class Store {
       this.db
         .prepare(
           `SELECT COUNT(*) AS n FROM memory m JOIN memory_head h ON h.ord = m.ord
-             WHERE h.status = 'active' AND (m.valid_to IS NULL OR m.valid_to > ?)
+             WHERE h.status = 'active' AND (m.valid_to IS NULL OR m.valid_to > ?) AND m.valid_from <= ?
                AND m.archived_at IS NULL
                AND (COALESCE(m.flags, '[]') LIKE '%"instruction-like"%'
                  OR COALESCE(m.flags, '[]') LIKE '%"index-echo"%')${marks}`,
         )
-        .get(now, ...keys)?.n ?? 0,
+        .get(now, now, ...keys)?.n ?? 0,
     );
     const lastInjection = this.db
       .prepare('SELECT ts, session_id, scope_key, section_bytes, entries_listed, entries_hidden, source FROM request_stat ORDER BY id DESC LIMIT 1')
@@ -2896,10 +2902,10 @@ export class Store {
           WHERE h.status = 'active' AND m.deleted_at IS NULL AND m.archived_at IS NULL
             AND COALESCE(m.flags, '[]') NOT LIKE '%"instruction-like"%'
             AND COALESCE(m.flags, '[]') NOT LIKE '%"index-echo"%'
-            AND (m.valid_to IS NULL OR m.valid_to > ?) AND (? IS NULL OR m.id <> ?)
+            AND (m.valid_to IS NULL OR m.valid_to > ?) AND m.valid_from <= ? AND (? IS NULL OR m.id <> ?)
           ORDER BY m.created_at DESC LIMIT 200`,
       )
-      .all(wallNow, excludeId, excludeId);
+      .all(wallNow, wallNow, excludeId, excludeId);
     let mostSimilar = 0;
     for (const row of rows) {
       const similarity = bigramJaccard(text, `${row.title ?? ''} ${row.body ?? ''}`);
@@ -3012,16 +3018,17 @@ export class Store {
           `SELECT m.id FROM memory m JOIN memory_head h ON h.ord = m.ord
             WHERE h.status = 'active' AND m.deleted_at IS NULL AND m.archived_at IS NULL
               AND (m.valid_to IS NULL OR m.valid_to > ?)
+              AND m.valid_from <= ?
               AND COALESCE(m.flags, '[]') NOT LIKE '%"instruction-like"%'
               AND COALESCE(m.flags, '[]') NOT LIKE '%"index-echo"%'`,
         )
-        .all(treeNow)
+        .all(treeNow, treeNow)
         .map((row) => row.id),
     );
     const paths = new Map(
       this.db
-        .prepare('SELECT id, path FROM memory WHERE (valid_to IS NULL OR valid_to > ?)')
-        .all(treeNow)
+        .prepare('SELECT id, path FROM memory WHERE (valid_to IS NULL OR valid_to > ?) AND valid_from <= ?')
+        .all(treeNow, treeNow)
         .map((row) => [row.id, typeof row.path === 'string' && row.path.length > 0 ? row.path : null]),
     );
 
@@ -3224,6 +3231,7 @@ export class Store {
    */
   spaceShape() {
     const view = this.muPositions();
+    const wallNow = this.now();
     // 8.6.203 (round 256): the Stats tab serves this shape beside provenanceTree(), which since 8.6.201 counts live,
     // injectable entries only; muPositions() still maps archived entries for the axis (r125) and includes quarantined
     // heads, so the same /api/loci/space answer used to report two different totals. Restrict the shape to the same
@@ -3235,10 +3243,11 @@ export class Store {
         .prepare(
           `SELECT m.id FROM memory m JOIN memory_head h ON h.ord = m.ord
             WHERE h.status = 'active' AND m.deleted_at IS NULL AND m.archived_at IS NULL
+              AND (m.valid_to IS NULL OR m.valid_to > ?) AND m.valid_from <= ?
               AND COALESCE(m.flags, '[]') NOT LIKE '%"instruction-like"%'
               AND COALESCE(m.flags, '[]') NOT LIKE '%"index-echo"%'`,
         )
-        .all()
+        .all(wallNow, wallNow)
         .map((row) => row.id),
     );
     const liveEntries = view.entries.filter((entry) => liveIds.has(entry.id));
@@ -3271,8 +3280,9 @@ export class Store {
 
   muPositions(options = {}) {
     const now = this.muNow();
-    // Round 287 (8.6.232): the axis shows active heads whose event-time interval is still open; a future valid_to is
-    // currently valid (same interval predicate as stats.liveClause / indexEntries).
+    // Round 287 (8.6.232) + 8.6.243 (round 298): the axis shows active heads whose event-time interval covers now
+    // (valid_from <= now AND (valid_to IS NULL OR valid_to > now)), the same interval predicate as stats.liveClause /
+    // indexEntries; an entry whose valid_from is still in the future is not on the axis yet.
     const wallNow = this.now();
     const keys = options.scopeKeys;
     if (Array.isArray(keys) && keys.length === 0) {
@@ -3294,9 +3304,9 @@ export class Store {
            FROM memory m
            JOIN memory_head h ON h.ord = m.ord
            LEFT JOIN memory_usage u ON u.id = m.id
-          WHERE h.status = 'active' AND (m.valid_to IS NULL OR m.valid_to > ?)${marks}`,
+          WHERE h.status = 'active' AND (m.valid_to IS NULL OR m.valid_to > ?) AND m.valid_from <= ?${marks}`,
       )
-      .all(wallNow, ...(Array.isArray(keys) ? keys : []));
+      .all(wallNow, wallNow, ...(Array.isArray(keys) ? keys : []));
 
     const parameters = this.#axisParameters();
     const entries = rows.map((row) => {
@@ -3386,12 +3396,13 @@ export class Store {
          LEFT JOIN memory_usage u ON u.id = m.id
          WHERE h.status = 'active' AND m.deleted_at IS NULL AND m.archived_at IS NULL
            AND (m.valid_to IS NULL OR m.valid_to > ?)
+           AND m.valid_from <= ?
            AND COALESCE(m.flags, '[]') NOT LIKE '%"instruction-like"%'
            AND COALESCE(m.flags, '[]') NOT LIKE '%"index-echo"%'${marks}
          ORDER BY COALESCE(u.inject_count, 0) DESC, COALESCE(u.read_count, 0) ASC
          LIMIT ?`,
       )
-      .all(now, ...keys, limit);
+      .all(now, now, ...keys, limit);
     return rows.map((row) => ({
       id: row.id,
       title: row.title,
@@ -3820,12 +3831,13 @@ export class Store {
         `SELECT m.id, m.revision FROM memory m JOIN memory_head h ON h.ord = m.ord
          WHERE m.scope_key = ? AND m.content_hash = ? AND h.status = 'active' AND m.deleted_at IS NULL
            AND (m.valid_to IS NULL OR m.valid_to > ?)
+           AND m.valid_from <= ?
            AND m.archived_at IS NULL
            AND COALESCE(m.flags, '[]') NOT LIKE '%"instruction-like"%'
            AND COALESCE(m.flags, '[]') NOT LIKE '%"index-echo"%'
          ORDER BY m.revision DESC LIMIT 1`,
       )
-      .get(scopeKey, contentHash, now);
+      .get(scopeKey, contentHash, now, now);
   }
 
   #findByTitle(scopeKey, titleNorm) {
@@ -3838,12 +3850,13 @@ export class Store {
         `SELECT m.id, m.revision FROM memory m JOIN memory_head h ON h.ord = m.ord
          WHERE m.scope_key = ? AND m.title_norm = ? AND h.status = 'active' AND m.deleted_at IS NULL
            AND (m.valid_to IS NULL OR m.valid_to > ?)
+           AND m.valid_from <= ?
            AND m.archived_at IS NULL
            AND COALESCE(m.flags, '[]') NOT LIKE '%"instruction-like"%'
            AND COALESCE(m.flags, '[]') NOT LIKE '%"index-echo"%'
          ORDER BY m.revision DESC LIMIT 1`,
       )
-      .get(scopeKey, titleNorm, now);
+      .get(scopeKey, titleNorm, now, now);
   }
 
   #findSimilar(scopeKey, prepared) {
@@ -3871,12 +3884,13 @@ export class Store {
          JOIN memory_head h ON h.ord = m.ord
          WHERE memory_fts MATCH ? AND m.scope_key = ? AND h.status = 'active' AND m.deleted_at IS NULL
            AND (m.valid_to IS NULL OR m.valid_to > ?)
+           AND m.valid_from <= ?
            AND m.archived_at IS NULL
            AND COALESCE(m.flags, '[]') NOT LIKE '%"instruction-like"%'
            AND COALESCE(m.flags, '[]') NOT LIKE '%"index-echo"%'
          LIMIT 16`,
       )
-      .all(`"${anchor.token}"`, scopeKey, now);
+      .all(`"${anchor.token}"`, scopeKey, now, now);
     const threshold = Number(this.live('dedupeSimilarity') ?? 0.8);
     const hits = [];
     for (const row of candidates) {

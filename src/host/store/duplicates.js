@@ -80,8 +80,9 @@ export function findDuplicateGroups(store, options = {}) {
   // as given (-1 accepted every bucketed pair, 2 reported none). Values are clamped to [0, 1] now.
   const rawThreshold = numericInput(options.threshold);
   const threshold = Number.isFinite(rawThreshold) ? Math.max(0, Math.min(1, rawThreshold)) : SIMILARITY_THRESHOLD;
-  // Round 287 (8.6.232): live also means the event-time interval is still open (valid_to IS NULL OR valid_to > now);
-  // a future-dated entry is live and belongs in the duplicate scan, matching indexEntries / search.
+  // Round 287 (8.6.232) + 8.6.243 (round 298): live means the event-time interval covers now
+  // (valid_from <= now AND (valid_to IS NULL OR valid_to > now)); an entry with a future valid_to is live and belongs
+  // in the duplicate scan, while one whose valid_from is still in the future does not, matching indexEntries / search.
   const storeNow = typeof store.now === 'function' ? Number(store.now()) : Date.now();
   const now = Number.isFinite(storeNow) ? storeNow : Date.now();
 
@@ -97,12 +98,13 @@ export function findDuplicateGroups(store, options = {}) {
          AND m.deleted_at IS NULL
          AND m.archived_at IS NULL
          AND (m.valid_to IS NULL OR m.valid_to > ?)
+         AND m.valid_from <= ?
          AND COALESCE(m.flags, '[]') NOT LIKE '%"instruction-like"%'
          AND COALESCE(m.flags, '[]') NOT LIKE '%"index-echo"%'
        ORDER BY m.ord DESC
        LIMIT ?`,
     )
-    .all(now, maxEntries);
+    .all(now, now, maxEntries);
 
   // Bucket by shared tag and by a title token, so only plausible pairs are compared.
   const buckets = new Map();

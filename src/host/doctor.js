@@ -210,13 +210,16 @@ export function runDoctor(options) {
     // "could not read: no such column". A warning nobody can act on is worse than no check, because it trains the
     // reader to ignore the whole report.
     const clockNow = Number(positions.now);
+    // 8.6.243 (round 298): "currently valid" is the whole event-time interval [valid_from, valid_to) — a row whose
+    // valid_from is still in the future has not started yet (same predicate as search / indexEntries).
+    const driftNow = typeof store.now === 'function' ? store.now() : Date.now();
     const drifting = store.db
       .prepare(
         `SELECT m.mu_processed AS processed
            FROM memory m JOIN memory_head h ON h.ord = m.ord
-          WHERE h.status = 'active' AND (m.valid_to IS NULL OR m.valid_to > ?)`,
+          WHERE h.status = 'active' AND (m.valid_to IS NULL OR m.valid_to > ?) AND m.valid_from <= ?`,
       )
-      .all(typeof store.now === 'function' ? store.now() : Date.now());
+      .all(driftNow, driftNow);
     let fresh = 0;
     let aging = 0;
     let stale = 0;
@@ -402,16 +405,17 @@ export function runDoctor(options) {
     // count was every active head, so archived entries and withheld (instruction-like) text were reported as
     // "available to loci_recall" even though retrieval never returns them (8.6.13).
     const pending = store.countAttention(store.allScopeKeys(), { archived: false });
+    const recallNow = typeof store.now === 'function' ? store.now() : Date.now();
     const recallable = Number(
       store.db
         .prepare(
           `SELECT COUNT(*) AS n FROM memory m JOIN memory_head h ON h.ord = m.ord
             WHERE h.status = 'active' AND m.deleted_at IS NULL AND m.archived_at IS NULL
-              AND (m.valid_to IS NULL OR m.valid_to > ?)
+              AND (m.valid_to IS NULL OR m.valid_to > ?) AND m.valid_from <= ?
               AND COALESCE(m.flags, '[]') NOT LIKE '%"instruction-like"%'
               AND COALESCE(m.flags, '[]') NOT LIKE '%"index-echo"%'`,
         )
-        .get(typeof store.now === 'function' ? store.now() : Date.now())?.n ?? 0,
+        .get(recallNow, recallNow)?.n ?? 0,
     );
     // Nothing injects any more, so "no prompt assembly" is the expected state rather than evidence of a fault. What the
     // row can still usefully say is whether the store is reachable and what a recall would find.

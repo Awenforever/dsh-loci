@@ -86,7 +86,7 @@ export function buildKnowledge(store, options = {}) {
        LEFT JOIN memory_usage u ON u.id = m.id
        WHERE m.scope_key IN (${marks})
          AND m.status = 'active'
-         AND (m.valid_to IS NULL OR m.valid_to > ?)
+         AND (m.valid_to IS NULL OR m.valid_to > ?) AND m.valid_from <= ?
          AND m.archived_at IS NULL
          AND m.deleted_at IS NULL
          AND COALESCE(m.flags, '[]') NOT LIKE '%"instruction-like"%'
@@ -94,7 +94,7 @@ export function buildKnowledge(store, options = {}) {
        ORDER BY (u.mu_base IS NULL) ASC, u.mu_base DESC, m.pinned DESC, at DESC
        LIMIT ?`,
     )
-    .all(...scopeKeys, now, limit);
+    .all(...scopeKeys, now, now, limit);
 
   // What is held back from the model. It used to count parked candidates; parking is gone, so the honest number is the
   // one the badge uses too: entries withheld because the text reads like an instruction, or because it echoed the index.
@@ -102,10 +102,10 @@ export function buildKnowledge(store, options = {}) {
     store.db
       .prepare(
         `SELECT COUNT(*) AS n FROM memory
-         WHERE scope_key IN (${marks}) AND status = 'active' AND archived_at IS NULL AND (valid_to IS NULL OR valid_to > ?)
+         WHERE scope_key IN (${marks}) AND status = 'active' AND archived_at IS NULL AND (valid_to IS NULL OR valid_to > ?) AND valid_from <= ?
            AND (COALESCE(flags, '[]') LIKE '%"instruction-like"%' OR COALESCE(flags, '[]') LIKE '%"index-echo"%')`,
       )
-      .get(...scopeKeys, now)?.n ?? 0,
+      .get(...scopeKeys, now, now)?.n ?? 0,
   );
 
   return {
