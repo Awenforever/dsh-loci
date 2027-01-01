@@ -1313,7 +1313,7 @@ export class Store {
     const marks = scopeKeys.map(() => '?').join(', ');
     const where =
       `(COALESCE(flags, '[]') LIKE '%"instruction-like"%' OR COALESCE(flags, '[]') LIKE '%"index-echo"%')
-       AND status = 'active' AND deleted_at IS NULL AND (valid_to IS NULL OR valid_to > ?)
+       AND status = 'active' AND deleted_at IS NULL AND archived_at IS NULL AND (valid_to IS NULL OR valid_to > ?)
        AND scope_key IN (${marks})`;
     const total = Number(this.db.prepare(`SELECT COUNT(*) AS n FROM memory WHERE ${where}`).get(now, ...scopeKeys).n);
     const ids = this.db
@@ -2116,9 +2116,11 @@ export class Store {
     const withArchived = options.archived !== false;
     const marks = scopeKeys.map(() => '?').join(', ');
     const kindClause = kinds === undefined ? '' : ` AND m.class IN (${kinds.map(() => '?').join(', ')})`;
+    // Round 288 (8.6.233): archived:false means what the quarantine gate alone keeps out of retrieval — an entry the
+    // person archived is already set aside and is not also announced as withheld (aligns with search's withheld count).
     const statusClause = withArchived
       ? `(m.archived_at IS NOT NULL OR ${quarantined})`
-      : quarantined;
+      : `(${quarantined} AND m.archived_at IS NULL)`;
     return Number(
       this.db
         .prepare(
@@ -2621,12 +2623,15 @@ export class Store {
     // every class (REVIEWABLE_KINDS is all three), differing only in two incidental filters. There is no review queue and no
     // disputed status, so a card reporting "3 candidates, 3 disputed" was reporting one figure twice under two problems'
     // names. What a person can act on now is what the gate withheld: those entries are invisible to the model but visible in
-    // the panel, and only a human can un-withhold them.
+    // the panel, and only a human can un-withhold them. Round 288 (8.6.233): an archived entry was deliberately set
+    // aside, so the withheld count excludes archived rows (same predicate as countAttention(archived:false),
+    // quarantinedEntries and search's withheld count).
     const withheld = Number(
       this.db
         .prepare(
           `SELECT COUNT(*) AS n FROM memory m JOIN memory_head h ON h.ord = m.ord
              WHERE h.status = 'active' AND (m.valid_to IS NULL OR m.valid_to > ?)
+               AND m.archived_at IS NULL
                AND (COALESCE(m.flags, '[]') LIKE '%"instruction-like"%'
                  OR COALESCE(m.flags, '[]') LIKE '%"index-echo"%')${marks}`,
         )

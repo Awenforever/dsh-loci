@@ -100,9 +100,9 @@ export function buildKnowledge(store, options = {}) {
   // one the badge uses too: entries withheld because the text reads like an instruction, or because it echoed the index.
   const pending = Number(
     store.db
-       .prepare(
+      .prepare(
         `SELECT COUNT(*) AS n FROM memory
-         WHERE scope_key IN (${marks}) AND status = 'active' AND (valid_to IS NULL OR valid_to > ?)
+         WHERE scope_key IN (${marks}) AND status = 'active' AND archived_at IS NULL AND (valid_to IS NULL OR valid_to > ?)
            AND (COALESCE(flags, '[]') LIKE '%"instruction-like"%' OR COALESCE(flags, '[]') LIKE '%"index-echo"%')`,
       )
       .get(...scopeKeys, now)?.n ?? 0,

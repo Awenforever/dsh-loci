@@ -849,8 +849,10 @@ try {
           store === null
             ? []
             : store.db
-                .prepare("SELECT id, title, verify_cmd FROM memory WHERE class='procedure' AND status='active' AND valid_to IS NULL AND archived_at IS NULL AND deleted_at IS NULL AND COALESCE(flags, '[]') NOT LIKE '%\"instruction-like\"%' AND COALESCE(flags, '[]') NOT LIKE '%\"index-echo\"%' ORDER BY ord ASC")
-                .all(),
+                // Round 288 (8.6.233): the event-time interval is part of "currently valid" (same predicate as the
+                // API verify-preview and indexEntries): a future valid_to is live, an expired procedure is not.
+                .prepare("SELECT id, title, verify_cmd FROM memory WHERE class='procedure' AND status='active' AND (valid_to IS NULL OR valid_to > ?) AND archived_at IS NULL AND deleted_at IS NULL AND COALESCE(flags, '[]') NOT LIKE '%\"instruction-like\"%' AND COALESCE(flags, '[]') NOT LIKE '%\"index-echo\"%' ORDER BY ord ASC")
+                .all(typeof store.now === 'function' ? store.now() : Date.now()),
         ),
       { readOnly: true },
     );
@@ -896,6 +898,9 @@ try {
       // A whole-library diary, like stats and doctor: it deliberately does not narrow to the shell's cwd. (The old
       // version captured diagnosticScope()'s scopeKeys into the JSON but never applied them, so --scope / --session
       // silently returned every scope; the field is gone rather than pretending to scope the view.)
+      // Round 288 (8.6.233): the diary is about currently valid entries; a future valid_to is live now and an expired
+      // entry is not (same interval predicate as stats.liveClause / indexEntries / search).
+      const journalNow = typeof store.now === 'function' ? store.now() : Date.now();
       const rows = store.db
         .prepare(
           `SELECT m.id, m.title, m.class, m.created_at, m.flags, m.archived_at,
@@ -906,13 +911,13 @@ try {
                   h.status
              FROM memory m JOIN memory_head h ON h.ord = m.ord
              LEFT JOIN memory_usage u ON u.id = m.id
-            WHERE m.valid_to IS NULL AND h.status <> 'deleted' AND m.deleted_at IS NULL
+            WHERE (m.valid_to IS NULL OR m.valid_to > ?) AND h.status <> 'deleted' AND m.deleted_at IS NULL
               -- The answer-eval fixture writes invented facts into a scope of its own. They are test data,
               -- not memories, and must never appear in a view a person reads.
               AND m.scope_key NOT LIKE 'session:answer-eval%'
             ORDER BY m.created_at DESC`,
         )
-        .all();
+        .all(journalNow);
       return {
         rows: rows.map((row) => ({ ...row })),
         muNow: store.muNow(),
@@ -2115,9 +2120,12 @@ try {
           const scopeClause = scopeKeys && scopeKeys.length > 0 ? ` AND scope_key IN (${scopeKeys.map(() => '?').join(', ')})` : '';
           // 8.6.196 (round 249): archiving keeps status='active' and valid_to=NULL. Semantic search is a search surface,
           // so archived/deleted rows must not be gathered as candidates (an archived-only store is an empty result).
+          // Round 288 (8.6.233): "currently valid" includes the event-time interval — a future valid_to is still live
+          // (same predicate as search / indexEntries / the CLI journal).
+          const semanticNow = typeof store.now === 'function' ? store.now() : Date.now();
           const rows = store.db
-            .prepare(`SELECT id, class, title, body FROM memory WHERE status = 'active' AND valid_to IS NULL AND archived_at IS NULL AND deleted_at IS NULL AND ${quarantine}${scopeClause}`)
-            .all(...(scopeKeys ?? []));
+            .prepare(`SELECT id, class, title, body FROM memory WHERE status = 'active' AND (valid_to IS NULL OR valid_to > ?) AND archived_at IS NULL AND deleted_at IS NULL AND ${quarantine}${scopeClause}`)
+            .all(semanticNow, ...(scopeKeys ?? []));
           let lexicalIds = [];
           if (mode === 'hybrid') {
             const lexical = await search(store, {
