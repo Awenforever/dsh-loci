@@ -1441,6 +1441,13 @@ export function prepareForStorage(input, config) {
   delete evidenceSource.ref;
   delete evidenceSource.redacted;
   const evidenceScan = scanStructuredStrings(evidenceSource, LIMITS.evidenceValueChars, 300, 6);
+  // 8.6.225 (round 278): the caller-supplied evidence.redacted array was deleted before this scan and then merged back
+  // raw into the stored evidence: an instruction override or credential there stored with flags [] and was returned by
+  // the API / CLI JSON. Scan its entries with the same named-pattern metadata policy and instruction views; clean
+  // pattern names ('openai-key') and already-stored [REDACTED:…] placeholders stay byte-for-byte.
+  const redactedSource = Array.isArray(input?.evidence?.redacted) ? input.evidence.redacted : null;
+  const redactedScan = redactedSource === null ? null : scanStructuredStrings(redactedSource, LIMITS.evidenceValueChars, 300, 6);
+  const preparedRedacted = redactedScan === null ? null : redactedScan.value;
   const hitSessionSource = Array.isArray(input?.hitSessions) ? input.hitSessions.slice(0, LIMITS.hitSessionCount) : null;
   const hitSessionScan = hitSessionSource === null
     ? null
@@ -1468,6 +1475,7 @@ export function prepareForStorage(input, config) {
     ...(scannedSourceSessionTitle ? scannedSourceSessionTitle.hits : []),
     ...lineageScan.hits,
     ...evidenceScan.hits,
+    ...(redactedScan ? redactedScan.hits : []),
     ...(hitSessionScan ? hitSessionScan.hits : []),
     ...(provenanceScan ? provenanceScan.hits : []),
     ...(pathScan ? pathScan.hits : []),
@@ -1482,6 +1490,7 @@ export function prepareForStorage(input, config) {
     scannedSourceSessionTitle ? (scannedSourceSessionTitle.instructionText ?? scannedSourceSessionTitle.text) : '',
     ...lineageScan.extras,
     ...evidenceScan.extras,
+    ...(redactedScan ? redactedScan.extras : []),
     ...(provenanceScan ? provenanceScan.extras : []),
     ...(pathScan ? pathScan.extras : []),
     ...(nodeIdScan ? nodeIdScan.extras : []),
@@ -1493,6 +1502,7 @@ export function prepareForStorage(input, config) {
     rawSourceSessionTitle,
     ...lineageScan.rawStrings,
     ...evidenceScan.rawStrings,
+    ...(redactedScan ? redactedScan.rawStrings : []),
     ...(provenanceScan ? provenanceScan.rawStrings : []),
     ...(pathScan ? pathScan.rawStrings : []),
     ...(nodeIdScan ? nodeIdScan.rawStrings : []),
@@ -1572,6 +1582,7 @@ export function prepareForStorage(input, config) {
           glueText(rawSourceSessionTitle, LIMITS.sourceSessionTitleChars),
           ...lineageScan.rawStrings.map((value) => glueText(value, LIMITS.lineageValueChars)),
           ...evidenceScan.rawStrings.map((value) => glueText(value, LIMITS.evidenceValueChars)),
+          ...(redactedScan ? redactedScan.rawStrings.map((value) => glueText(value, LIMITS.evidenceValueChars)) : []),
           ...(provenanceScan ? provenanceScan.rawStrings.map((value) => glueText(value, LIMITS.provenanceValueChars)) : []),
           ...(pathScan ? pathScan.rawStrings.map((value) => glueText(value, LIMITS.provenanceValueChars)) : []),
           ...(nodeIdScan ? nodeIdScan.rawStrings.map((value) => glueText(value, LIMITS.provenanceValueChars)) : []),
@@ -1625,7 +1636,7 @@ export function prepareForStorage(input, config) {
 
   const redactedTypes = [
     ...new Set([
-      ...(Array.isArray(input?.evidence?.redacted) ? input.evidence.redacted : []),
+      ...(Array.isArray(preparedRedacted) ? preparedRedacted : []),
       ...scannedQuote.hits,
       ...(scannedRef?.hits ?? []),
     ]),
