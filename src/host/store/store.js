@@ -1627,6 +1627,10 @@ export class Store {
           body: prepared.body,
           tags: prepared.tags,
           entities: prepared.entities,
+          // 8.6.220 (round 273): the bulk/import path used to drop aliases (the column took its [] default even when
+          // the caller supplied them; importMarkdown now restores them from the document). Store the PREPARED list so
+          // it has passed the secret / instruction scan, the same way write() does since 8.6.219.
+          aliases: Array.isArray(prepared.aliases) ? prepared.aliases : [],
           status,
           trustSource,
           // `prepared.flags` only carries what the sanitiser detected. A caller that knows something else about the

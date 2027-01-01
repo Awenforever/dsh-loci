@@ -194,6 +194,11 @@ export function toMarkdown(entry) {
     `recorded_at: ${entry.recordedAt}`,
     `superseded_by: ${scalar(entry.supersededBy)}`,
     `tags: ${scalar(entry.tags)}`,
+    // 8.6.220 (round 273): aliases keep the old wording findable after a rewrite, but the backup used to drop them
+    // (toMarkdown wrote no line and writeMany never stored prepared.aliases), so an import came back with aliases [].
+    // Emitted only when the entry carries aliases, so an entry without them keeps the previous projection shape.
+    // importMarkdown validates the list and writeMany runs the aliases through prepareForStorage again.
+    ...(Array.isArray(entry.aliases) && entry.aliases.length > 0 ? [`aliases: ${scalar(entry.aliases)}`] : []),
     `entities: ${scalar(entry.entities.map((entity) => entity.name))}`,
     `source_session: ${scalar(entry.sourceSession)}`,
     `source_ref: ${scalar(entry.sourceRef)}`,
@@ -715,6 +720,14 @@ export function importMarkdown(store, paths, options = {}) {
         skipped += 1;
         continue;
       }
+      // 8.6.220 (round 273): aliases are a list field like tags / entities; a present value must be an array of
+      // strings (fromMarkdown keeps a malformed bracket value as raw text, and null is a present non-array).
+      const aliasesProblem = arrayOfStringsProblem('aliases', front.aliases);
+      if (aliasesProblem !== undefined) {
+        errors.push({ file, error: aliasesProblem });
+        skipped += 1;
+        continue;
+      }
       // 8.6.212 (round 265): restore only the validated structural lineage subset; the import's own derivesFrom record
       // below is written after it and is never replaced by the document's lineage.
       const restoredLineage = structuralLineage(front.lineage);
@@ -817,6 +830,7 @@ export function importMarkdown(store, paths, options = {}) {
         body: parsed.body,
         tags: Array.isArray(front.tags) ? front.tags : [],
         entities: Array.isArray(front.entities) ? front.entities : [],
+        aliases: Array.isArray(front.aliases) ? front.aliases : [],
         status: 'active',
         class: importedClass,
         ...importedFields,
