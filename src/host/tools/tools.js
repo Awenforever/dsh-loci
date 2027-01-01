@@ -369,7 +369,7 @@ export function createTools(deps) {
                 // may have asked for. Counting with the narrowed keys made a scoped recall say "2 live" while the
                 // loci_get it points to said 3 (8.6.32).
                 const readableKeys = readScopeKeys(context.scopes, { includeGlobal: config('includeGlobal') });
-                branchForest = readProcedureForest(store.db, { scopeKeys: readableKeys });
+                branchForest = readProcedureForest(store.db, { scopeKeys: readableKeys, now: typeof store.now === 'function' ? store.now() : Date.now() });
               }
               const branchContext = branchContextFromForest(branchForest, entry);
               if (branchContext !== null) withReading.procedureBranches = branchContext;

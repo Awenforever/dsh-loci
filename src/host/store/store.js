@@ -2491,7 +2491,7 @@ export class Store {
           `AND m.scope_key IN (${keyMarks})${kindClause}${liveClause}`;
     const params =
       asOf === undefined
-        ? [nowOrMax(options.now), ...keys, ...statuses, ...(kinds ?? [])]
+        ? [Number.isFinite(options.now) ? options.now : this.now(), ...keys, ...statuses, ...(kinds ?? [])]
         : [asOf, asOf, asOf, asOf, asOf, asOf, ...keys, ...(kinds ?? [])];
     const total = Number(
       this.db
@@ -2626,11 +2626,11 @@ export class Store {
       this.db
         .prepare(
           `SELECT COUNT(*) AS n FROM memory m JOIN memory_head h ON h.ord = m.ord
-             WHERE h.status = 'active' AND m.valid_to IS NULL
+             WHERE h.status = 'active' AND (m.valid_to IS NULL OR m.valid_to > ?)
                AND (COALESCE(m.flags, '[]') LIKE '%"instruction-like"%'
                  OR COALESCE(m.flags, '[]') LIKE '%"index-echo"%')${marks}`,
         )
-        .get(...keys)?.n ?? 0,
+        .get(now, ...keys)?.n ?? 0,
     );
     const lastInjection = this.db
       .prepare('SELECT ts, session_id, scope_key, section_bytes, entries_listed, entries_hidden, source FROM request_stat ORDER BY id DESC LIMIT 1')
@@ -2817,13 +2817,16 @@ export class Store {
     // `excludeId` matters: this runs after the row is inserted (the caller needs the id), so without it the
     // entry would be compared against itself, score similarity 1, and contribute no accretion at all — the
     // clock would silently stop advancing on writes.
+    // Round 287 (8.6.232): currently valid means the event-time interval is still open (valid_to IS NULL OR
+    // valid_to > now) — an entry whose interval has ended is not part of the live corpus.
+    const wallNow = this.now();
     const rows = this.db
       .prepare(
         `SELECT id, title, body FROM memory
-          WHERE valid_to IS NULL AND (? IS NULL OR id <> ?)
+          WHERE (valid_to IS NULL OR valid_to > ?) AND (? IS NULL OR id <> ?)
           ORDER BY created_at DESC LIMIT 200`,
       )
-      .all(excludeId, excludeId);
+      .all(wallNow, excludeId, excludeId);
     let mostSimilar = 0;
     for (const row of rows) {
       const similarity = bigramJaccard(text, `${row.title ?? ''} ${row.body ?? ''}`);
@@ -2927,21 +2930,25 @@ export class Store {
     // and budget) and includes quarantined heads, but the provenance tree is the live picture: its contract and the
     // panel hint say "live entries". Restrict the leaves (and therefore every node total / byClass rollup) to current
     // live, injectable heads — same predicate as indexEntries / search / buildKnowledge / list({live:true}).
+    // Round 287 (8.6.232): the live predicate includes the event-time interval (valid_to IS NULL OR valid_to > now),
+    // which this query lacked (expired entries counted as live) and the path lookup below missed for future ends.
+    const treeNow = this.now();
     const liveIds = new Set(
       this.db
         .prepare(
           `SELECT m.id FROM memory m JOIN memory_head h ON h.ord = m.ord
             WHERE h.status = 'active' AND m.deleted_at IS NULL AND m.archived_at IS NULL
+              AND (m.valid_to IS NULL OR m.valid_to > ?)
               AND COALESCE(m.flags, '[]') NOT LIKE '%"instruction-like"%'
               AND COALESCE(m.flags, '[]') NOT LIKE '%"index-echo"%'`,
         )
-        .all()
+        .all(treeNow)
         .map((row) => row.id),
     );
     const paths = new Map(
       this.db
-        .prepare('SELECT id, path FROM memory WHERE valid_to IS NULL')
-        .all()
+        .prepare('SELECT id, path FROM memory WHERE (valid_to IS NULL OR valid_to > ?)')
+        .all(treeNow)
         .map((row) => [row.id, typeof row.path === 'string' && row.path.length > 0 ? row.path : null]),
     );
 
@@ -3191,6 +3198,9 @@ export class Store {
 
   muPositions(options = {}) {
     const now = this.muNow();
+    // Round 287 (8.6.232): the axis shows active heads whose event-time interval is still open; a future valid_to is
+    // currently valid (same interval predicate as stats.liveClause / indexEntries).
+    const wallNow = this.now();
     const keys = options.scopeKeys;
     if (Array.isArray(keys) && keys.length === 0) {
       return {
@@ -3211,9 +3221,9 @@ export class Store {
            FROM memory m
            JOIN memory_head h ON h.ord = m.ord
            LEFT JOIN memory_usage u ON u.id = m.id
-          WHERE h.status = 'active' AND m.valid_to IS NULL${marks}`,
+          WHERE h.status = 'active' AND (m.valid_to IS NULL OR m.valid_to > ?)${marks}`,
       )
-      .all(...(Array.isArray(keys) ? keys : []));
+      .all(wallNow, ...(Array.isArray(keys) ? keys : []));
 
     const parameters = this.#axisParameters();
     const entries = rows.map((row) => {
@@ -3724,31 +3734,38 @@ export class Store {
     // 8.6.200 (round 253): a duplicate is only a live, injectable entry. An archived, superseded or quarantined head
     // has status active/superseded and deleted_at NULL; matching it here made write() return that non-live row with
     // deduplicated:true, silently swallowing the new memory (a set-aside or merged-away entry never enters recall).
+    // Round 287 (8.6.232): live also requires an open event-time interval — an expired (valid_to <= now) entry used to
+    // swallow an identical new write, which then returned deduplicated:true without ever becoming recallable.
+    const now = this.now();
     return this.db
       .prepare(
         `SELECT m.id, m.revision FROM memory m JOIN memory_head h ON h.ord = m.ord
          WHERE m.scope_key = ? AND m.content_hash = ? AND h.status = 'active' AND m.deleted_at IS NULL
+           AND (m.valid_to IS NULL OR m.valid_to > ?)
            AND m.archived_at IS NULL
            AND COALESCE(m.flags, '[]') NOT LIKE '%"instruction-like"%'
            AND COALESCE(m.flags, '[]') NOT LIKE '%"index-echo"%'
          ORDER BY m.revision DESC LIMIT 1`,
       )
-      .get(scopeKey, contentHash);
+      .get(scopeKey, contentHash, now);
   }
 
   #findByTitle(scopeKey, titleNorm) {
     // 8.6.200 (round 253): same live predicate as #findByHash — an archived/superseded/quarantined row must not be
     // reported as the existing same-title entry (nor be the target of allowUpdateByTitle).
+    // Round 287 (8.6.232): same event-time interval guard as #findByHash.
+    const now = this.now();
     return this.db
       .prepare(
         `SELECT m.id, m.revision FROM memory m JOIN memory_head h ON h.ord = m.ord
          WHERE m.scope_key = ? AND m.title_norm = ? AND h.status = 'active' AND m.deleted_at IS NULL
+           AND (m.valid_to IS NULL OR m.valid_to > ?)
            AND m.archived_at IS NULL
            AND COALESCE(m.flags, '[]') NOT LIKE '%"instruction-like"%'
            AND COALESCE(m.flags, '[]') NOT LIKE '%"index-echo"%'
          ORDER BY m.revision DESC LIMIT 1`,
       )
-      .get(scopeKey, titleNorm);
+      .get(scopeKey, titleNorm, now);
   }
 
   #findSimilar(scopeKey, prepared) {
@@ -3766,6 +3783,8 @@ export class Store {
       .sort((a, b) => a.df - b.df);
     const anchor = ranked[0];
     if (anchor.df === 0 || anchor.df / total > 0.15) return [];
+    // Round 287 (8.6.232): only currently valid entries are near-duplicate candidates (event-time interval open).
+    const now = this.now();
     const candidates = this.db
       .prepare(
         `SELECT m.id, m.revision, m.title, m.body
@@ -3773,12 +3792,13 @@ export class Store {
          JOIN memory m ON m.ord = memory_fts.rowid
          JOIN memory_head h ON h.ord = m.ord
          WHERE memory_fts MATCH ? AND m.scope_key = ? AND h.status = 'active' AND m.deleted_at IS NULL
+           AND (m.valid_to IS NULL OR m.valid_to > ?)
            AND m.archived_at IS NULL
            AND COALESCE(m.flags, '[]') NOT LIKE '%"instruction-like"%'
            AND COALESCE(m.flags, '[]') NOT LIKE '%"index-echo"%'
          LIMIT 16`,
       )
-      .all(`"${anchor.token}"`, scopeKey);
+      .all(`"${anchor.token}"`, scopeKey, now);
     const threshold = Number(this.live('dedupeSimilarity') ?? 0.8);
     const hits = [];
     for (const row of candidates) {
@@ -4097,11 +4117,6 @@ export class Store {
     const stat = this.db.prepare('INSERT INTO token_stat (token, df) VALUES (?, ?)');
     for (const [token, df] of counts) stat.run(token, df);
   }
-}
-
-/** `now` or the largest safe timestamp, for filters that must not exclude open rows. */
-function nowOrMax(value) {
-  return Number.isFinite(value) ? value : Number.MAX_SAFE_INTEGER;
 }
 
 /**

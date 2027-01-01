@@ -499,7 +499,7 @@ try {
     // 8.6.181: readOnly withStore hands back null when memory.db does not exist yet (it must not create one). A fresh
     // home has no procedures; describe that empty forest instead of dereferencing null.
     const forest = await withStore(
-      (store) => (store === null ? buildProcedureForest([]) : readProcedureForest(store.db)),
+      (store) => (store === null ? buildProcedureForest([]) : readProcedureForest(store.db, { now: typeof store.now === 'function' ? store.now() : Date.now() })),
       { readOnly: true },
     );
     emit(forest, formatProcedureForest(forest));

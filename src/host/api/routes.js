@@ -313,7 +313,7 @@ export function registerApiRoutes(ctx, deps) {
     const url = new URL(request.url);
     const scope = url.searchParams.get('scope') ?? undefined;
     const scopeKeys = adminScopeKeys(store, scope);
-    return json({ forest: readProcedureForest(store.db, { scopeKeys }), generatedAt: Date.now() });
+    return json({ forest: readProcedureForest(store.db, { scopeKeys, now: typeof store.now === 'function' ? store.now() : Date.now() }), generatedAt: Date.now() });
   });
 
   // verifyCmd preview (RFC §8.2 "preview" stage): static classification/risk hints only. NEVER executes a command.
@@ -324,14 +324,14 @@ export function registerApiRoutes(ctx, deps) {
     const rows = store.db
       .prepare(
         `SELECT id, title, verify_cmd FROM memory
-         WHERE class = 'procedure' AND status = 'active' AND valid_to IS NULL
+         WHERE class = 'procedure' AND status = 'active' AND (valid_to IS NULL OR valid_to > ?)
            AND archived_at IS NULL AND deleted_at IS NULL
            AND COALESCE(flags, '[]') NOT LIKE '%"instruction-like"%'
            AND COALESCE(flags, '[]') NOT LIKE '%"index-echo"%'
            AND scope_key IN (${scopeKeys.map(() => '?').join(', ')})
          ORDER BY ord ASC`,
       )
-      .all(...scopeKeys);
+      .all(typeof store.now === 'function' ? store.now() : Date.now(), ...scopeKeys);
     return json({ preview: buildVerifyPreview(rows), generatedAt: Date.now() });
   });
 

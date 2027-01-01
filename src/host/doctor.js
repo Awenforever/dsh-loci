@@ -214,9 +214,9 @@ export function runDoctor(options) {
       .prepare(
         `SELECT m.mu_processed AS processed
            FROM memory m JOIN memory_head h ON h.ord = m.ord
-          WHERE h.status = 'active' AND m.valid_to IS NULL`,
+          WHERE h.status = 'active' AND (m.valid_to IS NULL OR m.valid_to > ?)`,
       )
-      .all();
+      .all(typeof store.now === 'function' ? store.now() : Date.now());
     let fresh = 0;
     let aging = 0;
     let stale = 0;

@@ -80,6 +80,10 @@ export function findDuplicateGroups(store, options = {}) {
   // as given (-1 accepted every bucketed pair, 2 reported none). Values are clamped to [0, 1] now.
   const rawThreshold = numericInput(options.threshold);
   const threshold = Number.isFinite(rawThreshold) ? Math.max(0, Math.min(1, rawThreshold)) : SIMILARITY_THRESHOLD;
+  // Round 287 (8.6.232): live also means the event-time interval is still open (valid_to IS NULL OR valid_to > now);
+  // a future-dated entry is live and belongs in the duplicate scan, matching indexEntries / search.
+  const storeNow = typeof store.now === 'function' ? Number(store.now()) : Date.now();
+  const now = Number.isFinite(storeNow) ? storeNow : Date.now();
 
   // 8.6.197 (round 250): "live, injectable" means the same gate the index/rule/recall passes: archived rows stay
   // active + valid_to NULL, and quarantined rows stay active, so archived or withheld pairs used to appear as merge
@@ -92,13 +96,13 @@ export function findDuplicateGroups(store, options = {}) {
          AND m.status = 'active'
          AND m.deleted_at IS NULL
          AND m.archived_at IS NULL
-         AND m.valid_to IS NULL
+         AND (m.valid_to IS NULL OR m.valid_to > ?)
          AND COALESCE(m.flags, '[]') NOT LIKE '%"instruction-like"%'
          AND COALESCE(m.flags, '[]') NOT LIKE '%"index-echo"%'
        ORDER BY m.ord DESC
        LIMIT ?`,
     )
-    .all(maxEntries);
+    .all(now, maxEntries);
 
   // Bucket by shared tag and by a title token, so only plausible pairs are compared.
   const buckets = new Map();

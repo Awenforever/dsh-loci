@@ -68,6 +68,11 @@ export function buildKnowledge(store, options = {}) {
   const empty = { items: [], pending: 0, generatedAt: Date.now() };
   if (scopeKeys.length === 0) return empty;
 
+  // Round 287 (8.6.232): "current" includes the event-time interval — an entry with a future valid_to is still valid
+  // now, exactly as stats.liveClause / countAttention / indexEntries treat it. Without this the card omitted a live
+  // clean note and its pending count disagreed with the badge and the prompt notice.
+  const storeNow = typeof store.now === 'function' ? Number(store.now()) : Date.now();
+  const now = Number.isFinite(storeNow) ? storeNow : Date.now();
   const marks = scopeKeys.map(() => '?').join(', ');
   // 8.6.196 (round 249): the card answers "what is currently understood", so an entry a person archived or the
   // quarantine gate withheld is not a note. Archiving keeps status='active' and valid_to=NULL; without the archive /
@@ -81,7 +86,7 @@ export function buildKnowledge(store, options = {}) {
        LEFT JOIN memory_usage u ON u.id = m.id
        WHERE m.scope_key IN (${marks})
          AND m.status = 'active'
-         AND m.valid_to IS NULL
+         AND (m.valid_to IS NULL OR m.valid_to > ?)
          AND m.archived_at IS NULL
          AND m.deleted_at IS NULL
          AND COALESCE(m.flags, '[]') NOT LIKE '%"instruction-like"%'
@@ -89,18 +94,18 @@ export function buildKnowledge(store, options = {}) {
        ORDER BY (u.mu_base IS NULL) ASC, u.mu_base DESC, m.pinned DESC, at DESC
        LIMIT ?`,
     )
-    .all(...scopeKeys, limit);
+    .all(...scopeKeys, now, limit);
 
   // What is held back from the model. It used to count parked candidates; parking is gone, so the honest number is the
   // one the badge uses too: entries withheld because the text reads like an instruction, or because it echoed the index.
   const pending = Number(
     store.db
-      .prepare(
+       .prepare(
         `SELECT COUNT(*) AS n FROM memory
-         WHERE scope_key IN (${marks}) AND status = 'active' AND valid_to IS NULL
+         WHERE scope_key IN (${marks}) AND status = 'active' AND (valid_to IS NULL OR valid_to > ?)
            AND (COALESCE(flags, '[]') LIKE '%"instruction-like"%' OR COALESCE(flags, '[]') LIKE '%"index-echo"%')`,
       )
-      .get(...scopeKeys)?.n ?? 0,
+      .get(...scopeKeys, now)?.n ?? 0,
   );
 
   return {
