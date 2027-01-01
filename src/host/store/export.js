@@ -125,6 +125,17 @@ function booleanProblem(field, value) {
 }
 
 /**
+ * 8.6.236 (round 291): the event-time interval in the projection. toMarkdown has always written `valid_from` and
+ * `valid_to` (null = open-ended), but the importer never read them, so every export → import reset valid_from to the
+ * import instant and valid_to to NULL: an expired entry came back live and a future-valid entry lost its end. A present
+ * value must be a finite number; missing / null keeps the legacy default (import time / open-ended).
+ */
+function finiteNumberProblem(field, value) {
+  if (value === undefined || value === null) return undefined;
+  return typeof value === 'number' && Number.isFinite(value) ? undefined : `${field} must be a finite number`;
+}
+
+/**
  * Class-specific fields that belong in the projection (8.6.44, round 86).
  *
  * The first version of the Markdown export carried only the shared envelope (id, scope, class, tags, …). A boundary
@@ -674,6 +685,18 @@ export function importMarkdown(store, paths, options = {}) {
         skipped += 1;
         continue;
       }
+      const validFromProblem = finiteNumberProblem('valid_from', front.valid_from);
+      if (validFromProblem !== undefined) {
+        errors.push({ file, error: validFromProblem });
+        skipped += 1;
+        continue;
+      }
+      const validToProblem = finiteNumberProblem('valid_to', front.valid_to);
+      if (validToProblem !== undefined) {
+        errors.push({ file, error: validToProblem });
+        skipped += 1;
+        continue;
+      }
       // Trust the document about where it came from; fall back only when the
       // file predates the scope fields.
       const scope = SCOPE_KINDS.includes(front.scope) ? front.scope : 'workspace';
@@ -732,6 +755,10 @@ export function importMarkdown(store, paths, options = {}) {
       // below is written after it and is never replaced by the document's lineage.
       const restoredLineage = structuralLineage(front.lineage);
       const importedFields = {};
+      // 8.6.236 (round 291): carry the validated event-time interval into writeMany (which already stores validFrom /
+      // validTo). Missing / null stays absent so older documents keep the legacy import-time / open-ended default.
+      if (typeof front.valid_from === 'number' && Number.isFinite(front.valid_from)) importedFields.validFrom = front.valid_from;
+      if (typeof front.valid_to === 'number' && Number.isFinite(front.valid_to)) importedFields.validTo = front.valid_to;
       // 8.6.215 (round 268): class-specific text fields must be strings when present (a number / array / object was
       // silently dropped before: when_condition: 5, goal: 12345, attempt: 7, verify_cmd: true, next: false).
       const whenProblem = stringProblem('when_condition', front.when_condition);
