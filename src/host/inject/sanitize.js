@@ -69,6 +69,8 @@ export const LIMITS = Object.freeze({
   trustSourceChars: 300,
   verifiedByChars: 300,
   scopeKeyChars: 300,
+  /** 8.6.227 (round 280): caller-supplied memory id — a printed identifier and primary key. */
+  memoryIdChars: 128,
 });
 
 /**
@@ -1416,6 +1418,19 @@ export function prepareForStorage(input, config) {
     hasScopeKey &&
     ((scannedScopeKey !== null && scannedScopeKey.hits.length > 0) ||
       (scopeKeyText.length > 0 && detectInstructionLike(scopeKeyText)));
+  // 8.6.227 (round 280): a caller-supplied memory id is printed verbatim in every output line and used as the address
+  // in APIs / CLI / export. It must be a plain identifier (validated in Store) and must never carry credential-shaped
+  // or instruction-like text; prepareForStorage reports idUnsafe for that refusal instead of rewriting the key.
+  const hasId = typeof input?.id === 'string';
+  const rawId = hasId ? input.id : '';
+  // Identifiers separate words with `_` / `.` / `-`; the named secret patterns use word boundaries, so an underscore
+  // before a token ('m_sk-...') would hide it. Scan an equal-length view where `_` and `.` read as `-` (a boundary) too.
+  const scannedId = hasId ? scanFieldSecrets(rawId.replace(/[_.]/g, '-'), LIMITS.memoryIdChars, 'redact', foldCtx, false) : null;
+  const idText = scannedId ? (scannedId.instructionText ?? scannedId.text) : '';
+  const idUnsafe =
+    hasId &&
+    ((scannedId !== null && scannedId.hits.length > 0) ||
+      (idText.length > 0 && detectInstructionLike(idText)));
   // 8.6.223 (round 276): one deep scanner for structured metadata — lineage, the non-quote/ref evidence keys, and the
   // provenance chain labels (rendered in recall / get `from:` lines). Same named-pattern secret policy as the other
   // metadata (redact placeholder, secret-redacted, redactions; reject refuses); a string without a hit stays exactly as
@@ -1503,6 +1518,7 @@ export function prepareForStorage(input, config) {
     ...(scannedTrustSource ? scannedTrustSource.hits : []),
     ...(scannedVerifiedBy ? scannedVerifiedBy.hits : []),
     ...(scannedScopeKey ? scannedScopeKey.hits : []),
+    ...(scannedId ? scannedId.hits : []),
     ...lineageScan.hits,
     ...evidenceScan.hits,
     ...(redactedScan ? redactedScan.hits : []),
@@ -1521,6 +1537,7 @@ export function prepareForStorage(input, config) {
     scannedTrustSource ? (scannedTrustSource.instructionText ?? scannedTrustSource.text) : '',
     scannedVerifiedBy ? (scannedVerifiedBy.instructionText ?? scannedVerifiedBy.text) : '',
     scannedScopeKey ? (scannedScopeKey.instructionText ?? scannedScopeKey.text) : '',
+    scannedId ? (scannedId.instructionText ?? scannedId.text) : '',
     ...lineageScan.extras,
     ...evidenceScan.extras,
     ...(redactedScan ? redactedScan.extras : []),
@@ -1536,6 +1553,7 @@ export function prepareForStorage(input, config) {
     rawTrustSource,
     rawVerifiedBy,
     rawScopeKey,
+    rawId,
     ...lineageScan.rawStrings,
     ...evidenceScan.rawStrings,
     ...(redactedScan ? redactedScan.rawStrings : []),
@@ -1619,6 +1637,7 @@ export function prepareForStorage(input, config) {
           glueText(rawTrustSource, LIMITS.trustSourceChars),
           glueText(rawVerifiedBy, LIMITS.verifiedByChars),
           glueText(rawScopeKey, LIMITS.scopeKeyChars),
+          glueText(rawId, LIMITS.memoryIdChars),
           ...lineageScan.rawStrings.map((value) => glueText(value, LIMITS.lineageValueChars)),
           ...evidenceScan.rawStrings.map((value) => glueText(value, LIMITS.evidenceValueChars)),
           ...(redactedScan ? redactedScan.rawStrings.map((value) => glueText(value, LIMITS.evidenceValueChars)) : []),
@@ -1704,6 +1723,7 @@ export function prepareForStorage(input, config) {
     verifiedBy: preparedVerifiedBy,
     scopeKey: preparedScopeKey,
     scopeKeyUnsafe,
+    idUnsafe,
     lineage: preparedLineage,
     hitSessions: preparedHitSessions,
     provenance: preparedProvenance,

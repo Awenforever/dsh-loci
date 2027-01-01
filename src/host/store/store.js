@@ -251,6 +251,17 @@ const weakest = (rank, values, fallback) =>
  */
 const CHANGE_KINDS = new Set(['wording', 'claim', 'reversal']);
 const SUBSTANTIVE_CHANGES = new Set(['claim', 'reversal']);
+// 8.6.227 (round 280): a memory id is printed verbatim in every output line (`id@revision · ...`) and used as the
+// address in APIs, CLI and export file names. A caller-supplied id must be a plain identifier and never carry a
+// credential-shaped or instruction-like string; an unsafe id is refused rather than stored or echoed.
+const MEMORY_ID_PATTERN = /^[A-Za-z0-9][A-Za-z0-9_.-]{0,127}$/;
+function assertSafeMemoryId(id, unsafe) {
+  if (typeof id !== 'string' || !MEMORY_ID_PATTERN.test(id) || unsafe === true) {
+    throw new MemoryRejectedError(
+      'id must be a plain identifier (1-128 letters, digits, "_", ".", "-") without credential-shaped or instruction-like text',
+    );
+  }
+}
 
 /** Normalise a caller's `change` field; an unstated change is treated as the harmless kind. */
 const changeKind = (value) => (CHANGE_KINDS.has(value) ? value : 'wording');
@@ -508,6 +519,8 @@ export class Store {
     if (prepared.scopeKeyUnsafe === true) {
       throw new MemoryRejectedError('scopeKey must not contain a high-confidence secret or instruction-like text');
     }
+    // 8.6.227 (round 280): validate a caller-supplied id before any dedupe early-return or transaction work.
+    if (input.id !== undefined) assertSafeMemoryId(input.id, prepared.idUnsafe === true);
     if (prepared.title.length === 0) throw new MemoryRejectedError('memory title must not be empty');
     if (prepared.body.length === 0) throw new MemoryRejectedError('memory body must not be empty');
 
@@ -1694,6 +1707,8 @@ export class Store {
         if (prepared.scopeKeyUnsafe === true) {
           throw new MemoryRejectedError('scopeKey must not contain a high-confidence secret or instruction-like text');
         }
+        // 8.6.227 (round 280): a bad id refuses the whole batch (the surrounding transaction rolls back).
+        if (input.id !== undefined) assertSafeMemoryId(input.id, prepared.idUnsafe === true);
         if (prepared.title.length === 0 || prepared.body.length === 0) {
           throw new MemoryRejectedError('memory title and body must not be empty');
         }
