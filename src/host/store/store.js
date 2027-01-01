@@ -2030,11 +2030,23 @@ export class Store {
       if (options.confirm !== id) throw new MemoryRejectedError(`purge requires confirm: "${id}"`);
       const ords = this.db.prepare('SELECT ord FROM memory WHERE id = ?').all(id).map((row) => Number(row.ord));
       withTransaction(this.db, () => {
+        // 8.6.251 (round 306): memory_entity.link_count must follow the links that remain. Purging deleted the
+        // memory_entity rows of every revision but never adjusted entity.link_count, so an entity's counter kept
+        // counting links that no longer existed (and kept growing across revisions/purges). Recompute the counter only
+        // for entities this purge unlinks; unrelated entities are untouched.
+        const linkedEntityIds = new Set();
         for (const ord of ords) {
+          for (const entity of this.db.prepare('SELECT entity_id FROM memory_entity WHERE ord = ?').all(ord)) {
+            linkedEntityIds.add(entity.entity_id);
+          }
           this.db.prepare('DELETE FROM memory_fts WHERE rowid = ?').run(ord);
           this.db.prepare('DELETE FROM memory_entity WHERE ord = ?').run(ord);
           this.db.prepare('DELETE FROM embedding WHERE ord = ?').run(ord);
         }
+        const recountEntity = this.db.prepare(
+          'UPDATE entity SET link_count = (SELECT COUNT(*) FROM memory_entity me WHERE me.entity_id = ?) WHERE id = ?',
+        );
+        for (const entityId of linkedEntityIds) recountEntity.run(entityId, entityId);
       this.db.prepare('DELETE FROM memory WHERE id = ?').run(id);
       this.db.prepare('DELETE FROM memory_head WHERE id = ?').run(id);
       this.db.prepare('DELETE FROM memory_absence WHERE id = ?').run(id);

@@ -358,15 +358,31 @@ function entityCandidates(store, base) {
   // An entity linked to more than 5% of the store names a category, not a
   // subject. Expanding it would return the whole store and cost the aggregation
   // over every link, so it is skipped before the join.
+  // 8.6.251 (round 306): count the entity's links to *currently live/injectable* entries, not entity.link_count.
+  // That counter is the number of memory_entity rows (one per revision, plus rows for deleted/superseded heads),
+  // so one entry edited past the 50-link floor disabled its own entity channel even with a single live revision, and
+  // a purged entity kept its old count. Measure what the cap is about: live entries reachable through the entity.
   const total = Number(store.db.prepare('SELECT COUNT(*) AS n FROM memory_head').get()?.n ?? 0);
   const maxLinks = Math.max(50, Math.ceil(total * 0.05));
+  const liveLinksSql =
+    `(SELECT COUNT(*) FROM memory_entity me` +
+    ` JOIN memory_head h ON h.ord = me.ord JOIN memory m ON m.ord = me.ord` +
+    ` WHERE me.entity_id = entity.id AND h.status = 'active' AND m.deleted_at IS NULL AND m.archived_at IS NULL` +
+    ` AND m.valid_from <= ? AND (m.valid_to IS NULL OR m.valid_to > ?)` +
+    ` AND COALESCE(m.flags, '[]') NOT LIKE '%"instruction-like"%'` +
+    ` AND COALESCE(m.flags, '[]') NOT LIKE '%"index-echo"%')`;
   const entities = store.db
     .prepare(
-      `SELECT id FROM entity
-       WHERE scope_key IN (${scopeMarks}) AND (${nameMarks}) AND link_count <= ?
-       ORDER BY link_count ASC LIMIT ?`,
+      `SELECT id FROM (
+         SELECT entity.id AS id, ${liveLinksSql} AS live_links
+         FROM entity
+         WHERE entity.scope_key IN (${scopeMarks}) AND (${nameMarks})
+       ) WHERE live_links <= ?
+       ORDER BY live_links ASC LIMIT ?`,
     )
-    .all(...base.scopeKeys, ...tokens.map((token) => `%${token}%`), maxLinks, ENTITY_WINDOW);
+    // Parameter order follows the SQL text: the correlated count in the SELECT list comes first, then the scope and
+    // name filters, then the ceiling and the entity window.
+    .all(base.now, base.now, ...base.scopeKeys, ...tokens.map((token) => `%${token}%`), maxLinks, ENTITY_WINDOW);
   if (entities.length === 0) return { rows: [], hits: new Map() };
   const filter = filterSql(base);
   const entityMarks = entities.map(() => '?').join(', ');
