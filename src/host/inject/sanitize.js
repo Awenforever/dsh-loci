@@ -1449,8 +1449,19 @@ export function prepareForStorage(input, config) {
   const provenanceScan = provenanceSource === null
     ? null
     : scanStructuredStrings(provenanceSource, LIMITS.provenanceValueChars, 300, 4);
+  // 8.6.224 (round 277): path and nodeId travel with every revision and are printed in `from:` / returned by JSON
+  // surfaces. They were stored raw while only the provenance chain was prepared; when round 276 redacted a node id the
+  // raw path id no longer matched the node table, so renderOrigin fell back to printing the raw id. Scan every path
+  // segment (keeping its `/` structure) and the node id with the same named-pattern metadata policy and instruction
+  // views. Clean segments stay exact; only a hit rewrites that segment.
+  const rawPath = typeof input?.path === 'string' && input.path !== '' ? input.path : null;
+  const pathScan = rawPath === null ? null : scanStructuredStrings(rawPath.split('/'), LIMITS.provenanceValueChars, 300, 4);
+  const rawNodeId = typeof input?.nodeId === 'string' && input.nodeId !== '' ? input.nodeId : null;
+  const nodeIdScan = rawNodeId === null ? null : scanStructuredStrings(rawNodeId, LIMITS.provenanceValueChars, 4, 4);
   const preparedHitSessions = hitSessionScan === null ? null : hitSessionScan.value;
   const preparedProvenance = provenanceScan === null ? null : provenanceScan.value;
+  const preparedPath = pathScan === null ? undefined : pathScan.value.join('/');
+  const preparedNodeId = nodeIdScan === null ? undefined : nodeIdScan.value;
   for (const hit of [
     ...scannedScopeLabel.hits,
     ...(scannedSourceSession ? scannedSourceSession.hits : []),
@@ -1459,6 +1470,8 @@ export function prepareForStorage(input, config) {
     ...evidenceScan.hits,
     ...(hitSessionScan ? hitSessionScan.hits : []),
     ...(provenanceScan ? provenanceScan.hits : []),
+    ...(pathScan ? pathScan.hits : []),
+    ...(nodeIdScan ? nodeIdScan.hits : []),
   ]) {
     redactions.push(hit);
     if (!flags.includes('secret-redacted')) flags.push('secret-redacted');
@@ -1470,6 +1483,8 @@ export function prepareForStorage(input, config) {
     ...lineageScan.extras,
     ...evidenceScan.extras,
     ...(provenanceScan ? provenanceScan.extras : []),
+    ...(pathScan ? pathScan.extras : []),
+    ...(nodeIdScan ? nodeIdScan.extras : []),
   ].filter((part) => part.length > 0);
   const scanExtras = [...classExtras, ...metadataExtras];
   const glueRawExtras = [
@@ -1479,6 +1494,8 @@ export function prepareForStorage(input, config) {
     ...lineageScan.rawStrings,
     ...evidenceScan.rawStrings,
     ...(provenanceScan ? provenanceScan.rawStrings : []),
+    ...(pathScan ? pathScan.rawStrings : []),
+    ...(nodeIdScan ? nodeIdScan.rawStrings : []),
   ];
   const glueHasGaps = [...rawClassForGlue, ...glueRawExtras].some((value) => CONTROL_GAPS_TEST.test(value));
 
@@ -1556,6 +1573,8 @@ export function prepareForStorage(input, config) {
           ...lineageScan.rawStrings.map((value) => glueText(value, LIMITS.lineageValueChars)),
           ...evidenceScan.rawStrings.map((value) => glueText(value, LIMITS.evidenceValueChars)),
           ...(provenanceScan ? provenanceScan.rawStrings.map((value) => glueText(value, LIMITS.provenanceValueChars)) : []),
+          ...(pathScan ? pathScan.rawStrings.map((value) => glueText(value, LIMITS.provenanceValueChars)) : []),
+          ...(nodeIdScan ? nodeIdScan.rawStrings.map((value) => glueText(value, LIMITS.provenanceValueChars)) : []),
         ].filter((part) => part.length > 0),
       });
     })();
@@ -1634,6 +1653,8 @@ export function prepareForStorage(input, config) {
     lineage: preparedLineage,
     hitSessions: preparedHitSessions,
     provenance: preparedProvenance,
+    path: preparedPath,
+    nodeId: preparedNodeId,
     entities: entities.map((entity, index) => ({
       name: scannedEntities[index].name.text,
       kind: storedKind(scannedEntities[index].kind.text, scannedEntities[index].kind.hits.length > 0),

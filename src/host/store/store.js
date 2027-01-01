@@ -652,8 +652,8 @@ export class Store {
       // fragile thing in this file — it has already drifted once and produced a silent column shift. Two statements
       // inside the same transaction are cheap; a miscounted placeholder is not.
       if (typeof input.path === 'string' && input.path !== '') {
-        // 8.6.223 (round 276): upsert the prepared provenance chain (labels secret-scanned / instruction-gated).
-        this.#attachProvenance(id, 1, prepared.provenance ?? input.provenance, input.nodeId ?? null, input.path, now);
+        // 8.6.224 (round 277): the prepared chain, path and nodeId all describe the same tree position.
+        this.#attachProvenance(id, 1, prepared.provenance ?? input.provenance, prepared.nodeId ?? null, prepared.path ?? input.path, now);
       }
       // A new memory is growth, and growth is one of the two things that move the clock. It also
       // stamps the entry's own birth so its distance can be computed later without guessing.
@@ -785,6 +785,9 @@ export class Store {
       reason: typeof input.revisionReason === 'string' ? input.revisionReason : (input.lineage?.reason ?? null),
       derivesFrom: input.lineage?.derivesFrom ?? `memory:${id}@${Number(head.row.revision)}`,
     };
+    // 8.6.224 (round 277): the tree position joins the prepared metadata (incoming when supplied, else the head row).
+    const inheritedNodeId = input.nodeId ?? head.row.node_id ?? null;
+    const inheritedPath = input.path ?? head.row.path ?? null;
     const effective = {
       ...input,
       title: inheritedTitle,
@@ -808,6 +811,9 @@ export class Store {
       lineage: finalLineage,
       // 8.6.223 (round 276): hitSessions join the prepared field set (incoming or inherited).
       hitSessions: Array.isArray(input.hitSessions) ? input.hitSessions : parseJsonArray(head.row.hit_sessions),
+      // 8.6.224 (round 277): path / nodeId are rendered in from: lines and returned by JSON surfaces.
+      nodeId: inheritedNodeId,
+      path: inheritedPath,
     };
     // 8.6.219 (round 272): always prepare here (the write() same-title path used to hand over an override prepared
     // without the merged aliases, which would have skipped the scan of the inherited old-title alias).
@@ -873,6 +879,9 @@ export class Store {
           JSON.stringify(prepared.evidence ?? {}),
           JSON.stringify(prepared.hitSessions ?? []),
           JSON.stringify(prepared.provenance ?? []),
+          // 8.6.224 (round 277): path / nodeId placeholders keep the secret-redacted label alive on title-only edits.
+          typeof prepared.path === 'string' ? prepared.path : '',
+          typeof prepared.nodeId === 'string' ? prepared.nodeId : '',
         ];
         // 8.6.59 (round 102, reviewer-r97 NOTE-1): only complete placeholders scanSecrets can actually emit count;
         // a user-forged [REDACTED:fake] must not keep the secret-redacted label alive on a title-only update.
@@ -984,7 +993,8 @@ export class Store {
         // a supplied evidence quote containing a secret was stored unredacted while the row was flagged
         // secret-redacted and the audit line counted the redaction.
         evidence,
-        revisionReason: typeof input.revisionReason === 'string' ? input.revisionReason : null,
+        // 8.6.224 (round 277): store the PREPARED reason (the same text lineage.reason holds), not the raw caller text.
+        revisionReason: typeof input.revisionReason === 'string' ? (prepared.lineage?.reason ?? null) : null,
         // v13: inherited unconditionally. Provenance and usage are history; a changed claim does not change where
         // the memory came from or which conversations have already needed it.
         sourceSessionTitle: prepared.sourceSessionTitle ?? null,
@@ -992,12 +1002,13 @@ export class Store {
       });
       // The tree position travels with the revision. It is not in `#insertRevision`'s column list, and without this the edited memory
       // silently moved from its session to its workspace — the tree claimed the provenance changed when only the wording did.
-      const inheritedNodeId = input.nodeId ?? head.row.node_id ?? null;
-      const inheritedPath = input.path ?? head.row.path ?? null;
-      if (inheritedNodeId !== null || inheritedPath !== null) {
+      // 8.6.224 (round 277): store the prepared tree position computed from the inherited/supplied effective values.
+      const storedNodeId = prepared.nodeId ?? null;
+      const storedPath = prepared.path ?? null;
+      if (storedNodeId !== null || storedPath !== null) {
         this.db
           .prepare('UPDATE memory SET node_id = ?, path = ? WHERE id = ? AND revision = ?')
-          .run(inheritedNodeId, inheritedPath, id, revision);
+          .run(storedNodeId, storedPath, id, revision);
       }
       // 8.6.199 (round 252): archived_at is likewise absent from `#insertRevision`'s column list. Without carrying it, an
       // edit of an archived entry inserted a new active head with archived_at NULL and silently pulled the entry back
@@ -1738,8 +1749,8 @@ export class Store {
         // The provenance tree, same as a single write. An import has no session to derive it from, so the caller
         // computes the chain and it is attached here — otherwise every imported row is a memory of unknown origin.
         if (typeof input.path === 'string' && input.path !== '') {
-          // 8.6.223 (round 276): upsert the prepared provenance chain.
-          this.#attachProvenance(id, 1, prepared.provenance ?? input.provenance, input.nodeId ?? null, input.path, now);
+          // 8.6.224 (round 277): the prepared chain, path and nodeId all describe the same tree position.
+          this.#attachProvenance(id, 1, prepared.provenance ?? input.provenance, prepared.nodeId ?? null, prepared.path ?? input.path, now);
         }
         ids.push(id);
       }
