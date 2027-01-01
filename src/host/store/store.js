@@ -2792,7 +2792,12 @@ export class Store {
     // injected once. Without this dedupe a single request advanced the clock twice
     // for the rule and wrote `inject_count + 2`, which is exactly the kind of number
     // the per-entry counters exist to make trustworthy.
-    const injectedIds = Array.isArray(row.ids) ? [...new Set(row.ids.filter((id) => typeof id === 'string' && id.length > 0))] : [];
+    // 8.6.247 (round 302): only ids that name an existing memory row count as use. A stale, typo'd or otherwise
+    // unknown id used to advance μ and insert an orphan memory_usage row even though nothing was injected; filter
+    // the requested ids before both the clock advance and the per-entry upserts.
+    const requestedIds = Array.isArray(row.ids) ? [...new Set(row.ids.filter((id) => typeof id === 'string' && id.length > 0))] : [];
+    const knownId = this.db.prepare('SELECT 1 AS present FROM memory WHERE id = ? LIMIT 1');
+    const injectedIds = requestedIds.filter((id) => knownId.get(id) !== undefined);
     if (injectedIds.length > 0) {
       const bump = this.db.prepare(
         // mu_active is the use stamp: it moves only when the entry is actually used, which is what makes "never used"
@@ -2852,6 +2857,9 @@ export class Store {
   recordRead(id) {
     if (typeof id !== 'string' || id.length === 0) return;
     try {
+      // 8.6.247 (round 302): reading an id with no memory row is not a use. Do not advance μ or insert an orphan
+      // memory_usage row for it; existing rows (including archived and soft-deleted heads) keep counting as before.
+      if (this.db.prepare('SELECT 1 AS present FROM memory WHERE id = ? LIMIT 1').get(id) === undefined) return;
       withTransaction(this.db, () => {
         // Looking an entry up is use. It advances the clock and pulls the entry right along the axis by
         // δ(p) — the same rule as an injection, because both mean "this was needed". The strongest signal
@@ -3484,11 +3492,15 @@ export class Store {
       : [];
     if (ids.length === 0) return;
     try {
+      // 8.6.247 (round 302): a hit naming no memory row must not create an orphan memory_usage row.
+      const knownId = this.db.prepare('SELECT 1 AS present FROM memory WHERE id = ? LIMIT 1');
+      const knownIds = ids.filter((id) => knownId.get(id) !== undefined);
+      if (knownIds.length === 0) return;
       const bump = this.db.prepare(
         'INSERT INTO memory_usage (id, hit) VALUES (?, 1) ON CONFLICT(id) DO UPDATE SET hit = hit + 1',
       );
       withTransaction(this.db, () => {
-        for (const id of ids) bump.run(id);
+        for (const id of knownIds) bump.run(id);
       });
     } catch (error) {
       this.log?.warn?.('loci: could not record recall hits (' + String(error?.message ?? error) + ')');
