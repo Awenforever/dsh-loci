@@ -219,9 +219,10 @@ test('r298: a future validFrom is not yet current on any present-time read surfa
   assert.match(injectionAfter.detail, /4 active entries available to loci_recall/);
   assert.match(injectionAfter.detail, /1 withheld \(quarantined\)/);
   const driftAfter = doctorRow('drift');
-  // The edited boundary has an anchored mu_processed reading; the four direct writes are unanchored.
+  // 8.6.244 (round 299): every fresh write (and writeMany row) now starts with mu_processed = mu_born, so all
+  // five entries are anchored and fresh instead of the four direct writes counting as unanchored.
   assert.ok(
-    driftAfter.detail.startsWith('1 fresh / 0 aging / 0 stale / 4 unanchored'),
+    driftAfter.detail.startsWith('5 fresh / 0 aging / 0 stale'),
     `doctor drift after: ${driftAfter.detail}`,
   );
 });

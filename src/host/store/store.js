@@ -656,8 +656,6 @@ export class Store {
         // caller list. prepareForStorage always returns an array; the fallback only covers a synthetic prepared value.
         aliases: Array.isArray(prepared.aliases) ? prepared.aliases : [],
         revisionReason: null,
-        // It has just been written, so it is as processed as it will ever be.
-        muProducedNow: true,
         // v13: the conversation this came from is the entry's directory, and its title is the densest available
         // summary of the context that produced it.
         sourceSessionTitle: prepared.sourceSessionTitle ?? null,
@@ -682,23 +680,10 @@ export class Store {
       // and contributes almost nothing.
       const accretion = this.#noveltyOf(input.title, input.body, id);
       const mu = this.#advanceMu({ add: 1, accretion, reason: 'write', now });
-      this.db.prepare('UPDATE memory SET mu_born = ? WHERE id = ?').run(mu, id);
-      // **A new entry lands at the entrance, not at the habitat.**
-      //
-      // The old code set `mu_touched = mu`, which under `p = now - touched` put a fresh write at distance
-      // zero — the same place as an entry that had just been used. Those are different situations: one has
-      // never been needed, the other has just proved it was. `anchorForCreation` puts it at `+R`, and the
-      // clock carries it left from there without any further writes.
-      const born = anchorForCreation(mu, this.#axisParameters().entranceDepth);
-      this.db
-        .prepare(
-          `INSERT INTO memory_usage (id, inject_count, read_count, mu_touched, p_base, mu_base)
-           VALUES (?, 0, 0, ?, ?, ?)
-           ON CONFLICT(id) DO UPDATE SET mu_touched = excluded.mu_touched,
-                                         p_base = excluded.p_base,
-                                         mu_base = excluded.mu_base`,
-        )
-        .run(id, mu, born.pBase, born.muBase);
+      // **A new entry lands at the entrance, not at the habitat.** 8.6.244 (round 299): stamp both clock
+      // readings and the entrance anchor through the shared helper (the old `muProducedNow` flag passed above was
+      // never read by #insertRevision, so mu_processed stayed NULL and every new write counted as unanchored).
+      this.#stampBirthMu(id, mu);
       this.bumpIndexRev();
       return inserted;
     });
@@ -1792,6 +1777,8 @@ export class Store {
     // total redactions (same measure as the single-write audit) and the detected flags — instead of only count/source.
     let redactions = 0;
     const auditFlags = new Set();
+    // 8.6.244 (round 299): summed novelty over the batch, used to advance μ once (see after the loop).
+    let accretionTotal = 0;
     withTransaction(this.db, () => {
       for (const input of entries) {
         const prepared = prepareForStorage(input, { secretPolicy: this.live('secretPolicy') });
@@ -1882,8 +1869,17 @@ export class Store {
           // 8.6.224 (round 277): the prepared chain, path and nodeId all describe the same tree position.
           this.#attachProvenance(id, 1, prepared.provenance ?? input.provenance, prepared.nodeId ?? null, prepared.path ?? input.path, now);
         }
+        // 8.6.244 (round 299): a bulk import is one growth event. Measure each stored entry's novelty against the
+        // live corpus (earlier rows in this batch are already visible), then advance the clock once after the loop
+        // by log(1 + Σ novelty) — the log shape that keeps a large intake from instantly ageing the whole store
+        // instead of summing one log increment per entry.
+        accretionTotal += this.#noveltyOf(prepared.title, prepared.body, id);
         ids.push(id);
       }
+      // 8.6.244 (round 299): writeMany (Markdown import / bulk) used to leave mu_born and mu_processed NULL, insert
+      // no memory_usage row and never move the clock. Stamp every imported row with the batch's reading and anchor.
+      const mu = this.#advanceMu({ add: ids.length, accretion: accretionTotal, reason: 'import', now });
+      for (const id of ids) this.#stampBirthMu(id, mu);
       this.bumpIndexRev();
     });
     this.audit.append(
@@ -2935,6 +2931,30 @@ export class Store {
       wUse: Number(this.live('muUseWeight') ?? MU_USE_WEIGHT),
     });
     return result.to;
+  }
+
+  /**
+   * 8.6.244 (round 299): stamp a freshly created memory's μ readings and its axis anchor.
+   *
+   * v12 promises two readings (mu_born / mu_processed) and v10 an entrance anchor (p_base = entranceDepth,
+   * mu_base = mu). `Store.write()` passed a `muProducedNow` flag that `#insertRevision` never read, so mu_processed
+   * stayed NULL and doctor's drift check counted every new write as unanchored; `Store.writeMany()` (Markdown import
+   * / bulk) filled neither reading and inserted no memory_usage row, so imported entries stayed at region 'unknown'
+   * / tracked false forever. A new entry has just been processed, so both readings equal its birth μ and its anchor
+   * sits at the entrance (+R); the clock carries it left from there without any further writes.
+   */
+  #stampBirthMu(id, mu) {
+    this.db.prepare('UPDATE memory SET mu_born = ?, mu_processed = ? WHERE id = ?').run(mu, mu, id);
+    const born = anchorForCreation(mu, this.#axisParameters().entranceDepth);
+    this.db
+      .prepare(
+        `INSERT INTO memory_usage (id, inject_count, read_count, mu_touched, p_base, mu_base)
+         VALUES (?, 0, 0, ?, ?, ?)
+         ON CONFLICT(id) DO UPDATE SET mu_touched = excluded.mu_touched,
+                                       p_base = excluded.p_base,
+                                       mu_base = excluded.mu_base`,
+      )
+      .run(id, mu, born.pBase, born.muBase);
   }
 
   /** The current memory unit. The store's only clock. */
