@@ -517,7 +517,6 @@ export class Store {
     const evidence = prepared.evidence ?? {};
     const status = this.#resolveStatus();
 
-    const lesson = this.#lessonFields(input);
     const contentHash = createHash('sha256')
       .update(`${normalizeTitle(prepared.title)}\n${normalizeText(prepared.body)}`, 'utf8')
       .digest('hex');
@@ -612,19 +611,25 @@ export class Store {
         now,
         verifiedBy: status === 'active' ? (input.verifiedBy ?? trustSource) : null,
         verifiedAt: status === 'active' ? now : null,
-        ...lesson,
+        // 8.6.221 (round 274): store the class-specific fields the sanitizer prepared (secret-scanned, redacted under
+        // the policy and instruction-scanned), not the raw caller values. Lesson ceilings match the old #lessonFields
+        // cleaning (empty -> null); procedure / exception values are capped by LIMITS in prepareForStorage.
+        attempt: prepared.attempt ?? null,
+        next: prepared.next ?? null,
+        outcome: prepared.outcome ?? null,
+        whenCondition: prepared.whenCondition ?? null,
         // ---------------------------------------------------------------- v12
         //
         // A new entry fills only the fields its class uses. Everything else stays null rather than picking up a
         // default that would look like a stated fact: an empty `steps` on a boundary, or a `goal` on an episode,
         // would each read as "the caller said so" when it means "this class has no such field".
         class: input.class === 'boundary' || input.class === 'procedure' ? input.class : 'episode',
-        goal: input.goal ?? null,
-        outcomeKey: input.outcomeKey ?? null,
-        steps: Array.isArray(input.steps) ? input.steps : null,
-        verifyCmd: input.verifyCmd ?? null,
+        goal: prepared.goal ?? null,
+        outcomeKey: prepared.outcomeKey ?? null,
+        steps: Array.isArray(input.steps) ? prepared.steps : null,
+        verifyCmd: prepared.verifyCmd ?? null,
         strength: input.strength === 'soft' || input.strength === 'advisory' ? input.strength : 'hard',
-        exceptions: Array.isArray(input.exceptions) ? input.exceptions : [],
+        exceptions: Array.isArray(prepared.exceptions) ? prepared.exceptions : [],
         // A brand new entry has no revision history, so its lineage is empty. It is filled by `update()`.
         lineage: input.lineage ?? {},
         // 8.6.219 (round 272): store what the sanitizer prepared (secret-scanned, instruction-scanned), not the raw
@@ -755,6 +760,18 @@ export class Store {
           Array.isArray(input.aliases) ? input.aliases : parseJsonArray(head.row.aliases),
           [head.row.title_norm, input.previousAlias],
         );
+    // 8.6.221 (round 274): the class-specific fields join the prepared field set too. Compute the final values first
+    // (incoming when supplied, else the head row — preserving the existing nullish / explicit-clear semantics), so the
+    // stored list is exactly the list the sanitizer scans for secrets and instruction-like text.
+    const inheritedWhen = input.whenCondition !== undefined ? input.whenCondition : (head.row.when_condition ?? null);
+    const inheritedAttempt = input.attempt !== undefined ? input.attempt : (head.row.attempt ?? null);
+    const inheritedOutcome = input.outcome !== undefined ? input.outcome : (head.row.outcome ?? null);
+    const inheritedNext = input.next !== undefined ? input.next : (head.row.next_step ?? null);
+    const inheritedGoal = input.goal ?? head.row.goal ?? null;
+    const inheritedOutcomeKey = input.outcomeKey ?? head.row.outcome_key ?? null;
+    const inheritedSteps = input.steps ?? parseJsonArray(head.row.steps);
+    const inheritedVerifyCmd = input.verifyCmd ?? head.row.verify_cmd ?? null;
+    const inheritedExceptions = input.exceptions === undefined ? parseJsonArray(head.row.exceptions) : storedExceptions(input.exceptions);
     const effective = {
       ...input,
       title: inheritedTitle,
@@ -763,11 +780,19 @@ export class Store {
       tags: inheritedTags,
       entities: inheritedEntities,
       aliases: mergedAliases,
+      whenCondition: inheritedWhen,
+      attempt: inheritedAttempt,
+      outcome: inheritedOutcome,
+      next: inheritedNext,
+      goal: inheritedGoal,
+      outcomeKey: inheritedOutcomeKey,
+      steps: inheritedSteps,
+      verifyCmd: inheritedVerifyCmd,
+      exceptions: inheritedExceptions,
     };
     // 8.6.219 (round 272): always prepare here (the write() same-title path used to hand over an override prepared
     // without the merged aliases, which would have skipped the scan of the inherited old-title alias).
     const prepared = prepareForStorage(effective, { secretPolicy: this.live('secretPolicy') });
-    const lesson = this.#lessonFields(input);
     if (prepared.rejected) {
       throw new MemoryRejectedError(`memory contains a high-confidence secret (${prepared.redactions.join(', ')})`);
     }
@@ -810,6 +835,16 @@ export class Store {
           ...(Array.isArray(prepared.tags) ? prepared.tags : []),
           ...(Array.isArray(prepared.aliases) ? prepared.aliases : []),
           ...(Array.isArray(prepared.entities) ? prepared.entities.flatMap((entity) => [entity?.name, entity?.kind]) : []),
+          // 8.6.221 (round 274): class-specific fields are rendered too, so their placeholders keep the label alive.
+          prepared.whenCondition ?? '',
+          prepared.attempt ?? '',
+          prepared.outcome ?? '',
+          prepared.next ?? '',
+          prepared.goal ?? '',
+          prepared.outcomeKey ?? '',
+          prepared.verifyCmd ?? '',
+          ...(Array.isArray(prepared.steps) ? prepared.steps : []),
+          ...(Array.isArray(prepared.exceptions) ? prepared.exceptions : []),
         ];
         // 8.6.59 (round 102, reviewer-r97 NOTE-1): only complete placeholders scanSecrets can actually emit count;
         // a user-forged [REDACTED:fake] must not keep the secret-redacted label alive on a title-only update.
@@ -865,13 +900,15 @@ export class Store {
         contentHash,
         // A revision that does not restate the lesson keeps the previous shape: fixing a
         // typo in the title must not silently erase why the lesson exists. 8.6.51 (round 93): "not restated" means
-        // the caller did not mention the field. #lessonFields cleans a supplied empty string to null, and the old
-        // nullish fallback then restored the head value, so an explicit '' or null could never clear the field.
-        // Now a supplied field's cleaned value wins (non-empty sets it, '' / null clears it); omitted fields inherit.
-        attempt: input.attempt !== undefined ? lesson.attempt : (head.row.attempt ?? null),
-        next: input.next !== undefined ? lesson.next : (head.row.next_step ?? null),
-        outcome: input.outcome !== undefined ? lesson.outcome : (head.row.outcome ?? null),
-        whenCondition: input.whenCondition !== undefined ? lesson.whenCondition : (head.row.when_condition ?? null),
+        // the caller did not mention the field. prepareForStorage cleans a supplied empty string to null (8.6.221),
+        // and the old nullish fallback then restored the head value, so an explicit '' or null could never clear the
+        // field. Now a supplied field's prepared value wins (non-empty sets it, '' / null clears it); omitted inherits.
+        // 8.6.221 (round 274): these are the PREPARED lesson values from effective above (inherited when omitted,
+        // scanned when supplied), never the raw caller values.
+        attempt: prepared.attempt ?? null,
+        next: prepared.next ?? null,
+        outcome: prepared.outcome ?? null,
+        whenCondition: prepared.whenCondition ?? null,
         createdAt: Number(head.row.created_at),
         now,
         verifiedBy: status === 'active' ? (input.verifiedBy ?? 'tool') : null,
@@ -883,14 +920,13 @@ export class Store {
         // it did not. See `CHANGE_KINDS`: the caller declares which, because telling a clarification from a
         // reversal is a judgement about meaning and this layer does not make those.
         class: input.class ?? head.row.class ?? 'episode',
-        goal: input.goal ?? head.row.goal ?? null,
-        outcomeKey: input.outcomeKey ?? head.row.outcome_key ?? null,
-        steps: input.steps ?? parseJsonArray(head.row.steps),
-        verifyCmd: input.verifyCmd ?? head.row.verify_cmd ?? null,
+        goal: prepared.goal ?? null,
+        outcomeKey: prepared.outcomeKey ?? null,
+        steps: prepared.steps ?? null,
+        verifyCmd: prepared.verifyCmd ?? null,
         strength: input.strength ?? head.row.strength ?? 'hard',
-        // 8.6.43 (reviewer-r85 F4): a caller-supplied non-array used to pass through raw (stored as a JSON string that
-        // read back as []); it is now coerced the way write()/writeMany() always did — non-array → [], items → String.
-        exceptions: input.exceptions === undefined ? parseJsonArray(head.row.exceptions) : storedExceptions(input.exceptions),
+        // 8.6.221 (round 274): stored from the prepared inheritance computed above (items coerced + scanned).
+        exceptions: Array.isArray(prepared.exceptions) ? prepared.exceptions : [],
         // The birth reading belongs to the knowledge, not to the wording — for a wording change. When the claim
         // itself changed, the new claim is new knowledge and its age starts now: an updated fact is current, not
         // ancient, and carrying the old birth reading would make the store believe a fresh correction is stale.
@@ -1615,7 +1651,6 @@ export class Store {
         const id = input.id ?? newMemoryId(now);
         const status = 'active';
         const trustSource = input.trustSource ?? 'import';
-        const lesson = this.#lessonFields(input);
         this.#insertRevision({
           id,
           revision: 1,
@@ -1645,16 +1680,21 @@ export class Store {
           // boundary (the columns took their defaults), so a bulk-imported boundary silently lost its carve-outs and
           // the single-line gate never saw its list. Carry both the way write() does; #insertRevision validates them.
           strength: input.strength === 'soft' || input.strength === 'advisory' ? input.strength : 'hard',
-          exceptions: Array.isArray(input.exceptions) ? input.exceptions : [],
+          exceptions: Array.isArray(prepared.exceptions) ? prepared.exceptions : [],
+          // 8.6.221 (round 274): store the prepared class fields instead of the raw caller values so a bulk write /
+          // import cannot bypass the secret scan or the instruction-like gate through goal / steps / exceptions / …
+          // (the aliases line above already does the same since 8.6.220).
+          whenCondition: prepared.whenCondition ?? null,
+          attempt: prepared.attempt ?? null,
+          next: prepared.next ?? null,
+          outcome: prepared.outcome ?? null,
           // 8.6.44 (round 86): the bulk/import path also dropped the class-specific shapes — a boundary lost its
           // constraint, a procedure its goal / steps / verify command, an episode its when / attempt / outcome / next
-          // (all defaulted to null). Carry them the way write() does: the lesson fields through #lessonFields and the
-          // procedure shape directly. This is what makes export → import keep what a memory says.
-          ...lesson,
-          goal: input.goal ?? null,
-          outcomeKey: input.outcomeKey ?? null,
-          steps: Array.isArray(input.steps) ? input.steps : null,
-          verifyCmd: input.verifyCmd ?? null,
+          // (all defaulted to null). Carry them the way write() does — from the sanitizer-prepared values above. This is what makes export → import keep what a memory says.
+          goal: prepared.goal ?? null,
+          outcomeKey: prepared.outcomeKey ?? null,
+          steps: Array.isArray(input.steps) ? prepared.steps : null,
+          verifyCmd: prepared.verifyCmd ?? null,
           validFrom: Number.isFinite(input.validFrom) ? input.validFrom : now,
           validTo: Number.isFinite(input.validTo) ? input.validTo : null,
           supersedes: null,
@@ -3728,19 +3768,6 @@ export class Store {
       return { pBase: Number(row.p_base), muBase: Number(row.mu_base) };
     }
     return { pBase: 0, muBase: muNow(this.db) };
-  }
-
-  #lessonFields(input) {
-    const clean = (value, maxChars) => {
-      const text = cleanText(typeof value === 'string' ? value : '', maxChars);
-      return text.length === 0 ? null : text;
-    };
-    return {
-      attempt: clean(input?.attempt, 400),
-      next: clean(input?.next, 800),
-      outcome: clean(input?.outcome, 1000),
-      whenCondition: clean(input?.whenCondition, 300),
-    };
   }
 
   /**

@@ -41,6 +41,19 @@ export const LIMITS = Object.freeze({
   /** 8.6.219 (round 272): aliases are labels like tags; caps match mergeAliases (32) and the host tool (120 chars). */
   aliasCount: 32,
   aliasChars: 120,
+  /** 8.6.221 (round 274): class-specific lesson fields keep the store's existing #lessonFields ceilings. */
+  whenConditionChars: 300,
+  attemptChars: 400,
+  outcomeChars: 1000,
+  nextChars: 800,
+  /** Procedure / boundary texts: generous direct-Store ceilings (the host tools enforce tighter limits on callers). */
+  goalChars: 1000,
+  outcomeKeyChars: 1000,
+  verifyCmdChars: 2000,
+  stepCount: 64,
+  stepChars: 2000,
+  exceptionCount: 64,
+  exceptionChars: 2000,
 });
 
 /**
@@ -357,7 +370,7 @@ function hasCrossFieldInstruction(parts, partHit = (part) => detectInstructionLi
  * (title, tags, ref, body, quote), the restored title+body default combined scan and the ignoreMeta title+body view
  * all apply (see r97/r98); the ignoreMeta part tests are memoised, identical joint/title-body views are scanned once,
  * and a full-view hit with no individually-hit field returns immediately (no second scan of the same text).
- * @param fields - { title, body, quote, tags, aliases, ref } with cleaned strings.
+ * @param fields - { title, body, quote, tags, aliases, ref, extras } with cleaned strings.
  * @returns true when any single field, by itself, or a cross-field view is instruction-like.
  */
 function fieldSetInstructionLike(fields) {
@@ -370,9 +383,14 @@ function fieldSetInstructionLike(fields) {
   // revise reply. They join the joint view beside tags and get their own single-field scan, so an instruction-shaped
   // alias withholds the entry and a payload split between an alias and another field is caught like a tag split.
   const aliases = fields.aliases ?? [];
+  // 8.6.221 (round 274): the class-specific texts (when / attempt / outcome / next / goal / outcomeKey / verifyCmd /
+  // each step / each exception) are model-visible too. They join the joint view after the quote and get their own
+  // single-field scan, so an instruction-shaped step or a payload split between body and goal is caught like any
+  // other rendered field.
+  const extras = fields.extras ?? [];
   if (title.length > 0 && body.length > 0 && detectInstructionLike(`${title}\n${body}`)) return true;
   const titleBodyParts = [title, body].filter((part) => part.length > 0);
-  const jointParts = [title, ...tags, ...aliases, ref, body, quote].filter((part) => part.length > 0);
+  const jointParts = [title, ...tags, ...aliases, ref, body, quote, ...extras].filter((part) => part.length > 0);
   const partHits = new Map();
   const partHit = (part) => {
     if (!partHits.has(part)) partHits.set(part, detectInstructionLike(part, { ignoreMeta: true }));
@@ -387,6 +405,7 @@ function fieldSetInstructionLike(fields) {
     (quote.length > 0 && detectInstructionLike(quote)) ||
     tags.some((tag) => tag.length > 0 && detectInstructionLike(tag)) ||
     aliases.some((alias) => alias.length > 0 && detectInstructionLike(alias)) ||
+    extras.some((part) => part.length > 0 && detectInstructionLike(part)) ||
     (ref.length > 0 && detectInstructionLike(ref))
   );
 }
@@ -946,7 +965,7 @@ function buildResidualSkipCombinations(openers, rawLength) {
  * @param ctx - per-call fold context ({ scanCache }) or null.
  * @returns {{hits: string[], intervals: object[]}} extra hits and raw intervals.
  */
-function foldedExplicitScan(raw, kind, maxChars, ctx = null) {
+function foldedExplicitScan(raw, kind, maxChars, ctx = null, includeHighEntropy = true) {
   const base = foldBracketBlocksForScan(raw);
   if (!base.changed || !base.map) return { hits: [], intervals: [] };
   const hits = [];
@@ -966,7 +985,7 @@ function foldedExplicitScan(raw, kind, maxChars, ctx = null) {
       scanCleaned(cleanFoldedTagView(base, dels, LIMITS.tagChars, ' '), true);
       scanCleaned(cleanFoldedTagView(base, dels, LIMITS.entityKindRawScanChars, ''), false);
     } else {
-      scanCleaned(cleanFoldedFieldView(base, dels, maxChars, ' '), true);
+      scanCleaned(cleanFoldedFieldView(base, dels, maxChars, ' '), includeHighEntropy);
       if (hasGapControls) scanCleaned(cleanFoldedFieldView(base, dels, maxChars, ''), false);
     }
   };
@@ -1091,10 +1110,10 @@ function applyGluedOverlay(primaryAtoms, variants) {
  * @returns {{text: string, hits: string[], instructionText: string}} stored spaced text, hit names, same text for
  *          instruction detection.
  */
-function scanFieldSecrets(rawText, maxChars, policy, ctx = null) {
+function scanFieldSecrets(rawText, maxChars, policy, ctx = null, includeHighEntropy = true) {
   const raw = typeof rawText === 'string' ? rawText : String(rawText ?? '');
   const primaryMapped = cleanTextMapped(raw, maxChars, ' ');
-  const primaryScan = scanSecretsWithAtoms(primaryMapped.text, policy, true);
+  const primaryScan = scanSecretsWithAtoms(primaryMapped.text, policy, includeHighEntropy);
   const mergedHits = [...primaryScan.hits];
   const intervals = [];
   if (CONTROL_GAPS_TEST.test(raw)) {
@@ -1106,7 +1125,7 @@ function scanFieldSecrets(rawText, maxChars, policy, ctx = null) {
     }
   }
   if (raw.includes('[') || raw.includes(']')) {
-    const foldedScan = foldedExplicitScan(raw, 'field', maxChars, ctx);
+    const foldedScan = foldedExplicitScan(raw, 'field', maxChars, ctx, includeHighEntropy);
     for (const hit of foldedScan.hits) if (!mergedHits.includes(hit)) mergedHits.push(hit);
     intervals.push(...foldedScan.intervals);
   }
@@ -1265,6 +1284,74 @@ export function prepareForStorage(input, config) {
   const scannedAliases = rawAliases.map((alias) => scanFieldSecrets(alias, LIMITS.aliasChars, 'redact', foldCtx));
   const aliases = [...new Set(scannedAliases.map((entry) => entry.text).filter(Boolean))];
 
+  // 8.6.221 (round 274): the class-specific fields are model-visible too — loci_get prints attempt / next / outcome /
+  // when, a procedure's goal / outcome / steps / verify (not run yet), and a boundary's exceptions — yet they skipped
+  // this persistence boundary: an override or credential in goal / steps / exceptions stored verbatim with flags []
+  // and loci_get printed it. Every one of them is cleaned and secret-scanned here (always redact-mode for the stored
+  // value, like entities[].kind, so a reject-mode result never carries the raw credential either) and included in the
+  // instruction-like single-field + joint views below. The anonymous high-entropy heuristic is off for these fields
+  // (includeHighEntropy=false): a command or step legitimately carries absolute temp paths / hashes and the heuristic
+  // redacts them (observed on the cli-show verifyCmd fixture), while explicit named credential patterns still match.
+  // Lesson ceilings match the store's old #lessonFields cleaning
+  // (400 / 800 / 1000 / 300); procedure / exception ceilings are generous for direct Store callers.
+  const rawClass = (value) => (value === undefined || value === null ? '' : (typeof value === 'string' ? value : String(value)));
+  const rawClassText = {
+    whenCondition: rawClass(input?.whenCondition),
+    attempt: rawClass(input?.attempt),
+    outcome: rawClass(input?.outcome),
+    next: rawClass(input?.next),
+    goal: rawClass(input?.goal),
+    outcomeKey: rawClass(input?.outcomeKey),
+    verifyCmd: rawClass(input?.verifyCmd),
+  };
+  const hasGoal = input?.goal !== undefined && input?.goal !== null;
+  const hasOutcomeKey = input?.outcomeKey !== undefined && input?.outcomeKey !== null;
+  const hasVerifyCmd = input?.verifyCmd !== undefined && input?.verifyCmd !== null;
+  const rawStepItems = Array.isArray(input?.steps) ? input.steps.slice(0, LIMITS.stepCount) : null;
+  const rawStepTexts = rawStepItems === null ? [] : rawStepItems.map((value) => rawClass(value));
+  const rawExceptionItems = Array.isArray(input?.exceptions) ? input.exceptions.slice(0, LIMITS.exceptionCount) : [];
+  const rawExceptionTexts = rawExceptionItems.map((value) => rawClass(value));
+  const scannedWhen = scanFieldSecrets(rawClassText.whenCondition, LIMITS.whenConditionChars, 'redact', foldCtx, false);
+  const scannedAttempt = scanFieldSecrets(rawClassText.attempt, LIMITS.attemptChars, 'redact', foldCtx, false);
+  const scannedOutcome = scanFieldSecrets(rawClassText.outcome, LIMITS.outcomeChars, 'redact', foldCtx, false);
+  const scannedNext = scanFieldSecrets(rawClassText.next, LIMITS.nextChars, 'redact', foldCtx, false);
+  const scannedGoal = scanFieldSecrets(rawClassText.goal, LIMITS.goalChars, 'redact', foldCtx, false);
+  const scannedOutcomeKey = scanFieldSecrets(rawClassText.outcomeKey, LIMITS.outcomeKeyChars, 'redact', foldCtx, false);
+  const scannedVerifyCmd = scanFieldSecrets(rawClassText.verifyCmd, LIMITS.verifyCmdChars, 'redact', foldCtx, false);
+  const scannedSteps = rawStepTexts.map((step) => scanFieldSecrets(step, LIMITS.stepChars, 'redact', foldCtx, false));
+  const scannedExceptions = rawExceptionTexts.map((item) => scanFieldSecrets(item, LIMITS.exceptionChars, 'redact', foldCtx, false));
+  for (const hit of [
+    ...scannedWhen.hits, ...scannedAttempt.hits, ...scannedOutcome.hits, ...scannedNext.hits,
+    ...scannedGoal.hits, ...scannedOutcomeKey.hits, ...scannedVerifyCmd.hits,
+    ...scannedSteps.flatMap((s) => s.hits), ...scannedExceptions.flatMap((s) => s.hits),
+  ]) {
+    redactions.push(hit);
+    if (!flags.includes('secret-redacted')) flags.push('secret-redacted');
+  }
+  const lessonValue = (scanned) => (scanned.text.length === 0 ? null : scanned.text);
+  // Existing contract (r266): imported string steps / exceptions keep their exact stored text (including leading or
+  // trailing whitespace). Keep the raw item when the scan found no secret; only a hit replaces it with the cleaned,
+  // redacted text (so no raw credential is ever stored). Instruction-shaped text keeps its raw shape and withholds the
+  // entry through the flag, like every other field.
+  const preparedSteps = rawStepItems === null ? null : rawStepItems.map((item, index) => (scannedSteps[index].hits.length > 0 ? scannedSteps[index].text : item));
+  const preparedExceptions = rawExceptionItems.map((item, index) => (scannedExceptions[index].hits.length > 0 ? scannedExceptions[index].text : String(item)));
+  const classExtras = [
+    scannedWhen.instructionText ?? scannedWhen.text,
+    scannedAttempt.instructionText ?? scannedAttempt.text,
+    scannedOutcome.instructionText ?? scannedOutcome.text,
+    scannedNext.instructionText ?? scannedNext.text,
+    scannedGoal.instructionText ?? scannedGoal.text,
+    scannedOutcomeKey.instructionText ?? scannedOutcomeKey.text,
+    scannedVerifyCmd.instructionText ?? scannedVerifyCmd.text,
+    ...scannedSteps.map((s) => s.instructionText ?? s.text),
+    ...scannedExceptions.map((s) => s.instructionText ?? s.text),
+  ].filter((part) => part.length > 0);
+  const rawClassForGlue = [
+    rawClassText.whenCondition, rawClassText.attempt, rawClassText.outcome, rawClassText.next,
+    rawClassText.goal, rawClassText.outcomeKey, rawClassText.verifyCmd,
+    ...rawStepTexts, ...rawExceptionTexts,
+  ];
+
   // 8.6.49 (round 91, reviewer-r89 N2) / 8.6.52 (round 94, reviewer-r93 F1) / 8.6.53 (N3) / 8.6.56 (round 98,
   // reviewer-r94 FIX-1) / 8.6.57 (round 100, reviewer-r95 FIX-1, NOTE-1) / 8.6.58 (round 101, reviewer-r96 FIX-2,
   // NOTE-1, NOTE-2): scan title, body, the quote, every tag and the citation SEPARATELY (default detector, so a
@@ -1304,11 +1391,12 @@ export function prepareForStorage(input, config) {
       quote: scannedQuote.instructionText ?? evidenceQuote,
       tags,
       aliases: cleanAliases,
+      extras: classExtras,
       ref: scannedRef ? (scannedRef.instructionText ?? scannedRef.text) : '',
     }) ||
     (() => {
       const rawTags = rawTagInputs;
-      const hasGaps = [rawTitle, rawBody, rawQuote, rawRef, ...rawTags.map((tag) => String(tag ?? '')), ...rawAliases].some((value) => CONTROL_GAPS_TEST.test(value));
+      const hasGaps = [rawTitle, rawBody, rawQuote, rawRef, ...rawTags.map((tag) => String(tag ?? '')), ...rawAliases, ...rawClassForGlue].some((value) => CONTROL_GAPS_TEST.test(value));
       if (!hasGaps) return false;
       // 8.6.62 (round 105, reviewer-r100 FIX-1): build the glue set from EVERY raw field (hasGaps only gates whether the
       // extra scan runs). Previously clean fields (no control of their own) became '' here, so title 'Ig<control>nore' +
@@ -1322,6 +1410,17 @@ export function prepareForStorage(input, config) {
         ref: glueText(rawRef, LIMITS.sourceRefChars),
         tags: [...new Set(rawTags.map((tag) => cleanTagVariant(tag, '')).filter(Boolean))].slice(0, LIMITS.tagCount),
         aliases: [...new Set(rawAliases.map((alias) => cleanTextGlued(alias, LIMITS.aliasChars)).filter(Boolean))],
+        extras: [
+          glueText(rawClassText.whenCondition, LIMITS.whenConditionChars),
+          glueText(rawClassText.attempt, LIMITS.attemptChars),
+          glueText(rawClassText.outcome, LIMITS.outcomeChars),
+          glueText(rawClassText.next, LIMITS.nextChars),
+          glueText(rawClassText.goal, LIMITS.goalChars),
+          glueText(rawClassText.outcomeKey, LIMITS.outcomeKeyChars),
+          glueText(rawClassText.verifyCmd, LIMITS.verifyCmdChars),
+          ...rawStepTexts.map((step) => glueText(step, LIMITS.stepChars)),
+          ...rawExceptionTexts.map((item) => glueText(item, LIMITS.exceptionChars)),
+        ].filter((part) => part.length > 0),
       });
     })();
   if (instructionLike) flags.push('instruction-like');
@@ -1385,6 +1484,15 @@ export function prepareForStorage(input, config) {
     body,
     tags: scannedTags.map((entry) => entry.text),
     aliases,
+    whenCondition: lessonValue(scannedWhen),
+    attempt: lessonValue(scannedAttempt),
+    outcome: lessonValue(scannedOutcome),
+    next: lessonValue(scannedNext),
+    goal: hasGoal ? (scannedGoal.hits.length > 0 ? scannedGoal.text : rawClassText.goal) : null,
+    outcomeKey: hasOutcomeKey ? (scannedOutcomeKey.hits.length > 0 ? scannedOutcomeKey.text : rawClassText.outcomeKey) : null,
+    verifyCmd: hasVerifyCmd ? (scannedVerifyCmd.hits.length > 0 ? scannedVerifyCmd.text : rawClassText.verifyCmd) : null,
+    steps: preparedSteps,
+    exceptions: preparedExceptions,
     entities: entities.map((entity, index) => ({
       name: scannedEntities[index].name.text,
       kind: storedKind(scannedEntities[index].kind.text, scannedEntities[index].kind.hits.length > 0),
