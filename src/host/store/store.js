@@ -2463,14 +2463,23 @@ export class Store {
     if (mode === 'purge' && this.live('allowHardDelete') !== true) {
       throw new MemoryRejectedError('hard delete is disabled; set allowHardDelete:true to permit it');
     }
-    // `memory_head` carries no scope column; the scope lives on the revisions.
-    const ids =
+    // 8.6.241 (round 296): the scope filter reads the current head's scope_key, not every revision's: update() can
+    // move an entry to another scope, and the old DISTINCT query over memory then made a forget-all on the old scope
+    // delete (and count) entries that had already moved out. A superseded head is closed history and forget() refuses
+    // soft delete on it since 8.6.238; a soft forget-all therefore skips closed chains instead of aborting halfway
+    // through the loop (earlier entries deleted, later ones untouched, no audit line). Purge still clears every chain.
+    const candidateIds =
       scopeKey === undefined
         ? this.allHeadIds()
         : this.db
-            .prepare('SELECT DISTINCT id FROM memory WHERE scope_key = ?')
+            .prepare(
+              `SELECT h.id FROM memory_head h JOIN memory m ON m.ord = h.ord
+                WHERE m.scope_key = ?
+                ORDER BY h.revision DESC, h.id ASC`,
+            )
             .all(scopeKey)
             .map((row) => row.id);
+    const ids = mode === 'purge' ? candidateIds : candidateIds.filter((id) => this.#headRow(id)?.status !== 'superseded');
     for (const id of ids) {
       // One entry at a time keeps the per-entry audit line and the index bump,
       // at the cost of a slower loop — a bulk delete is rare and honesty wins.
