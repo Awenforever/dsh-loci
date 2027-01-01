@@ -3745,9 +3745,17 @@ export class Store {
     const retireAfter = Number(this.live('muRetireAfter') ?? 0);
     if (retireAfter > 0) {
       const mu = this.muNow();
+      // 8.6.246 (round 301): retirement follows the latest activity reading, not the pre-axis `mu_touched` alone.
+      // Since 6.0.0 an injection moves the use stamp `mu_active` and the axis anchor without touching `mu_touched`
+      // (recordRead still updates it), and a wording edit refreshes `mu_processed` without touching usage at all;
+      // comparing only `mu_touched` therefore retired entries that had just been injected or edited. Take the max of
+      // the processing reading (write/update/merge), the use stamp (inject/read) and `mu_touched`; a missing usage
+      // row still falls back to 0 as before.
       // A correlated subquery rather than a join: `UPDATE ... FROM` needs a newer SQLite than the
       // runtime guarantees, and the usage row may not exist at all for an entry that was never shown.
-      const stale = `COALESCE((SELECT u.mu_touched FROM memory_usage u WHERE u.id = memory.id), 0) <= ?`;
+      const stale = `MAX(COALESCE(memory.mu_processed, 0),
+        COALESCE((SELECT u.mu_active FROM memory_usage u WHERE u.id = memory.id), 0),
+        COALESCE((SELECT u.mu_touched FROM memory_usage u WHERE u.id = memory.id), 0)) <= ?`;
       const cutoffMu = mu - retireAfter;
       // There used to be a separate sweep for `kind = 'working'` — scratch memory that expired sooner. Working memory is
       // not a kind any more, and the general sweep below covers everything, so this counter stays for the report shape.
