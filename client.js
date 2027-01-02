@@ -1684,7 +1684,10 @@ mark.loci-hit { background: var(--pd-card-warn, var(--dsw-alias-state-warn-prima
       const value = String(text ?? '');
       const usable = (terms ?? []).filter((term) => term.length > 0);
       if (usable.length === 0) return value;
-      const escaped = usable.map((term) => term.replace(/[.*+?^${}()|[\]\\]/g, '\\function dayKeyOf(ts) {'));
+      // 8.6.265 (round 320): the replacement string had been mangled to a stray `\function dayKeyOf(ts) {`, so a
+      // term holding a regex metacharacter (node.js, $pid, a(b) escaped into a regex that matched nothing and the
+      // query's marks silently vanished. The matched character is put back with one backslash, as intended.
+      const escaped = usable.map((term) => term.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'));
       const pattern = new RegExp(`(${escaped.join('|')})`, 'ig');
       const parts = value.split(pattern);
       return parts.map((part, index) =>
@@ -3546,7 +3549,8 @@ mark.loci-hit { background: var(--pd-card-warn, var(--dsw-alias-state-warn-prima
             ),
           );
         })(),
-        hits.map((hit) => h(Row, { key: hit.id, t, item: hit, onOpen })),
+        // 8.6.265 (round 320): the grouped view above replaced the flat list, but the old hits.map line stayed and
+        // drew every hit a second time with the same React keys. Removed: one hit, one row.
         last?.hasMore
           ? h('button', { type: 'button', className: 'loci-btn', disabled: loading, onClick: () => request(last.cursor) }, t('panel.more'))
           : null,

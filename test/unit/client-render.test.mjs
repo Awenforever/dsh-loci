@@ -3227,3 +3227,103 @@ test('the panel marks a withheld entry and reports when a boundary operation lan
     restore();
   }
 });
+
+/**
+ * Round 320 (8.6.265) — the Search page's reading shape shipped two defects in one commit: every hit was drawn twice
+ * (grouped by class, then again as the old flat list) and a query term holding a regex metacharacter escaped into a
+ * mangled replacement string instead of its own escaped character. These tests drive the real bundle through the
+ * Search tab the way a reader does: open it, submit a query, read the rows and the marks.
+ */
+function flatText(node) {
+  if (node === null || node === undefined) return '';
+  if (typeof node === 'string' || typeof node === 'number') return String(node);
+  if (Array.isArray(node)) return node.map(flatText).join('');
+  if (typeof node === 'object') return flatText(node.children);
+  return '';
+}
+
+async function openSearchAndSubmit(renderer, registrations, query, { afterFirst = null } = {}) {
+  const panel = registrations.find((entry) => entry.slot === 'main');
+  const props = { t: (key) => key };
+  const render = async () => {
+    renderer.reset();
+    const tree = renderer.render(panel.component, props);
+    await renderer.runEffects();
+    renderer.reset();
+    return renderer.render(panel.component, props);
+  };
+  let tree = await render();
+  const tab = collect(tree, (node) => {
+    const kids = Array.isArray(node.children) ? node.children : [node.children];
+    return kids.some((child) => child === 'panel.search') && typeof node.props?.onClick === 'function';
+  })[0];
+  assert.ok(tab, 'the search tab control must be reachable');
+  tab.props.onClick();
+  tree = await render();
+  const submit = async (value) => {
+    const input = collect(tree, (node) => node.props?.className === 'loci-input' && typeof node.props?.onChange === 'function')[0];
+    assert.ok(input, 'the search input must be reachable');
+    input.props.onChange({ target: { value } });
+    tree = await render();
+    const form = collect(tree, (node) => node.type === 'form' && typeof node.props?.onSubmit === 'function')[0];
+    assert.ok(form, 'the search form must be reachable');
+    form.props.onSubmit({ preventDefault() {} });
+    tree = await render();
+    tree = await render();
+    return tree;
+  };
+  tree = await submit(query);
+  if (afterFirst !== null) return { tree, submit };
+  return { tree, submit };
+}
+
+test('the search tab draws each hit once, grouped by class, instead of a second flat copy (round 320)', async () => {
+  const hits = [
+    { id: 'm_hit_boundary_01', title: 'boundary hit title', class: 'boundary', status: 'active', scope: 'workspace', validFrom: 1_700_000_000_000, snippet: 'boundary snippet', pinned: false },
+    { id: 'm_hit_procedure_0002', title: 'procedure hit title', class: 'procedure', status: 'active', scope: 'workspace', validFrom: 1_700_000_000_000, snippet: 'procedure snippet', pinned: false },
+    { id: 'm_hit_episode_00003', title: 'episode hit title', class: 'episode', status: 'active', scope: 'workspace', validFrom: 1_700_000_000_000, snippet: 'episode snippet', pinned: false },
+  ];
+  OVERRIDES.unshift([/\/list\?q=/, () => ({ total: 3, matchedTotal: 3, partial: false, returned: 3, withheld: 0, limit: 20, hasMore: false, cursor: null, channels: ['lexical'], tookMs: 1, hits })]);
+  const { renderer, registrations, restore } = await mountClient({ dock: null });
+  try {
+    const { tree } = await openSearchAndSubmit(renderer, registrations, 'hit');
+    const rows = collect(tree, (node) => node.props?.className === 'loci-row');
+    assert.equal(rows.length, 3, 'three hits draw three rows — not the grouped view plus a flat duplicate');
+    const names = rows
+      .map((row) => collect(row, (node) => node.props?.className === 'loci-name')[0])
+      .map(flatText)
+      .sort();
+    assert.deepEqual(names, ['boundary hit title', 'episode hit title', 'procedure hit title'], 'each hit title appears once');
+    const sections = collect(tree, (node) => node.props?.className === 'loci-section').map(flatText);
+    assert.deepEqual(sections, ['boundary · 1', 'procedure · 1', 'episode · 1'], 'the class groups carry their counts');
+    const marks = collect(tree, (node) => node.props?.className === 'loci-hit').map(flatText);
+    assert.ok(marks.length >= 3 && marks.every((mark) => mark === 'hit'), `each title/snippet marks the term: ${JSON.stringify(marks)}`);
+  } finally {
+    OVERRIDES.length = 0;
+    restore();
+  }
+});
+
+test('search highlighting marks regex-metacharacter terms literally (round 320)', async () => {
+  const hit = { id: 'm_hit_metachar_0001', title: 'node.js panic in the log', class: 'episode', status: 'active', scope: 'workspace', validFrom: 1_700_000_000_000, snippet: 'read node.js docs before the upgrade (v2)', pinned: false };
+  OVERRIDES.unshift([/\/list\?q=/, () => ({ total: 1, matchedTotal: 1, partial: false, returned: 1, withheld: 0, limit: 20, hasMore: false, cursor: null, channels: ['lexical'], tookMs: 1, hits: [hit] })]);
+  const { renderer, registrations, restore } = await mountClient({ dock: null });
+  try {
+    const first = await openSearchAndSubmit(renderer, registrations, 'node.js', { afterFirst: true });
+    let tree = first.tree;
+    assert.equal(collect(tree, (node) => node.props?.className === 'loci-row').length, 1, 'one hit, one row');
+    let marks = collect(tree, (node) => node.props?.className === 'loci-hit').map(flatText);
+    assert.deepEqual(marks, ['node.js', 'node.js'], 'title and snippet both mark the literal term node.js');
+    assert.equal(flatText(tree).includes('function dayKeyOf'), false, 'no stray escape text leaks into the page');
+
+    // A second metacharacter term (parentheses in "(v2)") in the same session marks literally too.
+    const second = await first.submit('docs (v2)');
+    tree = second;
+    marks = collect(tree, (node) => node.props?.className === 'loci-hit').map(flatText);
+    assert.deepEqual(marks, ['docs', '(v2)'], 'docs and (v2) are each marked literally');
+    assert.equal(flatText(tree).includes('function dayKeyOf'), false, 'still no stray escape text');
+  } finally {
+    OVERRIDES.length = 0;
+    restore();
+  }
+});
