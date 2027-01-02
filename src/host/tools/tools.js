@@ -668,6 +668,10 @@ export function createTools(deps) {
       };
       for (const [arg, allowed] of [
         ['goal', ['procedure']],
+        // 8.6.264 (round 319): steps is as class-specific as goal / outcomeKey / verifyCmd; omitting it from this
+        // guard let a boundary or episode call pass steps (or a compress call pass steps) and succeed with the field
+        // silently dropped — the caller believed the steps existed on the entry while nothing was stored.
+        ['steps', ['procedure']],
         ['outcomeKey', ['procedure']],
         ['verifyCmd', ['procedure']],
         ['constraint', ['boundary']],
