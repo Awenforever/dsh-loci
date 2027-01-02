@@ -101,7 +101,10 @@ export function renderIndexBody(options) {
   const total = truncatedByCount ? store.countIndex(scopeKeys, now) : visible.length;
   // Counted always, rendered only when it is not zero: an empty queue must cost
   // exactly zero bytes, or the "0 bytes when empty" promise is a lie.
-  const pending = store.countAttention(scopeKeys, { archived: false });
+  // 8.6.257 (round 312): the notice is evaluated at the same instant as the rules block, the index and countIndex above
+  // — an explicit `now` (time travel, a Store with its own clock hook) must not have the withheld count read the
+  // Store's clock instead. Before this, quoting an archived or expired state could disagree with the rest of the body.
+  const pending = store.countAttention(scopeKeys, { archived: false, now });
   if (rules.length === 0 && visible.length === 0 && pending === 0) return empty;
 
   const headLines = [FENCE_OPEN];
@@ -290,9 +293,12 @@ export function createIndexSection(options) {
     // the only place that could see what had just been asked. That handler is deleted: recall is now a tool the protocol
     // tells the model to call, so there is no second half to compose and no reason to split the section in two.
 
-    // Trust changes bump `index_rev`; the date and the config are part of the key
-    // so that an entry expiring at midnight or a budget change is not served from
-    // a stale cache in a long-lived process.
+    // Trust changes bump `index_rev`; the config is part of the key so that a budget change is not served from a stale
+    // cache in a long-lived process. 8.6.257 (round 312): the UTC day used to be the only time component, which caught
+    // expiries at midnight and nothing else — an entry whose event-time interval starts or ends at 11:00 was served from
+    // the cache (present after it expired, absent after it became valid) until the next day. The next validity boundary
+    // changes the key exactly when any row's valid_from / valid_to crosses `now`, so a crossing is a new render and the
+    // stable read-only turn still reuses one string.
     const configKey = [
       config('sectionMaxBytes'),
       config('rulesMaxBytes'),
@@ -300,12 +306,13 @@ export function createIndexSection(options) {
       config('indexLineMaxChars'),
     ].join(':');
     const now = typeof store.now === 'function' ? store.now() : Date.now();
-    const day = new Date(now).toISOString().slice(0, 10);
     // The pending count is part of the key: if it is not, a newly queued candidate
     // stays invisible until something else invalidates the cache, which defeats
     // the whole point of the notice.
-    const pending = store.countAttention(context.scopeKeys, { archived: false });
-    const key = `${context.scopeKeys.join(',')}|${store.indexRev()}|${configKey}|${day}|${pending}`;
+    const pending = store.countAttention(context.scopeKeys, { archived: false, now });
+    const nextBoundary =
+      typeof store.nextTemporalBoundary === 'function' ? store.nextTemporalBoundary(context.scopeKeys, now) : null;
+    const key = `${context.scopeKeys.join(',')}|${store.indexRev()}|${configKey}|${pending}|${nextBoundary ?? ''}`;
     const cached = cache.get(key);
     if (cached !== undefined) {
       record(context, cached);

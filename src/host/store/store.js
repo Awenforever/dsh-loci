@@ -502,6 +502,38 @@ export class Store {
   }
 
   /**
+   * The earliest instant after `now` at which the live set of some stored row in `scopeKeys` can change by itself —
+   * the next `valid_from` or `valid_to` that lies ahead, or null when no row has one.
+   *
+   * 8.6.257 (round 312): the event-time interval is part of every "currently valid" predicate (indexEntries, ruleEntries,
+   * countIndex, countAttention, search, stats, ...), but crossing a boundary is not a write: `index_rev` does not move
+   * and no row changes. A reader that caches a rendered view keyed by `index_rev` therefore has to key on time as well.
+   * The prompt-section cache used the UTC day, which only caught expiries at midnight: an entry with `valid_to` at
+   * 11:00 stayed in the injected section until the next day (and an entry with `valid_from` at 11:00 stayed absent).
+   * This value changes exactly when the temporal predicates can flip, so the cache entry is invalidated at the right
+   * instant without rebuilding on every turn.
+   *
+   * @param scopeKeys - explicit scope keys (an empty or non-array value has no boundary).
+   * @param now - reference instant (the Store clock by default).
+   * @returns the next boundary timestamp, or null.
+   */
+  nextTemporalBoundary(scopeKeys, now = this.now()) {
+    if (!Array.isArray(scopeKeys) || scopeKeys.length === 0) return null;
+    const marks = scopeKeys.map(() => '?').join(', ');
+    const row = this.db
+      .prepare(
+        `SELECT MIN(boundary) AS next FROM (
+           SELECT m.valid_from AS boundary FROM memory m WHERE m.scope_key IN (${marks}) AND m.valid_from > ?
+           UNION ALL
+           SELECT m.valid_to AS boundary FROM memory m WHERE m.scope_key IN (${marks}) AND m.valid_to IS NOT NULL AND m.valid_to > ?
+         )`,
+      )
+      .get(...scopeKeys, now, ...scopeKeys, now);
+    const next = row?.next;
+    return next === null || next === undefined ? null : Number(next);
+  }
+
+  /**
    * Persist one memory, applying the trust gate, dedupe, and revision rules.
    *
    * @param input - see {@link writeShape}.
