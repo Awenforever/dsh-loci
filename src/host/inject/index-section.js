@@ -95,6 +95,10 @@ export function renderIndexBody(options) {
   const empty = { text: '', bytes: 0, listed: 0, total: 0, hidden: 0, ids: [] };
 
   const rules = store.ruleEntries({ scopeKeys, now, limit: 24 });
+  // 8.6.263 (round 318): ruleEntries fetches at most 24 rows for the 12 rule lines; the footer's "+N more rules" needs
+  // the number of matching rules in scope, not the capped page. Falls back to the fetched length for a store stub
+  // without countRules.
+  const ruleTotal = typeof store.countRules === 'function' ? store.countRules(scopeKeys, now) : rules.length;
   const entries = store.indexEntries({ scopeKeys, now, limit: maxEntries + 1 });
   const truncatedByCount = entries.length > maxEntries;
   const visible = truncatedByCount ? entries.slice(0, maxEntries) : entries;
@@ -109,6 +113,11 @@ export function renderIndexBody(options) {
 
   const headLines = [FENCE_OPEN];
   const ruleLines = [];
+  // 8.6.263 (round 318): the ids list is what recordInjection attributes use to (inject_count, last_injected_at, μ,
+  // audit ids). Only rule lines that actually survive into the prompt may be reported: before this the ids list was
+  // rules.slice(0, 12) regardless of the rulesMaxBytes cut or the final maxBytes shrink loop, so a rule the model never
+  // saw was recorded as injected and advanced on the axis.
+  const renderedRules = [];
   if (rules.length > 0) {
     ruleLines.push('Rules (must follow):');
     let ruleBytes = 0;
@@ -117,10 +126,11 @@ export function renderIndexBody(options) {
       const lineBytes = bytes(line) + 1;
       if (ruleBytes + lineBytes > rulesMaxBytes) break;
       ruleLines.push(line);
+      renderedRules.push(rule);
       ruleBytes += lineBytes;
     }
-    if (ruleLines.length === 1) ruleLines.push(`- (${rules.length} rules; see loci_stats)`);
-    else if (ruleLines.length - 1 < rules.length) ruleLines.push(`- (+${rules.length - (ruleLines.length - 1)} more rules)`);
+    if (ruleLines.length === 1) ruleLines.push(`- (${ruleTotal} rules; see loci_stats)`);
+    else if (ruleLines.length - 1 < ruleTotal) ruleLines.push(`- (+${ruleTotal - (ruleLines.length - 1)} more rules)`);
     ruleLines.push('');
   }
 
@@ -197,6 +207,8 @@ export function renderIndexBody(options) {
   // lines from the tail rather than ever exceeding the budget.
   while (bytes(text) > maxBytes && ruleLines.length > 0) {
     ruleLines.pop();
+    // Index 0 is the "Rules (must follow):" header; indices 1..renderedRules.length are the rule lines themselves.
+    if (renderedRules.length > ruleLines.length - 1) renderedRules.length = Math.max(0, ruleLines.length - 1);
     const lines = [...headLines, ...ruleLines, ...(indexHeader === '' ? [] : [indexHeader]), footerFor(0)];
     text = lines.join('\n');
     listed = 0;
@@ -208,11 +220,9 @@ export function renderIndexBody(options) {
     listed,
     total,
     hidden: Math.max(0, total - listed),
-    // Rule lines are injected too, and they are the ones a person most wants usage
-    // data for, so both blocks report their ids.
-    // Rule lines are injected too, and they are the ones a person most wants usage
-    // data for, so both blocks report their ids. `ruleEntries` returns active, unarchived boundaries only.
-    ids: [...rules.slice(0, 12).map((rule) => rule.id), ...visible.slice(0, listed).map((entry) => entry.id)],
+    // Rule lines are injected too, and they are the ones a person most wants usage data for, so both blocks report
+    // their ids — the rule lines that survived the budget cuts (`ruleEntries` returns active, unarchived boundaries).
+    ids: [...renderedRules.map((rule) => rule.id), ...visible.slice(0, listed).map((entry) => entry.id)],
   };
 }
 

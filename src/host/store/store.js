@@ -2304,6 +2304,37 @@ export class Store {
   }
 
   /**
+   * How many verified rules the rules block could list, without the fetch limit.
+   *
+   * 8.6.263 (round 318): the block fetches at most 24 rules for its 12 rule lines, and its footer used to subtract
+   * the rendered lines from that capped list — a store with 30 rules reported "+12 more rules" while 18 were hidden.
+   * Same predicate as ruleEntries (active, unarchived, currently valid boundaries with no quarantine flag), counted
+   * over every matching row, so the footer can state the real remaining number.
+   *
+   * @param scopeKeys - read scope keys.
+   * @param now - reference time.
+   */
+  countRules(scopeKeys, now = this.now()) {
+    if (scopeKeys.length === 0) return 0;
+    const marks = scopeKeys.map(() => '?').join(', ');
+    return Number(
+      this.db
+        .prepare(
+          `SELECT COUNT(*) AS n FROM memory m
+           WHERE m.status = 'active' AND m.class = 'boundary'
+             AND COALESCE(m.flags, '[]') NOT LIKE '%"instruction-like"%'
+             AND COALESCE(m.flags, '[]') NOT LIKE '%"index-echo"%'
+             AND m.deleted_at IS NULL
+             AND m.archived_at IS NULL
+             AND (m.valid_to IS NULL OR m.valid_to > ?)
+             AND m.valid_from <= ?
+             AND m.scope_key IN (${marks})`,
+        )
+        .get(now, now, ...scopeKeys)?.n ?? 0,
+    );
+  }
+
+  /**
    * Every scope key the database knows. Used by the owner-only panel and the
    * Markdown export, which are administrative views rather than session reads.
    * @returns distinct scope keys.
