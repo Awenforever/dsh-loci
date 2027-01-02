@@ -46,33 +46,88 @@ export function findSessionLog(sessionsRoot, sessionId) {
 const ZSTD_MAGIC = Buffer.from([0x28, 0xb5, 0x2f, 0xfd]);
 
 /**
+ * 8.6.259 (round 314): where the zstd frame starting at `start` actually ends, or null when the bytes there are not a
+ * well-formed frame header + block list (RFC 8878 §§3.1.1–3.1.2).
+ *
+ * The frame length cannot be found by looking for the next occurrence of the 4-byte magic: a compressed frame can carry
+ * those four bytes literally inside one of its raw blocks (observed: a 694-byte frame whose payload contains the magic
+ * at offset 210; payload data is incompressible around it and stored raw). Splitting there cut the frame in half — both
+ * halves failed or decoded garbage, so the whole frame's events, including a session title, were lost. Walking the
+ * header and block sizes gives the exact end of the frame, so the magic bytes inside a frame are never treated as a
+ * boundary.
+ */
+function frameEndAt(buffer, start) {
+  let at = start + 4;
+  if (at >= buffer.length) return null;
+  const descriptor = buffer[at];
+  at += 1;
+  const fcsFlag = descriptor >>> 6;
+  const singleSegment = (descriptor & 0x20) !== 0;
+  if ((descriptor & 0x08) !== 0) return null; // Reserved_bit must be zero.
+  const checksum = (descriptor & 0x04) !== 0;
+  if (!singleSegment) at += 1; // Window_Descriptor
+  at += [0, 1, 2, 4][descriptor & 0x03]; // Dictionary_ID_Field
+  at += fcsFlag === 0 ? (singleSegment ? 1 : 0) : 1 << fcsFlag; // Frame_Content_Size_Field
+  if (at > buffer.length) return null;
+  for (;;) {
+    if (at + 3 > buffer.length) return null;
+    const header = buffer.readUIntLE(at, 3);
+    at += 3;
+    const blockType = (header >>> 1) & 3;
+    const blockSize = header >>> 3;
+    if (blockType === 3) return null; // Reserved block type.
+    at += blockType === 1 ? 1 : blockSize; // RLE stores one byte and regenerates blockSize bytes.
+    if (at > buffer.length) return null;
+    if ((header & 1) === 1) break;
+  }
+  if (checksum) at += 4;
+  return at <= buffer.length ? at : null;
+}
+
+/**
  * Decompress **every** frame in a session log.
  *
  * A session log is appended frame by frame, and `zstdDecompressSync` decodes only the first one: reading a 37 MB log that way returned
- * the single `session` header line and nothing else, which is why the first title reader found no titles at all. Splitting on the frame
- * magic recovers the whole file (measured on this machine: 16,232 frames, 65,598 events, and the title event among them).
+ * the single `session` header line and nothing else, which is why the first title reader found no titles at all. Frames are walked by
+ * their own headers (see {@link frameEndAt}) and decompressed one at a time; junk between frames is skipped so a damaged frame costs
+ * only its own text (measured on this machine: 16,232 frames, 65,598 events, and the title event among them).
  *
  * @param buffer - the file's bytes.
  * @returns the concatenated decompressed text.
  */
 export function decompressFrames(buffer) {
-  const starts = [];
-  let at = buffer.indexOf(ZSTD_MAGIC, 0);
-  while (at !== -1) {
-    starts.push(at);
-    at = buffer.indexOf(ZSTD_MAGIC, at + ZSTD_MAGIC.length);
-  }
-  if (starts.length === 0) return zstdDecompressSync(buffer).toString('utf8');
-  let text = '';
-  for (let index = 0; index < starts.length; index += 1) {
-    const end = index + 1 < starts.length ? starts[index + 1] : buffer.length;
+  const parts = [];
+  let at = 0;
+  while (at < buffer.length) {
+    if (!buffer.subarray(at, at + ZSTD_MAGIC.length).equals(ZSTD_MAGIC)) {
+      // Leading junk, or the tail of a damaged frame: resync to the next frame magic. A magic inside a sound frame is
+      // never visited here, because `at = end` below jumps over the whole frame.
+      const next = buffer.indexOf(ZSTD_MAGIC, at + 1);
+      if (next === -1) break;
+      at = next;
+      continue;
+    }
+    const end = frameEndAt(buffer, at);
+    if (end === null) {
+      at += 1;
+      continue;
+    }
     try {
-      text += zstdDecompressSync(buffer.subarray(starts[index], end)).toString('utf8');
+      parts.push(zstdDecompressSync(buffer.subarray(at, end)).toString('utf8'));
     } catch {
-      // A magic inside compressed data is not a frame boundary; skipping one frame is better than losing the file.
+      // A damaged frame loses its own text, not the rest of the file.
+    }
+    at = end;
+  }
+  if (parts.length === 0) {
+    // Nothing parsed as a frame — keep the single-buffer attempt for any future container shape we do not recognise.
+    try {
+      return zstdDecompressSync(buffer).toString('utf8');
+    } catch {
+      return '';
     }
   }
-  return text;
+  return parts.join('');
 }
 
 /**
