@@ -115,16 +115,20 @@ export function createSessionMetaReader(sessionsRoot) {
  * @returns `(sessionId) => string[]` — the bare ids of every descendant, breadth first, without the session itself.
  */
 export function createDescendantReader(sessionsRoot) {
+  // 8.6.266 (round 321): the tree used to be scanned once and frozen behind a `scanned` flag, so a sub-agent session
+  // created after the first call was never a descendant: the parent's read set kept missing `session:<child>` until
+  // the Host restarted. The directory listing is cheap, so every call re-lists it; a session directory not seen before
+  // is the only thing that pays a header read (the header frame is immutable), and a removed directory drops out.
+  const headers = new Map(); // '<workspace>/<dir>' -> { parent, child } | null
   let children = null;
-  let scanned = false;
   const load = () => {
-    if (scanned) return;
-    scanned = true;
-    children = new Map();
+    const next = new Map();
+    const present = new Set();
     let workspaces = [];
     try {
       workspaces = readdirSync(sessionsRoot, { withFileTypes: true }).filter((entry) => entry.isDirectory());
     } catch {
+      children = next;
       return;
     }
     for (const workspace of workspaces) {
@@ -135,19 +139,30 @@ export function createDescendantReader(sessionsRoot) {
         continue;
       }
       for (const dir of dirs) {
-        try {
-          const header = firstEventOf(readFileSync(join(sessionsRoot, workspace.name, dir.name, 'session.v4.jsonl.zstd')));
-          if (header === null || header.type !== 'session') continue;
-          const parent = typeof header.parentSession === 'string' ? String(header.parentSession).replace(/^session-/, '') : null;
-          if (parent === null) continue;
-          const child = String(header.id ?? dir.name).replace(/^session-/, '');
-          if (!children.has(parent)) children.set(parent, []);
-          children.get(parent).push(child);
-        } catch {
-          /* a log that cannot be read is not a child */
+        const key = join(workspace.name, dir.name);
+        present.add(key);
+        if (!headers.has(key)) {
+          try {
+            const header = firstEventOf(readFileSync(join(sessionsRoot, workspace.name, dir.name, 'session.v4.jsonl.zstd')));
+            let entry = null;
+            if (header !== null && header.type === 'session') {
+              const parent = typeof header.parentSession === 'string' ? String(header.parentSession).replace(/^session-/, '') : null;
+              const child = String(header.id ?? dir.name).replace(/^session-/, '');
+              if (parent !== null) entry = { parent, child };
+            }
+            headers.set(key, entry);
+          } catch {
+            /* a log that cannot be read is not a child; retried on the next scan (it may still be being written) */
+          }
         }
+        const hit = headers.get(key) ?? null;
+        if (hit === null) continue;
+        if (!next.has(hit.parent)) next.set(hit.parent, []);
+        next.get(hit.parent).push(hit.child);
       }
     }
+    for (const key of [...headers.keys()]) if (!present.has(key)) headers.delete(key);
+    children = next;
   };
   return (sessionId) => {
     load();
