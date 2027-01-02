@@ -186,10 +186,16 @@ export function buildActivity(store, options = {}) {
                 LENGTH(CAST(COALESCE(m.body, '') AS BLOB)) AS bytes,
                 u.p_base AS pBase, u.mu_base AS muBase
          FROM memory m
+         JOIN memory_head h ON h.ord = m.ord
          LEFT JOIN memory_usage u ON u.id = m.id
          WHERE m.id IN (${marks})`,
       )
       .all(...unique)) {
+      // 8.6.270 (round 325): join memory_head so the lookup picks the CURRENT head revision, not an arbitrary one. The
+      // query uses ix_memory_head (id, revision DESC), so an id with several revisions came back newest first and the
+      // last row won `rows.set`: every feed event of a revised entry carried the FIRST revision's title, status
+      // ('superseded' even while the entry was live), class and byte count. One row per id, the head, is the "current
+      // row" this join's contract always described.
       // Position and age are both evaluated here, once, against the store's own clock — the same one the axis uses.
       const now = muNow(store.db);
       rows.set(row.id, {
