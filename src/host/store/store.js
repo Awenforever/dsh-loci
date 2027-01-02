@@ -3720,15 +3720,21 @@ export class Store {
    */
   async backfillEmbeddings(limit = 200) {
     if (this.embedding === undefined || !this.embedding.available()) return { added: 0, skipped: true };
+    // 8.6.254 (round 309): an embedding row belongs to one model (embedding is keyed by ord and carries a single
+    // model). The missing-vector check joined only on ordinal, so after vectorModel changed the old model's rows still
+    // occupied every ord: backfill found no "missing" row and returned added 0, while retrieval filters e.model to the
+    // configured model, so the vector channel silently found nothing until someone edited the database by hand. Join
+    // on the configured model too, so a row embedded under another model counts as missing and is re-embedded
+    // (INSERT OR REPLACE overwrites it with the current model).
     const rows = this.db
       .prepare(
         `SELECT m.ord, m.title, m.body FROM memory m
          JOIN memory_head h ON h.ord = m.ord
-         LEFT JOIN embedding e ON e.ord = m.ord
+         LEFT JOIN embedding e ON e.ord = m.ord AND e.model = ?
          WHERE e.ord IS NULL AND h.status = 'active' AND m.deleted_at IS NULL
          LIMIT ?`,
       )
-      .all(limit);
+      .all(this.embedding.model, limit);
     if (rows.length === 0) return { added: 0, skipped: false };
     let added = 0;
     const complete = await this.embedding.embedAll(
