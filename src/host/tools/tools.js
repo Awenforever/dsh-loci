@@ -1395,7 +1395,11 @@ function renderRevise(value) {
   if (typeof value.fieldsHint === 'string' && value.fieldsHint.length > 0) {
     lines.push(value.fieldsHint);
   }
-  if (entry.lineage?.change && entry.lineage.change !== 'wording') {
+  // 8.6.255 (round 310): a merge records the caller's declared change on its lineage, but compositeInheritance keeps
+  // every parent's title as an alias and every parent's evidence (derivedFrom) — so telling the model "the old wording
+  // was not inherited" for action=merge contradicted the "still findable as:" line right below it. The notice is only
+  // true of rewrites (modify/compress/prune/generalize), which drop the old aliases and evidence on claim/reversal.
+  if (value.action !== 'merge' && entry.lineage?.change && entry.lineage.change !== 'wording') {
     lines.push(`change kind: ${entry.lineage.change} — the old wording was not inherited, because it no longer describes this`);
   }
   if (Array.isArray(entry.aliases) && entry.aliases.length > 0) {

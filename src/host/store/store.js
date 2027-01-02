@@ -756,6 +756,14 @@ export class Store {
     const inheritedEntities = Array.isArray(input.entities) ? input.entities : parseJsonArray(head.row.entities);
     const declaredChange = changeKind(input.change);
     const substantive = SUBSTANTIVE_CHANGES.has(declaredChange);
+    // 8.6.255 (round 310): an explicit `muBorn` is how merge() pins the consolidated entry's oldest-parent birth
+    // reading (see `compositeInheritance`). Such a revision is not a fresh claim born now: the merge owns the clock
+    // (ln2 once per superseded source) and the target keeps its inherited anchor. Treating the declared change as a
+    // new claim here too made merge({change:'claim'|'reversal'}) advance an extra ln2 for the target's own old
+    // revision and reset the entrance anchor to that intermediate reading, while muBorn stayed the oldest parent's —
+    // age and position then disagreed, and sinceRecall reported sources.length*ln2 with no recall. `change` stays the
+    // recorded lineage label either way. (Before this, only wording/default merges had the documented r300 semantics.)
+    const newClaim = substantive && input.muBorn === undefined;
     // 8.6.48 (round 90): an edit that does not mention body/evidence leaves them alone. Before this only title/tags/
     // entities were inherited into `effective`, so prepareForStorage saw an absent body and wrote body: "" — a
     // title-only update erased the entry's text. A claim/reversal does not inherit the old support.
@@ -937,8 +945,9 @@ export class Store {
         .run(now, `${id}@${revision}`, now, id, Number(head.row.revision));
       // 8.6.245 (round 300): a substantive revision supersedes the old claim, so the documented supersede term
       // (ln2 per superseded claim) advances μ; a wording edit is the same knowledge restated and moves nothing.
-      // The new claim is born at that post-advance reading (age/drift start at zero).
-      const claimMu = substantive
+      // The new claim is born at that post-advance reading (age/drift start at zero). 8.6.255 (round 310): a revision
+      // with an explicit muBorn (merge's oldest-parent rule) is not a new claim; its clock semantics belong to merge().
+      const claimMu = newClaim
         ? this.#advanceMu({ superseded: 1, reason: 'supersede', now })
         : this.muNow();
       const inserted = this.#insertRevision({
@@ -1001,7 +1010,7 @@ export class Store {
         //
         // A merge supplies its own: the combined entry is as old as its oldest parent, so it takes an explicit value
         // rather than either default.
-        muBorn: Number.isFinite(input.muBorn) ? Number(input.muBorn) : substantive ? claimMu : (head.row.mu_born ?? null),
+        muBorn: Number.isFinite(input.muBorn) ? Number(input.muBorn) : newClaim ? claimMu : (head.row.mu_born ?? null),
         muProcessed: claimMu,
         // Lineage answers "where did this come from, and why did it change". Each hop is recorded rather than
         // replacing the previous one, so a compressed entry still knows it descends from a longer original.
@@ -1034,7 +1043,7 @@ export class Store {
       // 8.6.245 (round 300): a new claim is born at the entrance with the post-supersede reading as its anchor
       // (usage counters and last-used instants survive the reset; before this the age restarted but the position
       // stayed at the old claim's spot). Wording edits keep the inherited anchor.
-      if (substantive) this.#anchorEntrance(id, claimMu);
+      if (newClaim) this.#anchorEntrance(id, claimMu);
       // The tree position travels with the revision. It is not in `#insertRevision`'s column list, and without this the edited memory
       // silently moved from its session to its workspace — the tree claimed the provenance changed when only the wording did.
       // 8.6.224 (round 277): store the prepared tree position computed from the inherited/supplied effective values.
@@ -1754,6 +1763,10 @@ export class Store {
     // 8.6.245 (round 300): every source a merge supersedes is one world-moved event (ln2 each) — the documented
     // `superseded` term in the μ equation was never called before this. The target was written by update() above;
     // set its processed reading to the post-supersede clock so the consolidated entry's drift starts at zero.
+    // 8.6.255 (round 310): this is the merge's only clock advance even when the caller declares change:'claim'|'reversal'
+    // — update() leaves the clock and anchor alone because merge passes an explicit muBorn (oldest-parent rule), and
+    // the declared change is recorded on the revision's lineage only. The merged entry's age, position and anchor stay
+    // those of its parents; no recall-like anchor reset happens.
     if (sources.length > 0) {
       const finalMu = this.#advanceMu({ superseded: sources.length, reason: 'merge', now });
       this.db
