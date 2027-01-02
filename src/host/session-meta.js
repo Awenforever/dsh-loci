@@ -11,13 +11,27 @@
 import { existsSync, readdirSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { zstdDecompressSync } from 'node:zlib';
+import { frameEndAt } from './session-title.js';
 
 const ZSTD_MAGIC = Buffer.from([0x28, 0xb5, 0x2f, 0xfd]);
 
-/** The log's first line, decoded from its first frame only. */
+/**
+ * The log's first line, decoded from its first frame only.
+ *
+ * 8.6.262 (round 317): the frame's end comes from its own header and block sizes (frameEndAt, shared with the
+ * session-title reader since 8.6.259). The old `indexOf(ZSTD_MAGIC, 4)` cut the first frame at the first 4-byte
+ * magic inside its compressed payload (an incompressible raw block, or by chance in a compressed block) — so the
+ * truncated slice failed to decode and the session's parentSession / origin / delegationDepth / cwd were cached as
+ * null, and createDescendantReader missed the child. Only a buffer that does not start with a well-formed frame
+ * falls back to the old split (unknown container shape).
+ */
 export function firstEventOf(buffer) {
-  const next = buffer.indexOf(ZSTD_MAGIC, ZSTD_MAGIC.length);
-  const frame = next === -1 ? buffer : buffer.subarray(0, next);
+  let end = frameEndAt(buffer, 0);
+  if (end === null) {
+    const next = buffer.indexOf(ZSTD_MAGIC, ZSTD_MAGIC.length);
+    end = next === -1 ? buffer.length : next;
+  }
+  const frame = buffer.subarray(0, end);
   const text = zstdDecompressSync(frame).toString('utf8');
   const line = text.split('\n').find((candidate) => candidate.length > 0);
   if (line === undefined) return null;

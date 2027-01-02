@@ -54,9 +54,9 @@ const ZSTD_MAGIC = Buffer.from([0x28, 0xb5, 0x2f, 0xfd]);
  * at offset 210; payload data is incompressible around it and stored raw). Splitting there cut the frame in half — both
  * halves failed or decoded garbage, so the whole frame's events, including a session title, were lost. Walking the
  * header and block sizes gives the exact end of the frame, so the magic bytes inside a frame are never treated as a
- * boundary.
+ * boundary. Shared with session-meta.js since 8.6.262 (its first-frame header reader used the same magic split).
  */
-function frameEndAt(buffer, start) {
+export function frameEndAt(buffer, start) {
   let at = start + 4;
   if (at >= buffer.length) return null;
   const descriptor = buffer[at];
