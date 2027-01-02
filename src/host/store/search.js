@@ -404,13 +404,14 @@ function entityCandidates(store, base) {
  * Cosine similarity over the stored embeddings of the candidate ids.
  * @returns `{scores: Map<id, number>, rows: []}`.
  */
-async function vectorCandidates(store, base, ids) {
+async function vectorCandidates(store, base, candidates) {
   const channel = base.channel;
   const scores = new Map();
   if (channel === undefined || !channel.available()) return { scores };
   const queryVector = await channel.embed([base.query]);
   if (queryVector === undefined || queryVector.length === 0) return { scores };
   const target = queryVector[0];
+  const ids = candidates.map((row) => row.id);
 
   // Two modes, because re-ranking and recall are different jobs.
   //
@@ -419,7 +420,6 @@ async function vectorCandidates(store, base, ids) {
   // a question that shares no words with the stored sentence. Until this fallback existed the channel
   // could only reorder lexical hits, so it could never fix the paraphrase miss it was configured for;
   // a test that asks a wordless question would have found nothing with the channel on.
-  const marks = ids.map(() => '?').join(', ');
   let rows;
   if (ids.length === 0) {
     // Vector-only recall must obey the same filters as every other channel: legacy scope ∩ within/excluding, status /
@@ -438,12 +438,20 @@ async function vectorCandidates(store, base, ids) {
       )
       .all(channel.model, ...filter.params, MAX_VECTOR_SCAN);
   } else {
-    rows = store.db
+    // 8.6.253 (round 308): score each candidate by the embedding stored for THAT revision (`e.ord IN (ords)`),
+    // not by every revision the same id has ever had (`m.id IN (ids)`). An update leaves the previous revision's
+    // embedding in the table, so looking up by id re-ranked the new head against its old text: it could be admitted
+    // through the vector channel by the embedding of a superseded revision even when the current head's own
+    // embedding does not match (and an older revision's higher score was never overwritten by the new one).
+    // Exact ords keep an as-of query scoring the historical revision it selected and a present-time query scoring
+    // the current head only.
+    const ords = candidates.map((row) => Number(row.ord)).filter((ord) => Number.isSafeInteger(ord));
+    rows = ords.length === 0 ? [] : store.db
       .prepare(
         `SELECT e.ord, e.vec, m.id FROM embedding e JOIN memory m ON m.ord = e.ord
-          WHERE e.model = ? AND m.id IN (${marks})`,
+          WHERE e.model = ? AND e.ord IN (${ords.map(() => '?').join(', ')})`,
       )
-      .all(channel.model, ...ids);
+      .all(channel.model, ...ords);
   }
 
   for (const row of rows) {
@@ -782,7 +790,7 @@ export async function search(store, request) {
 
   // With lexical candidates this re-ranks them. With none it searches the whole scope, which is the
   // only arrangement where the channel can answer a question that shares no words with the entry.
-  const vector = await vectorCandidates(store, base, [...byId.keys()]);
+  const vector = await vectorCandidates(store, base, [...byId.values()]);
   timings.vector = Date.now() - mark; mark = Date.now();
   if (vector.scores.size > 0) channels.push('vector');
   if (vector.recalled === true) {
