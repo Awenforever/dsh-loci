@@ -3899,6 +3899,14 @@ export class Store {
         )
         .run(now, now, now, cutoffMu);
       summary.closedCandidates = Number(candidates.changes ?? 0);
+      // 8.6.260 (round 315): a retirement sweep changes the injected set exactly as a write does — the UPDATE closes
+      // valid_to but used to leave index_rev untouched. The prompt-section cache is keyed by
+      // scopeKeys|indexRev|configKey|pending|nextTemporalBoundary, and valid_to = now is not a FUTURE boundary, so a
+      // cached section kept serving a render that still listed the retired entries while a direct render,
+      // indexEntries and search already excluded them (observed: closedCandidates 10, indexRev 61 before and after,
+      // cached text still had the target, fresh section/direct/search did not). Bump the index revision whenever the
+      // sweep closed at least one row.
+      if (summary.closedCandidates > 0) this.bumpIndexRev();
     }
     const coverage = this.indexCoverage();
     // Orphans count too: an over-full index is not healthy, and the next ord reuse would collide inside a write transaction.
