@@ -3760,3 +3760,75 @@ test('clearing the search box clears the listed hits (round 326)', async () => {
     s.cleanup();
   }
 });
+
+/**
+ * Round 327 (8.6.272) — the Index page's Entries view drew its "No entries are stored yet" note from
+ * `listedItems.length === 0` alone: that is true while the list is still loading (listed.data undefined, loading true)
+ * and after the list request failed (listed.data undefined, error set), so the page claimed nothing is stored beside
+ * the loading line or under the error. These tests hold or fail the entries list request and read what the page shows.
+ */
+async function openIndexEntries(renderer, registrations) {
+  const panel = registrations.find((entry) => entry.slot === 'main');
+  const props = { t: (key) => key };
+  let tree;
+  const render = async () => {
+    renderer.reset();
+    let next = renderer.render(panel.component, props);
+    await renderer.runEffects();
+    renderer.reset();
+    tree = renderer.render(panel.component, props);
+    return tree;
+  };
+  await render();
+  tree = await render();
+  const tab = collect(tree, (node) => {
+    const kids = Array.isArray(node.children) ? node.children : [node.children];
+    return kids.some((child) => child === 'panel.index') && typeof node.props?.onClick === 'function';
+  })[0];
+  assert.ok(tab, 'the index tab control must be reachable');
+  tab.props.onClick();
+  tree = await render();
+  const toggle = collect(tree, (node) => {
+    const kids = Array.isArray(node.children) ? node.children : [node.children];
+    return kids.some((child) => child === 'panel.indexEntries') && typeof node.props?.onClick === 'function';
+  })[0];
+  assert.ok(toggle, 'the entries view switch must be reachable');
+  toggle.props.onClick();
+  await render();
+  await render();
+  return { render, state: () => tree };
+}
+
+test('the index entries view does not claim nothing is stored while its list is still loading (round 327)', async () => {
+  const held = [];
+  OVERRIDES.unshift([/\/preview/, () => ({ text: '- [m_x] some entry', bytes: 120, listed: 1, hidden: 0, scopeKeys: ['workspace:w'], scopeLabel: 'default-workspace', surface: { sectionMaxBytes: 3584, recallMode: 'index' } })]);
+  const { renderer, registrations, restore } = await mountClient({ dock: null });
+  const feed = globalThis.fetch;
+  globalThis.fetch = (url, init) => {
+    const target = String(url);
+    if (target.includes('/list?limit=60')) {
+      return new Promise((resolve) => {
+        held.push(resolve);
+      });
+    }
+    return feed(url, init);
+  };
+  try {
+    const page = await openIndexEntries(renderer, registrations);
+    const notes = (tree) => collect(tree, (node) => node.props?.className === 'loci-empty-note').map(flatText);
+    const loading = (tree) => collect(tree, (node) => node.props?.className === 'loci-muted').map(flatText).filter((line) => line === 'panel.loading');
+    let tree = page.state();
+    assert.ok(loading(tree).length >= 1, 'the entries view shows its loading line while the list is pending');
+    assert.deepEqual(notes(tree), [], 'the no-entries note must not appear while the list has not answered');
+    const waiter = held.shift();
+    assert.ok(waiter, 'the list request is in flight');
+    waiter({ ok: true, status: 200, text: () => Promise.resolve(JSON.stringify({ items: [], total: 0, offset: 0, limit: 60, hasMore: false })) });
+    tree = await page.render();
+    assert.deepEqual(loading(tree), [], 'the loading line is gone once the list answered');
+    assert.ok(notes(tree).includes('panel.indexNoEntries'), 'an answered empty list still says no entries are stored');
+  } finally {
+    globalThis.fetch = feed;
+    OVERRIDES.length = 0;
+    restore();
+  }
+});

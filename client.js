@@ -3433,7 +3433,20 @@ mark.loci-hit { background: var(--pd-card-warn, var(--dsw-alias-state-warn-prima
                 t('panel.indexEntries'),
               ),
             ),
-            h('button', { type: 'button', className: 'loci-btn', onClick: reload }, t('panel.refresh')),
+            h(
+              'button',
+              {
+                type: 'button',
+                className: 'loci-btn',
+                // 8.6.272 (round 327): the entries view reads its own endpoint (/list?limit=60&status=any&live=1); the
+                // Refresh button only reloaded /preview, so the gauge moved while the listed rows stayed stale.
+                onClick: () => {
+                  reload();
+                  if (view === 'entries') listed.reload();
+                },
+              },
+              t('panel.refresh'),
+            ),
           ),
           h(
             'div',
@@ -3456,9 +3469,12 @@ mark.loci-hit { background: var(--pd-card-warn, var(--dsw-alias-state-warn-prima
               null,
               h(ErrorLine, { error: listed.error, t }),
               listed.loading && listed.data === undefined ? h('div', { className: 'loci-muted' }, t('panel.loading')) : null,
-              listedItems.length === 0
+              // 8.6.272 (round 327): "no entries" is a fact about a loaded, empty list — not about a list that has not
+              // answered yet or whose request failed (listed.data is undefined in both cases).
+              listed.data !== undefined && listedItems.length === 0
                 ? h('div', { className: 'loci-empty-note' }, t('panel.indexNoEntries'))
-                : listedItems.map((item) => h(Row, { key: item.id, t, item, onOpen })),
+                : null,
+              listedItems.map((item) => h(Row, { key: item.id, t, item, onOpen })),
             )
           : data
             ? data.text.length === 0
