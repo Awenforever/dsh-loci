@@ -3634,3 +3634,129 @@ test('a refused Delete in the entry detail is shown inline too (round 324)', asy
     restore();
   }
 });
+
+/**
+ * Round 326 (8.6.271) — the Search page's request had no generation guard and a new query never cleared the previous
+ * pages: an earlier query's slower answer could replace a newer query's hits, and a failed new query showed its error
+ * above the previous query's rows (and its Load more button). These helpers hold the /list?q= responses until the test
+ * releases them, then read what the page shows.
+ */
+function searchHit(id, title) {
+  return { id, title, class: 'episode', status: 'active', scope: 'workspace', validFrom: 1_700_000_000_000, snippet: `${title} snippet`, pinned: false };
+}
+
+function searchPage(row, extra = {}) {
+  return { total: 1, matchedTotal: 1, partial: false, returned: 1, withheld: 0, limit: 20, hasMore: false, cursor: null, channels: ['lexical'], tookMs: 1, hits: [row], ...extra };
+}
+
+async function searchWithHeldResponses() {
+  const waiters = [];
+  const { renderer, registrations, restore } = await mountClient({ dock: null });
+  const feed = globalThis.fetch;
+  globalThis.fetch = (url, init) => {
+    const target = String(url);
+    if (target.includes('/list?q=')) {
+      const q = new URL(target, 'http://x').searchParams.get('q');
+      return new Promise((resolve) => {
+        waiters.push({ q, respond: (body, status = 200) => resolve({ ok: status === 200, status, text: () => Promise.resolve(JSON.stringify(body)) }) });
+      });
+    }
+    return feed(url, init);
+  };
+  const panel = registrations.find((entry) => entry.slot === 'main');
+  const props = { t: (key) => key };
+  let tree;
+  const render = async () => {
+    renderer.reset();
+    let next = renderer.render(panel.component, props);
+    await renderer.runEffects();
+    renderer.reset();
+    tree = renderer.render(panel.component, props);
+    return tree;
+  };
+  let first = await render();
+  first = await render();
+  const tab = collect(first, (node) => {
+    const kids = Array.isArray(node.children) ? node.children : [node.children];
+    return kids.some((child) => child === 'panel.search') && typeof node.props?.onClick === 'function';
+  })[0];
+  assert.ok(tab, 'the search tab control must be reachable');
+  tab.props.onClick();
+  await render();
+  const submit = async (value) => {
+    const input = collect(tree, (node) => node.props?.className === 'loci-input' && typeof node.props?.onChange === 'function')[0];
+    assert.ok(input, 'the search input must be reachable');
+    input.props.onChange({ target: { value } });
+    await render();
+    const form = collect(tree, (node) => node.type === 'form' && typeof node.props?.onSubmit === 'function')[0];
+    assert.ok(form, 'the search form must be reachable');
+    form.props.onSubmit({ preventDefault() {} });
+    return render();
+  };
+  const take = (q) => {
+    const waiter = waiters.find((item) => item.q === q && !item.used);
+    assert.ok(waiter, `a pending request for ${q} must exist (have ${waiters.map((w) => w.q).join(',')})`);
+    waiter.used = true;
+    return waiter;
+  };
+  const rows = () => collect(tree, (node) => node.props?.className === 'loci-row').map((row) => flatText(collect(row, (node) => node.props?.className === 'loci-name')[0]));
+  const errors = () => collect(tree, (node) => typeof node.props?.className === 'string' && node.props.className.split(' ').includes('loci-error')).map(flatText);
+  const more = () => collect(tree, (node) => node.type === 'button' && flatText(node) === 'panel.more').length;
+  const cleanup = () => {
+    globalThis.fetch = feed;
+    restore();
+  };
+  return { render, submit, take, rows, errors, more, waiters, cleanup };
+}
+
+test('a slow earlier search answer never replaces the hits of a newer query (round 326)', async () => {
+  const s = await searchWithHeldResponses();
+  try {
+    await s.submit('alpha');
+    await s.submit('beta');
+    s.take('beta').respond(searchPage(searchHit('m_beta_326', 'beta hit')));
+    await s.render();
+    assert.deepEqual(s.rows(), ['beta hit'], 'the newer query shows its own hit');
+    s.take('alpha').respond(searchPage(searchHit('m_alpha_326', 'alpha hit')));
+    await s.render();
+    assert.deepEqual(s.rows(), ['beta hit'], 'the late answer of the older query is ignored');
+    assert.deepEqual(s.errors(), []);
+    assert.deepEqual(s.waiters.map((w) => w.q), ['alpha', 'beta'], 'one request per distinct query');
+  } finally {
+    s.cleanup();
+  }
+});
+
+test('a failed search clears the previous query hits and its Load more cursor (round 326)', async () => {
+  const s = await searchWithHeldResponses();
+  try {
+    await s.submit('alpha');
+    s.take('alpha').respond(searchPage(searchHit('m_alpha_326', 'alpha hit'), { total: 30, matchedTotal: 30, returned: 20, hasMore: true, cursor: 'cursor-alpha' }));
+    await s.render();
+    assert.deepEqual(s.rows(), ['alpha hit']);
+    assert.equal(s.more(), 1, 'the first page of alpha offers Load more');
+    await s.submit('beta');
+    s.take('beta').respond({ error: 'boom' }, 400);
+    await s.render();
+    assert.deepEqual(s.errors(), ['panel.error: boom'], 'the failed query reports its error');
+    assert.deepEqual(s.rows(), [], 'the previous query rows are gone');
+    assert.equal(s.more(), 0, 'the previous query Load more cursor is gone');
+  } finally {
+    s.cleanup();
+  }
+});
+
+test('clearing the search box clears the listed hits (round 326)', async () => {
+  const s = await searchWithHeldResponses();
+  try {
+    await s.submit('alpha');
+    s.take('alpha').respond(searchPage(searchHit('m_alpha_326', 'alpha hit')));
+    await s.render();
+    assert.deepEqual(s.rows(), ['alpha hit']);
+    await s.submit('');
+    assert.deepEqual(s.rows(), [], 'an empty query shows no stale hits');
+    assert.equal(s.more(), 0);
+  } finally {
+    s.cleanup();
+  }
+});

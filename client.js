@@ -3474,22 +3474,42 @@ mark.loci-hit { background: var(--pd-card-warn, var(--dsw-alias-state-warn-prima
       const [pages, setPages] = useState([]);
       const [error, setError] = useState(undefined);
       const [loading, setLoading] = useState(false);
+      // 8.6.271 (round 326): a query's answer could belong to a query the reader already replaced. request() had no
+      // generation guard and a new query never cleared the previous pages: two quick submits let the slower earlier
+      // response overwrite the newer one's hits, and a failed new query left the previous query's rows (and its Load
+      // more cursor) on screen under the error line. seqRef drops every answer but the newest request's; requestedRef
+      // makes the effect run once per distinct query (and resets the list when the query is cleared).
+      const seqRef = useRef(0);
+      const requestedRef = useRef('');
       const request = async (cursor) => {
+        const fresh = cursor === undefined;
+        const seq = fresh ? ++seqRef.current : seqRef.current;
         setLoading(true);
         setError(undefined);
+        if (fresh) setPages([]);
         try {
           const params = new URLSearchParams({ q: query, limit: '20', status: 'any' });
           if (cursor) params.set('cursor', cursor);
           const data = await apiFetch(`/list?${params.toString()}`);
+          if (seqRef.current !== seq) return;
           setPages((previous) => (cursor ? [...previous, data] : [data]));
         } catch (failure) {
+          if (seqRef.current !== seq) return;
           setError(String(failure?.message ?? failure));
         } finally {
-          setLoading(false);
+          if (seqRef.current === seq) setLoading(false);
         }
       };
       useEffect(() => {
-        if (query.length === 0) return;
+        if (query.length === 0) {
+          requestedRef.current = '';
+          setPages([]);
+          setError(undefined);
+          setLoading(false);
+          return;
+        }
+        if (requestedRef.current === query) return;
+        requestedRef.current = query;
         request(undefined);
         // eslint-disable-next-line react-hooks/exhaustive-deps
       }, [query]);

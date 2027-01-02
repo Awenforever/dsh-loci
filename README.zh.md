@@ -36,8 +36,8 @@ _截至 2026-12-19（Asia/Shanghai）。_
 
 | 项 | 现在 |
 |---|---|
-| 版本 | **8.6.270**，schema v23 |
-| 发布 | **已发布 npm `latest`**——tag `v8.6.270`，带 OIDC provenance；仓库内也可安装 |
+| 版本 | **8.6.271**，schema v23 |
+| 发布 | **已发布 npm `latest`**——tag `v8.6.271`，带 OIDC provenance；仓库内也可安装 |
 | DSH 兼容 | **已在 DSH 0.3.0-rc.4、0.3.0-rc.5 与 0.4.0-rc.1 验证**——rc.4:官方桌面安装 + 隔离宿主：dock 内 Memory 卡、真实 `loci_record`/`loci_recall` 回合、无 dock 三卡 fallback、Memory 五页 + Refresh、dock 位置切换；**rc.5（2026-12-24，8.6.79，`valentines` 隔离宿主）**：npm 包与桌面 `app.asar` 的 compat-probe 均 9/9、Memory 卡 `v8.6.79`、Memory 五页、面板 API 写入/读回（`hostVersion "0.3.0-rc.5"`）、reload 后卡片显示已保存条目、0 错误（Z.118）；**rc.1（2026-12-27，8.6.156，`valentines` 隔离 `bench` 实例 `loci-905`，DSH 0.4.0-rc.1 已装）**：对 `@deepseek-ai/dsh@0.4.0-rc.1` npm 包 compat-probe 9/9、Memory 卡 `Memory v8.6.156`、Memory 五页、面板 API 写入/读回（`hostVersion "0.4.0-rc.1"`）、reload 后卡片显示已保存条目、页面异常/错误/警告 0（Z.200）。；**TokenWorks 0.3.4（`ustc-wjh`，2026-12-28，已升级到 DSH 0.3.0-rc.5 boot commit `42235f1`；dsh-loci 从 npm 由 8.4.2 更新到 8.6.177）**：dock strip 中 `Memory v8.6.177` 卡、Memory 五页、七条只读 GET 面板 API 路由 200（`hostVersion "0.3.0-rc.5"`、`schemaVersion 23`）、位置切换右→左→右、控制台无 error/exception、host 日志无 `dsh-loci` 行（Z.222；在已升级的应用上更新插件 + 自检/回归，未重放 DSH 升级）`engines.dsh` `>=0.2.2-rc.1 <0.5.0-0` |
 | 真实模型端到端 | **已验证**——在提示词不点名任何工具的隔离 profile 里，真实模型自己记录了一条约束（2026-11-21）；rc.4 上真实 `loci_record` → `loci_recall` 回合返回了写入的条目（2026-12-18） |
 | 触发面 | **system prompt 具名段**，经 `dsh-prompt-registry`（`loci-rules`）投递；`AGENTS.md` 协议块只在注册表条目缺席时作为回退 |
@@ -60,7 +60,7 @@ dsh plugin --profile <profile> add dsh-loci
 ```powershell
 npm pack --quiet
 $env:DSH_HOME = "$env:TEMP\loci-test"
-dsh plugin --profile web add <path>\dsh-loci-8.6.270.tgz
+dsh plugin --profile web add <path>\dsh-loci-8.6.271.tgz
 dsh --profile web --dump-config      # 应出现 - id: dsh-loci
 ```
 
