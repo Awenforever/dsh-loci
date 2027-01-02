@@ -3130,6 +3130,10 @@ mark.loci-hit { background: var(--pd-card-warn, var(--dsw-alias-state-warn-prima
     function Detail({ id, t, onBack, onChange }) {
       const { data, error, loading, reload } = useJson(`/item?id=${encodeURIComponent(id)}&history=1`);
       const [opNotice, setOpNotice] = useState(undefined);
+      // 8.6.269 (round 324): a refused header action (Pin / Unpin, Delete, Restore) used to be written to the console
+      // only — the click looked like nothing happened. The store's answer is shown inline now, and cleared when the
+      // next action starts (or succeeds).
+      const [actionError, setActionError] = useState(undefined);
       const noticeRef = useRef(null);
       // `edges` is a sibling of `entry` in the API payload; fold it in so the detail view
       // can show declared relations without a second request.
@@ -3138,11 +3142,13 @@ mark.loci-hit { background: var(--pd-card-warn, var(--dsw-alias-state-warn-prima
         // 8.6.41 (reviewer-r81 N5): a boundary result line describes the last boundary operation only. Header actions
         // (Pin/Unpin, Delete, Restore) start a different operation, so the old "relax ok · rev 2" must not linger.
         setOpNotice(undefined);
+        setActionError(undefined);
         try {
           await apiFetch(path, { method: 'POST', body: JSON.stringify(body) });
           reload();
           onChange?.();
         } catch (failure) {
+          setActionError(String(failure?.message ?? failure));
           window.console?.warn?.('loci: action failed', failure);
         }
       };
@@ -3188,6 +3194,7 @@ mark.loci-hit { background: var(--pd-card-warn, var(--dsw-alias-state-warn-prima
             : null,
         ),
         h(ErrorLine, { error, t }),
+        h(ErrorLine, { error: actionError, t }),
         loading && entry === undefined ? h('div', { className: 'loci-muted' }, t('panel.loading')) : null,
         entry
           ? h(

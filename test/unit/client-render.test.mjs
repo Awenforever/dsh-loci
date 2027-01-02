@@ -3518,3 +3518,119 @@ test('an archive list of one page shows no Load more and keeps its counts (round
     restore();
   }
 });
+
+/**
+ * Round 324 (8.6.269) — a refused header action in the entry Detail view was written to the console only. The store
+ * refuses a reachable case: a soft-deleted entry's detail still offers Pin, but store.setPinned throws
+ * MemoryNotFoundError for a head whose status is not active and the route answers 400 {error}. The click then looked
+ * like nothing happened. Detail now shows the server's answer inline (an ErrorLine under the header) and clears it
+ * when the next action starts.
+ */
+async function openFeedRowDetail(renderer, registrations) {
+  const panel = registrations.find((entry) => entry.slot === 'main');
+  const props = { t: (key) => key };
+  const render = async () => {
+    renderer.reset();
+    let tree = renderer.render(panel.component, props);
+    await renderer.runEffects();
+    renderer.reset();
+    return renderer.render(panel.component, props);
+  };
+  let tree = await render();
+  const row = collect(tree, (node) => node.type === 'button' && typeof node.props?.className === 'string' && node.props.className.includes('loci-feed-row'))[0];
+  assert.ok(row, 'the feed row is a button');
+  row.props.onClick();
+  await render();
+  tree = await render();
+  return { tree, render };
+}
+
+test('a refused Pin in the entry detail is shown inline and cleared by the next action (round 324)', async () => {
+  const T0 = 1_700_000_000_000;
+  const deleted = {
+    id: 'm_del_324', revision: 1, class: 'episode', status: 'deleted', title: 'removed rule', body: 'body of removed rule',
+    whenCondition: 'when x', attempt: 'a', outcome: 'o', next: 'n', pinned: false, flags: [], scope: 'workspace',
+    scopeLabel: 'workspace', validFrom: T0, validTo: null, archivedAt: null, deletedAt: T0, evidence: {}, budget: null,
+  };
+  OVERRIDES.unshift([/\/activity/, () => ({ items: [{ ts: T0, id: 'm_del_324', action: 'deleted', title: 'removed rule', class: 'episode', scope: 'workspace', status: 'deleted', bytes: null, budget: null, p: null, age: null, reason: null, chain: ['deleted'] }], digest: {} })]);
+  OVERRIDES.unshift([/\/item/, () => ({ entry: deleted, edges: [], history: [{ revision: 1, status: 'deleted', validFrom: T0, validTo: null }] })]);
+  const { renderer, registrations, restore } = await mountClient({ dock: null });
+  const calls = [];
+  const feed = globalThis.fetch;
+  let verifyReply = { status: 400, body: { error: 'memory not found: m_del_324' } };
+  globalThis.fetch = (url, init) => {
+    calls.push({ url: String(url), init });
+    if (String(url).includes('/verify') && init?.method === 'POST') {
+      const reply = verifyReply;
+      const body = JSON.stringify(reply.body);
+      return Promise.resolve({ ok: reply.status === 200, status: reply.status, text: () => Promise.resolve(body), json: () => Promise.resolve(JSON.parse(body)) });
+    }
+    return feed(url, init);
+  };
+  try {
+    const opened = await openFeedRowDetail(renderer, registrations);
+    let tree = opened.tree;
+    const render = opened.render;
+    const buttons = () => collect(tree, (node) => node.type === 'button');
+    const button = (label) => buttons().find((node) => flatText(node) === label);
+    const errors = () => collect(tree, (node) => typeof node.props?.className === 'string' && node.props.className.split(' ').includes('loci-error')).map(flatText);
+    assert.ok(button('panel.pin'), 'the deleted entry detail offers Pin');
+    assert.deepEqual(errors(), [], 'no error line before the click');
+    const pinPosts = () => calls.filter((call) => call.url.includes('/verify') && call.init?.method === 'POST').length;
+
+    await button('panel.pin').props.onClick();
+    tree = await render();
+    tree = await render();
+    assert.equal(pinPosts(), 1, 'Pin posted to /verify');
+    assert.ok(errors().includes('panel.error: memory not found: m_del_324'), `the server refusal is shown inline: ${JSON.stringify(errors())}`);
+    assert.ok(button('panel.pin'), 'the button stays available for a retry');
+
+    // A later successful action starts clean and clears the old error line.
+    verifyReply = { status: 200, body: { entry: { ...deleted, pinned: true } } };
+    await button('panel.pin').props.onClick();
+    tree = await render();
+    tree = await render();
+    assert.equal(pinPosts(), 2, 'the retry posted to /verify');
+    assert.deepEqual(errors(), [], 'a successful action clears the refusal line');
+  } finally {
+    globalThis.fetch = feed;
+    OVERRIDES.length = 0;
+    restore();
+  }
+});
+
+test('a refused Delete in the entry detail is shown inline too (round 324)', async () => {
+  const T0 = 1_700_000_000_000;
+  const live = {
+    id: 'm_live_324', revision: 1, class: 'episode', status: 'active', title: 'live rule', body: 'body of live rule',
+    whenCondition: 'when x', attempt: 'a', outcome: 'o', next: 'n', pinned: false, flags: [], scope: 'workspace',
+    scopeLabel: 'workspace', validFrom: T0, validTo: null, archivedAt: null, deletedAt: null, evidence: {}, budget: null,
+  };
+  OVERRIDES.unshift([/\/activity/, () => ({ items: [{ ts: T0, id: 'm_live_324', action: 'recorded', title: 'live rule', class: 'episode', scope: 'workspace', status: 'active', bytes: null, budget: null, p: null, age: null, chain: ['recorded'] }], digest: {} })]);
+  OVERRIDES.unshift([/\/item/, () => ({ entry: live, edges: [], history: [{ revision: 1, status: 'active', validFrom: T0, validTo: null }] })]);
+  const { renderer, registrations, restore } = await mountClient({ dock: null });
+  const feed = globalThis.fetch;
+  globalThis.fetch = (url, init) => {
+    if (String(url).includes('/delete') && init?.method === 'POST') {
+      const body = JSON.stringify({ error: 'm_live_324 is superseded (merged away); it cannot be deleted' });
+      return Promise.resolve({ ok: false, status: 400, text: () => Promise.resolve(body), json: () => Promise.resolve(JSON.parse(body)) });
+    }
+    return feed(url, init);
+  };
+  try {
+    const opened = await openFeedRowDetail(renderer, registrations);
+    let tree = opened.tree;
+    const render = opened.render;
+    const button = (label) => collect(tree, (node) => node.type === 'button').find((node) => flatText(node) === label);
+    const errors = () => collect(tree, (node) => typeof node.props?.className === 'string' && node.props.className.split(' ').includes('loci-error')).map(flatText);
+    assert.ok(button('panel.delete'), 'the live entry detail offers Delete');
+    await button('panel.delete').props.onClick();
+    tree = await render();
+    tree = await render();
+    assert.ok(errors().includes('panel.error: m_live_324 is superseded (merged away); it cannot be deleted'), `the refused Delete is shown inline: ${JSON.stringify(errors())}`);
+  } finally {
+    globalThis.fetch = feed;
+    OVERRIDES.length = 0;
+    restore();
+  }
+});
