@@ -3392,3 +3392,129 @@ test('a title-less restored row names restored while the maintained fallback sti
     OVERRIDES.length = 0;
   }
 });
+
+/**
+ * Round 323 (8.6.268) — GET /archived has been paged since 8.1.1 (offset, limit, hasMore), but the Archive tab only
+ * ever read the first page: with 120 archived entries it listed 50 rows, labelled the block "archived (50)" (the
+ * loaded count, not the server's total) and offered no way to request offset=50. The older rows stayed invisible with
+ * no sign of a cut. The tab now shows the server's total and appends older pages through a Load more button.
+ */
+function archivedPageUrl(url) {
+  return String(url).replace(/^.*\/api\/loci/, '/api/loci');
+}
+
+async function openArchiveTab(renderer, registrations) {
+  const panel = registrations.find((entry) => entry.slot === 'main');
+  const props = { t: (key) => key };
+  const render = async () => {
+    renderer.reset();
+    let tree = renderer.render(panel.component, props);
+    await renderer.runEffects();
+    renderer.reset();
+    return renderer.render(panel.component, props);
+  };
+  let tree = await render();
+  const tab = collect(tree, (node) => {
+    const kids = Array.isArray(node.children) ? node.children : [node.children];
+    return kids.some((child) => child === 'panel.archive') && typeof node.props?.onClick === 'function';
+  })[0];
+  assert.ok(tab, 'the archive tab control must be reachable');
+  tab.props.onClick();
+  tree = await render();
+  return { tree, render };
+}
+
+test('the archive tab shows the server total and loads older pages through Load more (round 323)', async () => {
+  const rows = Array.from({ length: 120 }, (_, n) => ({
+    id: `m_arch_${String(n).padStart(3, '0')}`,
+    title: `archived row ${n}`,
+    class: 'episode',
+    archivedAt: 1_700_000_000_000 + n,
+    evidence: { quote: `quote ${n}` },
+  }));
+  const withheld = { id: 'm_quar_323', title: 'quarantined rule', class: 'boundary', archivedAt: null, evidence: { quote: 'withheld quote' } };
+  const calls = [];
+  const { renderer, registrations, restore } = await mountClient({ dock: null });
+  const baseFetch = globalThis.fetch;
+  globalThis.fetch = (url, init) => {
+    const path = archivedPageUrl(url);
+    if (/\/archived/.test(path)) {
+      calls.push(path);
+      const parsed = new URL(path, 'http://localhost');
+      const offset = Number(parsed.searchParams.get('offset') ?? 0) || 0;
+      const page = rows.slice(offset, offset + 50);
+      const body = JSON.stringify({
+        entries: page,
+        total: rows.length,
+        quarantined: { entries: offset === 0 ? [withheld] : [], total: 1 },
+        offset,
+        limit: 50,
+        hasMore: offset + page.length < rows.length,
+      });
+      return Promise.resolve({ ok: true, status: 200, text: () => Promise.resolve(body), json: () => Promise.resolve(JSON.parse(body)) });
+    }
+    return baseFetch(url, init);
+  };
+  try {
+    const opened = await openArchiveTab(renderer, registrations);
+    let tree = opened.tree;
+    const render = opened.render;
+    const sections = () => collect(tree, (node) => node.props?.className === 'loci-section').map(flatText);
+    const archivedRows = () => collect(tree, (node) => typeof node.props?.className === 'string' && node.props.className.split(' ').includes('loci-archive-row')).length;
+    const moreButton = () => collect(tree, (node) => node.type === 'button').find((node) => flatText(node) === 'panel.more');
+    const names = () => collect(tree, (node) => node.props?.className === 'loci-name').map(flatText);
+    assert.deepEqual(sections(), ['panel.archived (120)', 'panel.quarantined (1)'], 'the header shows the server totals, not the rows loaded');
+    assert.equal(archivedRows(), 51, 'the first page draws its 50 archived rows plus the one quarantined row');
+    assert.ok(moreButton(), 'a Load more control is offered while older rows remain');
+    assert.ok(names().includes('archived row 0') && !names().includes('archived row 50'), 'only the first page is drawn yet');
+
+    await moreButton().props.onClick();
+    tree = await render();
+    tree = await render();
+    assert.deepEqual(sections(), ['panel.archived (120)', 'panel.quarantined (1)'], 'the total stays the server total');
+    assert.equal(archivedRows(), 101, 'the second page appends 50 more archived rows');
+    assert.ok(names().includes('archived row 50') && names().includes('archived row 99'), 'the second page is visible');
+    assert.ok(moreButton(), 'more rows remain (100 of 120)');
+
+    await moreButton().props.onClick();
+    tree = await render();
+    tree = await render();
+    assert.equal(archivedRows(), 121, 'the last page adds the remaining 20 archived rows');
+    assert.ok(names().includes('archived row 119'), 'the oldest row is reachable');
+    assert.equal(moreButton(), undefined, 'Load more disappears once the whole list is loaded');
+    assert.deepEqual(calls.filter((path) => path.includes('offset=')), ['/api/loci/archived?offset=50', '/api/loci/archived?offset=100'], 'older pages are requested at offsets 50 and 100');
+  } finally {
+    globalThis.fetch = baseFetch;
+    OVERRIDES.length = 0;
+    restore();
+  }
+});
+
+test('an archive list of one page shows no Load more and keeps its counts (round 323)', async () => {
+  OVERRIDES.unshift([
+    /\/archived/,
+    () => ({
+      entries: [
+        { id: 'm_a1', title: 'archived rule one', class: 'episode', archivedAt: 1_700_000_000_000, evidence: { quote: 'q1' } },
+        { id: 'm_a2', title: 'archived rule two', class: 'episode', archivedAt: 1_700_000_000_001, evidence: { quote: 'q2' } },
+      ],
+      total: 2,
+      quarantined: { entries: [], total: 0 },
+      limit: 50,
+      hasMore: false,
+    }),
+  ]);
+  const { renderer, registrations, restore } = await mountClient({ dock: null });
+  try {
+    const { tree } = await openArchiveTab(renderer, registrations);
+    const sections = collect(tree, (node) => node.props?.className === 'loci-section').map(flatText);
+    assert.deepEqual(sections, ['panel.archived (2)', 'panel.quarantined (0)'], 'both headers show their totals');
+    const buttons = collect(tree, (node) => node.type === 'button').map(flatText);
+    assert.equal(buttons.includes('panel.more'), false, 'a complete list needs no Load more control');
+    const names = collect(tree, (node) => node.props?.className === 'loci-name').map(flatText);
+    assert.deepEqual(names, ['archived rule one', 'archived rule two'], 'both rows of the single page render');
+  } finally {
+    OVERRIDES.length = 0;
+    restore();
+  }
+});

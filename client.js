@@ -3595,6 +3595,32 @@ mark.loci-hit { background: var(--pd-card-warn, var(--dsw-alias-state-warn-prima
         else if (confirmPrev.current !== undefined && busy === undefined) openerRefs.current.get(confirmKeyRef.current)?.focus?.();
         confirmPrev.current = confirming;
       }, [confirming]);
+      // 8.6.268 (round 323): GET /archived has been paged since 8.1.1 (offset, limit, hasMore) — the panel is the only
+      // UI that lists what a person shelved, and it only ever read the first page. With more than one page, the block
+      // header counted the rows loaded while the rest stayed invisible with no sign of a cut: exactly the silent
+      // truncation the paging was meant to end. Extra pages are kept beside the first page (act() clears them when a
+      // restore/release reloads the list, so a reload starts again from page one); each list shows the server's total
+      // and a Load more button while more rows remain. One request pages both lists at the same offset.
+      const [pages, setPages] = useState([]);
+      const [busyMore, setBusyMore] = useState(false);
+      const pageLimit = Number(archived.data?.limit) > 0 ? Number(archived.data.limit) : 50;
+      const archivedEntries = [...(archived.data?.entries ?? archived.data?.items ?? []), ...pages.flatMap((page) => page.entries ?? page.items ?? [])];
+      const archivedTotal = Number.isFinite(archived.data?.total) ? archived.data.total : archivedEntries.length;
+      const quarantinedEntries = [...(archived.data?.quarantined?.entries ?? []), ...pages.flatMap((page) => page.quarantined?.entries ?? [])];
+      const quarantinedTotal = Number.isFinite(archived.data?.quarantined?.total) ? archived.data.quarantined.total : quarantinedEntries.length;
+      const loadMore = async () => {
+        if (busyMore) return;
+        setBusyMore(true);
+        setFailed(undefined);
+        try {
+          const page = await apiFetch(`/archived?offset=${(1 + pages.length) * pageLimit}`);
+          setPages([...pages, page]);
+        } catch (failure) {
+          setFailed(String(failure?.message ?? failure));
+        } finally {
+          setBusyMore(false);
+        }
+      };
       const act = async (path, body, id) => {
         setBusy(id);
         settleFocusRef.current = undefined;
@@ -3602,6 +3628,7 @@ mark.loci-hit { background: var(--pd-card-warn, var(--dsw-alias-state-warn-prima
         try {
           await apiFetch(path, { method: 'POST', body: JSON.stringify(body) });
           settleFocusRef.current = 'ok';
+          setPages([]);
           archived.reload();
           onChanged?.();
         } catch (failure) {
@@ -3685,18 +3712,21 @@ mark.loci-hit { background: var(--pd-card-warn, var(--dsw-alias-state-warn-prima
             : null,
         );
       };
-      const block = (title, state, empty, actions) =>
+      const block = (title, empty, actions, entries, total, more) =>
         h(
           'div',
           null,
           h(
             'div',
             { className: 'loci-meta', style: { margin: '18px 0 8px', alignItems: 'center' } },
-            h('div', { className: 'loci-section', style: { margin: 0 } }, `${title} (${state.data?.items?.length ?? state.data?.entries?.length ?? 0})`),
+            h('div', { className: 'loci-section', style: { margin: 0 } }, `${title} (${total})`),
           ),
-          (state.data?.entries ?? state.data?.items ?? []).length
-            ? (state.data?.entries ?? state.data?.items).map((item) => { const acts = actions(item); return row(item, acts.inline, acts.confirm); })
+          entries.length
+            ? entries.map((item) => { const acts = actions(item); return row(item, acts.inline, acts.confirm); })
             : h('div', { className: 'loci-muted' }, empty),
+          more
+            ? h('button', { type: 'button', className: 'loci-btn', disabled: busyMore, onClick: loadMore, style: { marginTop: '8px' } }, t('panel.more'))
+            : null,
         );
       const archivedActions = (item) => {
         if (confirming !== item.id) {
@@ -3772,10 +3802,6 @@ mark.loci-hit { background: var(--pd-card-warn, var(--dsw-alias-state-warn-prima
       // These rows were never archived, so they have no Restore button; they have Release instead (8.6.16) — the one
       // human action that lifts the gate for a false positive. It takes two clicks, because releasing instruction-shaped
       // text into recall is a decision someone should make deliberately.
-      const quarantined = {
-        data: archived.data === undefined ? undefined : { entries: archived.data.quarantined?.entries ?? [], total: archived.data.quarantined?.total ?? 0 },
-        error: archived.error,
-      };
       const releaseActions = (item) => {
         if (confirming !== `release:${item.id}`) {
           return {
@@ -3850,9 +3876,9 @@ mark.loci-hit { background: var(--pd-card-warn, var(--dsw-alias-state-warn-prima
         h(ErrorLine, { error: archived.error, t }),
         failed !== undefined ? h('div', { className: 'loci-error' }, `${t('panel.actionFailed')} ${failed}`) : null,
         h('div', { className: 'loci-muted' }, t('panel.archiveHint')),
-        block(t('panel.archived'), archived, t('panel.noArchived'), archivedActions),
+        block(t('panel.archived'), t('panel.noArchived'), archivedActions, archivedEntries, archivedTotal, archivedEntries.length < archivedTotal),
         h('div', { className: 'loci-muted', style: { marginTop: '16px' } }, t('panel.quarantinedHint')),
-        block(t('panel.quarantined'), quarantined, t('panel.noDisputed'), releaseActions),
+        block(t('panel.quarantined'), t('panel.noDisputed'), releaseActions, quarantinedEntries, quarantinedTotal, quarantinedEntries.length < quarantinedTotal),
       );
     }
     /**
