@@ -227,6 +227,14 @@ function filterSql(base, alias = 'm') {
       parts.push(`${alias}.status IN (${base.statuses.map(() => '?').join(', ')})`);
       params.push(...base.statuses);
     }
+  } else if (base.statusesClosed === true || base.statuses.length === 0) {
+    // 8.6.261 (round 316): a closed statuses filter still closes an as-of listing. The status column is the present
+    // lifecycle and is skipped for as-of queries, but "no usable statuses" is not a lifecycle value: it says the
+    // caller named no result set. `listRecent()` (empty query) reaches filterSql() directly, so without this branch
+    // search(store, {query:'', statuses: [], asOf: T}) returned every as-of row while the same closed filter on a
+    // non-empty query (early return) or without asOf returned 0. Observed: 2 rows returned with statuses [], [''],
+    // [null] or the non-array 'active' next to asOf, while within/class/tags closures already returned 0.
+    parts.push('1 = 0');
   }
   // Archived entries are deliberately out of the way, so recall does not return them. They are not hidden — `loci_get`
   // reads one by id and the panel lists them — because "I know this exists and I am not using it" is a state a person
@@ -1060,6 +1068,7 @@ function listRecent(store, request, options) {
     scopeKeysClosed: request.scopeKeysClosed === true,
     withinClosed: request.withinClosed === true,
     classFilterClosed: request.classFilterClosed === true,
+    statusesClosed: request.statusesClosed === true,
     statuses: request.statuses ?? ['active'],
     kinds: request.kinds,
     classes: request.classes,

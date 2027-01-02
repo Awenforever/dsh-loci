@@ -2626,7 +2626,11 @@ export class Store {
     // `statuses` filter is a statement about the present lifecycle and is skipped for an as-of listing — a revision
     // closed by a later edit still carries `status = 'superseded'` today but was the current one then.
     const asOf = Number.isFinite(options.asOf) ? Number(options.asOf) : undefined;
-    const statusClause = asOf === undefined ? ` AND m.status IN (${statusMarks})` : '';
+    // 8.6.261 (round 316): an empty statuses list names no result set. Without asOf the SQLite `IN ()` happened to
+    // match nothing; the as-of branch skips the status predicate (status is the present lifecycle), so `statuses: []`
+    // with `asOf` used to list every row current then. Keep the closure explicit in both branches.
+    const statusClause =
+      asOf === undefined ? ` AND m.status IN (${statusMarks})` : statuses.length === 0 ? ' AND 1 = 0' : '';
     // 8.6.198 (round 251): optional "live/injectable" restriction (same predicate as indexEntries / ruleEntries /
     // search): an archived or quarantined row keeps status='active' and valid_to NULL, so a status-only listing still
     // includes it. Omitted/false keeps the administrative listing's existing behaviour.
@@ -2651,7 +2655,7 @@ export class Store {
         ? `m.valid_from <= ? AND (m.valid_to IS NULL OR m.valid_to > ?) AND m.scope_key IN (${keyMarks})${statusClause}${kindClause}${liveClause}`
         : `m.valid_from <= ? AND (m.valid_to IS NULL OR m.valid_to > ?) AND m.recorded_at <= ? AND (m.deleted_at IS NULL OR m.deleted_at > ?) ` +
           `AND NOT EXISTS (SELECT 1 FROM memory_absence gap WHERE gap.id = m.id AND gap.kind = 'deleted' AND gap.start_at <= ? AND gap.end_at > ?) ` +
-          `AND m.scope_key IN (${keyMarks})${kindClause}${liveClause}`;
+          `AND m.scope_key IN (${keyMarks})${statusClause}${kindClause}${liveClause}`;
     const listNow = Number.isFinite(options.now) ? options.now : this.now();
     const params =
       asOf === undefined
