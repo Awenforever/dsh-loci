@@ -3327,3 +3327,68 @@ test('search highlighting marks regex-metacharacter terms literally (round 320)'
     restore();
   }
 });
+
+/**
+ * Round 322 (8.6.267) — the Feed tab's title fallback named every title-less event "deleted" (except maintenance).
+ * An import audit line has no id and no title (activity.js normalize gives id: null, title: null) and a purged
+ * row is gone, so those rows read "deleted" beside their own "imported" / "purged" tag. The fallback now uses the
+ * event's own action label — the same one its tag shows.
+ */
+async function renderFeedWithItems(items) {
+  OVERRIDES.unshift([/\/activity/, () => ({ items, digest: {} })]);
+  const { renderer, registrations, restore } = await mountClient({ dock: null });
+  const panel = registrations.find((entry) => entry.slot === 'main');
+  const props = { t: (key) => key };
+  const render = async () => {
+    renderer.reset();
+    let tree = renderer.render(panel.component, props);
+    await renderer.runEffects();
+    renderer.reset();
+    return renderer.render(panel.component, props);
+  };
+  await render();
+  const tree = await render();
+  const rows = collect(tree, (node) => typeof node.props?.className === 'string' && node.props.className.split(' ').includes('loci-feed-row'));
+  const read = (row) => ({
+    name: flatText(collect(row, (node) => node.props?.className === 'loci-name')[0]),
+    tags: collect(row, (node) => typeof node.props?.className === 'string' && node.props.className.split(' ').includes('loci-tag')).map(flatText),
+  });
+  return { tree, rows: rows.map(read) };
+}
+
+test('the feed titles a title-less imported or purged row with its own action, not deleted (round 322)', async () => {
+  const T0 = 1_700_000_000_000;
+  const items = [
+    { ts: T0 + 4000, id: null, action: 'imported', title: null, class: null, scope: null, status: null, bytes: null, budget: null, p: null, age: null, count: 3, source: 'markdown' },
+    { ts: T0 + 3000, id: 'm_purged_322', action: 'purged', title: null, class: null, scope: null, status: null, bytes: null, budget: null, p: null, age: null, reason: null },
+    { ts: T0 + 1000, id: 'm_added_322', action: 'added', title: 'a real memory title', class: 'episode', scope: 'workspace', status: 'active', bytes: 120, budget: { suggested: 500, hard: 666 }, p: 10, age: 1.2, revision: 1 },
+  ];
+  try {
+    const { tree, rows } = await renderFeedWithItems(items);
+    assert.equal(rows.length, 3, 'three feed events draw three rows');
+    assert.deepEqual(rows[0], { name: 'action.imported', tags: ['action.imported'] }, 'a title-less import row names imported, not deleted');
+    assert.deepEqual(rows[1], { name: 'action.purged', tags: ['action.purged'] }, 'a title-less purged row names purged, not deleted');
+    assert.deepEqual(rows[2], { name: 'a real memory title', tags: ['action.added'] }, 'a titled row keeps its title');
+    assert.equal(flatText(tree).includes('action.deleted'), false, 'no row falls back to deleted');
+  } finally {
+    OVERRIDES.length = 0;
+  }
+});
+
+test('a title-less restored row names restored while the maintained fallback still holds (round 322)', async () => {
+  const T0 = 1_700_000_000_000;
+  const items = [
+    { ts: T0 + 3000, id: null, action: 'maintained', title: '2 closed', class: null, scope: null, status: null, bytes: null, budget: null, p: null, age: null, detail: { expiredWorking: 0, closedCandidates: 2, reindexed: false } },
+    { ts: T0 + 2000, id: null, action: 'maintained', title: null, class: null, scope: null, status: null, bytes: null, budget: null, p: null, age: null, detail: { expiredWorking: 0, closedCandidates: 0, reindexed: false } },
+    { ts: T0 + 1000, id: 'm_restored_322', action: 'restored', title: null, class: null, scope: null, status: null, bytes: null, budget: null, p: null, age: null, reason: null },
+  ];
+  try {
+    const { rows } = await renderFeedWithItems(items);
+    assert.equal(rows.length, 3, 'three feed events draw three rows');
+    assert.deepEqual(rows[0], { name: '2 closed', tags: ['action.maintained'] }, 'a maintenance row keeps the summary the host built');
+    assert.deepEqual(rows[1], { name: 'action.maintained', tags: ['action.maintained'] }, 'without a title it falls back to its own action label');
+    assert.deepEqual(rows[2], { name: 'action.restored', tags: ['action.restored'] }, 'a title-less restored row names restored, not deleted');
+  } finally {
+    OVERRIDES.length = 0;
+  }
+});

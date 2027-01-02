@@ -2789,7 +2789,10 @@ mark.loci-hit { background: var(--pd-card-warn, var(--dsw-alias-state-warn-prima
                   h(
                     'div',
                     { className: 'loci-main' },
-                    h('div', { className: 'loci-name' }, item.title ?? (item.action === 'maintained' ? t('action.maintained') : t('action.deleted'))),
+                    // 8.6.267 (round 322): a title-less event used to fall back to the "deleted" label for every action
+                    // but maintained, so an imported or purged row read "deleted" beside its own "imported" / "purged"
+                    // tag. The fallback now names the event's own action — the same label the tag beside it shows.
+                    h('div', { className: 'loci-name' }, item.title ?? t(ACTION_KEY(item.action))),
                     h(
                       'div',
                       { className: 'loci-meta' },
