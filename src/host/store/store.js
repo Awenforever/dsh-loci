@@ -2762,7 +2762,13 @@ export class Store {
     const lastInjection = this.db
       .prepare('SELECT ts, session_id, scope_key, section_bytes, entries_listed, entries_hidden, source FROM request_stat ORDER BY id DESC LIMIT 1')
       .get();
-    const revisions = Number(this.db.prepare('SELECT COUNT(*) AS n FROM memory').get()?.n ?? 0);
+    // 8.6.256 (round 311): every other counter in this object honours `scopeKeys` — heads, byStatus, byKind, byScope,
+    // live, withheld — and the explicit-empty branch returns revisions 0. This one query alone had no scope filter, so a
+    // scoped `stats({ scopeKeys })` (MCP loci_stats, `/loci stats`, the panel's session stats) reported every project's
+    // revision rows beside its own heads, and an unknown scope reported 4 revisions with 0 heads. Count the stored
+    // revision rows in the requested scopes with the same `marks` the other queries use; omitted scopeKeys stays the
+    // whole-database count.
+    const revisions = Number(this.db.prepare(`SELECT COUNT(*) AS n FROM memory m WHERE 1=1${marks}`).get(...keys)?.n ?? 0);
     return {
       schemaVersion: this.schemaVersion(),
       indexRev: this.indexRev(),
