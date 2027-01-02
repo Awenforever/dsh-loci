@@ -1517,8 +1517,16 @@ export class Store {
     const hits = parseHits(head.row.hit_sessions);
     const sessions = new Set(hits.map((hit) => hit.id).filter((value) => typeof value === 'string'));
     const workspaces = new Set(hits.map((hit) => hit.workspace).filter((value) => typeof value === 'string'));
+    // 8.6.258 (round 313): only a workspace-scoped entry's own scope_key names a workspace. The old check added
+    // `ownWorkspace` whenever it was neither '' nor the literal string 'global' — but the other scope kinds carry their
+    // own keys (`project:<hash>`, `session:<id>`, and `global:` *with* the colon, which never equals 'global'). A
+    // project- or session-scoped entry used by one workspace therefore counted two "workspaces" (the hit's
+    // `workspace:x` plus its own `project:y` / `session:z`) and recommendGlobal turned true after a single project's
+    // use; a global-scoped entry counted 'global:' as an extra workspace. Count the entry's own key only when the
+    // entry really lives in a workspace scope.
+    const ownScope = String(head.row.scope ?? '');
     const ownWorkspace = String(head.row.scope_key ?? '');
-    if (ownWorkspace !== '' && ownWorkspace !== 'global') workspaces.add(ownWorkspace);
+    if (ownScope === 'workspace' && ownWorkspace.startsWith('workspace:')) workspaces.add(ownWorkspace);
     return {
       sessions: sessions.size,
       workspaces: workspaces.size,
